@@ -1271,6 +1271,52 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       (0/23 selectionnee, gain brut moyen +0,0097 non significatif) ; activation non justifiee.
 - [x] Docs : `architecture.md` §8.2/8.3 (déjà à jour), `deployment.md` (inventaire des
       variables), `implementation-plan.md` (`models.yaml`, `httpx`) - alignés 01/12
+- [x] **Raisonnement effectif résolu avant le `spec` (D-J34, 05/12/2026)** :
+      `resolve_effective_reasoning` (`src/factory/llm/roles.py`) pose une borne sûre
+      quand un rôle porte un profil de raisonnement sans borne explicite : profil
+      `budget_tokens` sans budget → **20 %** de `min(max_output_tokens, max_token)`,
+      borné par `[min, max]` publiés et strictement sous le plafond ; profil `effort`
+      sans effort → plus bas palier publié (par rang, `none` préféré en dernier) ;
+      `toggle`/inconnu → aucun défaut ; `thinking: false` → aucun levier ; une valeur
+      explicite n'est jamais écrasée. Appliqué **avant** `.spec` (provenance et clés
+      d'idempotence), y compris surcharge dev et aperçu d'impact ; planificateurs
+      alignés (réserve du juge = budget effectif, fenêtrage traducteur déduit la
+      réserve quand un budget est posé). Rayon d'action live sur la configuration
+      courante : **0 rôle changé**. Preuves : `tests/unit/test_effective_reasoning.py`,
+      `test_config_store.py`, `test_judge_batching.py`, `test_translate_windowing.py`.
+- [x] **Garde de raisonnement de l'admin Modèles (D-J35, 05/12/2026)** :
+      classification profile-aware unique (`roles.reasoning_compatibility`, partagée
+      validation de sauvegarde / catalogue / API web) : `budget_tokens` compatible /
+      borne dure, `effort` indicative / borne douce, `toggle` compatible sauf
+      désactivation refusée (`mandatory`, `can_disable: false`, `disable: false`),
+      profil inconnu incompatible. Badge « non compatible » (et « indicative ») sur la
+      liste et le dialogue ; sauvegarde d'un rôle **bloquée** avec message
+      profile-aware dès qu'un raisonnement est demandé sur un modèle non bornable ;
+      raisonnement imposé toujours bloqué. `thinking: None` (héritage) reste autorisé
+      sur profil inconnu — choix de compatibilité assumé, l'UI le badge quand même.
+      Preuves : `tests/unit/test_roles.py`, `test_catalog.py`, `test_config_store.py`,
+      `tests/web/test_llm_config.py`, `webui/tests/models-reasoning-guardrail.test.tsx`.
+- [x] **Résilience à la troncature du juge (D-J36, 05/12/2026)** : sur
+      `LlmTruncatedError`, plus de division de lot par longueur : **un seul** rejeu
+      `thinking=False` (clé d'idempotence dérivée `sans-pensée`, provenance
+      `without_thinking`, mémoïsé — une reprise ne refacture rien), puis
+      `JudgeUnavailableError` borné (`truncated`/`schema`/`response`). La division de
+      schéma des lots divisibles est conservée ; un singleton en dégradation de schéma
+      devient indisponible. Le pipeline continue avec `judge_result=None`, persiste la
+      traduction, `score=None` (jamais de `1.0` fabriqué), marque bornée
+      `{"unavailable": "<raison>"}` et un avertissement `judge_unavailable` en UI ;
+      `is_better` ne laisse jamais un candidat non noté remplacer une référence notée ;
+      un re-juge réussi remplace la marque. La passe de confirmation suit le même
+      repli borné (défaut conservé si échec). Les pannes transport/5xx/auth propagent.
+      Preuves : `tests/unit/test_judge_batching.py`, `test_judge.py`,
+      `test_routing.py`, `test_flag_reasons.py`, `tests/web/test_review.py`,
+      `tests/integration/test_translation_pipeline.py`,
+      `webui/tests/review-flag-reasons.test.tsx`.
+- [!] **Non déployé (05/12/2026)** : les trois changements ci-dessus sont fusionnés
+      dans `litellm` à HEAD `9aedb16` mais **ne sont pas déployés** ; le conteneur
+      `tf-web` tourne toujours l'image précédente
+      `translation-factory:litellm-a4707c0`. Aucune migration, aucun changement de
+      configuration de production.
 
 ## 10. Étapes opérateur / hors code (un seul endroit)
 
@@ -1509,6 +1555,17 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       parques** (non clotures) ; tout travail futur exige une nouvelle decision
       operateur explicite et une nouvelle hypothese pre-enregistree ; ne pas
       rejouer v8/v8.1 ni leurs variantes cosmetiques.
+- [ ] **Mise a jour D-J34 a D-J36 (05/12/2026, raisonnement effectif, garde admin,
+      resilience a la troncature)** : trois changements fusionnes dans `litellm` a
+      HEAD `9aedb16`, **non deployes** (conteneur `tf-web` toujours sur
+      `translation-factory:litellm-a4707c0`). D-J34 : bornes de raisonnement par
+      defaut resolues avant le `spec` (0 role change sur la configuration courante).
+      D-J35 : garde profile-aware de l'admin Modeles (badge, sauvegarde bloquee).
+      D-J36 : troncature du juge -> un repli `thinking=False`, puis indisponibilite
+      bornee (`score=None`, marque `unavailable`), sans division de lot par longueur.
+      Ces decisions ne changent ni le statut consultatif (D-J33), ni les seuils, ni
+      le modele, ni les passes ; J9/R1 restent ouverts et parques. Detail et tests :
+      section 9.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit

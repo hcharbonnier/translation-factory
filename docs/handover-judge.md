@@ -4,12 +4,13 @@
 
 Ce document est un point d'entree autonome pour reprendre l'investigation du juge
 sans refaire les experiences closes. Il resume l'etat, les mesures, les decisions
-D-J19 a D-J33, ce qui est exclu, les hypotheses encore ouvertes, les artefacts et
+D-J19 a D-J36, ce qui est exclu, les hypotheses encore ouvertes, les artefacts et
 les pieges. Il ne remplace ni `docs/plan.md` ni `docs/CHECKLIST.md` : en cas de
 divergence, ces deux fichiers font foi.
 
-Regle de lecture : les experiences D-J19 a D-J32 sont closes et D-J33 acte
-l'avis consultatif comme etat cible durable. Ne pas les relancer pour "verifier"
+Regle de lecture : les experiences D-J19 a D-J32 sont closes, D-J33 acte
+l'avis consultatif comme etat cible durable, et D-J34 a D-J36 documentent trois
+changements de code fusionnes mais **non deployes**. Ne pas les relancer pour "verifier"
 un resultat deja etabli. Aucune nouvelle experience juge ne doit demarrer sans
 une decision operateur explicite ; le cas echeant, elle devra etre
 pre-enregistree, sur une hypothese nouvelle, avec un budget et un critere de
@@ -18,11 +19,15 @@ succes fixes avant tout appel LLM.
 ## 1. Contexte et etat courant
 
 - Date de reference : 2026-12-05.
-- Branche de reference : `litellm`, commit `a4707c0`
-  (`a4707c011a02e39730e577aaa91ac2c39db422b4`, merge de
-  `fix/judge-advisory-routing`).
+- Branche de reference : `litellm`, commit `9aedb16`
+  (`9aedb163ae12ef753eaeaae9becdfd7a3c98187d`, merge de
+  `feat/judge-truncation-resilience`, qui contient aussi
+  `feat/effective-reasoning-resolver` et `feat/models-reasoning-guardrail`).
 - Image deployee : `translation-factory:litellm-a4707c0`
   (`sha256:e16ffc4c5cf2465d5ae0b8b391352486040acb22a0ebd00a67b5266e0821dde3`).
+  **HEAD `9aedb16` n'est pas deploye** : le conteneur `tf-web` tourne toujours
+  l'image precedente. Aucune migration, aucun changement de configuration de
+  production n'a ete applique pour D-J34 a D-J36.
 - Conteneur : `tf-web` sur la machine distante `ai`
   (`ssh <ai-user>@<ai-host>`), port `0.0.0.0:8000`, HTTP 200.
 - Donnees preservees lors du deploiement : base
@@ -53,7 +58,7 @@ succes fixes avant tout appel LLM.
 - Seconde chance : mecanisme differe distinct, gate `second_chance_enabled`
   toujours ferme par defaut. D-J30 ne l'a pas modifie.
 
-## 2. Journal des decisions et mesures (D-J19 a D-J33)
+## 2. Journal des decisions et mesures (D-J19 a D-J36)
 
 ### 2.1 Panel de requalification (meme protocole, 1 passe documentee par lot; reserve de l'audit de protocole plus bas)
 
@@ -297,6 +302,93 @@ Details utiles du panel :
   cloture pas) ; tout travail futur sur le juge exige une **nouvelle decision
   operateur explicite** et une **nouvelle hypothese pre-enregistree** ; ne pas
   rejouer v8/v8.1 ni leurs variantes cosmetiques. Reference D-J31/D-J32.
+- **D-J34 (05/12/2026, raisonnement effectif resolu avant le `spec`)** : fonction
+  pure `resolve_effective_reasoning` (`src/factory/llm/roles.py`), appliquee
+  **avant** le calcul de `.spec` (provenance et cles d'idempotence) dans la
+  resolution de configuration, la reconstruction de la surcharge dev et l'apercu
+  d'impact. Quand un role porte un profil de raisonnement sans borne explicite :
+  - profil `budget_tokens` sans budget -> defaut = **20 %** de
+    `min(max_output_tokens publie, max_token du role)`, borne par `[min, max]`
+    publies puis ramene **strictement sous** le plafond (headroom) ; sans plafond
+    connu ou si le minimum publie ne laisse aucun headroom, aucun defaut invente ;
+  - profil `effort` sans effort -> **plus bas palier publie par rang** (l'ordre
+    publie n'est pas garanti), un palier autre que `none` prefere ;
+  - profil `toggle`/inconnu -> aucun defaut (on/off seulement) ;
+  - `thinking: false` -> aucun levier (kill-switch, nettoyage defensif) ;
+  - une valeur **explicite** de l'utilisateur n'est jamais ecrasee.
+  Planificateurs alignes : la reserve du juge est exactement le budget effectif
+  (`JudgeBatchPlan.reasoning_reserve`) et le fenetrage traducteur deduit la
+  reserve quand un budget est pose (un profil `effort` garde le comportement
+  historique sans reserve). **Rayon d'action live sur la configuration courante :
+  0 role change.** Tests : `tests/unit/test_effective_reasoning.py`,
+  `test_config_store.py`, `test_judge_batching.py`, `test_translate_windowing.py`.
+  Fusionne dans `litellm` (`9aedb16`), **non deploye**.
+- **D-J35 (05/12/2026, garde de raisonnement de l'admin Modeles)** : source
+  unique `ReasoningCompatibility` (`roles.reasoning_compatibility`), partagee par
+  la validation de sauvegarde (`config_store._check_reasoning_choice`), le
+  catalogue et l'API web (`reasoning_compatibility` exposee par modele). Regles :
+  `budget_tokens` -> **compatible**, borne dure ; `effort` -> **indicative**,
+  borne douce (le role reste utilisable) ; `toggle` -> compatible **sauf** si le
+  provider refuse la desactivation (`mandatory` lu par verite, `can_disable:
+  false`, `disable: false`) -> incompatible `reasoning_mandatory` ; profil absent
+  ou inconnu -> incompatible `unknown`. La sauvegarde d'un role est **bloquee**
+  avec un message profile-aware des qu'un raisonnement est demande sur un modele
+  non bornable ; un raisonnement **impose** est toujours bloque. `thinking: None`
+  (heritage du provider) reste **autorise** sur profil inconnu - choix de
+  compatibilite delibere pour ne pas casser les affectations existantes qui
+  n'activent rien ; l'UI badge neanmoins le modele. UI : badges
+  "compatible"/"indicative"/"non compatible", explication, avertissement
+  `cannot_disable`, bouton Enregistrer desactive. Tests :
+  `tests/unit/test_roles.py`, `test_catalog.py`, `test_config_store.py`,
+  `tests/web/test_llm_config.py`,
+  `webui/tests/models-reasoning-guardrail.test.tsx`. Fusionne dans `litellm`
+  (`9aedb16`), **non deploye**.
+- **D-J36 (05/12/2026, resilience a la troncature du juge)** : sur
+  `LlmTruncatedError`, le juge **ne divise plus le lot par longueur**. Il fait
+  **exactement un** rejeu avec `thinking=False` (meme requete, schema identique),
+  sur une cle d'idempotence derivee dediee au repli, avec provenance
+  `without_thinking` ; ce rejeu est **memoise** (`_known_truncation`) : une
+  reprise ne rejoue ni ne refacture l'appel nominal ni le repli. Si le repli
+  echoue, `JudgeUnavailableError` borne (`truncated`, `schema` ou `response`,
+  jamais de texte brut). La **division de schema** des lots divisibles est
+  conservee (`LlmSchemaError`) ; un **singleton** qui la reproduit devient
+  indisponible. Le pipeline continue avec `judge_result=None`, persiste la
+  traduction, ecrit `score=None` (jamais de `1.0` fabrique) et une marque bornee
+  `{"unavailable": "<raison>"}` ; l'UI affiche `judge_unavailable` en
+  `warning`. `routing.is_better` ne laisse **jamais** un candidat non note
+  remplacer une reference notee (seconde chance) ; un re-juge reussi **remplace**
+  la marque (la paire QA est remplacee, jamais dupliquee). La passe de
+  confirmation suit le meme repli borne ; en cas d'echec, le defaut est
+  **conserve** (jamais bloquant). Les pannes **transport/5xx/auth propagent**
+  (`LlmTransportError` n'est pas absorbe) ; seules les degradations de reponse
+  du juge sont converties en indisponibilite. Tests :
+  `tests/unit/test_judge_batching.py`, `test_judge.py`, `test_routing.py`,
+  `test_flag_reasons.py`, `tests/web/test_review.py`,
+  `tests/integration/test_translation_pipeline.py`,
+  `webui/tests/review-flag-reasons.test.tsx`. Fusionne dans `litellm`
+  (`9aedb16`), **non deploye**.
+
+### 2.3 Questions ouvertes apres D-J34 a D-J36
+
+- **Deploiement** : les trois changements ne sont pas sur `ai` ; le conteneur
+  tourne encore `translation-factory:litellm-a4707c0`. Le rayon d'action nul
+  (0 role change) est mesure sur la configuration courante ; a reconfirmer apres
+  deploiement et apres toute edition de role.
+- **Bornes douces** : `budget_tokens` est un plafond de raisonnement demande,
+  pas une garantie que le provider ne depassera pas ; `effort` est **indicatif**
+  et n'a aucun montant de tokens. La fraction 20 % n'a pas ete mesuree pour la
+  qualite, seulement choisie pour laisser l'essentiel de la fenetre a la reponse.
+- **`thinking: None` sur profil inconnu** : politique de compatibilite
+  deliberee ; elle peut laisser passer un raisonnement non borne sur un modele
+  sans metadonnees. Surveiller les modeles manuels/locaux ; l'UI le badge.
+- **Troncature** : un lot volumineux qui tronque n'est plus divise ; il devient
+  indisponible si le repli `thinking=False` echoue. Mesurer le taux
+  d'indisponibilite (`unavailable`) en production avant de considerer un
+  ajustement de taille de lot.
+- **Singleton en degradation de schema** : devient indisponible plutot que
+  bloque ; c'est le prix de l'avis consultatif. A rapprocher du taux reel.
+- **J9/R1** : restent ouverts et parques par D-J33 ; D-J34 a D-J36 ne changent ni
+  les seuils, ni le modele, ni les passes, ni le statut consultatif.
 
 ## 3. Ce qui est exclu, avec preuves
 
@@ -654,7 +746,8 @@ production.
 
 - **Ne pas relancer les experiences closes** : D-J19 a D-J33, panel
   deepseek/gemini/gpt, diagnostic glm, ablation 1/3/10, alignement de prompt,
-  calibration v1/v2, rubrique v7, experience v8, experience v8.1. Un nouveau
+  calibration v1/v2, rubrique v7, experience v8, experience v8.1. D-J34 a D-J36
+  sont des changements de code, pas des experiences a rejouer. Un nouveau
   travail doit etre une hypothese nouvelle, pre-enregistree, et n'est engage
   qu'apres une nouvelle decision operateur explicite (D-J33).
 - **Ne pas changer la production** : aucun prompt, seuil, passe, modele, role,
@@ -690,7 +783,21 @@ production.
 - **Juge consultatif par code** : `src/factory/qa/routing.py` ne renvoie plus
   `repair` sur un defaut juge; seuls les controles deterministes bloquants
   reparent. Ne pas "corriger" ce comportement sans decision operateur.
-- **Ne pas toucher aux notes existantes** : D-J19 a D-J33, les notes
+- **Raisonnement effectif (D-J34)** : le resolveur ne remplit que les bornes
+  **absentes** ; ne jamais ecraser une valeur explicite, ne pas le contourner
+  pour "forcer" un budget. Il s'applique avant le `spec` : changer ce point
+  changerait les cles d'idempotence.
+- **Bornes douces (D-J34/D-J35)** : `effort` est **indicatif**, pas une borne
+  de tokens ; `budget_tokens` est un montant demande, pas une garantie
+  d'execution. Ne pas presenter l'un comme l'autre.
+- **`thinking: None` sur profil inconnu (D-J35)** : heritage autorise par choix
+  de compatibilite ; l'UI le badge. Ne pas le transformer en blocage sans
+  decision operateur.
+- **Troncature du juge (D-J36)** : ne pas retablir la division de lot par
+  longueur ; le repli borne unique `thinking=False` + indisponibilite est la
+  politique. Ne pas absorber les pannes transport/5xx/auth : elles doivent
+  propager.
+- **Ne pas toucher aux notes existantes** : D-J19 a D-J36, les notes
   XLSum/Gutenberg et les notes de calibration de `docs/plan.md` et
   `docs/CHECKLIST.md` restent intactes. Ce handover les resume, il ne les
   remplace pas.
@@ -702,7 +809,8 @@ production.
 ## 7. Demarrage pour le prochain agent
 
 1. Lire `AGENTS.md` (invariants, roles, stack, conventions).
-2. Lire `docs/plan.md`, section 4.5, decisions D-J19 a D-J33.
+2. Lire `docs/plan.md`, section 4.5 (decisions D-J19 a D-J33 ; pointeur B-4 pour
+   la troncature D-J36), puis ce handover pour D-J34 a D-J36.
 3. Lire `docs/CHECKLIST.md`, section 10, backlog juge (statut OPEN mais parke
    par D-J33).
 4. Lire ce handover en entier, puis les rapports des unites pertinentes dans
@@ -737,6 +845,21 @@ explicite.
 - Decision D-J33 : l'avis consultatif est l'**etat cible durable** (pas un
   repli temporaire) ; production inchangee ; aucune reparation automatique sur
   verdict du juge ; seuls les controles deterministes bloquants reparent.
+- D-J34 : raisonnement effectif resolu avant le `spec` (budget/effort par
+  defaut, valeurs explicites preservees, 0 role change sur la configuration
+  courante) ; planificateurs juge/traducteur alignes.
+- D-J35 : garde profile-aware de l'admin Modeles (badge, sauvegarde bloquee sur
+  modele non bornable, raisonnement impose toujours bloque, `thinking: None`
+  autorise sur profil inconnu par choix de compatibilite).
+- D-J36 : troncature du juge -> un seul repli `thinking=False` memoise, puis
+  indisponibilite bornee (`score=None`, marque `unavailable`, avertissement UI) ;
+  plus de division de lot par longueur, division de schema conservee ; un
+  candidat non note ne remplace jamais une reference notee ; un re-juge reussi
+  remplace la marque ; les pannes transport propagent.
+- **Deploiement** : D-J34 a D-J36 sont fusionnes dans `litellm` a HEAD
+  `9aedb16` mais **non deployes** ; `tf-web` tourne toujours
+  `translation-factory:litellm-a4707c0`. Aucune migration ni configuration de
+  production modifiee.
 - Experience v8 : close `run_invalide` (defaut de harnais, pas negatif
   scientifique) ; protocole non rejouable tel quel.
 - Experience v8.1 : close `negatif_clair` (BSS < 0 sur test et challenge, ECE >

@@ -449,6 +449,10 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   Amorces réordonnées (3 premières : exactitude+complétude, terminologie+noms, résidus+fluidité),
   **10 amorces**, `JUDGE_PASSES_MAX = 10` (défauts 3 / 10 renforcé). `QaIssue.needs_confirmation`
   et `fallback_severity` sont `SkipJsonSchema` : jamais dans le schéma envoyé au juge.
+  **Troncature (D-J36, 05/12/2026)** : plus de division de lot par longueur ; un seul repli
+  `thinking=False` (clé dérivée, provenance `without_thinking`), puis `JudgeUnavailableError`
+  → `judge_result=None`, `score=None`, marque `{"unavailable": ...}` ; la division de schéma
+  des lots divisibles reste. Détail : `docs/handover-judge.md` (D-J36).
 - **B-5 (contrôles génériques, `qa/generic.py`, pur)** : `copy_of_source` (rapidfuzz `3.14.6`,
   NFKC lettres/chiffres, seuil 90, < 10 caractères non jugé, hors formes `keep` et `author_note`),
   `target_script` (`LanguageProfile.script`, majorité stricte), `target_language_id` (lingua
