@@ -148,7 +148,7 @@ Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md
 - `llm/client.py` enveloppe le **SDK LiteLLM** (`acompletion` / `aresponses`) ; aucun appel fournisseur spécifique dans le code métier.
 - La configuration (backends, modèles, rôles `extractor`, `analyst`, `translator`, `judge`, `council`...) vit **en base**, éditée par la webui (écran « Modèles ») ; il n'existe plus de `models.yaml` ni de repli `fallback` (D-M29).
 - `llm/adapter.py` encapsule les différences (prompt caching, raisonnement, graine) derrière une interface unique, couverte par `tests/contract/`.
-- Robustesse : retries du SDK LiteLLM uniquement ; détection des réponses vides / tronquées / non conformes au schéma → nouvelle tentative bornée, puis flag (pas de repli de rôle).
+- Robustesse : retries **applicatifs** (D-M25 revise ; SDK emis avec `num_retries=0`, chaque tentative gatee) ; detection des reponses vides / tronquees / non conformes au schema -> nouvelle tentative bornee, puis flag (pas de repli de role).
 - `llm/budget.py` : plafond de dollars par run ; signal Temporal `pause` à 90 %, `stop` à 100 %.
 
 ## 5. Workflows Temporal

@@ -1,10 +1,11 @@
 """Enveloppe du SDK LiteLLM (M5) : params d'appel, thinking natif, journalisation.
 
 Frontière SDK (plan §5.5, garde-fous) : chaque appel porte son provider, son
-`api_base`, sa clé et ses en-têtes ; les retries sont ceux du SDK (`num_retries`,
-D-M25) ; le coût vient de `litellm.completion_cost` (0 hors carte, D-M22) ; les
-tentatives échouées sont journalisées par les callbacks (§5.2) ou, en chemin
-stub, par le client lui-même (invariant 9).
+`api_base`, sa clé et ses en-têtes ; le SDK est emis avec `num_retries=0` (les
+retries sont applicatifs, D-M25 revise) ; le coût vient de
+`litellm.completion_cost` (0 hors carte, D-M22) ; les tentatives échouées sont
+journalisées par les callbacks (§5.2) ou, en chemin stub, par le client lui-même
+(invariant 9).
 """
 
 from __future__ import annotations
@@ -125,7 +126,7 @@ async def test_sdk_params_carry_provider_base_key_and_headers(
         "la clé maîtresse (FACTORY_SECRET_KEY) ne sert qu'au chiffrement : "
         "les appels portent la clé API du backend, jamais la clé maîtresse"
     )
-    assert params["num_retries"] == 14, "max_attempts=15 par défaut → 14 retries SDK (backoff 429)"
+    assert params["num_retries"] == 0, "retries SDK desactives : la passerelle porte l'unique couche"
     assert params["temperature"] == 0.0
     assert params["tools"], "output_mode tool_call par défaut"
     assert "response_format" not in params
@@ -404,7 +405,7 @@ def test_backend_protocol_decides_responses_routing() -> None:
     assert not _uses_responses_api(BackendConn(base_url="https://x/v1"))
 
 
-async def test_sdk_num_retries_maps_max_attempts(
+async def test_sdk_num_retries_is_always_zero(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     seen: list[dict[str, Any]] = []
@@ -424,7 +425,7 @@ async def test_sdk_num_retries_maps_max_attempts(
         idempotency_key="k1",
         max_attempts=3,
     )
-    assert seen[0]["num_retries"] == 2, "aucun retry applicatif (D-M25) : retries SDK"
+    assert seen[0]["num_retries"] == 0, "le SDK ne rejoue jamais (D-M25 revise)"
 
 
 # --- leviers de thinking natifs (D-M21, annexe 1c) ---------------------------

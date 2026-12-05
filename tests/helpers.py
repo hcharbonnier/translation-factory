@@ -80,6 +80,12 @@ def build_stub_gateway(
     debug_payloads: bool = False,
     rate_limiters: RateLimitRegistry | None = None,
     rate_limit_per_second: float = 0.0,
+    max_attempts: int = 3,
+    retry_base_delay_s: float = 1.0,
+    retry_max_delay_s: float = 30.0,
+    sleep: Any = None,
+    clock: Any = None,
+    limiter: Any = None,
 ) -> LlmGateway:
     # `session` est conservé pour compatibilité : la passerelle reçoit la session
     # par appel (`complete(session=...)`), pas au constructeur.
@@ -97,4 +103,10 @@ def build_stub_gateway(
         debug_payloads=debug_payloads,
         rate_limiters=rate_limiters,
         rate_limit_per_second=rate_limit_per_second,
+        max_attempts=max_attempts,
+        retry_base_delay_s=retry_base_delay_s,
+        retry_max_delay_s=retry_max_delay_s,
+        sleep=sleep,
+        clock=clock,
+        limiter=limiter,
     )

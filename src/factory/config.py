@@ -46,8 +46,8 @@ class Settings(BaseSettings):
     # Intervalle minimal **strict** entre deux émissions d'un même seau (pas de
     # rafale), partagé par toutes les passerelles d'un processus (worker
     # Temporal, gestionnaire de jobs). Un backend peut surcharger ce défaut
-    # (`llm_backends.rate_limit_per_second`). Les retries du SDK ne passent pas
-    # par cette porte (D-M25).
+    # (`llm_backends.rate_limit_per_second`). Chaque tentative de retry
+    # applicatif franchit cette porte (D-M25 revise).
     llm_rate_limit_per_second: Annotated[
         float, Field(ge=0, allow_inf_nan=False)
     ] = 1.0
@@ -67,9 +67,19 @@ class Settings(BaseSettings):
     # qu'à la fin de la
     # génération, la borne doit donc couvrir les fenêtres les plus lentes.
     llm_timeout: Annotated[float, Field(gt=0)] = 600.0
-    # Retries : **exclusivement** ceux du SDK LiteLLM (D-M25, annexe 1f) —
-    # `FACTORY_LLM_MAX_ATTEMPTS` et `FACTORY_LLM_RETRY_BACKOFF` sont supprimés,
-    # aucune politique de retry applicative.
+    # Retries applicatifs (revision D-M25, 05/12/2026) : le SDK est emis avec
+    # `num_retries=0` et la passerelle porte l'unique couche de retry. Chaque
+    # tentative acquiert la porte de debit juste avant son emission.
+    # `llm_max_attempts` borne les essais d'un appel logique (1 = aucun retry).
+    llm_max_attempts: Annotated[int, Field(ge=1, le=15)] = 3
+    # Delai de base du backoff exponentiel entre deux tentatives (secondes).
+    llm_retry_base_delay_s: Annotated[
+        float, Field(ge=0.0, allow_inf_nan=False)
+    ] = 1.0
+    # Plafond du backoff (secondes), jitter et `Retry-After` compris.
+    llm_retry_max_delay_s: Annotated[
+        float, Field(ge=0.0, allow_inf_nan=False)
+    ] = 30.0
 
     # Politique de collecte des donnees OpenRouter, par requete : `deny`
     # (defaut, decision operateur du 02/12/2026) ou `allow` ; `None` n'envoie

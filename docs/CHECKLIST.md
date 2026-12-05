@@ -1200,7 +1200,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] **Migration LiteLLM (M1–M6, 25/10)** : configuration en base (backends, modèles, rôles,
       réglages typés `app_settings`), webui admin « Modèles », SDK `litellm==1.106.3` épinglé,
       `models.yaml` supprimé (D-M29), presets de backends (D-M30), suppressions (repli de modèle,
-      conflits de famille, thinking maison, carte de prix, client batch, retries applicatifs),
+      conflits de famille, thinking maison, carte de prix, client batch, retries applicatifs
+      d'origine, reintroduits le 05/12 en couche unique applicative, D-M25 revise),
       catalogue enrichi (`models.dev`, TTL 24 h), correctifs post-bascule 25–26/10 ; décisions
       D-M1…D-M30 dans `plan-migration-litellm.md`
 - [x] **Limiteur de debit LLM applicatif (05/12/2026)** : intervalle minimal strict par backend
@@ -1208,9 +1209,21 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `llm_rate_limit_per_second` (defaut 1 appel/s, 0 = illimite) et surcharge nullable
       `llm_backends.rate_limit_per_second` (migration 0034, champ webui « Rate limit »). Registre
       partage par toutes les passerelles d'un processus (worker Temporal, gestionnaire de jobs ;
-      portee **processus-local**, aucun limiteur distribue). Les retries du SDK (`num_retries`,
-      D-M25) restent hors de la porte. Preuves : `test_rate_limit.py`, `test_factory.py`,
+      portee **processus-local**, aucun limiteur distribue). Les retries sont **applicatifs**
+      (D-M25 revise) : le SDK est emis avec `num_retries=0` et chaque tentative franchit la
+      porte. Preuves : `test_rate_limit.py`, `test_factory.py`,
       `test_config_store.py`, `test_migrate.py`, `test_llm_config.py`, `test_manager.py`.
+- [x] **Retries applicatifs (05/12/2026, D-M25 revise)** : `num_retries=0` cote SDK ;
+      couche unique dans la passerelle (`_send_request`), transport injecte et replis
+      compris. Seules les pannes transitoires sont rejouees (408/409/425/429/5xx,
+      connexion, timeout) ; 400/401/403/404/422, auth, `ReasoningMandatory`,
+      `JsonSchemaUnsupported`, `BudgetExceeded`, sorties inexploitables et annulation ne
+      le sont pas. Backoff exponentiel borne + jitter, `Retry-After` (secondes ou date
+      HTTP) plafonne. Apres epuisement : `LlmTransportError` (jamais
+      `LlmResponseError`), suffixe `(tentatives: N)`. Reglages admin `llm_max_attempts`
+      (1..15, defaut 3), `llm_retry_base_delay_s` (defaut 1 s), `llm_retry_max_delay_s`
+      (defaut 30 s). Preuves : `test_client.py`, `test_llm_client.py`, `test_rate_limit.py`,
+      `test_inflight.py`, `test_config_store.py`, `test_factory.py`.
 - [x] Prix via la carte du SDK ; budget 90/100 % ; CLI `cost` ; remise batch
 - [x] Schémas de sortie (F1–F15), `output_mode`, `max_token` par rôle, sorties tronquées refusées
       et réparées, prompts `v5` (`v1`–`v4` figés), `MAP_INPUT_VERSION=2`, `STYLE_INPUT_VERSION=3`

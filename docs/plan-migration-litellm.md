@@ -43,8 +43,9 @@ Revue complémentaire du 24/10 — décisions d'exécution :
 10. **Invalidation** : pas de mécanisme transitionnel — l'UI **marque
     visuellement** les étapes dont le corpus traduit est déprécié (badge « corpus
     déprécié ») et **invite** à relancer ; la relance reste **facultative**.
-11. **Retries** : uniquement ceux du SDK LiteLLM — aucune politique de retry
-    applicative (`FACTORY_LLM_MAX_ATTEMPTS` / `FACTORY_LLM_RETRY_BACKOFF` supprimés).
+11. **Retries** : couche unique **applicative** (D-M25 revise) - le SDK est emis
+    avec `num_retries=0`, chaque tentative franchit la porte de debit, et
+    l'epuisement remonte en `LlmTransportError`.
 12. **`app_settings` schéma-typé** : chaque réglage a un type, un défaut et des
     contraintes, validés à l'écriture (§6.3).
 13. **Variables de connexion `.env` supprimées** : `FACTORY_LLM_BASE_URL`,
@@ -158,7 +159,7 @@ Faisable, avec trois renforcements issus de la revue du 24/10 :
 | **D-M22** | **Pas de surcharge de prix** : le coût vient de la carte du SDK ; un modèle hors carte ou local est compté à **0 $** | coût des modèles locaux assumé à 0 ; pas de colonne de prix à maintenir ; le budget reste borné sur le coût réellement facturé |
 | **D-M23** | **Tous les settings de `.env` migrent vers la partie admin** (table `app_settings`), sauf `FACTORY_DB_URL` (exception demandée) et `FACTORY_SECRET_KEY` (**exception signalée** : la clé de chiffrement ne peut pas vivre dans la base qu'elle protège) | une seule surface de configuration ; `.env` se réduit à deux variables |
 | **D-M24** | **Pas de mécanisme transitionnel à l'invalidation** : les étapes dont le corpus traduit est déprécié sont **marquées visuellement** (badge « corpus déprécié » + volume de segments) et **invitées** à relancer ; la relance reste **facultative** (jamais automatique) | on n'interrompt pas la continuité : le marquage informe, l'utilisateur arbitre le rythme et le coût du re-traitement |
-| **D-M25** | **Retries exclusivement SDK** : aucune politique de retry applicative ; `FACTORY_LLM_MAX_ATTEMPTS` et `FACTORY_LLM_RETRY_BACKOFF` **supprimés** (non migrés en `app_settings`) | une seule couche de retry (celle du SDK, journalisée tentative par tentative) ; pas d'interaction ambiguë avec la reprise Temporal |
+| **D-M25** | **Retries applicatifs, couche unique** (revision du 05/12/2026) : le SDK est emis avec `num_retries=0` ; la passerelle rejoue les pannes transitoires (408/409/425/429/5xx, connexion, timeout) et chaque tentative franchit la porte de debit. Reglages `llm_max_attempts` (1..15, defaut 3), `llm_retry_base_delay_s` (defaut 1 s), `llm_retry_max_delay_s` (defaut 30 s) reintroduits en `app_settings` ; `Retry-After` honore. L'epuisement remonte en `LlmTransportError`, jamais en `LlmResponseError` | une seule couche de retry, chaque emission gatee ; pas d'interaction ambigue avec la reprise Temporal |
 | **D-M26** | **`app_settings` est schéma-typé** : registre `SETTING_SCHEMAS` (clé → type, défaut, contraintes) ; validation à l'écriture (400 sur violation), lecture typée | pas de valeur opaque : une erreur de saisie est refusée à l'enregistrement, jamais découverte à l'exécution |
 | **D-M27** | **Les variables de connexion `.env` sont supprimées** (`FACTORY_LLM_BASE_URL`, `FACTORY_LLM_API_KEY`, `OPENAI_URL`, `OPENAI_APIKEY`) : lues une seule fois par l'import (§8), puis retirées | la connexion vit dans `llm_backends` (multi-backend) ; aucun endpoint ni secret en `.env` |
 | **D-M28** | **Pilote de coût sur 20 chapitres** (au lieu de 100), `bench --witness`, tarifs réels | extrapolation tarifaire suffisante à coût maîtrisé ; la montée en charge reste conditionnée par les jalons du projet |
@@ -340,7 +341,7 @@ re-traitement effectif.
 |---|---|---|
 | Appel chat | `litellm.acompletion(model=…, api_base=…, api_key=…)` | chaque appel porte son backend |
 | Appel responses | `litellm.responses(…)` | OpenAI Responses sans adaptateur maison |
-| Retries / timeouts / erreurs | politique native du SDK | retries **exclusivement** SDK (D-M25) : `FACTORY_LLM_MAX_ATTEMPTS` / `FACTORY_LLM_RETRY_BACKOFF` supprimés, aucune politique applicative ; chaque tentative journalisée (§5.2) |
+| Retries / timeouts / erreurs | politique applicative autour du SDK | retries **applicatifs uniquement** (D-M25 revise) : `num_retries=0`, chaque tentative gatee, backoff borne et `Retry-After` ; chaque tentative journalisee (§5.2) |
 | Usage (tokens, cached, reasoning) | usage natif du SDK | notre parsing maison est **supprimé** |
 | Coût de l'appel | `litellm.completion_cost` + `model_cost` | notre carte de prix maison est **supprimée** ; hors carte / local = 0 $ (D-M22) |
 | Registre de providers | `litellm_provider`, presets | alimente l'écran « Backends » |
@@ -487,7 +488,7 @@ inventaire complet du `.env` actuel :
 | `OPENAI_URL`, `OPENAI_APIKEY` | **supprimées** (D-M27) — idem |
 | `OPENAI_MODEL` | réglage admin `dev_override_model` (D-M13) |
 | `FACTORY_LLM_TIMEOUT`, `FACTORY_LLM_MAX_CONCURRENCY` | réglages admin (défauts globaux ; surcharge par backend) |
-| `FACTORY_LLM_MAX_ATTEMPTS`, `FACTORY_LLM_RETRY_BACKOFF` | **supprimées** (D-M25) — retries exclusivement SDK |
+| `FACTORY_LLM_MAX_ATTEMPTS`, `FACTORY_LLM_RETRY_BACKOFF` | **supprimees** ; remplacees par les reglages admin `llm_max_attempts`, `llm_retry_base_delay_s`, `llm_retry_max_delay_s` (D-M25 revise) |
 | `FACTORY_LLM_PHASE_CONCURRENCY`, `FACTORY_ARC_CONCURRENCY` | réglages admin |
 | `FACTORY_BUDGET_USD` | réglage admin (plafond de budget) |
 | `FACTORY_BATCH` | réglage admin (batch activé ; effet limité aux providers supportés) |
@@ -811,8 +812,9 @@ moteurs aujourd'hui.)*
 **Supprimés** (annexe 1) : la stack famille de `llm/roles.py` (~120 lignes) et ses
 tests ; le champ `fallback` de `RoleConfig`, `gateway.py` (`models_to_try`),
 `batch.py`, `schemas.py`, manifeste, `models.yaml` (**fichier, repli de démarrage
-et import** — D-M29) ; les retries applicatifs
-(`config.py` `llm_max_attempts`/`llm_retry_backoff`) — annexe 1f ; tests associés.
+et import** — D-M29) ; les retries applicatifs d'origine
+(`config.py` `llm_max_attempts`/`llm_retry_backoff`), remplaces par la politique
+applicative de D-M25 revise (annexe 1f) ; tests associes.
 
 **Modifiés** : `src/factory/db/orm.py` (+4 tables, +1 colonne), migrations
 `0015`/`0016`, `llm/roles.py`, `llm/gateway.py` (remplacé par `client.py`),
@@ -838,8 +840,8 @@ Fonctionnalité **contreproductive** : on veut la certitude du modèle utilisé.
 - `RoleConfig.fallback`, `models_to_try` (`gateway.py:778-779`), chemin batch,
   `schemas.RoleConfigOut.fallback`, champ `fallback` du manifeste, section
   `fallback` de `models.yaml` : **supprimés**.
-- Un échec reste un échec : retries du SDK, **jamais** de bascule de
-  modèle. La provenance dit toujours exactement quel modèle a produit quoi.
+- Un échec reste un échec : retries **applicatifs** (D-M25 revise), **jamais** de
+  bascule de modèle. La provenance dit toujours exactement quel modèle a produit quoi.
 - Sans effet sur le `spec` (le repli n'y figurait pas) : **aucune invalidation**.
 
 ### b) La stack de conflits de famille
@@ -879,15 +881,20 @@ ainsi calculé.
 là où le provider le supporte ; sinon pas de mode batch pour les modèles de ce
 provider (la pré-passe map retombe sur les appels unitaires).
 
-### f) Les retries applicatifs (D-M25)
+### f) Les retries applicatifs (D-M25 revise, 05/12/2026)
 
-`llm_max_attempts`, `llm_retry_backoff` (`config.py`), `FACTORY_LLM_MAX_ATTEMPTS`,
-`FACTORY_LLM_RETRY_BACKOFF` (`.env`, `docker-compose.yml`) : **supprimés**. Les
-retries sont exclusivement ceux du SDK LiteLLM ; chaque tentative (y compris les
-échecs de retry) est journalisée via les callbacks. Aucune interaction avec la
-reprise Temporal : l'échec d'appel est un échec de fenêtre, pas une nouvelle
-couche de re-tentative. Sans effet sur le `spec` (transport) : **aucune
-invalidation**.
+`FACTORY_LLM_MAX_ATTEMPTS` et `FACTORY_LLM_RETRY_BACKOFF` restent supprimes,
+mais la couche unique de retry est desormais **applicative** : le SDK est emis
+avec `num_retries=0` et la passerelle rejoue les pannes transitoires
+(408/409/425/429/5xx, connexion, timeout). Les reglages admin
+`llm_max_attempts` (1..15, defaut 3), `llm_retry_base_delay_s` (defaut 1 s) et
+`llm_retry_max_delay_s` (defaut 30 s) portent la politique ; `Retry-After` est
+honore, plafonne par le delai maximal. Chaque tentative franchit la porte de
+debit juste avant son emission. Apres epuisement, l'echec remonte en
+`LlmTransportError` (jamais `LlmResponseError`) : `complete_resilient` ne lance
+pas de replay de reparation sur un 429/5xx. Aucune interaction avec la reprise
+Temporal : l'echec d'appel reste un echec de fenetre. Sans effet sur le `spec`
+(transport) : **aucune invalidation**.
 
 ---
 
