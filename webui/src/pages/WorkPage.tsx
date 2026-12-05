@@ -590,7 +590,7 @@ export function WorkPage() {
   }
 
   const detail = work.data;
-  const policyConfirmed = detail.translation_policy.confirmed_at !== null;
+  const policyConfirmed = Boolean(detail.translation_policy.confirmed_at);
 
   function openTranslationSettings() {
     setNamePolicy(namePolicyDraft(detail.translation_policy));
