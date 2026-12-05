@@ -20,7 +20,6 @@ opt-in, le corps JSON assaini qui a ete emis.
 
 from __future__ import annotations
 
-import json
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -31,6 +30,12 @@ from factory.db.orm import Job, LlmCall, Work
 from factory.llm import inflight
 from factory.orchestration.manager import ACTIVE_STATUSES
 from factory.web.deps import AuthContext, get_session, require_role
+from factory.web.payload_view import (
+    cap_payload,
+    reasoning_note,
+    row_payload_view,
+    thinking_flag,
+)
 from factory.web.schemas import (
     LiveJobOut,
     LiveJobsOut,
@@ -46,56 +51,8 @@ router = APIRouter(prefix="/api", tags=["live"])
 Viewer = Annotated[AuthContext, Depends(require_role(Role.READER))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
-#: Borne des listes de detail : les compteurs restent les totaux.
+#: Bound of detail lists: counters remain the totals.
 LIVE_LIMIT = 50
-
-#: Borne de payload renvoyee par le detail (1 MiB) : au-dela, texte tronque.
-MAX_PAYLOAD_BYTES = 1024 * 1024
-
-
-def _serialize(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
-
-
-def _cap_payload(value: Any) -> tuple[Any, bool]:
-    """Borne la taille d'un payload ; `(valeur, tronque)`.
-
-    Les payloads sont du JSON ou du texte. Au-dela de `MAX_PAYLOAD_BYTES`, la
-    valeur est remplacee par un prefixe texte : l'API dit explicitement qu'elle
-    est tronquee plutot que de renvoyer un document coupable de saturer le
-    navigateur.
-    """
-    if value is None:
-        return None, False
-    text = value if isinstance(value, str) else _serialize(value)
-    raw = text.encode("utf-8")
-    if len(raw) <= MAX_PAYLOAD_BYTES:
-        return value, False
-    return raw[:MAX_PAYLOAD_BYTES].decode("utf-8", errors="ignore"), True
-
-
-def _thinking_flag(value: Any) -> bool | None:
-    """Raisonnement actif/inactif depuis le dictionnaire de debug persiste."""
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, dict):
-        raw = value.get("thinking")
-        if raw is False:
-            return False
-        if isinstance(raw, dict):
-            return raw.get("type") != "disabled"
-        if value.get("reasoning_effort") is not None:
-            return True
-    return None
-
-
-def _reasoning_note(value: Any) -> str | None:
-    """Mention compacte des leviers de raisonnement effectivement envoyes."""
-    if not isinstance(value, dict) or not value:
-        return None
-    return _serialize(value)
 
 
 def _row_detail(row: LlmCall) -> dict[str, Any]:
@@ -105,11 +62,8 @@ def _row_detail(row: LlmCall) -> dict[str, Any]:
     un autre processus) ne doit jamais faire fuiter d'en-tete d'authentification
     ni de cle, meme si le filtre n'existait pas au moment de l'ecriture.
     """
-    request_payload, request_truncated = _cap_payload(
-        inflight.sanitize_payload(row.request_payload)
-    )
-    response_payload, response_truncated = _cap_payload(row.response_payload)
-    available = row.request_payload is not None or row.response_payload is not None
+    payload_view = row_payload_view(row)
+    available = payload_view["available"]
     return {
         "id": str(row.id),
         "role": row.role,
@@ -117,20 +71,20 @@ def _row_detail(row: LlmCall) -> dict[str, Any]:
         "model_label": None,
         "run_id": row.run_id,
         "backend_id": row.backend_id,
-        "thinking": _thinking_flag(row.thinking),
+        "thinking": thinking_flag(row.thinking),
         "status": row.status,
         "started_at": row.created_at,
         "elapsed_ms": row.latency_ms,
         "cost_usd": row.cost_usd,
-        "request_payload": request_payload,
+        "request_payload": payload_view["request_payload"],
         "request_bytes": row.request_bytes,
-        "response_payload": response_payload,
+        "response_payload": payload_view["response_payload"],
         "response_bytes": row.response_bytes,
         "cached": None,
-        "reasoning_note": _reasoning_note(row.thinking),
+        "reasoning_note": reasoning_note(row.thinking),
         "available": available,
         "reason": None if available else "debug payloads disabled (llm_debug_payloads off)",
-        "truncated": request_truncated or response_truncated,
+        "truncated": payload_view["truncated"],
     }
 
 
@@ -142,10 +96,10 @@ def _entry_detail(entry: dict[str, Any], row: LlmCall | None) -> dict[str, Any]:
         else (row.request_payload if row is not None else None)
     )
     response_source = row.response_payload if row is not None else None
-    request_payload, request_truncated = _cap_payload(
+    request_payload, request_truncated = cap_payload(
         inflight.sanitize_payload(request_source)
     )
-    response_payload, response_truncated = _cap_payload(response_source)
+    response_payload, response_truncated = cap_payload(response_source)
     available = request_source is not None or response_source is not None
     reason: str | None
     if available:
@@ -160,7 +114,7 @@ def _entry_detail(entry: dict[str, Any], row: LlmCall | None) -> dict[str, Any]:
         reason = "no payload recorded"
     thinking = entry.get("thinking")
     if thinking is None and row is not None:
-        thinking = _thinking_flag(row.thinking)
+        thinking = thinking_flag(row.thinking)
     return {
         "id": entry["id"],
         "role": entry["role"],
@@ -182,7 +136,7 @@ def _entry_detail(entry: dict[str, Any], row: LlmCall | None) -> dict[str, Any]:
         "response_payload": response_payload,
         "response_bytes": row.response_bytes if row is not None else None,
         "cached": None,
-        "reasoning_note": _reasoning_note(row.thinking) if row is not None else None,
+        "reasoning_note": reasoning_note(row.thinking) if row is not None else None,
         "available": available,
         "reason": reason,
         "truncated": request_truncated or response_truncated,

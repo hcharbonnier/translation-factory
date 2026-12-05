@@ -14,7 +14,7 @@ from factory.db.orm import LlmCall, Run
 from factory.llm.artifacts import ArtifactStore
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
-from factory.web.routers.live import MAX_PAYLOAD_BYTES
+from factory.web.payload_view import MAX_PAYLOAD_BYTES
 from tests.web.conftest import login, make_user
 
 

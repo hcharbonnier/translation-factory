@@ -184,6 +184,56 @@
       "text": "The model's raw response, exactly as received (before processing). Useful to understand a failure or to check that a translation was really produced.",
       "context": "Description above the raw response viewer in the call log, explaining what the raw response is and what it is useful for.",
       "help": "prov.payload"
+    },
+    "provenance.debug.show": {
+      "text": "See request and response",
+      "context": "Button that opens the captured request and response of a call in the call log on the provenance screen.",
+      "help": "prov.debug"
+    },
+    "provenance.debug.hide": {
+      "text": "Hide",
+      "context": "Button that closes the captured request and response of a call in the call log on the provenance screen.",
+      "help": "prov.debug"
+    },
+    "provenance.debug.loading": {
+      "text": "Loading...",
+      "context": "Loading text shown while the captured request and response of a call are being fetched.",
+      "help": "prov.debug"
+    },
+    "provenance.debug.error": {
+      "text": "Debug payload unavailable.",
+      "context": "Error text shown when the captured request and response of a call cannot be fetched.",
+      "help": "prov.debug"
+    },
+    "provenance.debug.unavailable": {
+      "text": "No debug payload recorded for this call (debug capture was off at call time or nothing was captured).",
+      "context": "Shown in the call log when the debug endpoint has no captured body for the call.",
+      "help": "prov.debug"
+    },
+    "provenance.debug.description": {
+      "text": "Exactly what was sent to the model and what came back (or the error), as captured when debug payloads were enabled.",
+      "context": "Description above the captured request and response viewer in the call log.",
+      "help": "prov.debug"
+    },
+    "provenance.debug.request": {
+      "text": "Request",
+      "context": "Heading of the captured request body in the call log debug viewer.",
+      "help": "prov.debug"
+    },
+    "provenance.debug.response": {
+      "text": "Response",
+      "context": "Heading of the captured response body in the call log debug viewer.",
+      "help": "prov.debug"
+    },
+    "provenance.debug.thinking": {
+      "text": "Reasoning settings",
+      "context": "Heading of the captured reasoning levers in the call log debug viewer.",
+      "help": "prov.debug"
+    },
+    "provenance.debug.truncated": {
+      "text": "The payload was truncated to 1 MiB by the API.",
+      "context": "Warning shown when the captured request or response body was truncated by the API.",
+      "help": "prov.debug"
     }
   }
 }

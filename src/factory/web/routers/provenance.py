@@ -4,6 +4,7 @@ Tout est déjà journalisé (`runs`, `llm_calls`, payloads content-addressés) ;
 cette API rend la consultation possible depuis l'UI :
 - `GET /api/llm-calls/detail` — journal paginé et filtrable des appels LLM ;
 - `GET /api/llm-calls/{id}/payload` — brouillon intermédiaire (artefact décodé) ;
+- `GET /api/llm-calls/{id}/debug` — payloads de debug persistés (bornés, assainis) ;
 - `GET /api/works/{id}/runs` — manifestes de run (modèles, prompts, bible, conf,
   commit Git).
 """
@@ -15,10 +16,12 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from factory.db.orm import LlmCall, Run
 from factory.llm.artifacts import ArtifactStore
 from factory.web.deps import AuthContext, get_auth, get_session
+from factory.web.payload_view import provenance_debug_view
 
 router = APIRouter(prefix="/api", tags=["provenance"])
 
@@ -53,11 +56,20 @@ async def llm_calls_detail(
         stmt = stmt.where(LlmCall.status == status_filter)
         count_stmt = count_stmt.where(LlmCall.status == status_filter)
     total = int((await session.execute(count_stmt)).scalar_one())
-    rows = (
-        (await session.execute(stmt.order_by(LlmCall.id.desc()).limit(limit).offset(offset)))
-        .scalars()
-        .all()
+    has_debug = or_(
+        LlmCall.request_payload.is_not(None), LlmCall.response_payload.is_not(None)
     )
+    rows = (
+        await session.execute(
+            stmt.add_columns(has_debug.label("has_debug_payload"))
+            # Les corps de debug ne sont pas lus par la liste ; seule leur
+            # presence est calculee en SQL.
+            .options(defer(LlmCall.request_payload), defer(LlmCall.response_payload))
+            .order_by(LlmCall.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
     return {
         "items": [
             {
@@ -76,9 +88,10 @@ async def llm_calls_detail(
                 "idempotency_key": r.idempotency_key,
                 "status": r.status,
                 "payload_ref": r.payload_ref,
+                "has_debug_payload": bool(has_debug_payload),
                 "created_at": r.created_at,
             }
-            for r in rows
+            for r, has_debug_payload in rows
         ],
         "total": total,
         "limit": limit,
@@ -105,6 +118,23 @@ async def llm_call_payload(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="artefact absent du dépôt"
         ) from exc
+
+
+@router.get("/llm-calls/{call_id}/debug")
+async def llm_call_debug(call_id: int, auth: Viewer, session: DbSession) -> dict[str, Any]:
+    """Payloads de debug persistés d'un appel : bornés, assainis, consultables.
+
+    Contrairement à `/payload` (artefact content-addressé), cet endpoint lit les
+    colonnes `llm_calls` écrites uniquement quand `llm_debug_payloads` était
+    actif. Un appel sans capture répond `available=false` avec une raison.
+    """
+    del auth
+    row = await session.get(LlmCall, call_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="appel introuvable"
+        )
+    return provenance_debug_view(row)
 
 
 @router.get("/works/{work_id}/runs")

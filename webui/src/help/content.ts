@@ -136,6 +136,7 @@ export const HELP_TOPIC_GROUPS: Record<string, HelpGroup["key"]> = {
   "prov.runs": "system",
   "prov.calls": "system",
   "prov.payload": "system",
+  "prov.debug": "system",
   "sys.health": "system",
   "sys.budget": "system",
   "sys.sessions": "system",
