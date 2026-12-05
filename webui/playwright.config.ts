@@ -26,9 +26,10 @@ export default defineConfig({
     },
   ],
   webServer: {
-    // Serveur de développement Vite : le test intercepte `/api/**` au niveau du
-    // navigateur, donc aucun backend, aucune base et aucun appel LLM ne sont requis.
-    command: `npm run dev -- --host 127.0.0.1 --port ${PORT} --strictPort`,
+    // Configuration Vite dédiée (`e2e/vite.config.e2e.ts`) : même rendu que le
+    // serveur de développement, mais sans proxy `/api`, donc aucun backend réel
+    // ne peut être joint si un mock manquait.
+    command: `npm run dev -- --config e2e/vite.config.e2e.ts --host 127.0.0.1 --port ${PORT} --strictPort`,
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: false,
     timeout: 120_000,

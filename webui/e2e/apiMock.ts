@@ -15,6 +15,10 @@ export const SMOKE_TITLE = "Synthetic Smoke Text";
 const FIXED_TIME = "2026-12-05T10:00:00.000Z";
 
 export interface MockState {
+  /** L'ingestion a-t-elle eu lieu ? La liste `/works` est vide avant. */
+  ingestDone: boolean;
+  /** Corps multipart du dernier import (preuve que le fichier a été envoyé). */
+  ingestBody: string;
   exportStarted: boolean;
   unexpected: string[];
 }
@@ -199,22 +203,18 @@ export async function installApiMock(page: Page, state: MockState): Promise<void
       return;
     }
     if (method === "GET" && path === "/works") {
-      await json(route, [workSummary()]);
+      await json(route, state.ingestDone ? [workSummary()] : []);
       return;
     }
     if (method === "POST" && path === "/works/ingest") {
+      state.ingestDone = true;
+      state.ingestBody = request.postDataBuffer()?.toString("utf8") ?? "";
       await json(route, ingestJob(), 202);
       return;
     }
     if (method === "GET" && path === `/works/${SMOKE_WORK_ID}/events`) {
-      await route.fulfill({
-        status: 200,
-        headers: {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-store",
-        },
-        body: "",
-      });
+      // 204 : EventSource s'arrête sans se reconnecter (pas de boucle de polling).
+      await route.fulfill({ status: 204, body: "" });
       return;
     }
     if (method === "GET" && path === `/works/${SMOKE_WORK_ID}/jobs`) {
