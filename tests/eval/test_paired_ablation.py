@@ -146,7 +146,7 @@ def test_missing_and_extra_ids_are_reported_not_paired(tmp_path: Path) -> None:
     reference = {
         "s1": {"score": 1.0, "ratio": 3.0},
         "s2": {"score": 2.0, "ratio": 4.0},
-        "s3": {"score": 3.0},
+        "s3": {"score": 3.0, "ratio": 5.0},
     }
     candidate = {
         "s2": {"score": 2.5, "ratio": 4.5},
