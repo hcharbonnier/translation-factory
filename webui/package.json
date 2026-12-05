@@ -10,7 +10,9 @@
     "i18n:bundle": "node scripts/merge-locales.mjs",
     "i18n:check": "node scripts/merge-locales.mjs --check",
     "test": "npm run test:pure && vitest run",
-    "test:pure": "node --experimental-strip-types scripts/test-pure.mjs"
+    "test:pure": "node --experimental-strip-types scripts/test-pure.mjs",
+    "e2e": "playwright test",
+    "e2e:install": "playwright install chromium"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",
@@ -19,6 +21,7 @@
     "react-router-dom": "^7.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.0.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
