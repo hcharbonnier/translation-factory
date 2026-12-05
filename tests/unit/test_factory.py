@@ -72,6 +72,7 @@ def test_settings_rejects_negative_concurrency(no_dotenv: None) -> None:
 
 
 def test_settings_phase_concurrency_accepts_zero_as_unlimited(no_dotenv: None) -> None:
+    assert Settings(_env_file=None).llm_phase_concurrency == 4
     assert Settings(_env_file=None, llm_phase_concurrency=0).llm_phase_concurrency == 0
     assert Settings(_env_file=None, llm_phase_concurrency=7).llm_phase_concurrency == 7
 

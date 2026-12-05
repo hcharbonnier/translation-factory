@@ -17,9 +17,12 @@ def make_engine(settings: Settings | None = None, url: str | None = None) -> Asy
     resolved_url = url or (settings or get_settings()).db_url
     # Pool dimensionné pour les fan-out parallèles (sessions par unité LLM) :
     # pointe ≈ `arc_concurrency × (1 + llm_phase_concurrency)` côté traduction
-    # (chapitre + passes du juge), ≈ `llm_phase_concurrency + arcs_actifs` côté
-    # résumés. Avec les défauts (2 × 5 = 10) ; une valeur de phase élevée doit
-    # rester sous ce plafond, sinon attendre une connexion du pool (30 s).
+    # (chapitre + passes du juge) pour une valeur de phase positive,
+    # ≈ `llm_phase_concurrency + arcs_actifs` côté résumés. Avec les défauts
+    # (2 × 5 = 10) ; une valeur de phase élevée doit rester sous ce plafond,
+    # sinon attendre une connexion du pool (30 s). `llm_phase_concurrency = 0`
+    # (illimité) n'a pas de borne de phase : la pointe suit le nombre d'items et
+    # les unités attendent une connexion du pool quand il est saturé.
     kwargs: dict[str, Any] = {"future": True, "pool_size": 10, "max_overflow": 20}
     is_sqlite = make_url(resolved_url).get_backend_name() == "sqlite"
     if is_sqlite:

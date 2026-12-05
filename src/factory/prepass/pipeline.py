@@ -118,8 +118,9 @@ async def run_prepass(
     sans re-générer (invariant 6).
     `concurrency` : parallélisme de phase (unités indépendantes en parallèle :
     chapitres du map, pliages d'arcs, validations, lots de relecture, désaccords)
-    — défaut `settings.llm_phase_concurrency` ; le plafond global de requêtes en
-    vol reste `FACTORY_LLM_MAX_CONCURRENCY`.
+    — défaut `settings.llm_phase_concurrency`, 0 = illimité ; le plafond global
+    de requêtes en vol reste `FACTORY_LLM_MAX_CONCURRENCY` et le débit
+    `llm_rate_limit_per_second`.
     """
     if concurrency is None:
         concurrency = settings.llm_phase_concurrency
