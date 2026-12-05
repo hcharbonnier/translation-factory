@@ -120,10 +120,17 @@ async def test_translate_window_retries_only_missing_segments() -> None:
         ]
     )
     gateway = _gateway(complete)
+    # Le stub ne doit pas masquer le commit : on enregistre combien d'appels
+    # LLM ont eu lieu au moment ou la session est commitee. Une seule valeur,
+    # egale a 1, prouve le commit entre le premier appel et la reprise.
+    commits: list[int] = []
+    session = SimpleNamespace(
+        commit=AsyncMock(side_effect=lambda: commits.append(complete.await_count))
+    )
 
     result = await translator.translate_window(
         cast(Any, gateway),
-        cast(Any, SimpleNamespace()),
+        cast(Any, session),
         context,
         SceneAnalysis(),
         translate_prompt="TRADUIS",
@@ -133,6 +140,7 @@ async def test_translate_window_retries_only_missing_segments() -> None:
     )
 
     assert result == {"s1": "un", "s2": "deux"}
+    assert commits == [1], "commit attendu entre le premier appel et la reprise"
     assert complete.await_count == 2
     first_key = complete.await_args_list[0].kwargs["idempotency_key"]
     second = complete.await_args_list[1].kwargs

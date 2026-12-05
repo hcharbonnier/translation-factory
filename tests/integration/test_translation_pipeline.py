@@ -23,7 +23,7 @@ from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import Arc as ArcRow
-from factory.db.orm import Base, LlmCall, QaResult, Segment, SegmentRisk, Translation
+from factory.db.orm import Base, Job, LlmCall, QaResult, Segment, SegmentRisk, Translation
 from factory.db.orm import Chapter as ChapterRow
 from factory.ingestion import pipeline
 from factory.llm.client import LlmError, Usage, idempotency_key
@@ -272,6 +272,83 @@ async def test_rejudge_releases_sqlite_write_lock_before_judging(
             await session.execute(select(QaResult).where(QaResult.kind == "judge"))
         ).scalars().all()
         assert len(judge_rows) == 2
+
+
+async def test_retranslate_commits_scene_before_repair(
+    file_engine, tmp_path: Path, monkeypatch
+) -> None:
+    """Re-traduction ciblee : la scene est validee avant l'appel de reparation.
+
+    Le journal `llm_calls` de `analyze_scene` est flushe. Tant qu'il n'est pas
+    commite, la session `_one_group` tient le verrou d'ecriture SQLite pendant
+    l'appel LLM de `repair_window`. Une seconde session (delai court) met a
+    jour `jobs` au demarrage de la reparation : elle doit passer, et le journal
+    de scene doit deja etre visible.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        job = Job(work_id="w1", stage="translate", status="running")
+        session.add(job)
+        await session.commit()
+        await session.refresh(job)
+        job_id = job.id
+        baseline = (
+            await session.execute(select(func.count()).select_from(LlmCall))
+        ).scalar_one()
+
+    probe_engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
+        connect_args={"timeout": 0.1},
+    )
+    probe_factory = async_sessionmaker(probe_engine, expire_on_commit=False)
+    real_repair = repair_mod.repair_window
+    visible_counts: list[int] = []
+
+    async def repair_with_probe(*args, **kwargs):
+        async with probe_factory() as other:
+            job = await other.get(Job, job_id)
+            assert job is not None
+            job.progress = {"probe": "repair"}
+            await other.commit()
+            count = (
+                await other.execute(select(func.count()).select_from(LlmCall))
+            ).scalar_one()
+        visible_counts.append(count)
+        return await real_repair(*args, **kwargs)
+
+    monkeypatch.setattr(repair_mod, "repair_window", repair_with_probe)
+
+    try:
+        async with session_factory() as session:
+            work = await persist.load_work(session, "w1")
+            assert work is not None
+            gateway = build_stub_gateway(
+                session, make_transport(_handler), tmp_path / "art", run_id="retranslate-w1"
+            )
+            target = next(
+                segment.id
+                for segment in work.chapters[0].segments
+                if not segment.id.endswith(".p00000")
+            )
+            result = await translation_pipeline.retranslate_segments(
+                session,
+                session_factory,
+                work,
+                gateway,
+                _settings(),
+                default_models(),
+                [target],
+            )
+            await session.commit()
+    finally:
+        await probe_engine.dispose()
+
+    assert result["segments"] == 1
+    assert visible_counts == [baseline + 1]
+
+
 
 
 async def test_rejudge_failure_preserves_previous_qa(
