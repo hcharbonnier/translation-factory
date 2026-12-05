@@ -264,9 +264,14 @@ class SourceIndex:
             return _binary(node.op, left, right)
         if isinstance(node, ast.Name):
             return self._resolve_name(node.id, module, stack)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id == "len" and len(node.args) == 1 and not node.keywords:
-                return len(self._eval(node.args[0], module, stack))
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "len"
+            and len(node.args) == 1
+            and not node.keywords
+        ):
+            return len(self._eval(node.args[0], module, stack))
         raise ThresholdError(
             f"expression non supportee ({module.path.name}) : {type(node).__name__}"
         )
