@@ -115,6 +115,34 @@ const RATE_DETAIL = {
   status: "rate_limited",
 };
 
+const ALL_STATUSES = {
+  llm: {
+    count: 6,
+    calls: ["queued", "rate_limited", "running", "ok", "error", "canceled"].map(
+      (status) => ({
+        id: `call-${status}`,
+        role: "translator",
+        model: `m/${status}`,
+        run_id: `run-${status}`,
+        backend_id: "backend-1",
+        started_at: "2026-01-01T12:00:00+00:00",
+        elapsed_ms: 100,
+        thinking: false,
+        status,
+      }),
+    ),
+  },
+  jobs: { count: 0, jobs: [] },
+};
+
+const ERROR_DETAIL = {
+  ...DETAIL,
+  id: "call-error",
+  role: "translator",
+  model: "m/error",
+  status: "error",
+};
+
 function mockLive(
   body: unknown,
   detail: unknown = DETAIL,
@@ -296,6 +324,29 @@ describe("LiveHud", () => {
 
     const detail = await screen.findByRole("dialog", { name: "LLM request" });
     expect(await within(detail).findByText("rate limited")).toBeTruthy();
+  });
+
+  it("mappe tous les statuts LLM sans libelle brut, y compris dans le detail", async () => {
+    mockLive(ALL_STATUSES, DETAIL, { "call-error": ERROR_DETAIL });
+    render(wrap(<LiveHud />));
+
+    const llmButton = await screen.findByRole("button", { name: /6 LLM request/ });
+    fireEvent.click(llmButton);
+    const hud = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    for (const label of ["queued", "rate limited", "running", "ok", "error", "canceled"]) {
+      expect(within(hud).getByText(label)).toBeTruthy();
+    }
+    expect(within(hud).queryByText(/hud\.llm\.status\./)).toBeNull();
+
+    const row = within(hud).getByRole("button", {
+      name: /Open LLM request translator on m\/error/,
+    });
+    fireEvent.click(row);
+
+    const detail = await screen.findByRole("dialog", { name: "LLM request" });
+    expect(await within(detail).findByText("error")).toBeTruthy();
+    expect(within(detail).queryByText(/hud\.llm\.status\./)).toBeNull();
   });
 
   it("affiche l'etat non enregistre quand les payloads de debug sont desactives", async () => {

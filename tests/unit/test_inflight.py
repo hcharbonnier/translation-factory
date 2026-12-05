@@ -102,6 +102,19 @@ def test_set_phase_is_defensive_and_never_overwrites_terminal() -> None:
     assert ended["status"] == "error"
 
 
+def test_set_phase_after_end_does_not_resurrect_or_mutate() -> None:
+    """`end` retire l'entree : une phase tardive ne la ranime pas."""
+    token = inflight.begin("translator", "m/after-end")
+    inflight.set_call(token, 1, "ok")
+    inflight.end(token)
+
+    inflight.set_phase(token, "running")
+    assert inflight.snapshot() == []
+    entry = inflight.get(token)
+    assert entry is not None
+    assert entry["status"] == "ok"
+
+
 def test_snapshot_newest_first() -> None:
     first = inflight.begin("extractor", "m/one")
     second = inflight.begin("analyst", "m/two")
@@ -314,3 +327,117 @@ async def test_complete_phases_rate_limited_then_running(
     assert phases_at_acquire == [["rate_limited"]], "l'attente du creneau est visible"
     assert phases_at_send == [["running"]], "l'emission reelle est visible"
     assert inflight.snapshot() == []
+
+
+async def test_no_limiter_branch_captures_debug_payload(
+    session: AsyncSession, tmp_path: Any
+) -> None:
+    """La branche `_limiter is None` transmet le jeton : le corps est capture."""
+    captured: list[dict[str, Any]] = []
+
+    def handler(_model: str, _body: dict[str, Any]) -> str:
+        rows = inflight.snapshot()
+        assert len(rows) == 1
+        entry = inflight.get(rows[0]["id"])
+        assert entry is not None
+        captured.append(entry)
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(
+        session,
+        make_transport(handler),
+        tmp_path,
+        run_id="run-debug",
+        debug_payloads=True,
+    )
+    assert gateway.limiter is None
+
+    _parsed, call = await _complete(gateway, session, "inflight-debug-token")
+    assert call.status == "ok"
+    assert captured, "le transport a bien ete appele"
+    entry = captured[0]
+    assert entry["debug_payloads"] is True
+    assert entry["request_payload"] is not None
+    assert entry["request_payload"]["model"] == "anthropic/claude-sonnet-4-5"
+    # Transport injecte (non gate) : aucune porte de debit, la phase reste
+    # `queued` ; ce test porte sur la capture du corps, pas sur le debit.
+    assert entry["status"] == "queued"
+    assert inflight.snapshot() == []
+
+
+async def test_complete_sdk_error_is_running_then_error(
+    session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Une erreur du SDK survient apres `running`, jamais pendant `rate_limited`."""
+    registry = RateLimitRegistry()
+    captured: list[dict[str, Any]] = []
+
+    async def fake_acquire(bucket: str, rate: float) -> None:
+        del bucket, rate
+
+    monkeypatch.setattr(registry, "acquire", fake_acquire)
+
+    async def fake_acompletion(**kwargs: Any) -> _ChatResponse:
+        del kwargs
+        captured.extend(inflight.snapshot())
+        raise RuntimeError("backend down")
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    models = ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e")})
+    gateway = build_stub_gateway(
+        session,
+        never_called(),
+        tmp_path,
+        models=models,
+        rate_limiters=registry,
+        rate_limit_per_second=1.0,
+    )
+    gateway._transport = None
+
+    with pytest.raises(LlmError):
+        await _complete(gateway, session, "inflight-sdk-error")
+
+    assert captured and captured[0]["status"] == "running"
+    assert inflight.snapshot() == []
+    entry = inflight.get(captured[0]["id"])
+    assert entry is not None
+    assert entry["status"] == "error"
+
+
+async def test_complete_cancel_is_running_then_canceled(
+    session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Une annulation pendant l'emission termine l'entree en `canceled`."""
+    registry = RateLimitRegistry()
+    captured: list[dict[str, Any]] = []
+
+    async def fake_acquire(bucket: str, rate: float) -> None:
+        del bucket, rate
+
+    monkeypatch.setattr(registry, "acquire", fake_acquire)
+
+    async def fake_acompletion(**kwargs: Any) -> _ChatResponse:
+        del kwargs
+        captured.extend(inflight.snapshot())
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    models = ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e")})
+    gateway = build_stub_gateway(
+        session,
+        never_called(),
+        tmp_path,
+        models=models,
+        rate_limiters=registry,
+        rate_limit_per_second=1.0,
+    )
+    gateway._transport = None
+
+    with pytest.raises(asyncio.CancelledError):
+        await _complete(gateway, session, "inflight-sdk-cancel")
+
+    assert captured and captured[0]["status"] == "running"
+    assert inflight.snapshot() == []
+    entry = inflight.get(captured[0]["id"])
+    assert entry is not None
+    assert entry["status"] == "canceled"

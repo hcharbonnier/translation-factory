@@ -192,7 +192,7 @@ def set_phase(token: str, phase: str) -> None:
     terminal pose par `set_call` n'est jamais ecrase). Les statuts terminaux
     restent donc du ressort de `set_call` / `end`.
     """
-    if not token or phase not in INFLIGHT_PHASES:
+    if not token or not isinstance(phase, str) or phase not in INFLIGHT_PHASES:
         return
     try:
         with _LOCK:
