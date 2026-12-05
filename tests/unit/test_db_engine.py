@@ -3,12 +3,28 @@ rattrapage des colonnes de migration (`SQLITE_COLUMN_PATCHES`)."""
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import AsyncExitStack
+
+import pytest
+from sqlalchemy.exc import TimeoutError as SATimeoutError
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from factory.config import Settings
 from factory.db.engine import (
     SQLITE_COLUMN_PATCHES,
     SQLITE_INDEX_PATCHES,
     ensure_schema,
     make_engine,
 )
+
+
+def _capacity(engine: AsyncEngine) -> int:
+    return engine.pool.size() + engine.pool._max_overflow  # type: ignore[attr-defined]
+
+
+def _pool_timeout(engine: AsyncEngine) -> float:
+    return engine.pool._timeout  # type: ignore[attr-defined]
 
 
 async def test_sqlite_engine_enables_wal_and_busy_timeout(tmp_path) -> None:
@@ -139,5 +155,114 @@ async def test_sqlite_index_patches_upgrade_legacy_tables(tmp_path) -> None:
         await ensure_schema(engine)
         async with engine.connect() as conn:
             assert await _indexes(conn, "audit_findings") == indexes
+    finally:
+        await engine.dispose()
+
+
+def _settings(db_url: str, *, phase: int, arc: int) -> Settings:
+    return Settings(
+        _env_file=None,
+        db_url=db_url,
+        llm_phase_concurrency=phase,
+        arc_concurrency=arc,
+    )
+
+
+async def test_pool_default_phase_matches_historical_sqlite(tmp_path) -> None:
+    """Defauts (phase 4, arc 2 -> pointe 10) : le pool reste exactement le
+    comportement historique 10 + 20, avec le timeout SQLite porte a 120 s."""
+    engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'default.db'}", phase=4, arc=2))
+    try:
+        assert engine.pool.size() == 10
+        assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
+        assert _capacity(engine) == 30
+        assert _pool_timeout(engine) == 120.0
+    finally:
+        await engine.dispose()
+
+
+async def test_pool_phase_50_arc_2_derives_sqlite_capacity(tmp_path) -> None:
+    """Phase 50, arc 2 -> pointe 102. SQLite monte le pool jusqu'au plafond
+    documente (pool_size 100 + overflow 20 = 120), sans le depasser."""
+    engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'phase.db'}", phase=50, arc=2))
+    try:
+        assert engine.pool.size() == 100
+        assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
+        capacity = _capacity(engine)
+        assert capacity >= 102
+        assert capacity <= 150
+        assert _pool_timeout(engine) == 120.0
+    finally:
+        await engine.dispose()
+
+
+async def test_pool_unlimited_phase_uses_documented_cap_sqlite(tmp_path) -> None:
+    """Phase 0 (illimitee) n'a pas de pointe : le plafond documente de 100
+    sessions est utilise pour dimensionner le pool."""
+    engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'unlimited.db'}", phase=0, arc=2))
+    try:
+        assert engine.pool.size() == 100
+        assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
+        assert _capacity(engine) == 120
+        assert _pool_timeout(engine) == 120.0
+    finally:
+        await engine.dispose()
+
+
+async def test_pool_postgres_uses_modest_cap() -> None:
+    """PostgreSQL partage `max_connections` : le pool reste modeste (20 + 20)
+    meme a phase 50 ; au-dela, les sessions patientent sur le pool."""
+    engine = make_engine(
+        _settings("postgresql+psycopg://u:p@localhost:5432/factory", phase=50, arc=2)
+    )
+    try:
+        assert engine.pool.size() == 20
+        assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
+        assert _capacity(engine) == 40
+        assert _pool_timeout(engine) == 60.0
+    finally:
+        await engine.dispose()
+
+
+async def test_pool_explicit_url_without_settings_uses_safe_defaults(tmp_path) -> None:
+    """URL explicite sans `Settings` (tests, outillage) : defauts surs 10 + 20
+    et timeout 30, independants de l'environnement du processus."""
+    engine = make_engine(url=f"sqlite+aiosqlite:///{tmp_path / 'explicit.db'}")
+    try:
+        assert engine.pool.size() == 10
+        assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
+        assert _capacity(engine) == 30
+        assert _pool_timeout(engine) == 30.0
+    finally:
+        await engine.dispose()
+
+
+async def test_pool_phase_50_serves_50_concurrent_sessions(tmp_path) -> None:
+    """Regression du rapport `QueuePool limit of size 10 overflow 20 reached`.
+
+    L'ancien pool code en dur (10 + 20 = 30) leve un timeout au 31e checkout
+    concurrent ; le pool derive de `llm_phase_concurrency=50, arc=2` sert 50
+    sessions simultanees (capacite 120 pour une pointe de 102).
+    """
+    url = f"sqlite+aiosqlite:///{tmp_path / 'concurrency.db'}"
+
+    old_engine = create_async_engine(url, pool_size=10, max_overflow=20, pool_timeout=0.2)
+    try:
+        async with AsyncExitStack() as held:
+            for _ in range(30):
+                await held.enter_async_context(old_engine.connect())
+            with pytest.raises(SATimeoutError, match="QueuePool limit"):
+                async with old_engine.connect():
+                    pass
+    finally:
+        await old_engine.dispose()
+
+    engine = make_engine(_settings(url, phase=50, arc=2))
+    try:
+        assert _capacity(engine) >= 102
+        async with AsyncExitStack() as held:
+            async with asyncio.timeout(10):
+                for _ in range(50):
+                    await held.enter_async_context(engine.connect())
     finally:
         await engine.dispose()

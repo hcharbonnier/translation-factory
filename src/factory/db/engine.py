@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from logging import getLogger
 from typing import Any
 
 from sqlalchemy import event, make_url
@@ -12,23 +13,112 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from factory.config import Settings, get_settings
 from factory.db.orm import Base
 
+log = getLogger(__name__)
+
+# Pool sizing. Each parallel LLM phase unit opens its own DB session, so the
+# translation fan-out peak is `arc_concurrency * (1 + llm_phase_concurrency)`
+# (one window session plus its judge-pass sessions per arc). The pool must
+# cover that peak; beyond the effective ceiling sessions queue on the pool and
+# wait up to `pool_timeout` instead of failing with `QueuePool limit reached`.
+#
+# The historical defaults (phase 4, arc 2 -> peak 10) are preserved exactly:
+# pool_size 10, max_overflow 20. When the peak grows, `pool_size` grows up to a
+# backend cap and `max_overflow` absorbs the remainder up to its own cap. The
+# caps are never exceeded silently: effective ceilings are 150 connections on
+# SQLite (100 + 50) and 40 on PostgreSQL (20 + 20), and a phase concurrency
+# above them queues on the pool rather than failing. SQLite (dev/pilote) is
+# local and tolerates a larger pool; PostgreSQL stays modest because the
+# server's `max_connections` is shared across clients.
+_DEFAULT_POOL_SIZE = 10
+_DEFAULT_MAX_OVERFLOW = 20
+_DEFAULT_POOL_TIMEOUT = 30.0
+
+_SQLITE_POOL_SIZE_CAP = 100
+_SQLITE_MAX_OVERFLOW_CAP = 50
+_SQLITE_POOL_TIMEOUT = 120.0
+
+_POSTGRES_POOL_SIZE_CAP = 20
+_POSTGRES_MAX_OVERFLOW_CAP = 20
+_POSTGRES_POOL_TIMEOUT = 60.0
+
+# `llm_phase_concurrency = 0` (unlimited) has no phase bound: this documented
+# cap on concurrent sessions stands in for the missing peak. Demand above it
+# queues on the pool.
+_UNLIMITED_PHASE_PEAK = 100
+
+
+def _pool_dimensions(peak: int, pool_cap: int, overflow_cap: int) -> tuple[int, int]:
+    """Split a desired session peak into (pool_size, max_overflow).
+
+    `pool_size` is capped by the backend connection budget; `max_overflow`
+    covers the remainder and never drops below the historical default, so the
+    default configuration (10/20) is unchanged.
+    """
+    pool_size = min(peak, pool_cap)
+    overflow = min(overflow_cap, max(_DEFAULT_MAX_OVERFLOW, peak - pool_size))
+    return pool_size, overflow
+
+
+# Effective configurations already logged in this process (startup visibility
+# without repeating the line for every engine built by the CLI).
+_logged_pool_configs: set[tuple[str, int, int, float]] = set()
+
+
+def _log_pool_config(backend: str, pool_size: int, max_overflow: int, pool_timeout: float) -> None:
+    key = (backend, pool_size, max_overflow, pool_timeout)
+    if key in _logged_pool_configs:
+        return
+    _logged_pool_configs.add(key)
+    log.info(
+        "DB pool: backend=%s pool_size=%d max_overflow=%d capacity=%d "
+        "pool_timeout=%.0fs; sessions beyond capacity queue on the pool",
+        backend,
+        pool_size,
+        max_overflow,
+        pool_size + max_overflow,
+        pool_timeout,
+    )
+
 
 def make_engine(settings: Settings | None = None, url: str | None = None) -> AsyncEngine:
-    resolved_url = url or (settings or get_settings()).db_url
-    # Pool dimensionné pour les fan-out parallèles (sessions par unité LLM) :
-    # pointe ≈ `arc_concurrency × (1 + llm_phase_concurrency)` côté traduction
-    # (chapitre + passes du juge) pour une valeur de phase positive,
-    # ≈ `llm_phase_concurrency + arcs_actifs` côté résumés. Avec les défauts
-    # (2 × 5 = 10) ; une valeur de phase élevée doit rester sous ce plafond,
-    # sinon attendre une connexion du pool (30 s). `llm_phase_concurrency = 0`
-    # (illimité) n'a pas de borne de phase : la pointe suit le nombre d'items et
-    # les unités attendent une connexion du pool quand il est saturé.
-    kwargs: dict[str, Any] = {"future": True, "pool_size": 10, "max_overflow": 20}
-    is_sqlite = make_url(resolved_url).get_backend_name() == "sqlite"
+    if url is None:
+        settings = settings or get_settings()
+        resolved_url = settings.db_url
+    else:
+        resolved_url = url
+    backend = make_url(resolved_url).get_backend_name()
+    is_sqlite = backend == "sqlite"
     if is_sqlite:
-        # SQLite (dev/pilote) sérialise les écritures : un timeout de verrou
-        # élevé fait attendre les écritures concurrentes (`llm_calls` pendant un
-        # fan-out, `jobs.progress`) au lieu de lever `database is locked`.
+        pool_cap = _SQLITE_POOL_SIZE_CAP
+        overflow_cap = _SQLITE_MAX_OVERFLOW_CAP
+        pool_timeout = _SQLITE_POOL_TIMEOUT
+    else:
+        pool_cap = _POSTGRES_POOL_SIZE_CAP
+        overflow_cap = _POSTGRES_MAX_OVERFLOW_CAP
+        pool_timeout = _POSTGRES_POOL_TIMEOUT
+    if settings is None:
+        # Explicit URL without settings (tests, tooling): safe historical
+        # defaults, independent of the process environment.
+        pool_size = _DEFAULT_POOL_SIZE
+        max_overflow = _DEFAULT_MAX_OVERFLOW
+        pool_timeout = _DEFAULT_POOL_TIMEOUT
+    else:
+        phase = settings.llm_phase_concurrency
+        arc = max(1, settings.arc_concurrency)
+        peak = _UNLIMITED_PHASE_PEAK if phase == 0 else arc * (1 + phase)
+        pool_size, max_overflow = _pool_dimensions(peak, pool_cap, overflow_cap)
+    _log_pool_config(backend, pool_size, max_overflow, pool_timeout)
+
+    kwargs: dict[str, Any] = {
+        "future": True,
+        "pool_size": pool_size,
+        "max_overflow": max_overflow,
+        "pool_timeout": pool_timeout,
+    }
+    if is_sqlite:
+        # SQLite (dev/pilote) serialises writes: a high lock timeout makes
+        # concurrent writes (`llm_calls` during a fan-out, `jobs.progress`)
+        # wait instead of raising `database is locked`.
         kwargs["connect_args"] = {"timeout": 30.0}
     engine = create_async_engine(resolved_url, **kwargs)
     if is_sqlite:
