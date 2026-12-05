@@ -170,6 +170,7 @@ function mockLive(
   body: unknown | (() => unknown),
   detail: unknown = DETAIL,
   detailsById: Record<string, unknown> = {},
+  missingDetailIds: string[] = [],
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const path = pathOf(input);
@@ -179,6 +180,7 @@ function mockLive(
     }
     if (path.startsWith("/api/live/llm/")) {
       const id = decodeURIComponent(path.slice("/api/live/llm/".length));
+      if (missingDetailIds.includes(id)) return json({ detail: "not found" }, 404);
       return json(detailsById[id] ?? detail);
     }
     return json({ detail: "not found" }, 404);
@@ -603,5 +605,108 @@ describe("LiveHud", () => {
     expect(within(llmDialog()).getByText("translator")).toBeTruthy();
     expect(within(llmDialog()).queryByText("judge")).toBeNull();
     expect(screen.getByRole("button", { name: /1 LLM request/ })).toBeTruthy();
+  });
+
+  it("une phase en vol tardive n'ecrase ni le statut terminal ni la duree figee", async () => {
+    let body: unknown = liveSnapshot({
+      count: 1,
+      calls: [RUNNING_CALL],
+      completed: [],
+    });
+    mockLive(() => body);
+    const client = makeClient();
+    render(wrap(<LiveHud />, client));
+
+    fireEvent.click(await screen.findByRole("button", { name: /1 LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    const completed = { ...RUNNING_CALL, status: "ok", elapsed_ms: 2000 };
+    body = liveSnapshot({ count: 0, calls: [], completed: [completed] });
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(within(llmDialog()).getByText("ok")).toBeTruthy());
+
+    // Instantane incoherent : la requete reapparait en vol avec une duree plus
+    // grande, alors qu'elle est deja terminee. Rien ne doit ecraser le final.
+    body = liveSnapshot({
+      count: 1,
+      calls: [{ ...RUNNING_CALL, elapsed_ms: 9000, status: "running" }],
+      completed: [completed],
+    });
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(within(llmDialog()).getByText("ok")).toBeTruthy());
+
+    expect(within(llmDialog()).queryByText("running")).toBeNull();
+    expect(within(llmDialog()).getByText("2 s")).toBeTruthy();
+    expect(within(llmDialog()).queryByText("9 s")).toBeNull();
+    // Une seule ligne : aucun doublon malgre l'identifiant present dans les deux listes.
+    expect(within(llmDialog()).getAllByRole("button", { name: /Open LLM request/ })).toHaveLength(
+      1,
+    );
+  });
+
+  it("garde la derniere phase connue quand le detail d'une ligne evincee est introuvable", async () => {
+    let body: unknown = liveSnapshot({
+      count: 1,
+      calls: [RUNNING_CALL],
+      completed: [],
+    });
+    const fetchMock = mockLive(() => body, DETAIL, {}, ["call-1"]);
+    const client = makeClient();
+    render(wrap(<LiveHud />, client));
+
+    fireEvent.click(await screen.findByRole("button", { name: /1 LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    const detailFetches = () =>
+      fetchMock.mock.calls.filter(([input]) => pathOf(input) === "/api/live/llm/call-1")
+        .length;
+
+    body = liveSnapshot({ count: 0, calls: [], completed: [] });
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(detailFetches()).toBe(1));
+
+    // Detail en 404 : la ligne reste listee avec sa derniere phase connue.
+    expect(within(llmDialog()).getByText("running")).toBeTruthy();
+    expect(within(llmDialog()).getByText("1.5 s")).toBeTruthy();
+
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(within(llmDialog()).getByText("running")).toBeTruthy());
+    expect(detailFetches()).toBe(1);
+  });
+
+  it("borne les resolutions de statut par poll et ne reinterroge jamais une ligne", async () => {
+    const calls = Array.from({ length: 7 }, (_, index) => ({
+      ...RUNNING_CALL,
+      id: `call-${index}`,
+      started_at: `2026-01-01T12:00:0${index}+00:00`,
+    }));
+    let body: unknown = liveSnapshot({ count: 7, calls, completed: [] });
+    const fetchMock = mockLive(() => body);
+    const client = makeClient();
+    render(wrap(<LiveHud />, client));
+
+    fireEvent.click(await screen.findByRole("button", { name: /7 LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    const lookups = () =>
+      fetchMock.mock.calls
+        .map(([input]) => pathOf(input))
+        .filter((path) => path.startsWith("/api/live/llm/"));
+
+    body = liveSnapshot({ count: 0, calls: [], completed: [] });
+    await client.refetchQueries({ queryKey: ["live"] });
+    // Plafond par poll : 5 resolutions, pas une par ligne presente.
+    await waitFor(() => expect(lookups()).toHaveLength(5));
+    expect(new Set(lookups()).size).toBe(5);
+
+    // Les lignes restantes sont resolues au poll suivant.
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(lookups()).toHaveLength(7));
+    expect(new Set(lookups()).size).toBe(7);
+
+    // Aucune ligne n'est reinterrogee ensuite.
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(within(llmDialog()).getByText("running")).toBeTruthy());
+    expect(lookups()).toHaveLength(7);
   });
 });

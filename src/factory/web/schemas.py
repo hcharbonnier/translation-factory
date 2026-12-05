@@ -1410,7 +1410,7 @@ class LiveLlmOut(BaseModel):
     count: int
     calls: list[LiveLlmCallOut]
     #: Appels recemment termines (cache borne du registre, statut final fige).
-    completed: list[LiveLlmCallOut] = []
+    completed: list[LiveLlmCallOut] = Field(default_factory=list)
 
 
 class LiveLlmCallDetailOut(BaseModel):

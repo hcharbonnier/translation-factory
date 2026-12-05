@@ -275,6 +275,8 @@ export function LiveHud() {
   const [retainedCalls, setRetainedCalls] = useState<LiveLlmCall[]>([]);
   /** Identifiants dont le statut final a deja ete tente d'etre resolu. */
   const resolvedFallbacks = useRef<Set<string>>(new Set());
+  /** Generation du dialogue : invalide une resolution lancee avant sa fermeture. */
+  const dialogSession = useRef(0);
   const titleId = useId();
   const detailTitleId = useId();
   const listDialogRef = useRef<HTMLDivElement | null>(null);
@@ -326,6 +328,14 @@ export function LiveHud() {
   }, [open, data]);
 
   useEffect(() => {
+    if (open === "llm") return;
+    // Toute fermeture invalide les resolutions encore en vol et les marques
+    // posees : la prochaine ouverture repart d'une liste et d'un etat neufs.
+    dialogSession.current += 1;
+    resolvedFallbacks.current.clear();
+  }, [open]);
+
+  useEffect(() => {
     if (open !== "llm" || !data) return;
     const liveIds = new Set((data.llm.calls ?? []).map((row) => row.id));
     const completedIds = new Set((data.llm.completed ?? []).map((row) => row.id));
@@ -342,6 +352,7 @@ export function LiveHud() {
       .slice(0, MAX_FALLBACK_LOOKUPS);
     if (candidates.length === 0) return;
     for (const row of candidates) resolvedFallbacks.current.add(row.id);
+    const session = dialogSession.current;
     void Promise.all(
       candidates.map(async (row) => {
         try {
@@ -360,6 +371,8 @@ export function LiveHud() {
         }
       }),
     ).then((results) => {
+      // Dialogue ferme ou rouvert entre-temps : cette reponse est perimee.
+      if (dialogSession.current !== session) return;
       const updates = new Map<string, { status: string; elapsed_ms: number }>();
       for (const result of results) {
         if (result !== null) {
@@ -383,6 +396,7 @@ export function LiveHud() {
   }, [selectedCall?.id]);
 
   const openLlm = () => {
+    dialogSession.current += 1;
     resolvedFallbacks.current.clear();
     setRetainedCalls((data?.llm.calls ?? []).slice(0, DETAIL_LIMIT));
     setOpen("llm");

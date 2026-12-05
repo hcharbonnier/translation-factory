@@ -329,7 +329,11 @@ def completed_snapshot() -> list[dict[str, Any]]:
             _prune_completed(now)
             entries = sorted(
                 _COMPLETED.values(),
-                key=lambda entry: entry.ended_monotonic or entry.started_monotonic,
+                key=lambda entry: (
+                    entry.ended_monotonic
+                    if entry.ended_monotonic is not None
+                    else entry.started_monotonic
+                ),
                 reverse=True,
             )
         rows: list[dict[str, Any]] = []
