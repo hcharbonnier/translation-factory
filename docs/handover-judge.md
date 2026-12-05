@@ -23,8 +23,9 @@ succes fixes avant tout appel LLM.
   (`9aedb163ae12ef753eaeaae9becdfd7a3c98187d`, merge de
   `feat/judge-truncation-resilience`, qui contient aussi
   `feat/effective-reasoning-resolver` et `feat/models-reasoning-guardrail`).
-- Image deployee : `translation-factory:litellm-a4707c0`
-  (`sha256:e16ffc4c5cf2465d5ae0b8b391352486040acb22a0ebd00a67b5266e0821dde3`).
+- Image deployee : `translation-factory:litellm-f602ea3`
+  (`sha256:4ae114f6ed173eda1ea929a3e968d34cd0b2b7c069c68d05628b7db845ef5795`),
+  qui contient les quatre correctifs anterieurs.
   **HEAD `9aedb16` n'est pas deploye** : le conteneur `tf-web` tourne toujours
   l'image precedente. Aucune migration, aucun changement de configuration de
   production n'a ete applique pour D-J34 a D-J36.
@@ -371,7 +372,7 @@ Details utiles du panel :
 ### 2.3 Questions ouvertes apres D-J34 a D-J36
 
 - **Deploiement** : les trois changements ne sont pas sur `ai` ; le conteneur
-  tourne encore `translation-factory:litellm-a4707c0`. Le rayon d'action nul
+  tourne encore `translation-factory:litellm-f602ea3`. Le rayon d'action nul
   (0 role change) est mesure sur la configuration courante ; a reconfirmer apres
   deploiement et apres toute edition de role.
 - **Bornes douces** : `budget_tokens` est un plafond de raisonnement demande,
@@ -858,7 +859,7 @@ explicite.
   remplace la marque ; les pannes transport propagent.
 - **Deploiement** : D-J34 a D-J36 sont fusionnes dans `litellm` a HEAD
   `9aedb16` mais **non deployes** ; `tf-web` tourne toujours
-  `translation-factory:litellm-a4707c0`. Aucune migration ni configuration de
+  `translation-factory:litellm-f602ea3`. Aucune migration ni configuration de
   production modifiee.
 - Experience v8 : close `run_invalide` (defaut de harnais, pas negatif
   scientifique) ; protocole non rejouable tel quel.
