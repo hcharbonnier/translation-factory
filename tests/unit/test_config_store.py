@@ -1269,3 +1269,29 @@ async def test_dev_override_recomputes_effective_reasoning(
     stored = (await cs.load_models_config(session)).get("judge")
     assert stored.model == "m/orig"
     assert stored.reasoning_budget == 2_000
+
+
+async def test_dev_override_drops_defaults_from_original_model(
+    session: AsyncSession,
+) -> None:
+    """Aucun defaut derive de l'ancien modele ne fuit sur la surcharge."""
+    backend = await _backend(session)
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/orig",
+        reasoning_options={"type": "budget_tokens", "min": 256, "max": 16384},
+    )
+    await cs.save_role(
+        session, "judge", backend_id=backend.id, model="m/orig", max_token=10_000
+    )
+    base = (await cs.load_models_config(session)).get("judge")
+    assert base.reasoning_budget == 2_000, "le modele d'origine resout un defaut"
+
+    # Modele de surcharge sans profil publie : aucun defaut ne doit le suivre.
+    await cs.upsert_model(session, backend.id, model_name="m/plain", reasoning_options=None)
+    await cs.set_setting(session, "dev_override_model", "m/plain")
+    cfg = (await cs.effective_models(session)).get("judge")
+    assert cfg.model == "m/plain"
+    assert cfg.reasoning_budget is None
+    assert "budget:" not in cfg.spec

@@ -209,7 +209,11 @@ def resolve_effective_reasoning(
     qu'avant le calcul de `spec` (provenance et cle d'idempotence).
     """
     if role.thinking is False:
-        return role
+        # Kill-switch operateur : aucun levier, meme si une config construite a
+        # la main porte une borne (la validation de sauvegarde l'interdit deja).
+        if role.reasoning_effort is None and role.reasoning_budget is None:
+            return role
+        return replace(role, reasoning_effort=None, reasoning_budget=None)
     profile = reasoning_options.get("type") if isinstance(reasoning_options, dict) else None
     if profile == "budget_tokens":
         if role.reasoning_budget is not None:
@@ -266,16 +270,19 @@ def _default_reasoning_budget(
 def _default_reasoning_effort(options: dict[str, Any] | None) -> str | None:
     """Plus petit palier publie (un palier autre que `none` prefere).
 
-    L'ordre publie par le provider est l'ordre de l'echelle : le premier
-    palier non `none` est le plus bas. Sans liste publiee, aucun defaut.
+    Le plus bas est choisi par rang (`_effort_rank`), pas par position dans la
+    liste : l'ordre publie n'est pas garanti ascendant. Un palier autre que
+    `none` est prefere des qu'il en existe un ; sans liste publiee, aucun
+    defaut.
     """
     values = options.get("values") if isinstance(options, dict) else None
     if not isinstance(values, list) or not values:
         return None
-    for value in values:
-        if isinstance(value, str) and value != "none":
-            return value
-    return "none"
+    published = [value for value in values if isinstance(value, str)]
+    if not published:
+        return None
+    candidates = [value for value in published if value != "none"] or published
+    return min(candidates, key=_effort_rank)
 
 
 @dataclass(frozen=True)

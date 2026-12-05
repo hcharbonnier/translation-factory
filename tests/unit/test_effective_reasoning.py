@@ -51,6 +51,24 @@ def test_budget_default_uses_smaller_role_cap() -> None:
     assert resolved.reasoning_budget < 1_000
 
 
+def test_budget_default_uses_role_cap_when_model_output_absent() -> None:
+    resolved = _resolve(
+        RoleConfig(model="m", max_token=1_000),
+        ModelWindowLimits(),
+        {"type": "budget_tokens"},
+    )
+    assert resolved.reasoning_budget == 200
+
+
+def test_budget_default_is_absent_when_role_cap_below_published_min() -> None:
+    resolved = _resolve(
+        RoleConfig(model="m", max_token=500),
+        ModelWindowLimits(),
+        {"type": "budget_tokens", "min": 1_024},
+    )
+    assert resolved.reasoning_budget is None, "le minimum publie depasse le plafond du role"
+
+
 def test_budget_default_clamps_to_provider_min() -> None:
     resolved = _resolve(
         RoleConfig(model="m"),
@@ -106,6 +124,21 @@ def test_effort_default_is_lowest_published() -> None:
         options={"type": "effort", "values": ["low", "medium", "high"]},
     )
     assert resolved.reasoning_effort == "low"
+
+
+def test_effort_default_uses_rank_not_list_order() -> None:
+    """L'ordre publie n'est pas garanti ascendant : le rang decide."""
+    unordered = _resolve(
+        RoleConfig(model="m"),
+        options={"type": "effort", "values": ["high", "low", "max"]},
+    )
+    assert unordered.reasoning_effort == "low"
+
+    minimal = _resolve(
+        RoleConfig(model="m"),
+        options={"type": "effort", "values": ["high", "minimal", "low"]},
+    )
+    assert minimal.reasoning_effort == "minimal"
 
 
 def test_effort_default_prefers_a_non_none_value() -> None:
@@ -170,6 +203,24 @@ def test_thinking_false_has_no_bound(options: dict[str, object]) -> None:
     assert resolved.thinking is False
     assert resolved.reasoning_budget is None
     assert resolved.reasoning_effort is None
+
+
+def test_thinking_false_clears_a_manually_set_bound() -> None:
+    """Kill-switch defensif : une borne portee a la main est retiree."""
+    resolved = _resolve(
+        RoleConfig(
+            model="m",
+            thinking=False,
+            reasoning_effort="high",
+            reasoning_budget=8_192,
+        ),
+        ModelWindowLimits(max_output_tokens=10_000),
+        {"type": "budget_tokens"},
+    )
+    assert resolved.thinking is False
+    assert resolved.reasoning_effort is None
+    assert resolved.reasoning_budget is None
+    assert resolved.spec == "m|thinking:off"
 
 
 # --- Provenance et requete -----------------------------------------------------
