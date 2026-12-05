@@ -44,7 +44,8 @@ def test_detect_source_language_french() -> None:
 
 
 def test_detect_source_language_cyrillic() -> None:
-    assert detect_source_language("Он вошёл в комнату. Было очень темно.") == "other"
+    assert detect_source_language("Он вошёл в комнату. Было очень темно.") == "ru"
+
 
 
 def test_detect_source_language_empty() -> None:

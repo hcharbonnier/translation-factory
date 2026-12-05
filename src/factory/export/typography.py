@@ -30,7 +30,11 @@ Règles communes aux autres profils (E-2, points tranchés) :
   relève du LLM + ``check_numbers`` ; ordinaux : ``fr`` seul ;
 - **tiret de dialogue** = décision de profil (``dialogue_style``) : le
   post-traitement convertit les formes (``--``, tiret initial de dialogue)
-  vers la convention de la cible (``dash_spacing``).
+  vers la convention de la cible (``dash_spacing``) ;
+- **pourcentage et groupement des milliers** = règles déclaratives du profil
+  (``percent_space``, ``number_thousands_sep``) ; `fr` garde son pipeline
+  historique (``format_numbers``) et n'active pas la règle pourcentage, pour
+  rester octet pour octet identique.
 
 Le balisage inline de l'IR (``<i>``, ``<b>``, ``</b>``, ``<br/>``) est préservé : aucune
 de ces fonctions n'agit sur les jetons ASCII de balisage.
@@ -62,6 +66,18 @@ _THOUSANDS_RE = re.compile(r"(?<!\d)(\d{1,3})(?:,\d{3}){2,}(?!\d)")
 _ORDINAL_RE = re.compile(r"\b(\d+)(st|nd|rd|th)\b", re.IGNORECASE)
 _DASH_SPAN_RE = re.compile(rf"(?<=[{_LETTER}])[–—](?=[{_LETTER}])")
 _LEADING_DASH_RE = re.compile(r"^([\s\u00a0\u202f]*)[-–—](?![\s\u00a0\u202f]*\d)[\s\u00a0\u202f]*")
+# Groupes de milliers non ambigus : au moins deux groupes de trois chiffres,
+# séparateur homogène, et aucun séparateur décimal adjacent (``1.234,56``,
+# ``1,234,567٫89`` restent intacts). Les séparateurs arabes (٬ U+066C) sont
+# acceptés en entrée, le séparateur décimal arabe (٫ U+066B) est un garde-fou.
+_NUMBER_GROUP_RE = re.compile(
+    r"(?<![\d.,\u00a0\u202f\u066b\u066c])"
+    r"(\d{1,3})((?:([.,\u00a0\u202f\u066c ])\d{3}){2,})"
+    r"(?![\d.,\u066b]\d)"
+)
+_NUMBER_SEP_RE = re.compile(r"[.,\u00a0\u202f\u066c ]")
+# Pourcentage : espace optionnel avant ``%`` (jamais ``٪`` arabe, laissé tel quel).
+_PERCENT_RE = re.compile(r"(?<=\d)[ \u00a0\u202f]*(%)")
 
 # Marques sensibles à l'espace **avant** (univers de normalisation E-2) : un
 # profil qui ne les déclare pas dans `nbsp_before`/`thin_space_before` y retire
@@ -70,6 +86,9 @@ _SPACE_BEFORE_MARKS = (":", ";", "!", "?")
 # Guillemets droits : devant une lettre collée (CJK) ou une ponctuation
 # d'ouverture, le rôle n'est pas déductible de la position — parité.
 _CJK_LETTER_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+# Lettres arabes / devanagari collées à un guillemet : même indétermination que
+# le CJK (le rôle se déduit de la profondeur, jamais de la position).
+_GLUED_SCRIPT_LETTER_RE = re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\u0900-\u097f]")
 _PARITY_PREV_CHARS = ":：；;，,、"
 
 _TITLE_FUNCTION_WORDS = {
@@ -85,20 +104,26 @@ def fix_apostrophes(text: str) -> str:
     return _APOS_RE.sub(APOSTROPHE, text)
 
 
-def _straight_quote_role(text: str, i: int) -> bool | None:
+def _straight_quote_role(text: str, i: int, *, glued_scripts: bool = False) -> bool | None:
     """Rôle d'un guillemet droit : ``True`` ouvrant, ``False`` fermant, ``None`` = à la profondeur.
 
     Décidé par la position (début, espace, ouverture) ou son contraire ; les
     contextes **collés** (« 他说"你好"。 », « dit :"x" ») ne sont pas déductibles
     et alternent selon la profondeur courante — les CJK n'espacent pas leurs
-    guillemets.
+    guillemets. ``glued_scripts`` étend cette indétermination aux lettres
+    arabes/devanagari **uniquement pour les profils concernés** : le
+    comportement historique `fr` reste inchangé.
     """
     if i == 0:
         return True
     prev = text[i - 1]
     if prev.isspace() or prev in "([{":
         return True
-    if _CJK_LETTER_RE.match(prev) or prev in _PARITY_PREV_CHARS:
+    if (
+        _CJK_LETTER_RE.match(prev)
+        or (glued_scripts and _GLUED_SCRIPT_LETTER_RE.match(prev))
+        or prev in _PARITY_PREV_CHARS
+    ):
         return None
     return False
 
@@ -125,7 +150,9 @@ def convert_quotes(text: str, profile: TypographyProfile | None = None) -> str:
             out.append(ch)
             continue
         if ch == '"':
-            role = _straight_quote_role(text, i)
+            role = _straight_quote_role(
+                text, i, glued_scripts=profile.code in ("ar", "hi")
+            )
             # Contexte collé non déductible : ouvrant au niveau 0, fermant sinon.
             opening = (depth == 0) if role is None else role
         elif ch in _QUOTE_OPENS:
@@ -263,6 +290,55 @@ def format_numbers(text: str) -> str:
     return _THOUSANDS_RE.sub(_repl, text)
 
 
+def format_number_grouping(
+    text: str, *, profile: TypographyProfile | None = None
+) -> str:
+    """Regroupement des milliers vers le séparateur du profil cible.
+
+    Règle volontairement conservatrice : seuls les nombres **non ambigus** sont
+    réécrits — au moins deux groupes de trois chiffres, séparateur homogène, et
+    aucun séparateur décimal adjacent. ``1,234`` (ambiguïté décimale) et
+    ``1.234,56`` (décimal) restent intacts. ``profile.number_thousands_sep``
+    ``None`` rend la fonction identité (le profil `fr` garde son pipeline
+    historique ``format_numbers``).
+    """
+    profile = profile or TYPOGRAPHY_REGISTRY["fr"]
+    separator = profile.number_thousands_sep
+    if separator is None:
+        return text
+
+    def _repl(m: re.Match[str]) -> str:
+        body = m.group(2)
+        separators = _NUMBER_SEP_RE.findall(body)
+        if len(set(separators)) != 1:
+            return m.group(0)
+        # Garde-fou dynamique : le séparateur décimal du profil cible, s'il
+        # n'est pas déjà couvert par l'expression, interdit la réécriture.
+        decimal = profile.number_decimal_sep
+        tail = m.string[m.end() : m.end() + 2]
+        if decimal and len(tail) == 2 and tail[0] == decimal and tail[1].isdigit():
+            return m.group(0)
+        groups = re.findall(r"\d{3}", body)
+        return separator.join([m.group(1), *groups])
+
+    return _NUMBER_GROUP_RE.sub(_repl, text)
+
+
+def format_percent(text: str, *, profile: TypographyProfile | None = None) -> str:
+    """Normalise l'espace avant ``%`` selon le profil cible.
+
+    ``percent_space`` : ``None`` = règle inactive (comportement historique `fr`,
+    texte inchangé) ; ``""`` = collé ; ``" "``/U+00A0 = espace inséré. Le signe
+    arabe ``٪`` (U+066A) n'est pas touché : sa convention ne se déduit pas du
+    ``%`` ASCII.
+    """
+    profile = profile or TYPOGRAPHY_REGISTRY["fr"]
+    space = profile.percent_space
+    if space is None:
+        return text
+    return _PERCENT_RE.sub(lambda _m: f"{space}%", text)
+
+
 def format_ordinals(text: str) -> str:
     """Ordinaux anglais résiduels → français : ``1st`` → ``1er``, ``Nth`` → ``Ne``."""
 
@@ -375,6 +451,9 @@ def _apply_profile(
     text = format_ellipsis(text)
     if profile.format_numbers:
         text = format_numbers(text)
+    elif profile.number_thousands_sep is not None:
+        text = format_number_grouping(text, profile=profile)
+    text = format_percent(text, profile=profile)
     if profile.format_ordinals:
         text = format_ordinals(text)
     if is_title and profile.title_case == "sentence":

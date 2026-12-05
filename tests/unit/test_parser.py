@@ -154,17 +154,17 @@ def test_parse_text_preserves_preamble() -> None:
 
 
 def test_parse_text_heuristic_russian() -> None:
-    # E2.2 : « Глава N » (cyrillique) n'est couvert par aucun mot-clé de profil —
-    # l'heuristique agnostique de script (numéros monotones) découpe.
+    # Profil `ru` réel : « Глава N » est reconnu par le profil (plus de repli
+    # heuristique), avec le titre capturé après le numéro.
     raw = (
         "Глава 1 Начало\nОн проснулся рано утром и выглянул в окно.\n\n"
         "Глава 2 Конец\nИ всё закончилось довольно быстро."
     )
     parsed = parse_text(raw)
-    assert parsed.language == "other"
-    assert parsed.fallback == "heuristic-headings"
+    assert parsed.language == "ru"
+    assert parsed.fallback is None
     assert [c.index for c in parsed.chapters] == [1, 2]
-    assert parsed.chapters[0].title == "Глава 1 Начало"
+    assert parsed.chapters[0].title == "Начало"
     assert parsed.chapters[0].text == "Он проснулся рано утром и выглянул в окно."
 
 
@@ -174,11 +174,28 @@ def test_parse_text_heuristic_arabic() -> None:
         "الفصل 2 النهاية\nوانتهت القصة كما بدأت، بهدوء."
     )
     parsed = parse_text(raw)
-    assert parsed.fallback == "heuristic-headings"
+    assert parsed.language == "ar"
+    assert parsed.fallback is None
     assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "البداية"
+
+
+def test_parse_text_korean_auto_detection_uses_profile_rules() -> None:
+    # Le hangul était classé `other` (gap de détection) : le profil `ko` réel
+    # prend maintenant le chapitrage `제N장` sans passer par l'heuristique.
+    raw = (
+        "제1장 시작\n한국어 본문입니다. 이야기가 시작됩니다.\n\n"
+        "제2장 끝\n이야기가 끝났습니다."
+    )
+    parsed = parse_text(raw)
+    assert parsed.language == "ko"
+    assert parsed.fallback is None
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "시작"
 
 
 def test_parse_text_heuristic_unnumbered() -> None:
+
     # Sans aucune numérotation : lignes isolées courtes ≥ 2, blocs de prose
     # suffisants → chapitres à index séquentiels.
     raw = (
@@ -194,31 +211,33 @@ def test_parse_text_heuristic_unnumbered() -> None:
 
 
 def test_parse_text_heuristic_renumbers_declared() -> None:
-    # Numéros déclarés 3 et 5 (trous) : l'heuristique renumérote séquentiellement,
-    # les trous ne sont donc jamais fatals sur ce chemin.
+    # Chemin heuristique explicite (profil `other`) : numéros déclarés 3 et 5
+    # (trous) renumérotés séquentiellement, les trous ne sont jamais fatals.
     raw = (
         "Глава 3 Три\nДостаточно длинный текст третьей главы, чтобы блок прозы "
         "соответствовал порогу длины.\n\n"
         "Глава 5 Пять\nДостаточно длинный текст пятой главы, чтобы блок прозы "
         "соответствовал порогу длины."
     )
-    parsed = parse_text(raw)
+    parsed = parse_text(raw, language="other")
     assert parsed.fallback == "heuristic-headings"
     assert parsed.renumbered is True
     assert [c.index for c in parsed.chapters] == [1, 2]
 
 
 def test_parse_text_heuristic_rejects_non_monotonic() -> None:
-    # Numéros décroissants → heuristique rejetée → chapitre unique de repli.
+    # Chemin heuristique explicite (profil `other`) : numéros décroissants →
+    # heuristique rejetée → chapitre unique de repli.
     raw = (
         "Глава 5 Пять\nДостаточно длинный текст пятой главы, чтобы блок прозы "
         "соответствовал порогу длины.\n\n"
         "Глава 3 Три\nДостаточно длинный текст третьей главы, чтобы блок прозы "
         "соответствовал порогу длины."
     )
-    parsed = parse_text(raw)
+    parsed = parse_text(raw, language="other")
     assert parsed.fallback == "single-chapter"
     assert [c.index for c in parsed.chapters] == [1]
+
 
 
 def test_parse_text_roman_numerals() -> None:
