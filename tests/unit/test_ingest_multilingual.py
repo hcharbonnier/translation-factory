@@ -158,12 +158,15 @@ def test_line_endings_split_the_same_chapters(kind: str) -> None:
     assert all(c.title is None or "\r" not in c.title for c in parsed.chapters)
 
 
-def test_cr_only_russian_heuristic_splits() -> None:
+def test_cr_only_russian_profile_splits() -> None:
+    # CR seul : la normalisation des fins de ligne précède le découpage, et le
+    # profil russe explicite (détecté par script) porte les règles « Глава N ».
     raw = RU.replace("\n", "\r")
     parsed = parse_text(raw)
-    assert parsed.fallback == "heuristic-headings"
+    assert parsed.language == "ru"
+    assert parsed.fallback is None
     assert [c.index for c in parsed.chapters] == [1, 2]
-    assert parsed.chapters[0].title == "Глава 1 Начало"
+    assert [c.title for c in parsed.chapters] == ["Начало", "Конец"]
     assert "\r" not in parsed.chapters[0].text
 
 
@@ -186,8 +189,10 @@ def test_digits_in_prose_are_not_headings() -> None:
         "В 2025 году всё изменилось.\n"
     )
     parsed = parse_text(raw)
-    assert parsed.fallback == "heuristic-headings"
+    assert parsed.language == "ru"
+    assert parsed.fallback is None
     assert [c.index for c in parsed.chapters] == [1, 2]
+    assert [c.title for c in parsed.chapters] == ["Начало", "Конец"]
     assert "2024" in parsed.chapters[0].text
     assert "2025" in parsed.chapters[1].text
 
@@ -202,19 +207,20 @@ class ChapterCase:
     name: str
     text: str
     language: str | None
+    expected_language: str
     expected_fallback: str | None
 
 
 CHAPTER_CASES: tuple[ChapterCase, ...] = (
-    ChapterCase("zh", ZH, None, None),
-    ChapterCase("ja", JA, "ja", None),
-    ChapterCase("ko", KO, "ko", None),
-    ChapterCase("en", EN, "en", None),
-    ChapterCase("fr", FR, "fr", None),
-    ChapterCase("es", ES, "es", None),
-    ChapterCase("ru-profile", RU, "ru", None),
-    ChapterCase("ru-heuristic", RU, None, "heuristic-headings"),
-    ChapterCase("ar-heuristic", AR, None, "heuristic-headings"),
+    ChapterCase("zh", ZH, None, "zh-s", None),
+    ChapterCase("ja", JA, "ja", "ja", None),
+    ChapterCase("ko", KO, "ko", "ko", None),
+    ChapterCase("en", EN, "en", "en", None),
+    ChapterCase("fr", FR, "fr", "fr", None),
+    ChapterCase("es", ES, "es", "es", None),
+    ChapterCase("ru-profile", RU, "ru", "ru", None),
+    ChapterCase("ru-auto", RU, None, "ru", None),
+    ChapterCase("ar-auto", AR, None, "ar", None),
 )
 
 
@@ -225,23 +231,24 @@ def chapter_case(request: pytest.FixtureRequest) -> ChapterCase:
 
 def test_chapter_rules_per_script(chapter_case: ChapterCase) -> None:
     parsed = parse_text(chapter_case.text, language=chapter_case.language)
+    assert parsed.language == chapter_case.expected_language
     assert parsed.fallback == chapter_case.expected_fallback
     assert [c.index for c in parsed.chapters] == [1, 2]
     assert all(c.text for c in parsed.chapters)
 
 
 def test_korean_auto_detection_uses_numbered_headings() -> None:
-    """Coréen auto-détecté ``other`` : « 제1장 » doit être un titre numéroté.
+    """Coréen auto-détecté ``ko`` : « 제1장 » est un titre numéroté du profil.
 
-    Le chiffre est collé à des lettres non-ASCII, donc sans ``\\b`` Unicode ;
-    sans le détecteur élargi, l'heuristique retombait sur un chapitre unique.
+    Le chiffre est collé à des lettres non-ASCII : le profil coréen explicite
+    (détecté par script) reconnaît « 제N장 » sans passer par l'heuristique.
     """
     raw = "제1장 시작\n그는 눈을 떴다.\n\n제2장 끝\n그는 떠났다."
     parsed = parse_text(raw)
-    assert parsed.language == "other"
-    assert parsed.fallback == "heuristic-headings"
+    assert parsed.language == "ko"
+    assert parsed.fallback is None
     assert [c.index for c in parsed.chapters] == [1, 2]
-    assert parsed.chapters[0].title == "제1장 시작"
+    assert parsed.chapters[0].title == "시작"
     assert parsed.chapters[0].text == "그는 눈을 떴다."
 
 
