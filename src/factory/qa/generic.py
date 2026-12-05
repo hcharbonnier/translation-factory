@@ -236,6 +236,11 @@ def _letter_family(ch: str) -> str:
     return "other"
 
 
+def letter_script_family(ch: str) -> str:
+    """Famille de script d'un caractère (API publique pour `qa.scripts`)."""
+    return _letter_family(ch)
+
+
 def _keep_forms(bible: Bible | None) -> list[str]:
     """Formes conservées telles quelles par décision (`strategie="keep"`).
 
