@@ -151,6 +151,15 @@ def test_mechanical_candidates_identity_profile_empty() -> None:
     assert mechanical_candidates(_ent("Le Châtelain", EntityType.CHARACTER), "fr") == []
 
 
+def test_mechanical_candidates_place_has_space_variant() -> None:
+    """Hors personnage : la variante syllabes espacées est fournie, jamais en tête."""
+    candidates = mechanical_candidates(_ent("洛阳", EntityType.PLACE), "zh-s")
+    assert candidates[0] == "Luoyang"
+    assert "Luo Yang" in candidates
+    assert len(candidates) == len(set(candidates))
+    assert len(candidates) <= MECHANICAL_CANDIDATES_MAX
+
+
 def test_mechanical_candidates_deterministic_and_capped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

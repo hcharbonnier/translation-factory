@@ -286,6 +286,15 @@ def _pinyin_given_first(zh: str) -> str:
     return f"{_pinyin_nospace(zh[1:])} {_pinyin_nospace(zh[0])}"
 
 
+def _pinyin_syllables_spaced(zh: str) -> str:
+    """Syllabes séparées par des espaces (洛阳 → Luo Yang), variante d'espacement."""
+    from pypinyin import Style, lazy_pinyin
+
+    return " ".join(
+        part.capitalize() for part in lazy_pinyin(zh, style=Style.NORMAL) if part
+    )
+
+
 def _dedupe_capped(forms: list[str]) -> list[str]:
     """Déduplique en préservant l'ordre, puis borne à `MECHANICAL_CANDIDATES_MAX`."""
     out: list[str] = []
@@ -335,6 +344,8 @@ def mechanical_candidates(
                     else _pinyin_nospace(zh),
                 ]
             )
+        else:
+            forms.append(_pinyin_syllables_spaced(zh))
     else:
         ja = entity.canonical_form
         forms.extend([_hepburn_spaced(ja), _hepburn_nospace(ja)])
