@@ -28,7 +28,7 @@ from factory.context.assembler import (
 from factory.db.orm import LlmCall
 from factory.llm.client import LlmError, LlmResponseError, LlmSchemaError, LlmTruncatedError
 from factory.llm.config_store import ModelWindowLimits
-from factory.llm.roles import ModelsConfig, RoleConfig
+from factory.llm.roles import ModelsConfig, RoleConfig, resolve_effective_reasoning
 from factory.models.bible import Bible
 from factory.models.ir import Segment
 from factory.models.translation import SceneAnalysis, Speaker
@@ -1010,3 +1010,18 @@ def test_dynamic_batches_effort_profile_keeps_heuristic_reserve() -> None:
         limits=limits,
     )
     assert plan.reasoning_reserve == judge_mod.JUDGE_REASONING_RESERVE_MAX
+
+
+def test_dynamic_batches_reserve_matches_resolved_effective_budget() -> None:
+    """De bout en bout : le defaut resolu est exactement la reserve du juge."""
+    ctx = _context(40)
+    translations = {s.id: "trad" for s in ctx.window.segments}
+    limits = ModelWindowLimits(context_window=65_536, max_output_tokens=16_384)
+    resolved = resolve_effective_reasoning(
+        RoleConfig(model="m/judge", max_token=16_384),
+        limits,
+        {"type": "budget_tokens", "min": 1024, "max": 16384},
+    )
+    assert resolved.reasoning_budget == 3_276
+    plan = _plan(ctx, translations, role=resolved, limits=limits)
+    assert plan.reasoning_reserve == resolved.reasoning_budget

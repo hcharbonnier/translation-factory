@@ -22,7 +22,7 @@ from factory.context.continuity import window_tail
 from factory.db import persist
 from factory.db.orm import Base, Translation
 from factory.llm.client import LlmTruncatedError
-from factory.llm.roles import ModelWindowLimits, RoleConfig
+from factory.llm.roles import ModelWindowLimits, RoleConfig, resolve_effective_reasoning
 from factory.models.bible import Bible
 from factory.models.ir import Chapter, Segment, SegmentType, Work, source_hash
 from factory.models.translation import SceneAnalysis
@@ -270,3 +270,25 @@ def test_plan_translation_windows_effort_only_has_no_reserve() -> None:
         limits=limits,
     )
     assert effort == plain
+
+
+def test_plan_translation_windows_subtracts_resolved_effective_budget() -> None:
+    """De bout en bout : le defaut resolu produit la meme fenetre qu'explicite."""
+    text = "x" * 600
+    segments = [_seg(1, i, text) for i in range(30)]
+    limits = ModelWindowLimits(max_output_tokens=10_000)
+    resolved = resolve_effective_reasoning(
+        RoleConfig(model="m", max_token=10_000),
+        limits,
+        {"type": "budget_tokens", "min": 1_024, "max": 16_384},
+    )
+    assert resolved.reasoning_budget == 2_000
+    budgeted = translator_mod.plan_translation_windows(
+        segments, role=resolved, limits=limits
+    )
+    explicit = translator_mod.plan_translation_windows(
+        segments,
+        role=RoleConfig(model="m", max_token=10_000, reasoning_budget=2_000),
+        limits=limits,
+    )
+    assert budgeted == explicit
