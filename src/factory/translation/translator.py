@@ -414,6 +414,11 @@ async def translate_segment_proposal(
             ),
             reasoning_effort=reasoning_effort,
         )
+        # Step boundary: the first call's `llm_calls` row was flushed. Commit it
+        # before the retry LLM call, otherwise the SQLite writer lock is held
+        # for the whole second call. Only journal provenance is committed; the
+        # proposal itself is not persisted by this function.
+        await session.commit()
         retry_output, retry_call = await gateway.complete_resilient(
             session=session,
             plan=retry_plan,
@@ -489,6 +494,10 @@ async def _translate_divided(
             "sortie tronquée : division de la fenêtre (%d segments) en deux moitiés",
             len(segment_ids),
         )
+        # Step boundary: the truncated attempt already flushed its `llm_calls`
+        # row. Commit it before the first part starts its own LLM call, so the
+        # SQLite writer lock is not held across that call.
+        await session.commit()
         results: dict[str, str] = {}
         for part in (segment_ids[:half], segment_ids[half:]):
             results.update(
@@ -509,6 +518,11 @@ async def _translate_divided(
                     call_context=call_context,
                 )
             )
+            # Commit per part: the next part's LLM call must not run while this
+            # part's journal row keeps the writer lock. Earlier parts stay
+            # committed (resume-friendly); a later failure never persists a
+            # translation row, only journal provenance.
+            await session.commit()
         return results
 
 
@@ -575,6 +589,11 @@ async def _translate_call(
         ),
         reasoning_effort=reasoning_effort,
     )
+    # Step boundary: the first call's `llm_calls` row was flushed. Commit it
+    # before the retry LLM call, otherwise the SQLite writer lock is held for
+    # the whole second call. Only journal provenance is committed; translation
+    # rows are persisted by the caller after every LLM call returns.
+    await session.commit()
     retry_output, _retry_call = await gateway.complete_resilient(
         session=session,
         plan=retry_plan,

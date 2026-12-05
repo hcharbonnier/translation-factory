@@ -2887,6 +2887,14 @@ async def retranslate_segments(
                 analyst_model_plain=analyst_model_plain,
                 bible_version=bible.version,
             )
+            # Step boundary: the scene call flushed its `llm_calls` row. Commit
+            # it before `repair_window` runs its own LLM call, otherwise the
+            # SQLite writer lock is held across that call. Only journal
+            # provenance is committed here; the re-translation unit (published
+            # translation rows + QA) is still persisted and committed as a
+            # whole below, so a later failure never leaves a half-written unit.
+            # The scene call is idempotent, so an early commit is resume-friendly.
+            await session.commit()
             # C2.2 : mêmes leviers que la passe normale — un risque de scène
             # escalade la reformulation (spec effectif dans la clé) ; le QA de
             # publication reprend aussi le mode renforcé (voir plus bas).
