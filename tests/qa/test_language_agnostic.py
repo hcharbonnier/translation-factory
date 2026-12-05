@@ -43,8 +43,8 @@ _CLEAN_PAIRS = [
     (
         "en",
         "fr",
-        "Lin Daiyu walked into the garden and smiled at the old gardener.",
-        "Lin Daiyu entra dans le jardin et sourit au vieux jardinier.",
+        "Ariane walked into the garden and smiled at the old gardener.",
+        "Ariane entra dans le jardin et sourit au vieux jardinier.",
     ),
     (
         "es",
@@ -67,8 +67,8 @@ _CLEAN_PAIRS = [
     (
         "zh-s",
         "fr",
-        "林黛玉走进花园，向老园丁微笑。",
-        "Lin Daiyu entra dans le jardin et sourit au vieux jardinier.",
+        "艾琳走进花园，向老园丁微笑。",
+        "Ariane entra dans le jardin et sourit au vieux jardinier.",
     ),
 ]
 
@@ -93,7 +93,7 @@ def test_clean_text_has_no_false_positive(
     [
         ("ja", "fr", "田中は剣を抜いた。", "Il cria ドン !"),
         ("ar", "en", "مشى الفارس في الحديقة.", "The knight said مشى."),
-        ("zh-s", "fr", "林黛玉走进花园。", "Lin 黛玉 entra dans le jardin."),
+        ("zh-s", "fr", "艾琳走进花园。", "Ariane 琳 entra dans le jardin."),
     ],
 )
 def test_residual_comes_from_source_profile(
@@ -119,9 +119,9 @@ def test_residual_is_target_aware() -> None:
     `zh->ja` : les kanji sont légitimes en japonais ; `ja->zh` : seuls les kana
     restent résiduels, les kanji sont légitimes en chinois.
     """
-    zh_source = _window(_seg("s1", "林黛玉走进花园。"))
+    zh_source = _window(_seg("s1", "艾琳走进花园。"))
     assert det.check_cjk_residual(
-        zh_source, {"s1": "彼は林黛玉に会った。"}, "zh-s", "ja"
+        zh_source, {"s1": "彼は艾琳に会った。"}, "zh-s", "ja"
     ).passed
 
     ja_source = _window(_seg("s1", "田中は剣を抜いた。"))
@@ -140,6 +140,10 @@ def test_residual_unknown_target_is_inert() -> None:
 
 def test_ratio_bounds_are_configurable() -> None:
     """Un registre injecté remplace `RATIO_BOUNDS` sans mutation globale."""
+    assert set(det.RATIO_BOUNDS) == {("zh-s", "fr"), ("zh-t", "fr")}, (
+        "le registre par défaut ne contient que la paire de référence calibrée"
+    )
+    registry_before = dict(det.RATIO_BOUNDS)
     segments = [_seg(f"s{i}", "x" * 100) for i in range(3)]
     window = _window(*segments)
     translations = {f"s{i}": "y" * 350 for i in range(3)}  # ratio 3,5
@@ -161,6 +165,13 @@ def test_ratio_bounds_are_configurable() -> None:
     assert injected.calibration is not None
     assert injected.calibration.state == "pair"
     assert injected.calibration.bounds == {"narration": [0.1, 4.0]}
+    assert dict(det.RATIO_BOUNDS) == registry_before, "aucune mutation du registre global"
+
+    # Le registre injecté ne fuit pas vers l'appel suivant.
+    after = det.check_ratio(window, translations, "en", "fr")
+    assert not after.passed
+    assert after.calibration is not None
+    assert after.calibration.state == "default"
 
     # Le registre injecté traverse aussi l'exécution complète des contrôles.
     checks = det.run_deterministic_checks(
@@ -201,6 +212,25 @@ def test_ratio_unknown_target_falls_back_safely() -> None:
     assert check.calibration.state == "default"
 
 
+def test_ratio_unknown_pair_reaches_online_state() -> None:
+    """Paire inconnue au seuil en ligne : bornes raffinées par la médiane, sans corpus."""
+    segments = [
+        _seg(f"s{i}", "a" * 100)
+        for i in range(det.RATIO_ONLINE_MIN_SAMPLES + 1)
+    ]
+    window = _window(*segments)
+    translations = {f"s{i}": "b" * 100 for i in range(det.RATIO_ONLINE_MIN_SAMPLES + 1)}
+    check = det.check_ratio(window, translations, "xx", "yy")
+    assert check.passed
+    assert check.calibration is not None
+    assert check.calibration.state == "online"
+    assert check.calibration.samples == det.RATIO_ONLINE_MIN_SAMPLES + 1
+    assert check.calibration.median == 1.0
+    assert check.calibration.bounds == [0.3, 4.0], (
+        "bornes en ligne élargies aux bornes de famille other"
+    )
+
+
 def test_numbers_cross_script_pairs() -> None:
     """Nombres : chiffres, romains latins, groupement arabe et numéraux japonais."""
     # en->fr : chiffres arabes.
@@ -219,6 +249,15 @@ def test_numbers_cross_script_pairs() -> None:
     # ja->fr : numéraux kanji structurés lus côté source, mots composés côté cible.
     window = _window(_seg("s1", "三百人の兵士が来た。"))
     assert det.check_numbers(window, {"s1": "Trois cents soldats arrivèrent."}, "ja", "fr").passed
+
+    # Cible CJK : ses propres numéraux restent lus (comportement inchangé).
+    window = _window(_seg("s1", "三百人の兵士が来た。"))
+    assert det.check_numbers(window, {"s1": "三百人の兵士が来た。"}, "ja", "ja").passed
+
+    # Romains réservés aux cibles de script latin : en cyrillique, « XII » n'est
+    # pas une convention de numérotation et ne satisfait pas 12.
+    window = _window(_seg("s1", "第12章"))
+    assert not det.check_numbers(window, {"s1": "Глава XII"}, "zh-s", "ru").passed
 
 
 def test_numbers_clean_text_has_no_false_positive() -> None:
@@ -254,10 +293,10 @@ def test_dialogue_punctuation_uses_source_and_target_profiles() -> None:
 
 def test_zh_fr_reference_behaviour_unchanged() -> None:
     """Non-régression du couple de référence : bornes de paire et contrôles."""
-    window = _window(_seg("s1", "林黛玉走进花园，向老园丁微笑。"))
+    window = _window(_seg("s1", "艾琳走进花园，向老园丁微笑。"))
     ratio = det.check_ratio(
         window,
-        {"s1": "Lin Daiyu entra dans le jardin et sourit au vieux jardinier."},
+        {"s1": "Ariane entra dans le jardin et sourit au vieux jardinier."},
         "zh-s",
         "fr",
     )
@@ -265,11 +304,12 @@ def test_zh_fr_reference_behaviour_unchanged() -> None:
     assert ratio.calibration is not None
     assert ratio.calibration.state == "pair"
     assert ratio.calibration.bounds["narration"] == [1.58, 6.53]
+    assert ratio.calibration.bounds["dialogue"] == [0.9, 6.2]
     assert ratio.calibration.source_family == "han"
 
-    residual = _window(_seg("s1", "林黛玉。"))
+    residual = _window(_seg("s1", "艾琳。"))
     assert not det.check_cjk_residual(
-        residual, {"s1": "Lin 黛玉."}, "zh-s", "fr"
+        residual, {"s1": "Ariane 琳."}, "zh-s", "fr"
     ).passed
 
     numbers = _window(_seg("s1", "她收了三百弟子。"))
@@ -285,6 +325,13 @@ def test_zh_fr_reference_behaviour_unchanged() -> None:
         dialogue, {"s1": "« Bonjour », dit-il."}, "zh-s", "fr"
     ).passed
 
+    # Jeu historique zh : le guillemet droit n'est pas reconnu côté source, donc
+    # ce segment reste inerte — comportement figé (aucune régression).
+    straight = _window(_seg("s1", '"你好。"他说。', SegmentType.DIALOGUE))
+    assert det.check_dialogue_punctuation(
+        straight, {"s1": "Bonjour, dit-il."}, "zh-s", "fr"
+    ).passed
+
 
 def test_names_and_alignment_are_language_agnostic() -> None:
     """Noms de bible et alignement ne dépendent d'aucune paire de langues."""
@@ -296,18 +343,18 @@ def test_names_and_alignment_are_language_agnostic() -> None:
                 id="w1.e1",
                 work_id="w1",
                 type=EntityType.CHARACTER,
-                canonical_form="Aragorn",
+                canonical_form="Ariane",
             )
         ],
-        decisions=[TermDecision(id="1", entity_id="w1.e1", target_form="Aragorn", version=1)],
+        decisions=[TermDecision(id="1", entity_id="w1.e1", target_form="Ariane", version=1)],
     )
-    index = AliasIndex([("Aragorn", "w1.e1")])
+    index = AliasIndex([("Ariane", "w1.e1")])
     window = _window(
-        _seg("s1", "Aragorn walked into the garden."),
+        _seg("s1", "Ariane walked into the garden."),
         _seg("s2", "The old gardener smiled."),
     )
     translations = {
-        "s1": "Aragorn entra dans le jardin.",
+        "s1": "Ariane entra dans le jardin.",
         "s2": "Le vieux jardinier sourit.",
     }
     assert det.check_names(window, translations, bible, index, "fr").passed
