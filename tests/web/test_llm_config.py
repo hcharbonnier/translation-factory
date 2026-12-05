@@ -486,6 +486,7 @@ async def test_role_reasoning_fields_roundtrip_and_shape(harness: LlmHarness) ->
             )
         ).json()[0]
         assert "thinking" not in listed and "reasoning_effort" not in listed
+        assert listed["reasoning_compatibility"]["status"] == "indicative"
 
         saved = await client.put(
             "/api/llm/roles/judge",
@@ -514,6 +515,78 @@ async def test_role_reasoning_fields_roundtrip_and_shape(harness: LlmHarness) ->
             "type": "effort",
             "values": ["low", "high"],
         }
+        assert catalog["models"][0]["reasoning_compatibility"]["status"] == "indicative"
+
+
+async def test_role_reasoning_guardrail_rejects_unbounded_model(
+    harness: LlmHarness,
+) -> None:
+    """Garde de borne exposee et bloquante cote API (profil inconnu / budget)."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        backend = await _create_backend(client, headers)
+        for name, options in (
+            ("m/plain", None),
+            ("m/budget", {"type": "budget_tokens", "min": 1024, "max": 16384}),
+        ):
+            payload = {"model_name": name}
+            if options is not None:
+                payload["reasoning_options"] = options
+            created = await client.post(
+                f"/api/llm/backends/{backend['id']}/models",
+                headers=headers,
+                json=payload,
+            )
+            assert created.status_code == 200, created.text
+
+        catalog = {
+            model["model_name"]: model
+            for model in (await client.get("/api/llm/catalog", headers=headers)).json()["models"]
+        }
+        assert catalog["m/plain"]["reasoning_compatibility"] == {
+            "status": "incompatible",
+            "profile": None,
+            "hard_bound": False,
+            "can_disable": False,
+            "reason": "unknown",
+        }
+        assert catalog["m/budget"]["reasoning_compatibility"]["hard_bound"] is True
+
+        refused = await client.put(
+            "/api/llm/roles/judge",
+            headers=headers,
+            json={
+                "backend_id": backend["id"],
+                "model": "m/plain",
+                "thinking": True,
+            },
+        )
+        assert refused.status_code == 400
+        assert "aucun profil de raisonnement" in refused.json()["detail"]
+
+        disabled = await client.put(
+            "/api/llm/roles/judge",
+            headers=headers,
+            json={
+                "backend_id": backend["id"],
+                "model": "m/plain",
+                "thinking": False,
+            },
+        )
+        assert disabled.status_code == 200, disabled.text
+
+        budgeted = await client.put(
+            "/api/llm/roles/judge",
+            headers=headers,
+            json={
+                "backend_id": backend["id"],
+                "model": "m/budget",
+                "thinking": True,
+                "reasoning_budget": 4096,
+            },
+        )
+        assert budgeted.status_code == 200, budgeted.text
 
 
 async def test_role_reasoning_validation_and_impact(harness: LlmHarness) -> None:
