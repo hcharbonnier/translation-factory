@@ -238,6 +238,10 @@ async def _fold_call(
 
     Une troncature qui résiste à la réparation remonte : on ne fabrique pas de
     résumé à partir d'une sortie incomplète (invariant 4).
+
+    Contrat de session : `session` est dediee a ce pliage (aucune ecriture
+    etrangere en attente) ; le commit avant la reparation est volontaire et
+    preserve le cache d'idempotence (le nominal commite est reutilise).
     """
     nominal = CallPlan(
         role=role,
