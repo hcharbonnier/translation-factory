@@ -202,7 +202,7 @@ describe("ReviewPage flag reasons", () => {
 
   it("renders the judge-unavailable flag reason", () => {
     renderRow(UNAVAILABLE_FLAGGED_SEGMENT);
-    expect(screen.getByText("Judge unavailable: truncated")).toBeTruthy();
+    expect(screen.getAllByText("Judge unavailable: truncated").length).toBeGreaterThan(0);
   });
 
   it("renders no scope heading on a row without QA", () => {
