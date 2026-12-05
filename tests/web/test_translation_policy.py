@@ -359,6 +359,8 @@ async def test_series_inheritance_copies_measurements_and_keeps_local_choice(
 async def test_put_default_policy_confirms_without_changing_values(app_lifespan) -> None:
     """Enregistrer les valeurs par defaut est une validation explicite."""
     await _seed_work(app_lifespan, "w1")
+    before_policy = policy_fingerprint(None)
+    before_names = name_policy_fingerprint(None)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
     ) as client:
@@ -373,6 +375,11 @@ async def test_put_default_policy_confirms_without_changing_values(app_lifespan)
         assert body["confirmed_at"] is not None, (
             "une politique par defaut enregistree est confirmee"
         )
+    async with app_lifespan.state.session_factory() as session:
+        work = await session.get(WorkRow, "w1")
+        assert work is not None
+        assert policy_fingerprint(work.translation_policy) == before_policy
+        assert name_policy_fingerprint(work.translation_policy) == before_names
 
 
 async def test_confirmation_is_not_copied_to_child_work(session) -> None:
@@ -436,3 +443,39 @@ async def test_confirmation_metadata_does_not_change_fingerprints(app_lifespan) 
         assert work.translation_policy == policy, "la confirmation n'entre pas dans le JSON"
         assert policy_fingerprint(work.translation_policy) == before_policy
         assert name_policy_fingerprint(work.translation_policy) == before_names
+
+async def test_inheritance_keeps_existing_child_confirmation(session) -> None:
+    """Un heritage ne remet pas a zero une confirmation deja posee sur l'enfant."""
+    confirmed_at = datetime(2026, 12, 5, 12, 0)
+    parent_policy = _policy(characters="keep")
+    session.add(
+        WorkRow(
+            id="parent",
+            title="Parent",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=parent_policy,
+            translation_policy_confirmed_at=datetime(2026, 12, 5, 11, 0),
+        )
+    )
+    session.add(
+        WorkRow(
+            id="child",
+            title="Child",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy_confirmed_at=confirmed_at,
+        )
+    )
+    await session.commit()
+
+    await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
+    await session.commit()
+
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    assert normalize_policy(child.translation_policy) == parent_policy
+    assert child.translation_policy_origin == "parent"
+    assert child.translation_policy_confirmed_at == confirmed_at, (
+        "une confirmation enfant deja posee n'est jamais effacee"
+    )

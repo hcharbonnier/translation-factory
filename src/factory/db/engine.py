@@ -255,7 +255,7 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE llm_backends ADD COLUMN rate_limit_per_second FLOAT",
         (),
     ),
-    # `0036` : confirmation explicite de la politique de traduction, nullable
+    # `0035` : confirmation explicite de la politique de traduction, nullable
     # sans backfill (les oeuvres existantes restent non confirmees) ; rejouee
     # en dev SQLite comme les autres colonnes de migration.
     (

@@ -25,6 +25,13 @@ const DEFAULT_POLICY: TranslationPolicy = {
   confirmed_at: null,
 };
 
+const DEFAULT_POLICY_BODY = {
+  characters: "auto",
+  organizations: "auto",
+  places: "auto",
+  measurements: { ...DEFAULT_POLICY.measurements },
+};
+
 function makeWork(policy: Partial<TranslationPolicy> = {}): WorkDetail {
   return {
     id: "w1",
@@ -56,12 +63,12 @@ function makeWork(policy: Partial<TranslationPolicy> = {}): WorkDetail {
   };
 }
 
-function makeJob(stage: string): Job {
+function makeJob(stage: string, status = "running"): Job {
   return {
     id: 8,
     work_id: "w1",
     stage,
-    status: "running",
+    status,
     params: {},
     progress: null,
     result: null,
@@ -134,6 +141,9 @@ function setup(initial: WorkDetail): { calls: RecordedCall[]; work: WorkDetail }
       }
       if (path === "/api/works/w1/jobs" && method === "POST") {
         return json(makeJob(String(body?.stage ?? "prepass")));
+      }
+      if (path === "/api/jobs/8/rerun" && method === "POST") {
+        return json(makeJob("prepass"));
       }
       return json({ detail: "not found" }, 404);
     }),
@@ -304,3 +314,63 @@ it("launches a confirmed prepass directly, even with default values", async () =
   expect(screen.queryByText(/Translation settings not confirmed/i)).toBeNull();
 });
 
+
+it("saves an all-default policy as the explicit confirmation", async () => {
+  const { calls } = setup(makeWork());
+  await screen.findByRole("heading", { name: /Translation settings/i });
+  expect(screen.getByText(/Not configured/i)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Define translation settings/i }));
+
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: /Save translation settings/i }));
+
+  await waitFor(() => {
+    const put = calls.find(
+      (call) => call.path === "/api/works/w1/translation-policy" && call.method === "PUT",
+    );
+    expect(put?.body).toEqual(DEFAULT_POLICY_BODY);
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByText(/^Configured$/i)).toBeTruthy();
+});
+
+it("closes the settings dialog with Escape", async () => {
+  setup(makeWork());
+  await screen.findByRole("heading", { name: /Translation settings/i });
+  fireEvent.click(screen.getByRole("button", { name: /Define translation settings/i }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.getAttribute("aria-modal")).toBe("true");
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("disables defining settings on an archived work", async () => {
+  const work = makeWork();
+  work.archived_at = "2026-12-05T12:00:00Z";
+  setup(work);
+  await screen.findByRole("heading", { name: /Translation settings/i });
+  const button = screen.getByRole("button", { name: /Define translation settings/i });
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/Not configured/i)).toBeTruthy();
+});
+
+it("warns before redoing a finished prepass with its original settings", async () => {
+  const work = makeWork();
+  work.jobs = [makeJob("prepass", "done")];
+  const { calls } = setup(work);
+  await screen.findByRole("heading", { name: /2\. Prepare the vocabulary/i });
+  fireEvent.click(buttonStartingWith(stageCard(/2\. Prepare the vocabulary/i), "Redo (same settings)"));
+
+  const warning = await screen.findByRole("dialog");
+  fireEvent.click(within(warning).getByRole("button", { name: /Launch anyway/i }));
+
+  const confirm = await screen.findByRole("dialog");
+  fireEvent.click(within(confirm).getByRole("button", { name: /Run again/i }));
+
+  await waitFor(() => {
+    const posts = calls.filter(
+      (call) => call.path === "/api/jobs/8/rerun" && call.method === "POST",
+    );
+    expect(posts).toHaveLength(1);
+  });
+});

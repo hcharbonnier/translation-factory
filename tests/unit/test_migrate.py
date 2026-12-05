@@ -996,8 +996,9 @@ def test_ensure_schema_replays_0031_0032_on_legacy_sqlite(tmp_path: Path) -> Non
 
 
 def test_ensure_schema_fresh_sqlite_has_policy_columns(tmp_path: Path) -> None:
-    """Base dev neuve : `create_all` cree `works` avec les colonnes de `0032` ;
-    le rejeu des correctifs reste un no-op (aucune erreur de duplication)."""
+    """Base dev neuve : `create_all` cree `works` avec les colonnes de `0032`
+    et `0035` ; le rejeu des correctifs reste un no-op (aucune erreur de
+    duplication)."""
     import asyncio
 
     from sqlalchemy.ext.asyncio import create_async_engine
@@ -1027,6 +1028,17 @@ def test_ensure_schema_fresh_sqlite_has_policy_columns(tmp_path: Path) -> None:
     # Parite avec la base mise a niveau : memes types, nullabilite et defaut.
     assert works["translation_policy"] == ("JSON", 0, None)
     assert works["translation_policy_origin"] == ("VARCHAR(64)", 0, None)
+    assert works["translation_policy_confirmed_at"] == ("DATETIME", 0, None)
+
+
+def test_alembic_heads_is_a_single_0035() -> None:
+    """Une seule tete Alembic, `0035`, sur la branche (aucune tete divergente)."""
+    from alembic.script import ScriptDirectory
+
+    settings = Settings(db_url="sqlite+aiosqlite:///:memory:")
+    cfg = alembic_config(settings)
+    heads = ScriptDirectory.from_config(cfg).get_heads()
+    assert heads == ["0035"]
 
 
 def _psycopg_url(url: str) -> str:
@@ -1063,6 +1075,7 @@ def test_upgrade_schema_on_postgresql() -> None:
         finally:
             engine.dispose()
         assert "archived_at" in works
+        assert "translation_policy_confirmed_at" in works
         assert "supersedes_id" in facts
         assert {
             "request_payload",
@@ -1081,8 +1094,8 @@ def test_upgrade_schema_on_postgresql() -> None:
             admin.dispose()
 
 
-def test_migration_0036_adds_policy_confirmation_sqlite(tmp_path: Path) -> None:
-    """Confirmation de politique (0036) : colonne nullable, upgrade/downgrade.
+def test_migration_0035_adds_policy_confirmation_sqlite(tmp_path: Path) -> None:
+    """Confirmation de politique (0035) : colonne nullable, upgrade/downgrade.
 
     Une base stampee `0034` ne porte pas la confirmation ; `upgrade` l'ajoute
     sans backfill (les oeuvres existantes restent non confirmees) ; `downgrade`
@@ -1092,7 +1105,7 @@ def test_migration_0036_adds_policy_confirmation_sqlite(tmp_path: Path) -> None:
 
     from factory.db.migrate import alembic_config
 
-    db = tmp_path / "alembic-0036.db"
+    db = tmp_path / "alembic-0035.db"
     setup = create_engine(f"sqlite:///{db}", future=True)
     try:
         with setup.begin() as conn:
@@ -1112,7 +1125,7 @@ def test_migration_0036_adds_policy_confirmation_sqlite(tmp_path: Path) -> None:
 
     settings = Settings(db_url=f"sqlite+aiosqlite:///{db}")
     cfg = alembic_config(settings)
-    command.upgrade(cfg, "0036")
+    command.upgrade(cfg, "0035")
 
     def state() -> tuple[dict[str, tuple[object, object, object]], object, str]:
         check = create_engine(f"sqlite:///{db}", future=True)
@@ -1135,7 +1148,7 @@ def test_migration_0036_adds_policy_confirmation_sqlite(tmp_path: Path) -> None:
     columns, value, version = state()
     assert columns["translation_policy_confirmed_at"] == ("DATETIME", 0, None)
     assert value is None, "aucun backfill : une oeuvre existante reste non confirmee"
-    assert version == "0036"
+    assert version == "0035"
 
     command.downgrade(cfg, "0034")
     check = create_engine(f"sqlite:///{db}", future=True)
@@ -1153,8 +1166,8 @@ def test_migration_0036_adds_policy_confirmation_sqlite(tmp_path: Path) -> None:
     assert version == "0034"
 
 
-def test_ensure_schema_replays_0036_on_legacy_sqlite(tmp_path: Path) -> None:
-    """Base dev anterieure a `0036` : `ensure_schema` ajoute la confirmation
+def test_ensure_schema_replays_0035_on_legacy_sqlite(tmp_path: Path) -> None:
+    """Base dev anterieure a `0035` : `ensure_schema` ajoute la confirmation
     de politique, sans backfill ni perte de donnees, et reste idempotent."""
     import asyncio
 
@@ -1162,7 +1175,7 @@ def test_ensure_schema_replays_0036_on_legacy_sqlite(tmp_path: Path) -> None:
 
     from factory.db.engine import ensure_schema
 
-    db = tmp_path / "legacy-0036.db"
+    db = tmp_path / "legacy-0035.db"
     setup = create_engine(f"sqlite:///{db}", future=True)
     try:
         with setup.begin() as conn:

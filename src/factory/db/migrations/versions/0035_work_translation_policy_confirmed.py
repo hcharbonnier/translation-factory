@@ -21,7 +21,7 @@ politique elles-memes continuent d'heriter).
 
 Migration additive et reversible ; SQLite (mode dev) comme PostgreSQL.
 
-Revision ID: 0036
+Revision ID: 0035
 Revises: 0034
 Create Date: 2026-12-05
 
@@ -29,7 +29,7 @@ Create Date: 2026-12-05
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0036"
+revision = "0035"
 down_revision = "0034"
 branch_labels = None
 depends_on = None
