@@ -197,31 +197,33 @@ def test_parse_text_heuristic_unnumbered() -> None:
 
 
 def test_parse_text_heuristic_renumbers_declared() -> None:
-    # Numéros déclarés 3 et 5 (trous) : l'heuristique renumérote séquentiellement,
-    # les trous ne sont donc jamais fatals sur ce chemin.
+    # Chemin heuristique explicite (profil `other`) : numéros déclarés 3 et 5
+    # (trous) renumérotés séquentiellement, les trous ne sont jamais fatals.
     raw = (
         "Глава 3 Три\nДостаточно длинный текст третьей главы, чтобы блок прозы "
         "соответствовал порогу длины.\n\n"
         "Глава 5 Пять\nДостаточно длинный текст пятой главы, чтобы блок прозы "
         "соответствовал порогу длины."
     )
-    parsed = parse_text(raw)
+    parsed = parse_text(raw, language="other")
     assert parsed.fallback == "heuristic-headings"
     assert parsed.renumbered is True
     assert [c.index for c in parsed.chapters] == [1, 2]
 
 
 def test_parse_text_heuristic_rejects_non_monotonic() -> None:
-    # Numéros décroissants → heuristique rejetée → chapitre unique de repli.
+    # Chemin heuristique explicite (profil `other`) : numéros décroissants →
+    # heuristique rejetée → chapitre unique de repli.
     raw = (
         "Глава 5 Пять\nДостаточно длинный текст пятой главы, чтобы блок прозы "
         "соответствовал порогу длины.\n\n"
         "Глава 3 Три\nДостаточно длинный текст третьей главы, чтобы блок прозы "
         "соответствовал порогу длины."
     )
-    parsed = parse_text(raw)
+    parsed = parse_text(raw, language="other")
     assert parsed.fallback == "single-chapter"
     assert [c.index for c in parsed.chapters] == [1]
+
 
 
 def test_parse_text_roman_numerals() -> None:
