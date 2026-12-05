@@ -52,6 +52,7 @@ from factory.llm.roles import (
     RoleConfigError,
     ensure_effort_ladder_ordered,
     positive_int,
+    resolve_effective_reasoning,
 )
 
 #: Rôles du pipeline (annexe 2 du plan : une carte-guide par rôle).
@@ -1268,9 +1269,11 @@ async def load_models_config(session: AsyncSession) -> ModelsConfig:
 
     Le thinking (`thinking` / `reasoning_effort` / `reasoning_budget`) vient du
     **rôle** (migration `0030`) : deux rôles partageant le modèle peuvent penser
-    différemment. Le profil publié (`llm_models.reasoning_options`) ne sert qu'à
-    filtrer l'échelle d'escalade (D-M20) ; un profil `toggle`/`budget_tokens`
-    n'escalade pas. Les colonnes legacy du modèle ne sont plus lues ici.
+    différemment. Le profil publié (`llm_models.reasoning_options`) sert à
+    filtrer l'échelle d'escalade (D-M20) et à résoudre le raisonnement effectif
+    (`_resolve_role_config`) : un profil `toggle`/`budget_tokens` n'escalade
+    pas, et une borne absente reçoit son défaut sur le modèle avant le `spec`.
+    Les colonnes legacy du modèle ne sont plus lues ici.
     """
     role_rows = await load_roles(session)
     model_rows = {
@@ -1280,9 +1283,9 @@ async def load_models_config(session: AsyncSession) -> ModelsConfig:
     window_limits: dict[str, ModelWindowLimits] = {}
     for name, row in role_rows.items():
         model_row = model_rows.get((row.backend_id, row.model))
-        role_cfg = _role_config(row, model_row)
+        role_cfg, limits = _resolve_role_config(row, model_row)
         roles[name] = role_cfg
-        window_limits[name] = _model_window_limits(role_cfg, model_row)
+        window_limits[name] = limits
     return ModelsConfig(
         version=await current_config_version(session),
         roles=roles,
@@ -1376,6 +1379,25 @@ def _filter_ladder(ladder: tuple[str, ...], published: Any) -> tuple[str, ...]:
     return tuple(item for item in ladder if item in published)
 
 
+def _resolve_role_config(
+    row: LlmRole, model_row: LlmModel | None, *, model_override: str | None = None
+) -> tuple[RoleConfig, ModelWindowLimits]:
+    """Config effective d'un rôle : résolution puis raisonnement effectif.
+
+    Le raisonnement effectif (budget/effort par défaut) est appliqué **avant**
+    le calcul du `spec` : la provenance et la clé d'idempotence portent ce qui
+    part réellement (`resolve_effective_reasoning`). `model_override` sert à la
+    surcharge dev/test : les limites et le profil sont ceux du modèle de
+    surcharge, pas ceux du modèle stocké.
+    """
+    cfg = _role_config(row, model_row)
+    if model_override is not None:
+        cfg = replace(cfg, model=model_override)
+    limits = _model_window_limits(cfg, model_row)
+    options = model_row.reasoning_options if model_row is not None else None
+    return resolve_effective_reasoning(cfg, limits, options), limits
+
+
 async def effective_settings(session: AsyncSession, base: Any = None) -> Any:
     """Réglages effectifs : la base prime sur `.env` (D-M23, §6.3).
 
@@ -1415,15 +1437,6 @@ async def dev_override_model(session: AsyncSession) -> str | None:
     return os.environ.get("OPENAI_MODEL") or None
 
 
-def _apply_dev_override(config: ModelsConfig, model: str | None) -> ModelsConfig:
-    """Surcharge dev/test : un seul modèle sert tous les rôles (D-M13)."""
-    if not model:
-        return config
-    roles = {name: replace(cfg, model=model) for name, cfg in config.roles.items()}
-    # Les limites de l'ancien modèle ne doivent jamais fuiter sur la surcharge.
-    return ModelsConfig(version=config.version, roles=roles, dev_override=True, window_limits={})
-
-
 async def effective_models(session: AsyncSession) -> ModelsConfig:
     """Config de rôles à utiliser : la base (D-M1/D-M29), après surcharge dev/test
     (`dev_override_model`, D-M13).
@@ -1431,15 +1444,31 @@ async def effective_models(session: AsyncSession) -> ModelsConfig:
     Point d'entrée unique des sites de lecture (M2) : la base est la seule
     source — aucun fichier, aucun repli. Un rôle non assigné manque à l'appel
     et échoue avec un message explicite (`ModelsConfig.get`).
+
+    Sous surcharge, la config est **reconstruite** depuis les lignes stockées
+    avec le modèle de surcharge : le raisonnement effectif (budget/effort par
+    défaut) est résolu contre le profil et les limites de ce modèle, comme le
+    ferait `load_models_config` sur une affectation réelle. Les défauts dérivés
+    de l'ancien modèle ne fuient donc jamais.
     """
-    config = _apply_dev_override(await load_models_config(session), await dev_override_model(session))
-    if not config.dev_override:
+    config = await load_models_config(session)
+    override = await dev_override_model(session)
+    if not override:
         return config
-    window_limits = {
-        name: await resolve_model_window_limits(session, role_cfg)
-        for name, role_cfg in config.roles.items()
-    }
-    return replace(config, window_limits=window_limits)
+    role_rows = await load_roles(session)
+    roles: dict[str, RoleConfig] = {}
+    window_limits: dict[str, ModelWindowLimits] = {}
+    for name, row in role_rows.items():
+        override_row = await get_model(session, row.backend_id, override)
+        role_cfg, limits = _resolve_role_config(row, override_row, model_override=override)
+        roles[name] = role_cfg
+        window_limits[name] = limits
+    return ModelsConfig(
+        version=config.version,
+        roles=roles,
+        dev_override=True,
+        window_limits=window_limits,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1850,9 +1879,9 @@ async def role_impact(
         projected_budget,
     )
     # Projection = **exactement** ce que `load_models_config` produira après
-    # `save_role` : même constructeur `_role_config` (reasoning du rôle, échelle
-    # filtrée D-M20). Toute règle parallèle afficherait un `new_spec` qui
-    # n'existera jamais.
+    # `save_role` : même constructeur `_resolve_role_config` (reasoning du rôle,
+    # échelle filtrée D-M20, raisonnement effectif résolu). Toute règle
+    # parallèle afficherait un `new_spec` qui n'existera jamais.
     saved_row = LlmRole(
         role=role,
         backend_id=target_backend,
@@ -1865,7 +1894,7 @@ async def role_impact(
         effort_ladder=projected_ladder,
         output_mode=projected_output_mode,
     )
-    projected = _role_config(saved_row, model_row)
+    projected, _ = _resolve_role_config(saved_row, model_row)
     result: dict[str, Any] = {
         "role": role,
         "current_spec": current_spec,

@@ -973,3 +973,40 @@ async def test_truncated_text_output_is_accepted(session: AsyncSession, tmp_path
     content, usage, _latency, _cost = parse_completion(data, structured=False, latency_ms=1, cost=0.0)
     assert content == "début de phrase"
     assert usage.output_tokens == 8192
+
+
+def test_dynamic_batches_reserve_uses_effective_reasoning_budget() -> None:
+    """Le budget effectif du role est la reserve du juge, pas l'heuristique."""
+    ctx = _context(40)
+    translations = {s.id: "trad" for s in ctx.window.segments}
+    limits = ModelWindowLimits(context_window=65_536, max_output_tokens=16_384)
+    plan = _plan(
+        ctx,
+        translations,
+        role=RoleConfig(model="m/judge", reasoning_budget=8192),
+        limits=limits,
+    )
+    assert plan.reasoning_reserve == 8192
+
+    heuristic = _plan(
+        ctx,
+        translations,
+        role=RoleConfig(model="m/judge", thinking=True),
+        limits=limits,
+    )
+    assert heuristic.reasoning_reserve == judge_mod.JUDGE_REASONING_RESERVE_MAX
+    assert plan.key != heuristic.key, "la reserve entre dans la cle du plan"
+
+
+def test_dynamic_batches_effort_profile_keeps_heuristic_reserve() -> None:
+    """Profil `effort` sans budget de tokens : reserve heuristique bornee."""
+    ctx = _context(40)
+    translations = {s.id: "trad" for s in ctx.window.segments}
+    limits = ModelWindowLimits(context_window=65_536, max_output_tokens=16_384)
+    plan = _plan(
+        ctx,
+        translations,
+        role=RoleConfig(model="m/judge", reasoning_effort="low"),
+        limits=limits,
+    )
+    assert plan.reasoning_reserve == judge_mod.JUDGE_REASONING_RESERVE_MAX
