@@ -172,22 +172,28 @@ async def translate_bundle(
 ) -> tuple[Bundle, list[LlmCall]]:
     """Traduit l'intégralité du bundle et renvoie le bundle traduit + les appels.
 
-    Chaque lot est **validé (commit) dès qu'il est traduit**, avant d'appeler
-    `on_progress`. Une transaction d'écriture ne couvre donc jamais plusieurs
-    lots : sur SQLite, le verrou d'écriture pris par le journal `llm_calls` est
-    relâché entre deux lots, et les écritures concurrentes des autres jobs ne
-    sont plus bloquées pendant les appels LLM.
+    Chaque lot est **valide (commit) des qu'il est traduit**, avant d'appeler
+    `on_progress`. Une transaction d'ecriture ne couvre donc jamais plusieurs
+    lots : sur SQLite, le verrou d'ecriture pris par le journal `llm_calls` est
+    relache entre deux lots, et les ecritures concurrentes des autres jobs ne
+    sont plus bloquees pendant les appels LLM.
 
-    Conséquence assumée : la progression est **partielle mais valide** — si un
-    lot ultérieur échoue, les lots déjà commités restent acquis et une reprise
-    rejoue seulement les lots manquants (mêmes clés d'idempotence). L'appelant
-    reste responsable du commit final des éventuelles écritures hors lots.
+    Consequence assumee : la progression est **partielle mais valide** - si un
+    lot ulterieur echoue, les lots deja commites restent acquis et une reprise
+    rejoue seulement les lots manquants (memes cles d'idempotence). L'appelant
+    reste responsable du commit final des eventuelles ecritures hors lots.
+
+    La session est commitee par cette fonction : elle doit donc etre dediee a la
+    traduction (aucune ecriture etrangere en attente) et configuree avec
+    `expire_on_commit=False`, comme le fait `make_session_factory`, car les
+    objets `LlmCall` renvoyes sont lus apres les commits.
     """
     items = bundle_items(source)
     chunks = chunk_items(items)
     digest = bundle_digest(source)
     translated: list[TranslationItem] = []
     calls: list[LlmCall] = []
+    first_model: str | None = None
     for index, chunk in enumerate(chunks):
         results, call = await translate_chunk(
             session,
@@ -202,6 +208,9 @@ async def translate_bundle(
             prompt_version=prompt_version,
         )
         calls.append(call)
+        if first_model is None:
+            # Lu avant le commit : la session appelante peut expirer ses objets.
+            first_model = call.model
         by_key = {item.key: item for item in results}
         for item in chunk:
             result = by_key.get(item.key)
@@ -225,9 +234,9 @@ async def translate_bundle(
                     help_plain=item.help_plain,
                 )
             )
-        # Un lot = une transaction : le verrou d'écriture SQLite est relâché
-        # avant le lot suivant (et avant la progression, qui reflète donc l'état
-        # réellement commité). Un échec ultérieur ne défait pas ce lot.
+        # Un lot = une transaction : le verrou d'ecriture SQLite est relache
+        # avant le lot suivant (et avant la progression, qui reflete donc l'etat
+        # reellement commite). Un echec ulterieur ne defait pas ce lot.
         await session.commit()
         if on_progress is not None:
             on_progress(index + 1, len(chunks))
@@ -235,5 +244,5 @@ async def translate_bundle(
     result_bundle.locale = target_locale
     result_bundle.label = target_language
     result_bundle.source_locale = source.locale
-    result_bundle.generator = f"llm:{calls[0].model}" if calls else "llm"
+    result_bundle.generator = f"llm:{first_model}" if first_model is not None else "llm"
     return result_bundle, calls

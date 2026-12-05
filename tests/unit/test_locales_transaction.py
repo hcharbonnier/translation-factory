@@ -1,13 +1,13 @@
-"""Traduction i18n : un commit par lot, verrou SQLite relâché entre deux lots.
+"""Traduction i18n : un commit par lot, verrou SQLite relache entre deux lots.
 
-Régression : `translate_bundle` ouvrait une seule transaction pour tout le
+Regression : `translate_bundle` ouvrait une seule transaction pour tout le
 bundle. Sur SQLite, le premier `INSERT` du journal `llm_calls` prenait le verrou
-d'écriture et le gardait jusqu'au commit final — les autres jobs (pré-passe,
-finalisation) échouaient alors en `database is locked` après le délai d'attente.
+d'ecriture et le gardait jusqu'au commit final - les autres jobs (pre-passe,
+finalisation) echouaient alors en `database is locked` apres le delai d'attente.
 
-Ces tests utilisent une vraie base SQLite fichier avec un délai de verrou court :
-pendant que la traduction tourne, une **seconde session** met à jour une ligne
-`jobs` entre deux lots et relit les lignes `llm_calls` commitées.
+Ces tests utilisent une vraie base SQLite fichier avec un delai de verrou court :
+pendant que la traduction tourne, une **seconde session** met a jour une ligne
+`jobs` entre deux lots et relit les lignes `llm_calls` commitees.
 """
 
 from __future__ import annotations
@@ -17,11 +17,13 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from factory.db.orm import Base, Job, LlmCall, Work
+from factory.llm.client import find_llm_call
 from factory.locales.bundle import Bundle, BundleString
 from factory.locales.translate import TranslatedItem, translate_bundle
 
@@ -29,11 +31,14 @@ from factory.locales.translate import TranslatedItem, translate_bundle
 class RecordingGateway:
     """Passerelle factice : journalise un `llm_calls` par lot.
 
-    Entre deux lots (index > 0), une session distincte met à jour la ligne
+    Entre deux lots (index > 0), une session distincte met a jour la ligne
     `jobs` puis compte les lignes `llm_calls` visibles. Avec l'ancien code
-    (transaction unique), l'UPDATE se heurte au verrou d'écriture encore tenu par
-    le lot précédent ; avec un commit par lot, il passe et le compteur vaut
-    exactement le nombre de lots déjà commités.
+    (transaction unique), l'UPDATE se heurte au verrou d'ecriture encore tenu par
+    le lot precedent ; avec un commit par lot, il passe et le compteur vaut
+    exactement le nombre de lots deja commites.
+
+    `cache_aware` simule la reprise de la passerelle reelle : une ligne `ok`
+    existante pour la cle d'idempotence est reutilisee sans nouvel insert.
     """
 
     def __init__(
@@ -42,11 +47,17 @@ class RecordingGateway:
         job_id: int,
         *,
         fail_at: int | None = None,
+        fail_after_flush_at: int | None = None,
+        cache_aware: bool = False,
     ) -> None:
         self._session_factory = session_factory
         self._job_id = job_id
         self._fail_at = fail_at
+        self._fail_after_flush_at = fail_after_flush_at
+        self._cache_aware = cache_aware
         self.calls = 0
+        self.keys: list[str] = []
+        self.cache_hits = 0
         self.committed_counts: list[int] = []
         self.last_progress_done = 0
 
@@ -63,6 +74,7 @@ class RecordingGateway:
     ) -> tuple[Any, LlmCall]:
         index = self.calls
         self.calls += 1
+        self.keys.append(idempotency_key)
         if index > 0:
             async with self._session_factory() as other:
                 job = await other.get(Job, self._job_id)
@@ -73,17 +85,24 @@ class RecordingGateway:
                     await other.execute(select(func.count()).select_from(LlmCall))
                 ).scalar_one()
             self.committed_counts.append(count)
-            # La progression annoncée pour les lots précédents correspond aux
-            # lignes réellement commitées : le callback n'a pas couru en avance
+            # La progression annoncee pour les lots precedents correspond aux
+            # lignes reellement commitees : le callback n'a pas couru en avance
             # sur le commit.
-            assert self.last_progress_done == index
+            assert self.last_progress_done == index, (
+                f"progression {self.last_progress_done} pour {index} lots visibles"
+            )
         if self._fail_at is not None and index == self._fail_at:
-            raise RuntimeError("panne simulée après des lots commités")
+            raise RuntimeError("panne simulee apres des lots commites")
         payload = json.loads(messages[-1]["content"])
         items = [
             TranslatedItem(key=item["key"], text=f"fr:{item.get('text', '')}")
             for item in payload["items"]
         ]
+        if self._cache_aware:
+            existing = await find_llm_call(session, idempotency_key)
+            if existing is not None and existing.status == "ok":
+                self.cache_hits += 1
+                return schema(items=items), existing
         call = LlmCall(
             role=role,
             model="stub-model",
@@ -93,12 +112,14 @@ class RecordingGateway:
         )
         session.add(call)
         await session.flush()
+        if self._fail_after_flush_at is not None and index == self._fail_after_flush_at:
+            raise RuntimeError("panne simulee apres le flush du lot")
         return schema(items=items), call
 
 
 @pytest_asyncio.fixture
 async def lock_engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
-    """Engine SQLite réel, WAL et délai de verrou court (échec rapide en test)."""
+    """Engine SQLite reel, WAL et delai de verrou court (echec rapide en test)."""
     engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'locales-lock.db'}",
         connect_args={"timeout": 0.1},
@@ -120,7 +141,7 @@ async def lock_engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
 
 
 def _source_bundle(items: int = 85) -> Bundle:
-    """85 chaînes = 3 lots de 40 (`chunk_items` borne à 40 éléments)."""
+    """85 chaines = 3 lots de 40 (`chunk_items` borne a 40 elements)."""
     return Bundle(
         locale="en",
         label="English",
@@ -150,6 +171,33 @@ def _write_prompt(tmp_path: Path) -> Path:
     return tmp_path / "prompts"
 
 
+async def _run(
+    session_factory: async_sessionmaker[AsyncSession],
+    gateway: RecordingGateway,
+    tmp_path: Path,
+    progress: list[tuple[int, int]],
+    *,
+    on_progress_raises_at: int | None = None,
+) -> Any:
+    def on_progress(done: int, total: int) -> None:
+        progress.append((done, total))
+        gateway.last_progress_done = done
+        if on_progress_raises_at is not None and done == on_progress_raises_at:
+            raise RuntimeError("echec de l'ecriture de progression")
+
+    async with session_factory() as session:
+        return await translate_bundle(
+            session,
+            gateway,  # type: ignore[arg-type]
+            source=_source_bundle(),
+            target_locale="fr",
+            target_language="Francais",
+            prompts_dir=_write_prompt(tmp_path),
+            prompt_version="v-test",
+            on_progress=on_progress,
+        )
+
+
 async def test_translate_bundle_commits_each_chunk_and_lets_jobs_write(
     lock_engine: AsyncEngine, tmp_path: Path
 ) -> None:
@@ -158,21 +206,7 @@ async def test_translate_bundle_commits_each_chunk_and_lets_jobs_write(
     gateway = RecordingGateway(session_factory, job_id)
     progress: list[tuple[int, int]] = []
 
-    def on_progress(done: int, total: int) -> None:
-        progress.append((done, total))
-        gateway.last_progress_done = done
-
-    async with session_factory() as session:
-        bundle, calls = await translate_bundle(
-            session,
-            gateway,  # type: ignore[arg-type]
-            source=_source_bundle(),
-            target_locale="fr",
-            target_language="Français",
-            prompts_dir=_write_prompt(tmp_path),
-            prompt_version="v-test",
-            on_progress=on_progress,
-        )
+    bundle, calls = await _run(session_factory, gateway, tmp_path, progress)
 
     assert len(calls) == 3
     assert gateway.committed_counts == [1, 2]
@@ -193,28 +227,10 @@ async def test_translate_bundle_failure_keeps_committed_chunks(
     gateway = RecordingGateway(session_factory, job_id, fail_at=2)
     progress: list[tuple[int, int]] = []
 
-    def on_progress(done: int, total: int) -> None:
-        progress.append((done, total))
-        gateway.last_progress_done = done
+    with pytest.raises(RuntimeError, match="panne simulee"):
+        await _run(session_factory, gateway, tmp_path, progress)
 
-    async with session_factory() as session:
-        try:
-            await translate_bundle(
-                session,
-                gateway,  # type: ignore[arg-type]
-                source=_source_bundle(),
-                target_locale="fr",
-                target_language="Français",
-                prompts_dir=_write_prompt(tmp_path),
-                prompt_version="v-test",
-                on_progress=on_progress,
-            )
-        except RuntimeError as exc:
-            assert "panne simulée" in str(exc)
-        else:  # pragma: no cover - le test doit voir la panne
-            raise AssertionError("la panne du troisième lot aurait dû remonter")
-
-    # Les deux premiers lots sont acquis malgré l'échec du troisième.
+    # Les deux premiers lots sont acquis malgre l'echec du troisieme.
     assert gateway.committed_counts == [1, 2]
     assert progress == [(1, 3), (2, 3)]
     assert (await _scalar_count(session_factory, LlmCall)) == 2
@@ -222,6 +238,70 @@ async def test_translate_bundle_failure_keeps_committed_chunks(
         job = await session.get(Job, job_id)
         assert job is not None
         assert job.progress == {"chunk": 2}
+
+
+async def test_failed_chunk_is_rolled_back_after_its_flush(
+    lock_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """Un lot qui echoue apres son flush n'est pas commite a moitie."""
+    session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
+    job_id = await _seed_job(session_factory)
+    gateway = RecordingGateway(session_factory, job_id, fail_after_flush_at=1)
+    progress: list[tuple[int, int]] = []
+
+    with pytest.raises(RuntimeError, match="flush du lot"):
+        await _run(session_factory, gateway, tmp_path, progress)
+
+    # Le lot 0 est commite, le lot 1 (deja flushe) est annule a la fermeture.
+    assert gateway.committed_counts == [1]
+    assert progress == [(1, 3)]
+    assert (await _scalar_count(session_factory, LlmCall)) == 1
+
+
+async def test_progress_failure_happens_after_the_chunk_commit(
+    lock_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """Un echec de progression survient apres le commit et ne le defait pas."""
+    session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
+    job_id = await _seed_job(session_factory)
+    gateway = RecordingGateway(session_factory, job_id)
+    progress: list[tuple[int, int]] = []
+
+    with pytest.raises(RuntimeError, match="ecriture de progression"):
+        await _run(
+            session_factory,
+            gateway,
+            tmp_path,
+            progress,
+            on_progress_raises_at=1,
+        )
+
+    # Le lot 0 est deja commite quand le callback echoue ; la progression reste
+    # en phase avec les lignes visibles (jamais en avance).
+    assert progress == [(1, 3)]
+    assert (await _scalar_count(session_factory, LlmCall)) == 1
+
+
+async def test_resume_reuses_committed_chunks_by_idempotency_key(
+    lock_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """Apres un echec, la reprise reutilise les lots commites (cles inchangees)."""
+    session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
+    job_id = await _seed_job(session_factory)
+    first = RecordingGateway(session_factory, job_id, fail_at=2)
+
+    with pytest.raises(RuntimeError, match="panne simulee"):
+        await _run(session_factory, first, tmp_path, [])
+    assert (await _scalar_count(session_factory, LlmCall)) == 2
+
+    second = RecordingGateway(session_factory, job_id, cache_aware=True)
+    bundle, calls = await _run(session_factory, second, tmp_path, [])
+
+    assert second.keys == first.keys
+    assert second.cache_hits == 2
+    assert len(calls) == 3
+    assert (await _scalar_count(session_factory, LlmCall)) == 3
+    assert bundle.locale == "fr"
 
 
 async def _scalar_count(
