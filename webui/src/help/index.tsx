@@ -547,14 +547,16 @@ export interface HelpFieldProps {
 /** Libellé + infobulle + phrase d'explication : le trio de base d'un champ. */
 export function HelpField({ topic, label, hint, children, className }: HelpFieldProps) {
   return (
-    <label className={`block text-sm ${className ?? ""}`}>
-      <span className="inline-flex items-baseline gap-0.5 text-xs font-medium text-ink-soft">
-        <span>{label}</span>
-        {topic && <HelpTip topic={topic} />}
-      </span>
-      {children}
+    <div className={className}>
+      <label className="block text-sm">
+        <span className="inline-flex items-baseline gap-0.5 text-xs font-medium text-ink-soft">
+          <span>{label}</span>
+          {topic && <HelpTip topic={topic} />}
+        </span>
+        {children}
+      </label>
       {hint && <span className="mt-1 block text-xs text-ink-mute">{hint}</span>}
-    </label>
+    </div>
   );
 }
 

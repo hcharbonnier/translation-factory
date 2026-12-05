@@ -418,14 +418,16 @@ export function Field({
   className?: string;
 }) {
   return (
-    <label className={cn("block space-y-1", className)}>
-      <span className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink-soft">
-        <span>{label}</span>
-        {aside}
-      </span>
-      {children}
-      {hint && <span className="block text-xs text-ink-mute">{hint}</span>}
-    </label>
+    <div className={className}>
+      <label className="block space-y-1">
+        <span className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink-soft">
+          <span>{label}</span>
+          {aside}
+        </span>
+        {children}
+      </label>
+      {hint && <span className="mt-1 block text-xs text-ink-mute">{hint}</span>}
+    </div>
   );
 }
 
