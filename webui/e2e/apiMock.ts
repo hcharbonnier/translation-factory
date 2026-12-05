@@ -64,6 +64,14 @@ function translationPolicy() {
     characters: "auto",
     organizations: "auto",
     places: "auto",
+    measurements: {
+      distance: "original",
+      weight: "original",
+      volume: "original",
+      area: "original",
+      speed: "original",
+      temperature: "original",
+    },
     origin: null,
     origin_title: null,
   };

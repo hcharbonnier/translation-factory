@@ -47,6 +47,16 @@ import {
   type NamePolicyDimension,
   type NamePolicyDraft,
 } from "./namePolicy";
+import {
+  DEFAULT_MEASUREMENT_POLICY,
+  MEASUREMENT_DIMENSIONS,
+  measurementPolicyChanged,
+  measurementPolicyDraft,
+  measurementPolicyPayload,
+  measurementValues,
+  type MeasurementDimension,
+  type MeasurementPolicyDraft,
+} from "./measurementPolicy";
 import { unmetStagePrerequisites } from "./stagePrerequisites";
 import {
   Button,
@@ -256,6 +266,9 @@ export function WorkPage() {
   const [outputDir, setOutputDir] = useState("");
   const [inheritResult, setInheritResult] = useState<InheritanceRefresh | null>(null);
   const [namePolicy, setNamePolicy] = useState<NamePolicyDraft>(DEFAULT_NAME_POLICY);
+  const [measurementPolicy, setMeasurementPolicy] = useState<MeasurementPolicyDraft>(
+    DEFAULT_MEASUREMENT_POLICY,
+  );
 
   const work = useQuery({
     queryKey: workQueryKey(workId),
@@ -265,6 +278,7 @@ export function WorkPage() {
   useEffect(() => {
     if (work.data) {
       setNamePolicy(namePolicyDraft(work.data.translation_policy));
+      setMeasurementPolicy(measurementPolicyDraft(work.data.translation_policy));
     }
   }, [work.data]);
 
@@ -346,18 +360,24 @@ export function WorkPage() {
     onError,
   });
 
-  // Politique de noms : choix local, a poser avant la pre-passe. Le serveur
-  // efface la provenance heritee ; les decisions deja prises ne sont pas
-  // re-tranchees (seules les entites non decidees sont rejouees).
-  const saveNamePolicy = useMutation({
+  // Politique de traduction : choix local, a poser avant la pre-passe. Le
+  // serveur efface la provenance heritee ; les decisions deja prises ne sont
+  // pas re-tranchees (seules les entites non decidees sont rejouees).
+  // Chaque panneau enregistre la politique **complete** (noms + mesures) :
+  // sauvegarder l'un ne remet jamais l'autre a zero.
+  const savePolicy = useMutation({
     mutationFn: () =>
       api<TranslationPolicy>(`/works/${workId}/translation-policy`, {
         method: "PUT",
-        body: JSON.stringify(namePolicyPayload(namePolicy)),
+        body: JSON.stringify({
+          ...namePolicyPayload(namePolicy),
+          measurements: measurementPolicyPayload(measurementPolicy),
+        }),
       }),
     onSuccess: (data) => {
       setError(null);
       setNamePolicy(namePolicyDraft(data));
+      setMeasurementPolicy(measurementPolicyDraft(data));
       invalidate();
     },
     onError,
@@ -1057,10 +1077,10 @@ export function WorkPage() {
             disabled={
               !canEdit ||
               archived ||
-              saveNamePolicy.isPending ||
+              savePolicy.isPending ||
               !namePolicyChanged(namePolicy, detail.translation_policy)
             }
-            onClick={() => saveNamePolicy.mutate()}
+            onClick={() => savePolicy.mutate()}
           >
             {t("work.name_policy.save")}
           </Button>
@@ -1103,6 +1123,61 @@ export function WorkPage() {
         )}
         <HelpNote tone="warning" className="mt-3">
           {t("work.name_policy.warning")}
+        </HelpNote>
+      </Panel>
+
+      {/* Conventions de mesures : six dimensions, `original` par defaut pour ne
+          rien changer aux oeuvres existantes. Enregistre la politique
+          complete (noms + mesures) pour ne jamais remettre l'autre panneau a
+          zero. */}
+      <Panel
+        className="mb-5"
+        title={t("work.measurement_policy.title")}
+        description={t("work.measurement_policy.intro")}
+        actions={
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={
+              !canEdit ||
+              archived ||
+              savePolicy.isPending ||
+              !measurementPolicyChanged(measurementPolicy, detail.translation_policy)
+            }
+            onClick={() => savePolicy.mutate()}
+          >
+            {t("work.measurement_policy.save")}
+          </Button>
+        }
+      >
+        <div className="grid gap-4 sm:grid-cols-3">
+          {MEASUREMENT_DIMENSIONS.map((dimension: MeasurementDimension) => (
+            <Field
+              key={dimension}
+              label={t(`work.measurement_policy.dimension.${dimension}`)}
+            >
+              <Select
+                value={measurementPolicy[dimension]}
+                disabled={!canEdit || archived}
+                onChange={(event) =>
+                  setMeasurementPolicy((current) => ({
+                    ...current,
+                    [dimension]: event.target
+                      .value as MeasurementPolicyDraft[MeasurementDimension],
+                  }))
+                }
+              >
+                {measurementValues(dimension).map((value) => (
+                  <option key={value} value={value}>
+                    {t(`work.measurement_policy.value.${value}`)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ))}
+        </div>
+        <HelpNote tone="warning" className="mt-3">
+          {t("work.measurement_policy.warning")}
         </HelpNote>
       </Panel>
 

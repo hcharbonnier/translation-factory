@@ -36,6 +36,14 @@ const WORK: WorkDetail = {
     characters: "auto",
     organizations: "auto",
     places: "auto",
+    measurements: {
+      distance: "original",
+      weight: "original",
+      volume: "original",
+      area: "original",
+      speed: "original",
+      temperature: "original",
+    },
     origin: null,
     origin_title: null,
   },
@@ -128,18 +136,53 @@ it("renders the policy panel and saves the three categories", async () => {
   const calls = setup(WORK);
   await screen.findByRole("heading", { name: /Proper-name translation policy/i });
   const selects = await screen.findAllByRole("combobox");
-  expect(selects).toHaveLength(3);
+  expect(selects).toHaveLength(9);
   fireEvent.change(selects[2], { target: { value: "keep" } });
   fireEvent.click(screen.getByRole("button", { name: /Save policy/i }));
   await waitFor(() => {
     const put = calls.find(
       (call) => (call as { path: string; method: string }).path === "/api/works/w1/translation-policy" &&
         (call as { method: string }).method === "PUT",
-    ) as { body: Record<string, string> } | undefined;
+    ) as { body: Record<string, unknown> } | undefined;
     expect(put?.body).toEqual({
       characters: "auto",
       organizations: "auto",
       places: "keep",
+      measurements: {
+        distance: "original",
+        weight: "original",
+        volume: "original",
+        area: "original",
+        speed: "original",
+        temperature: "original",
+      },
+    });
+  });
+});
+
+it("saves the measurement panel without resetting names", async () => {
+  const calls = setup(WORK);
+  await screen.findByRole("heading", { name: /Measurements and units/i });
+  const selects = await screen.findAllByRole("combobox");
+  fireEvent.change(selects[3], { target: { value: "metric" } });
+  fireEvent.click(screen.getByRole("button", { name: /Save measurements/i }));
+  await waitFor(() => {
+    const put = calls.find(
+      (call) => (call as { path: string; method: string }).path === "/api/works/w1/translation-policy" &&
+        (call as { method: string }).method === "PUT",
+    ) as { body: Record<string, unknown> } | undefined;
+    expect(put?.body).toEqual({
+      characters: "auto",
+      organizations: "auto",
+      places: "auto",
+      measurements: {
+        distance: "metric",
+        weight: "original",
+        volume: "original",
+        area: "original",
+        speed: "original",
+        temperature: "original",
+      },
     });
   });
 });

@@ -1,6 +1,6 @@
-"""Politique de traduction des noms propres, par oeuvre.
+"""Politique de traduction, par oeuvre : noms propres et conventions d'unites.
 
-Trois categories independantes (personnages, organisations, lieux) portent
+Trois categories de noms propres (personnages, organisations, lieux) portent
 chacune une valeur :
 
 - ``auto`` : aucune contrainte globale, la bible et le ``namer`` decident
@@ -10,9 +10,21 @@ chacune une valeur :
 - ``meaningful`` : traduire seulement si le nom porte un sens (surnom, titre,
   calembour), sinon conserver/transliterer.
 
-La politique guide les decisions **nouvelles** de la pre-passe : elle n'ecrase
-jamais une decision deja persistee (invariant 2/9). Une copie heritee de la
-serie ne remplace jamais un choix local (valeur non ``auto``).
+Six dimensions de mesures portent une convention de conversion :
+
+- ``distance`` (distance et longueur), ``weight``, ``volume``, ``area``,
+  ``speed`` : ``metric`` | ``imperial`` | ``original`` ;
+- ``temperature`` : ``celsius`` | ``fahrenheit`` | ``original``.
+
+``original`` conserve l'unite source sans conversion (li, chi, cun, jin, liang,
+du...). Toutes les dimensions valent ``original`` par defaut : une oeuvre
+existante, ou une politique stockee sans ``measurements``, ne change ni de
+prefixe ni de ``context_hash`` tant qu'un choix explicite n'est pas pose.
+
+La politique de noms guide les decisions **nouvelles** de la pre-passe : elle
+n'ecrase jamais une decision deja persistee (invariant 2/9). Une copie heritee
+de la serie ne remplace jamais un choix local (valeur non ``auto`` pour un nom,
+valeur non ``original`` pour une mesure).
 """
 
 from __future__ import annotations
@@ -39,12 +51,44 @@ class PolicyDimension(StrEnum):
     PLACES = "places"
 
 
-#: Ordre canonique des categories (API, UI, empreinte).
+class MeasurementDimension(StrEnum):
+    DISTANCE = "distance"
+    WEIGHT = "weight"
+    VOLUME = "volume"
+    AREA = "area"
+    SPEED = "speed"
+    TEMPERATURE = "temperature"
+
+
+#: Ordre canonique des categories de noms (API, UI, empreinte).
 DIMENSIONS: tuple[PolicyDimension, ...] = (
     PolicyDimension.CHARACTERS,
     PolicyDimension.ORGANIZATIONS,
     PolicyDimension.PLACES,
 )
+
+#: Ordre canonique des dimensions de mesures (API, UI, empreinte).
+MEASUREMENT_DIMENSIONS: tuple[MeasurementDimension, ...] = (
+    MeasurementDimension.DISTANCE,
+    MeasurementDimension.WEIGHT,
+    MeasurementDimension.VOLUME,
+    MeasurementDimension.AREA,
+    MeasurementDimension.SPEED,
+    MeasurementDimension.TEMPERATURE,
+)
+
+#: Valeur neutre d'une dimension de mesure : l'unite source est conservee.
+MEASUREMENT_ORIGINAL = "original"
+
+#: Valeurs admises par dimension (temperature n'accepte ni metric ni imperial).
+_MEASUREMENT_VALUES: dict[MeasurementDimension, tuple[str, ...]] = {
+    MeasurementDimension.DISTANCE: ("metric", "imperial", MEASUREMENT_ORIGINAL),
+    MeasurementDimension.WEIGHT: ("metric", "imperial", MEASUREMENT_ORIGINAL),
+    MeasurementDimension.VOLUME: ("metric", "imperial", MEASUREMENT_ORIGINAL),
+    MeasurementDimension.AREA: ("metric", "imperial", MEASUREMENT_ORIGINAL),
+    MeasurementDimension.SPEED: ("metric", "imperial", MEASUREMENT_ORIGINAL),
+    MeasurementDimension.TEMPERATURE: ("celsius", "fahrenheit", MEASUREMENT_ORIGINAL),
+}
 
 #: Type d'entite de la bible -> categorie de politique. Les types hors de ces
 #: trois categories (objets, techniques, titres) restent sans contrainte.
@@ -70,39 +114,105 @@ _DIMENSION_LABELS: dict[PolicyDimension, str] = {
     PolicyDimension.PLACES: "lieux",
 }
 
+_MEASUREMENT_LABELS: dict[MeasurementDimension, str] = {
+    MeasurementDimension.DISTANCE: "distance et longueur",
+    MeasurementDimension.WEIGHT: "poids",
+    MeasurementDimension.VOLUME: "volume",
+    MeasurementDimension.AREA: "surface",
+    MeasurementDimension.SPEED: "vitesse",
+    MeasurementDimension.TEMPERATURE: "temperature",
+}
+
+_MEASUREMENT_VALUE_LABELS: dict[str, str] = {
+    "metric": "systeme metrique (conversion requise)",
+    "imperial": "systeme imperial (conversion requise)",
+    MEASUREMENT_ORIGINAL: "conserver l'unite source, sans conversion",
+    "celsius": "degres Celsius (conversion requise)",
+    "fahrenheit": "degres Fahrenheit (conversion requise)",
+}
+
 
 def default_policy() -> dict[str, str]:
-    """Politique par defaut : ``auto`` sur les trois categories."""
+    """Politique de noms par defaut : ``auto`` sur les trois categories."""
     return {dimension.value: PolicyValue.AUTO.value for dimension in DIMENSIONS}
 
 
-def normalize_policy(raw: Mapping[str, Any] | None) -> dict[str, str]:
+def default_measurements() -> dict[str, str]:
+    """Conventions de mesures par defaut : ``original`` sur les six dimensions."""
+    return {dimension.value: MEASUREMENT_ORIGINAL for dimension in MEASUREMENT_DIMENSIONS}
+
+
+def normalize_measurements(raw: Mapping[str, Any] | None) -> dict[str, str]:
+    """Normalise les mesures : toutes les dimensions presentes, valeurs sures.
+
+    Une dimension absente, une valeur inconnue ou une valeur hors de la liste
+    admise pour la dimension retombe sur ``original`` (aucune conversion).
+    """
+    normalized = default_measurements()
+    if not isinstance(raw, Mapping):
+        return normalized
+    for dimension in MEASUREMENT_DIMENSIONS:
+        value = raw.get(dimension.value)
+        if isinstance(value, str) and value in _MEASUREMENT_VALUES[dimension]:
+            normalized[dimension.value] = value
+    return normalized
+
+
+def normalize_policy(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     """Normalise une politique stockee ou recue de l'API.
 
-    Une valeur absente ou inconnue retombe sur ``auto`` (degradation sure : une
-    politique illisible ne contraint rien). Les cles inconnues sont ignorees.
+    Retourne les trois categories de noms au premier niveau et un objet
+    ``measurements`` (six dimensions toujours presentes). Une valeur de nom
+    absente ou inconnue retombe sur ``auto`` ; une mesure absente ou inconnue
+    retombe sur ``original`` (degradation sure : une politique illisible ne
+    contraint rien). Les cles inconnues sont ignorees. Une politique stockee
+    sans ``measurements`` normalise donc vers ``original`` partout.
     """
-    policy = default_policy()
-    if not raw:
-        return policy
+    source: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+    policy: dict[str, Any] = default_policy()
     for dimension in DIMENSIONS:
-        value = raw.get(dimension.value)
+        value = source.get(dimension.value)
         if isinstance(value, str):
             try:
                 policy[dimension.value] = PolicyValue(value).value
             except ValueError:
                 policy[dimension.value] = PolicyValue.AUTO.value
+    policy["measurements"] = normalize_measurements(source.get("measurements"))
     return policy
 
 
+def measurements_for(policy: Mapping[str, Any] | None) -> dict[str, str]:
+    """Conventions de mesures normalisees d'une politique."""
+    return normalize_measurements(normalize_policy(policy).get("measurements"))
+
+
+def has_measurement_policy(policy: Mapping[str, Any] | None) -> bool:
+    """Vrai si au moins une dimension de mesure n'est pas ``original``."""
+    return any(value != MEASUREMENT_ORIGINAL for value in measurements_for(policy).values())
+
+
 def is_explicit(policy: Mapping[str, Any] | None) -> bool:
-    """Vrai si au moins une categorie porte une contrainte non ``auto``."""
+    """Vrai si la politique porte un choix local (nom ou mesure).
+
+    Un nom explicite est une categorie non ``auto`` ; une mesure explicite est
+    une dimension non ``original``. Sert a l'heritage de serie : un choix local,
+    meme uniquement sur les mesures, n'est jamais ecrase.
+    """
     normalized = normalize_policy(policy)
-    return any(value != PolicyValue.AUTO.value for value in normalized.values())
+    if any(normalized[dimension.value] != PolicyValue.AUTO.value for dimension in DIMENSIONS):
+        return True
+    return any(
+        value != MEASUREMENT_ORIGINAL
+        for value in normalized["measurements"].values()
+    )
 
 
 def policy_fingerprint(policy: Mapping[str, Any] | None) -> str:
-    """Empreinte stable de la politique, pour les cles d'idempotence (invariant 6)."""
+    """Empreinte stable de la politique, pour les cles d'idempotence (invariant 6).
+
+    L'empreinte serialise la politique normalisee **entiere**, mesures incluses :
+    un changement de convention de mesure change la cle.
+    """
     payload = json.dumps(normalize_policy(policy), sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
@@ -123,7 +233,11 @@ def value_for_entity(
 
 
 def policy_block(policy: Mapping[str, Any] | None) -> str:
-    """Bloc textuel explicite injecte dans le contexte du namer/relecteur."""
+    """Bloc textuel explicite injecte dans le contexte du namer/relecteur.
+
+    Les mesures n'y entrent jamais : elles concernent le traducteur, pas les
+    decisions de nommage.
+    """
     normalized = normalize_policy(policy)
     lines = [
         "Politique de traduction des noms de cette oeuvre (choix du travail, "
@@ -149,6 +263,42 @@ def policy_block(policy: Mapping[str, Any] | None) -> str:
     return "\n".join(lines)
 
 
+def measurement_policy_block(policy: Mapping[str, Any] | None) -> str:
+    """Bloc de conventions d'unites, contraignant, injecte au traducteur.
+
+    Chaque dimension est listee avec sa convention choisie. ``original``
+    conserve l'unite source sans conversion ; ``metric``/``imperial`` et
+    ``celsius``/``fahrenheit`` exigent une conversion explicite.
+    """
+    measurements = measurements_for(policy)
+    lines = [
+        "== CONVENTIONS D'UNITES (contraignantes pour cette oeuvre) ==",
+        "Applique ces conventions a toute mesure du texte source :",
+    ]
+    for dimension in MEASUREMENT_DIMENSIONS:
+        value = measurements[dimension.value]
+        lines.append(
+            f"- {_MEASUREMENT_LABELS[dimension]} : {_MEASUREMENT_VALUE_LABELS[value]}"
+        )
+    lines.extend(
+        [
+            "Regles :",
+            "1. `original` conserve l'unite source telle quelle, sans conversion "
+            "(par exemple li, chi, cun, jin, liang, du).",
+            "2. `metric`, `imperial`, `celsius` et `fahrenheit` exigent une conversion "
+            "explicite de la valeur vers la convention choisie ; ne laisse aucune "
+            "unite source dans la traduction pour ces dimensions.",
+            "3. Une conversion doit rester exacte et coherente dans toute l'oeuvre.",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def policy_payload(policy: Mapping[str, Any] | None) -> dict[str, str]:
-    """Forme serialisable de la politique (toutes les categories presentes)."""
-    return normalize_policy(policy)
+    """Forme serialisable de la politique de noms (trois categories presentes).
+
+    Les mesures sont volontairement exclues : ce payload alimente le prompt du
+    namer, qui ne doit jamais recevoir de conventions de conversion.
+    """
+    normalized = normalize_policy(policy)
+    return {dimension.value: normalized[dimension.value] for dimension in DIMENSIONS}

@@ -920,6 +920,81 @@
       "context": "Warning displayed in the proper-name translation policy panel.",
       "help": "stage.prepass"
     },
+    "work.measurement_policy.title": {
+      "text": "Measurements and units",
+      "context": "Title of the panel on the work page that sets how distance, weight, volume, area, speed and temperature are converted.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.intro": {
+      "text": "Set before running the translation. Original keeps the source unit without conversion; Metric, Imperial, Celsius and Fahrenheit require converting the values.",
+      "context": "Short description under the measurements and units panel title.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.dimension.distance": {
+      "text": "Distance and length",
+      "context": "Label of the distance/length dimension in the measurements and units panel.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.dimension.weight": {
+      "text": "Weight",
+      "context": "Label of the weight dimension in the measurements and units panel.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.dimension.volume": {
+      "text": "Volume",
+      "context": "Label of the volume dimension in the measurements and units panel.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.dimension.area": {
+      "text": "Area",
+      "context": "Label of the area dimension in the measurements and units panel.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.dimension.speed": {
+      "text": "Speed",
+      "context": "Label of the speed dimension in the measurements and units panel.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.dimension.temperature": {
+      "text": "Temperature",
+      "context": "Label of the temperature dimension in the measurements and units panel.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.value.metric": {
+      "text": "Metric",
+      "context": "Measurement policy value: convert values to the metric system.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.value.imperial": {
+      "text": "Imperial",
+      "context": "Measurement policy value: convert values to the imperial system.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.value.original": {
+      "text": "Keep source unit",
+      "context": "Measurement policy value: keep the source unit without conversion.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.value.celsius": {
+      "text": "Celsius",
+      "context": "Temperature policy value: convert values to degrees Celsius.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.value.fahrenheit": {
+      "text": "Fahrenheit",
+      "context": "Temperature policy value: convert values to degrees Fahrenheit.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.save": {
+      "text": "Save measurements",
+      "context": "Button that saves the measurements and units policy on the work page.",
+      "help": "stage.translate"
+    },
+    "work.measurement_policy.warning": {
+      "text": "Set this policy before the translation. A change invalidates the affected translations; a default policy leaves existing translations valid.",
+      "context": "Warning displayed in the measurements and units panel.",
+      "help": "stage.translate"
+    },
     "work.series.title": {
       "text": "Literary series",
       "context": "Heading of the series panel on the work page, listing the declared sequel / same-universe / prequel relations.",

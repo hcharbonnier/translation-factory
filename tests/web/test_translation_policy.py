@@ -9,7 +9,7 @@ from factory.bible.inherit import declare_relation
 from factory.db.orm import AuditLog
 from factory.db.orm import Work as WorkRow
 from factory.models.relations import RelationKind
-from factory.translation_policy import normalize_policy
+from factory.translation_policy import default_measurements, normalize_policy
 from tests.web.conftest import login, make_user
 
 
@@ -44,12 +44,21 @@ async def test_policy_default_is_auto_and_visible_in_work_detail(app_lifespan) -
             "characters": "auto",
             "organizations": "auto",
             "places": "auto",
+            "measurements": {
+                "distance": "original",
+                "weight": "original",
+                "volume": "original",
+                "area": "original",
+                "speed": "original",
+                "temperature": "original",
+            },
             "origin": None,
             "origin_title": None,
         }
         detail = await client.get("/api/works/w1")
         assert detail.status_code == 200
         assert detail.json()["translation_policy"]["places"] == "auto"
+        assert detail.json()["translation_policy"]["measurements"]["distance"] == "original"
         assert (await client.get("/api/works/absente/translation-policy")).status_code == 404
 
 
@@ -68,6 +77,14 @@ async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lif
                 "characters": "meaningful",
                 "organizations": "translate",
                 "places": "keep",
+                "measurements": {
+                    "distance": "metric",
+                    "weight": "imperial",
+                    "volume": "original",
+                    "area": "original",
+                    "speed": "original",
+                    "temperature": "celsius",
+                },
             },
         )
         assert put.status_code == 200, put.text
@@ -75,11 +92,21 @@ async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lif
             "characters": "meaningful",
             "organizations": "translate",
             "places": "keep",
+            "measurements": {
+                "distance": "metric",
+                "weight": "imperial",
+                "volume": "original",
+                "area": "original",
+                "speed": "original",
+                "temperature": "celsius",
+            },
             "origin": None,
             "origin_title": None,
         }
         again = await client.get("/api/works/w1/translation-policy")
         assert again.json()["organizations"] == "translate"
+        assert again.json()["measurements"]["distance"] == "metric"
+        assert again.json()["measurements"]["temperature"] == "celsius"
 
         invalid = await client.put(
             "/api/works/w1/translation-policy",
@@ -87,6 +114,18 @@ async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lif
             json={"characters": "pinyin", "organizations": "auto", "places": "auto"},
         )
         assert invalid.status_code == 422
+
+        invalid_measurement = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=editor_headers,
+            json={
+                "characters": "auto",
+                "organizations": "auto",
+                "places": "auto",
+                "measurements": {"temperature": "metric"},
+            },
+        )
+        assert invalid_measurement.status_code == 422
 
         async with app_lifespan.state.session_factory() as session:
             actions = (
@@ -192,3 +231,67 @@ async def test_reader_can_get_policy(app_lifespan) -> None:
     ) as client:
         await login(client, "reader", "reader")
         assert (await client.get("/api/works/w1/translation-policy")).status_code == 200
+
+
+async def test_legacy_policy_without_measurements_normalizes_safely(app_lifespan) -> None:
+    await _seed_work(app_lifespan, "w1", policy={"characters": "keep"})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/translation-policy")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["characters"] == "keep"
+        assert body["measurements"] == default_measurements()
+
+
+async def test_series_inheritance_copies_measurements_and_keeps_local_choice(
+    session,
+) -> None:
+    parent_policy = normalize_policy(
+        {
+            "characters": "keep",
+            "measurements": {"distance": "metric", "temperature": "celsius"},
+        }
+    )
+    session.add(
+        WorkRow(
+            id="parent",
+            title="Parent",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=parent_policy,
+        )
+    )
+    session.add(
+        WorkRow(id="child", title="Child", source_language="zh-s", target_language="fr")
+    )
+    session.add(
+        WorkRow(
+            id="local",
+            title="Local",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=normalize_policy(
+                {"measurements": {"weight": "imperial"}}
+            ),
+        )
+    )
+    await session.commit()
+
+    await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
+    await declare_relation(session, "local", "parent", RelationKind.SEQUEL)
+    await session.commit()
+
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    assert normalize_policy(child.translation_policy) == parent_policy
+    assert child.translation_policy_origin == "parent"
+
+    local = await session.get(WorkRow, "local")
+    assert local is not None
+    normalized_local = normalize_policy(local.translation_policy)
+    assert normalized_local["measurements"]["weight"] == "imperial"
+    assert normalized_local["measurements"]["distance"] == "original"
+    assert local.translation_policy_origin is None, "un choix local n'est jamais ecrase"

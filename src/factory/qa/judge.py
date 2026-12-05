@@ -311,6 +311,11 @@ def build_judge_messages(
     entities_block = context.blocks[2]
     style_block = context.style_guide
     head_blocks = [style_block]
+    # Conventions d'unités de l'oeuvre : une conversion exigée par la politique
+    # ne doit jamais être signalée comme une erreur d'exactitude. Le bloc est
+    # vide (donc absent) quand la politique de mesures est par défaut.
+    if context.measurement_block:
+        head_blocks.append(context.measurement_block)
     if context.prior_work_summary:
         head_blocks.append(f"== SÉRIE (ŒUVRE PRÉCÉDENTE) ==\n{context.prior_work_summary}")
     if context.work_summary:

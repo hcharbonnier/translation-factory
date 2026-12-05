@@ -114,11 +114,25 @@ export interface TranslationStats {
 
 export type NamePolicyValue = "auto" | "translate" | "keep" | "meaningful";
 
-/** Politique de traduction des noms, par categorie (source de verite serveur). */
+export type MeasurementUnitValue = "metric" | "imperial" | "original";
+export type TemperatureUnitValue = "celsius" | "fahrenheit" | "original";
+
+/** Conventions de mesures, une valeur par dimension (`original` par defaut). */
+export interface MeasurementPolicy {
+  distance: MeasurementUnitValue;
+  weight: MeasurementUnitValue;
+  volume: MeasurementUnitValue;
+  area: MeasurementUnitValue;
+  speed: MeasurementUnitValue;
+  temperature: TemperatureUnitValue;
+}
+
+/** Politique de traduction (noms propres + mesures), source de verite serveur. */
 export interface TranslationPolicy {
   characters: NamePolicyValue;
   organizations: NamePolicyValue;
   places: NamePolicyValue;
+  measurements: MeasurementPolicy;
   origin: string | null;
   origin_title: string | null;
 }

@@ -126,6 +126,7 @@ async def rebuild_window_context(
         prompt_version=prompt_version,
         prev_arc=prev_arc,
         target_language=work.target_language,
+        translation_policy=work.translation_policy,
     )
     return context, eff_cfg, effort
 

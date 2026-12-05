@@ -23,12 +23,29 @@ class Role(StrEnum):
 ROLE_RANK: dict[Role, int] = {Role.READER: 0, Role.EDITOR: 1, Role.ADMIN: 2}
 
 
+class MeasurementPolicyIn(BaseModel):
+    """Conventions de mesures, une valeur par dimension.
+
+    ``original`` conserve l'unite source sans conversion (li, chi, cun, jin,
+    liang, du...). Toutes les dimensions valent ``original`` par defaut, donc
+    une oeuvre existante ne change pas de comportement sans choix explicite.
+    """
+
+    distance: Literal["metric", "imperial", "original"] = "original"
+    weight: Literal["metric", "imperial", "original"] = "original"
+    volume: Literal["metric", "imperial", "original"] = "original"
+    area: Literal["metric", "imperial", "original"] = "original"
+    speed: Literal["metric", "imperial", "original"] = "original"
+    temperature: Literal["celsius", "fahrenheit", "original"] = "original"
+
+
 class TranslationPolicyIn(BaseModel):
-    """Politique de traduction des noms, une valeur par categorie."""
+    """Politique de traduction : noms (trois categories) + mesures (six dimensions)."""
 
     characters: PolicyValue = PolicyValue.AUTO
     organizations: PolicyValue = PolicyValue.AUTO
     places: PolicyValue = PolicyValue.AUTO
+    measurements: MeasurementPolicyIn = Field(default_factory=MeasurementPolicyIn)
 
 
 class TranslationPolicyOut(TranslationPolicyIn):

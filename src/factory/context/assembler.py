@@ -28,8 +28,9 @@ from __future__ import annotations
 import hashlib
 import json
 import weakref
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from factory.context.alias_index import AliasIndex
 from factory.languages import get_profile, truncate_head
@@ -51,6 +52,11 @@ from factory.models.bible import (
     genders_at_date,
 )
 from factory.models.ir import Arc, Segment, SegmentType
+from factory.translation_policy import (
+    has_measurement_policy,
+    measurement_policy_block,
+    measurements_for,
+)
 
 CORE_DECISION_LIMIT = 50
 LAST_LINES_LIMIT = 3
@@ -243,6 +249,12 @@ class AssembledContext:
     #: analyste). Sans cette empreinte dédiée, une retouche de style changeait
     #: la clé de scène et re-payait l'analyse pour un message identique.
     scene_hash: str = ""
+    #: Conventions d'unites de l'oeuvre (politique de mesures non par defaut) :
+    #: bloc contraignant rendu en tete du prefixe stable, et transmis au juge
+    #: pour qu'une conversion exigee ne soit pas signalee comme une erreur.
+    #: Vide quand toutes les dimensions valent ``original`` (aucun changement de
+    #: prefixe ni de `context_hash` pour les oeuvres existantes).
+    measurement_block: str = ""
 
     @property
     def stable_prefix(self) -> str:
@@ -1152,6 +1164,7 @@ def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> Asse
         # fenêtre complète (l'analyse de scène ne tourne que sur des fenêtres
         # entières, jamais sur un lot).
         scene_hash=context.scene_hash,
+        measurement_block=context.measurement_block,
     )
 
 
@@ -1222,6 +1235,7 @@ def _context_hashes(
     target_language: str,
     core_lines: Sequence[str],
     voice_tense_block: str,
+    measurements: Mapping[str, str] | None = None,
 ) -> tuple[str, str]:
     """Empreintes du contexte : `(context_hash, scene_hash)`.
 
@@ -1420,6 +1434,10 @@ def _context_hashes(
     }
     context_payload = {
         **refs,
+        # Conventions de mesures : la cle n'existe que si la politique n'est pas
+        # par defaut — une oeuvre sans choix explicite garde exactement le hash
+        # historique (invariant 6), un changement de dimension l'invalide.
+        **({"measurements": dict(measurements)} if measurements is not None else {}),
         "bible_version": bible_version,
         "prompt_version": prompt_version,
         "translator_model": translator_model,
@@ -1464,6 +1482,7 @@ def assemble_context(
     core_limit: int = CORE_DECISION_LIMIT,
     prev_arc: Arc | None = None,
     target_language: str = "fr",
+    translation_policy: Mapping[str, Any] | None = None,
 ) -> AssembledContext:
     """Assemble les cinq blocs du contexte et calcule le `context_hash`.
 
@@ -1471,6 +1490,11 @@ def assemble_context(
     amorce l'arc (point de départ des arcs parallèles, invariant 8). Les deux
     chemins d'appel (traduction et invalidation) passent par ici : la parité de
     l'empreinte est structurelle, pas conventionnelle.
+
+    `translation_policy` : politique de l'oeuvre. Ses conventions de mesures
+    n'entrent dans le préfixe stable et dans le `context_hash` que si au moins
+    une dimension n'est pas ``original`` — une politique par défaut (ou absente)
+    reproduit exactement le préfixe et le hash historiques.
     """
     present = _present_entities_at_date(alias_index, window, bible)
     decisions = _decision_by_entity(bible, window.chapter_index)
@@ -1508,9 +1532,21 @@ def assemble_context(
     # F-4 : extrait voix/temps du guide, en tête du préfixe-scène (à la place
     # du guide complet). Rendu unique partagé avec l'empreinte `scene_hash`.
     voice_tense = _style_voice_tense_block(bible)
+    # Conventions d'unités : bloc contraignant dans le préfixe stable uniquement
+    # quand la politique n'est pas par défaut. Le payload de hash suit la même
+    # condition : une oeuvre existante garde préfixe et hash historiques.
+    measurement_block = (
+        measurement_policy_block(translation_policy)
+        if has_measurement_policy(translation_policy)
+        else ""
+    )
+    measurements = measurements_for(translation_policy) if measurement_block else None
+    prefix = _render_prefix_parts(parts, with_style=True)
+    if measurement_block:
+        prefix = f"{prefix}\n\n{measurement_block}"
 
     blocks = [
-        _render_prefix_parts(parts, with_style=True),
+        prefix,
         _block_arc(arc, arc_sum.text, state_lines),
         _block_entities(
             bible,
@@ -1546,6 +1582,7 @@ def assemble_context(
         bible=bible,
         target_language=target_language,
         voice_tense_block=voice_tense,
+        measurements=measurements,
     )
     return AssembledContext(
         work_id=window.work_id,
@@ -1566,4 +1603,5 @@ def assemble_context(
             if block
         ),
         scene_hash=scene_hash,
+        measurement_block=measurement_block,
     )
