@@ -6,10 +6,10 @@ appels emis par un worker Temporal - autre processus - ne sont **pas** visibles
 ici : aucune telemetrie inter-processus n'est inventee. Ce registre n'est qu'un
 indicateur de charge ; les traces `llm_calls` restent la provenance.
 
-Le contrat est defensif : `begin`, `set_request`, `set_call`, `end`, `get` et
-`snapshot` ne levent jamais, meme si un nettoyage concurrent echoue. Un appelant
-peut donc les utiliser autour du transport sans jamais alterer le chemin
-d'appel.
+Le contrat est defensif : `begin`, `set_request`, `set_call`, `end`, `get`,
+`snapshot` et `completed_snapshot` ne levent jamais, meme si un nettoyage
+concurrent echoue. Un appelant peut donc les utiliser autour du transport sans
+jamais alterer le chemin d'appel.
 
 Chaque entree porte un identifiant stable et, quand `llm_debug_payloads` est
 actif, une copie assainie du corps de requete **reellement** emis. Les en-tetes
@@ -310,6 +310,52 @@ def snapshot() -> list[dict[str, Any]]:
             }
             for entry in entries
         ]
+        return rows
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def completed_snapshot() -> list[dict[str, Any]]:
+    """Copie triee (plus recente d'abord) des appels recemment termines.
+
+    Meme forme que `snapshot`, mais le statut est terminal (`ok`, `error`,
+    `canceled`) et `elapsed_ms` est fige a la fin (`ended - started`). La liste
+    est bornee par le cache des termines (20 entrees, TTL 60 s) et ne porte ni
+    payload ni secret : uniquement les metadonnees de suivi.
+    """
+    try:
+        now = time.monotonic()
+        with _LOCK:
+            _prune_completed(now)
+            entries = sorted(
+                _COMPLETED.values(),
+                key=lambda entry: (
+                    entry.ended_monotonic
+                    if entry.ended_monotonic is not None
+                    else entry.started_monotonic
+                ),
+                reverse=True,
+            )
+        rows: list[dict[str, Any]] = []
+        for entry in entries:
+            ended = (
+                entry.ended_monotonic
+                if entry.ended_monotonic is not None
+                else entry.started_monotonic
+            )
+            rows.append(
+                {
+                    "id": entry.id,
+                    "role": entry.role,
+                    "model": entry.model,
+                    "run_id": entry.run_id,
+                    "backend_id": entry.backend_id,
+                    "thinking": entry.thinking,
+                    "status": entry.status,
+                    "started_at": entry.started_at.isoformat(),
+                    "elapsed_ms": max(0, int((ended - entry.started_monotonic) * 1000)),
+                }
+            )
         return rows
     except Exception:  # noqa: BLE001
         return []

@@ -1406,8 +1406,11 @@ class LiveLlmCallOut(BaseModel):
 
 
 class LiveLlmOut(BaseModel):
+    #: Requetes en vol uniquement : le compteur ne compte jamais les terminees.
     count: int
     calls: list[LiveLlmCallOut]
+    #: Appels recemment termines (cache borne du registre, statut final fige).
+    completed: list[LiveLlmCallOut] = Field(default_factory=list)
 
 
 class LiveLlmCallDetailOut(BaseModel):
