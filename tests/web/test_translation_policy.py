@@ -479,3 +479,28 @@ async def test_inheritance_keeps_existing_child_confirmation(session) -> None:
     assert child.translation_policy_confirmed_at == confirmed_at, (
         "une confirmation enfant deja posee n'est jamais effacee"
     )
+
+async def test_put_ignores_client_supplied_confirmation(app_lifespan) -> None:
+    """`TranslationPolicyIn` n'accepte pas la confirmation : le serveur l'ecrit."""
+    await _seed_work(app_lifespan, "w1")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        headers = await login(client, "admin", "admin")
+        put = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=headers,
+            json={
+                "characters": "keep",
+                "confirmed_at": "2000-01-01T00:00:00Z",
+                "origin": "forged",
+            },
+        )
+        assert put.status_code == 200, put.text
+        body = put.json()
+        assert body["characters"] == "keep"
+        assert body["origin"] is None, "la provenance n'est pas pilotable par le client"
+        assert body["confirmed_at"] is not None
+        assert not body["confirmed_at"].startswith("2000-01-01"), (
+            "l'horodatage vient du serveur, pas du corps de requete"
+        )

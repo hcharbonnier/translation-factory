@@ -1031,14 +1031,22 @@ def test_ensure_schema_fresh_sqlite_has_policy_columns(tmp_path: Path) -> None:
     assert works["translation_policy_confirmed_at"] == ("DATETIME", 0, None)
 
 
-def test_alembic_heads_is_a_single_0035() -> None:
-    """Une seule tete Alembic, `0035`, sur la branche (aucune tete divergente)."""
+def test_alembic_has_a_single_head_with_0035() -> None:
+    """Une seule tete Alembic ; `0035` est dans sa lignee (pas de fork 0036).
+
+    Le test reste valable apres l'ajout d'une migration ulterieure : il verifie
+    l'absence de tete divergente et la presence de `0035` dans l'ascendance.
+    Aujourd'hui la tete unique est `0035` (verifie par `alembic heads`).
+    """
     from alembic.script import ScriptDirectory
 
     settings = Settings(db_url="sqlite+aiosqlite:///:memory:")
     cfg = alembic_config(settings)
-    heads = ScriptDirectory.from_config(cfg).get_heads()
-    assert heads == ["0035"]
+    script = ScriptDirectory.from_config(cfg)
+    heads = script.get_heads()
+    assert len(heads) == 1, f"tetes Alembic divergentes : {heads}"
+    lineage = {revision.revision for revision in script.iterate_revisions(heads[0], "base")}
+    assert "0035" in lineage
 
 
 def _psycopg_url(url: str) -> str:
