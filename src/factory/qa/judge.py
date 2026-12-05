@@ -728,6 +728,9 @@ class JudgeBatchPlan:
     key: str
     context_window: int
     output_cap: int
+    #: Réserve de raisonnement retenue (budget effectif ou heuristique de profil) :
+    #: exposée pour la provenance et les tests, elle entre dans `key`.
+    reasoning_reserve: int = 0
 
     def batch_key(self, batch: Sequence[str]) -> str:
         """Empreinte du plan + composition ordonnée réelle du lot (IDs seulement)."""
@@ -850,15 +853,20 @@ def plan_judge_batches(
     output_cap = min(output_caps) if output_caps else JUDGE_DEFAULT_OUTPUT_CAP
     quality_output_cap = min(output_cap, JUDGE_QUALITY_OUTPUT_CAP)
 
+    effective_budget = positive_int(role.reasoning_budget)
     reasoning_enabled = role.thinking is not False and (
         role.thinking is True
         or role.reasoning_effort is not None
-        or role.reasoning_budget is not None
+        or effective_budget is not None
         or limits.default_reasoning_effort is not None
     )
-    if role.reasoning_budget is not None:
-        reasoning_reserve = role.reasoning_budget
+    if effective_budget is not None:
+        # Budget effectif (explicite ou defaut resolu, profil `budget_tokens`) :
+        # c'est exactement ce que la requete envoie (`thinking_params`).
+        reasoning_reserve = effective_budget
     elif reasoning_enabled:
+        # Profils sans budget de tokens (`effort`/`toggle`) : reserve
+        # heuristique bornee, faute de montant publie.
         reasoning_reserve = min(JUDGE_REASONING_RESERVE_MAX, quality_output_cap // 4)
     else:
         reasoning_reserve = 0
@@ -977,6 +985,7 @@ def plan_judge_batches(
         key=key,
         context_window=context_window,
         output_cap=output_cap,
+        reasoning_reserve=reasoning_reserve,
     )
 
 

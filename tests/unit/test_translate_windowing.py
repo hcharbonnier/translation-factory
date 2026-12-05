@@ -22,7 +22,7 @@ from factory.context.continuity import window_tail
 from factory.db import persist
 from factory.db.orm import Base, Translation
 from factory.llm.client import LlmTruncatedError
-from factory.llm.roles import ModelWindowLimits, RoleConfig
+from factory.llm.roles import ModelWindowLimits, RoleConfig, resolve_effective_reasoning
 from factory.models.bible import Bible
 from factory.models.ir import Chapter, Segment, SegmentType, Work, source_hash
 from factory.models.translation import SceneAnalysis
@@ -237,3 +237,58 @@ async def test_window_tail_falls_back_to_previous_chapter(
         chapter2 = next(c for c in loaded.chapters if c.index == 2)
         tail = await window_tail(session, loaded, chapter2, 0, 3)
         assert tail == [("w1.c0001.p00000", "Chapitre précédent.", False)]
+
+
+def test_plan_translation_windows_subtracts_effective_reasoning_budget() -> None:
+    """Le budget de raisonnement effectif reduit le budget de sortie disponible."""
+    text = "x" * 600
+    segments = [_seg(1, i, text) for i in range(30)]
+    limits = ModelWindowLimits(max_output_tokens=10_000)
+    plain = translator_mod.plan_translation_windows(
+        segments, role=RoleConfig(model="m", max_token=10_000), limits=limits
+    )
+    budgeted = translator_mod.plan_translation_windows(
+        segments,
+        role=RoleConfig(model="m", max_token=10_000, reasoning_budget=4_000),
+        limits=limits,
+    )
+    assert len(budgeted[0]) < len(plain[0]), "la reserve retire des segments au lot"
+    assert sum(len(unit) for unit in budgeted) == len(segments)
+
+
+def test_plan_translation_windows_effort_only_has_no_reserve() -> None:
+    """Profil `effort` (sans budget de tokens) : comportement historique."""
+    text = "x" * 600
+    segments = [_seg(1, i, text) for i in range(12)]
+    limits = ModelWindowLimits(max_output_tokens=10_000)
+    plain = translator_mod.plan_translation_windows(
+        segments, role=RoleConfig(model="m", max_token=10_000), limits=limits
+    )
+    effort = translator_mod.plan_translation_windows(
+        segments,
+        role=RoleConfig(model="m", max_token=10_000, reasoning_effort="high"),
+        limits=limits,
+    )
+    assert effort == plain
+
+
+def test_plan_translation_windows_subtracts_resolved_effective_budget() -> None:
+    """De bout en bout : le defaut resolu produit la meme fenetre qu'explicite."""
+    text = "x" * 600
+    segments = [_seg(1, i, text) for i in range(30)]
+    limits = ModelWindowLimits(max_output_tokens=10_000)
+    resolved = resolve_effective_reasoning(
+        RoleConfig(model="m", max_token=10_000),
+        limits,
+        {"type": "budget_tokens", "min": 1_024, "max": 16_384},
+    )
+    assert resolved.reasoning_budget == 2_000
+    budgeted = translator_mod.plan_translation_windows(
+        segments, role=resolved, limits=limits
+    )
+    explicit = translator_mod.plan_translation_windows(
+        segments,
+        role=RoleConfig(model="m", max_token=10_000, reasoning_budget=2_000),
+        limits=limits,
+    )
+    assert budgeted == explicit

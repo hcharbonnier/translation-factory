@@ -1150,3 +1150,148 @@ async def test_resolve_model_window_limits_uses_sdk_card_without_db_row(
         max_output_tokens=8192,
         default_reasoning_effort="low",
     )
+
+# ---------------------------------------------------------------------------
+# Raisonnement effectif (resolveur) dans le `spec` et l'apercu d'impact
+# ---------------------------------------------------------------------------
+
+
+async def test_effective_reasoning_budget_default_enters_spec(
+    session: AsyncSession,
+) -> None:
+    """Profil `budget_tokens` sans borne : le defaut 20 % est dans le `spec`."""
+    backend = await _backend(session)
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/b",
+        reasoning_options={"type": "budget_tokens", "min": 1024, "max": 16384},
+    )
+    await cs.save_role(
+        session, "judge", backend_id=backend.id, model="m/b", max_token=10_000
+    )
+    cfg = (await cs.load_models_config(session)).get("judge")
+    assert cfg.reasoning_budget == 2_000
+    assert cfg.spec == f"{backend.id}:m/b|thinking:on|budget:2000|max_token:10000"
+
+
+async def test_effective_reasoning_effort_default_enters_spec(
+    session: AsyncSession,
+) -> None:
+    """Profil `effort` sans borne : le plus bas palier publie est dans le `spec`."""
+    backend = await _backend(session)
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/e",
+        reasoning_options={"type": "effort", "values": ["low", "high"]},
+    )
+    await cs.save_role(session, "judge", backend_id=backend.id, model="m/e")
+    cfg = (await cs.load_models_config(session)).get("judge")
+    assert cfg.reasoning_effort == "low"
+    assert cfg.spec == f"{backend.id}:m/e|thinking:on|effort:low"
+
+
+async def test_explicit_reasoning_values_are_not_defaulted(
+    session: AsyncSession,
+) -> None:
+    backend = await _backend(session)
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/b",
+        reasoning_options={"type": "budget_tokens", "min": 1024, "max": 16384},
+    )
+    await cs.save_role(
+        session,
+        "judge",
+        backend_id=backend.id,
+        model="m/b",
+        reasoning_budget=8_192,
+    )
+    cfg = (await cs.load_models_config(session)).get("judge")
+    assert cfg.reasoning_budget == 8_192
+    assert "budget:8192" in cfg.spec
+
+
+async def test_role_impact_projects_effective_reasoning(
+    session: AsyncSession,
+) -> None:
+    """L'apercu affiche le meme raisonnement effectif que la config active."""
+    backend = await _backend(session)
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/b",
+        reasoning_options={"type": "budget_tokens", "min": 1024, "max": 16384},
+    )
+    await cs.save_role(
+        session, "judge", backend_id=backend.id, model="m/b", max_token=10_000
+    )
+    unchanged = await cs.role_impact(session, "judge")
+    assert unchanged["changed"] is False
+    assert "budget:2000" in unchanged["new_spec"]
+
+    bigger = await cs.role_impact(session, "judge", max_token=20_000)
+    assert bigger["changed"] is True
+    assert "budget:4000" in bigger["new_spec"]
+
+
+async def test_dev_override_recomputes_effective_reasoning(
+    session: AsyncSession,
+) -> None:
+    """La surcharge dev recalcule le defaut contre les limites du modele dev."""
+    backend = await _backend(session)
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/orig",
+        reasoning_options={"type": "budget_tokens", "min": 1024, "max": 16384},
+    )
+    await cs.save_role(
+        session, "judge", backend_id=backend.id, model="m/orig", max_token=10_000
+    )
+    # Modele de surcharge : plafond de sortie publie plus petit, minimum bas.
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/dev",
+        reasoning_options={"type": "budget_tokens", "min": 256, "max": 16384},
+        raw={"models_dev": {"limit": {"context": 128_000, "output": 3_000}}},
+    )
+    await cs.set_setting(session, "dev_override_model", "m/dev")
+    cfg = (await cs.effective_models(session)).get("judge")
+    assert cfg.model == "m/dev"
+    # Plafond effectif = min(3000 publie, 10000 du role) = 3000 -> 600.
+    assert cfg.reasoning_budget == 600
+    assert "budget:600" in cfg.spec
+    # La config stockee reste resolue contre le modele d'origine.
+    stored = (await cs.load_models_config(session)).get("judge")
+    assert stored.model == "m/orig"
+    assert stored.reasoning_budget == 2_000
+
+
+async def test_dev_override_drops_defaults_from_original_model(
+    session: AsyncSession,
+) -> None:
+    """Aucun defaut derive de l'ancien modele ne fuit sur la surcharge."""
+    backend = await _backend(session)
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/orig",
+        reasoning_options={"type": "budget_tokens", "min": 256, "max": 16384},
+    )
+    await cs.save_role(
+        session, "judge", backend_id=backend.id, model="m/orig", max_token=10_000
+    )
+    base = (await cs.load_models_config(session)).get("judge")
+    assert base.reasoning_budget == 2_000, "le modele d'origine resout un defaut"
+
+    # Modele de surcharge sans profil publie : aucun defaut ne doit le suivre.
+    await cs.upsert_model(session, backend.id, model_name="m/plain", reasoning_options=None)
+    await cs.set_setting(session, "dev_override_model", "m/plain")
+    cfg = (await cs.effective_models(session)).get("judge")
+    assert cfg.model == "m/plain"
+    assert cfg.reasoning_budget is None
+    assert "budget:" not in cfg.spec

@@ -177,6 +177,114 @@ class ModelWindowLimits:
         }
 
 
+#: Fraction du plafond de sortie effectif retenue comme budget de raisonnement
+#: par defaut (profil `budget_tokens`) quand l'utilisateur n'a pose aucune borne.
+#: 0.2 (20 %) laisse l'essentiel de la fenetre a la reponse et reste
+#: strictement sous le plafond ; voir `resolve_effective_reasoning`.
+DEFAULT_REASONING_BUDGET_FRACTION = 0.2
+
+
+def resolve_effective_reasoning(
+    role: RoleConfig,
+    limits: ModelWindowLimits,
+    reasoning_options: dict[str, Any] | None,
+) -> RoleConfig:
+    """Resout le raisonnement effectif d'un role (leviers envoyes et `spec`).
+
+    Un role qui active le raisonnement sans borne explicite doit envoyer une
+    valeur sure : sinon le planificateur reserve un budget que la requete
+    n'envoie pas (juge) ou n'en reserve aucun (traduction), et le `spec` ne
+    reflete pas ce qui part reellement. Regles, par profil publie :
+
+    - `thinking: false` -> aucun levier (kill-switch operateur) ;
+    - `reasoning_budget` explicite -> conserve tel quel (jamais ecrase) ;
+    - profil `budget_tokens` sans budget -> defaut
+      `DEFAULT_REASONING_BUDGET_FRACTION * plafond effectif`, borne par
+      `[min, max]` publies et strictement sous le plafond effectif ;
+    - profil `effort` sans effort -> plus petit palier publie (un palier autre
+      que `none` est prefere) ;
+    - profil `toggle`/inconnu -> aucun defaut (on/off seulement).
+
+    Fonction pure : elle ne lit ni la base ni le reseau, et ne s'applique
+    qu'avant le calcul de `spec` (provenance et cle d'idempotence).
+    """
+    if role.thinking is False:
+        # Kill-switch operateur : aucun levier, meme si une config construite a
+        # la main porte une borne (la validation de sauvegarde l'interdit deja).
+        if role.reasoning_effort is None and role.reasoning_budget is None:
+            return role
+        return replace(role, reasoning_effort=None, reasoning_budget=None)
+    profile = reasoning_options.get("type") if isinstance(reasoning_options, dict) else None
+    if profile == "budget_tokens":
+        if role.reasoning_budget is not None:
+            return role
+        budget = _default_reasoning_budget(role, limits, reasoning_options)
+        return role if budget is None else replace(role, reasoning_budget=budget)
+    if profile == "effort":
+        if role.reasoning_effort is not None:
+            return role
+        effort = _default_reasoning_effort(reasoning_options)
+        return role if effort is None else replace(role, reasoning_effort=effort)
+    return role
+
+
+def _option_int(options: dict[str, Any] | None, key: str) -> int | None:
+    """Entier publie d'une option de profil (`min`/`max`), `bool` exclu."""
+    value = options.get(key) if isinstance(options, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _default_reasoning_budget(
+    role: RoleConfig, limits: ModelWindowLimits, options: dict[str, Any] | None
+) -> int | None:
+    """Budget de raisonnement par defaut (profil `budget_tokens`).
+
+    Plafond effectif = `min(max_output_tokens publie, max_token du role)` (le
+    plafond du role est ignore s'il est absent). Sans plafond connu, aucun
+    defaut n'est invente. Le resultat est borne par `[min, max]` publies puis
+    ramene strictement sous le plafond (headroom) ; un minimum publie >= au
+    plafond rend le defaut impossible et rend `None`.
+    """
+    caps = [
+        value
+        for value in (positive_int(limits.max_output_tokens), positive_int(role.max_token))
+        if value is not None
+    ]
+    if not caps:
+        return None
+    cap = min(caps)
+    budget = int(cap * DEFAULT_REASONING_BUDGET_FRACTION)
+    low = _option_int(options, "min")
+    high = _option_int(options, "max")
+    if low is not None and budget < low:
+        budget = low
+    if high is not None and budget > high:
+        budget = high
+    if budget <= 0 or budget >= cap:
+        return None
+    return budget
+
+
+def _default_reasoning_effort(options: dict[str, Any] | None) -> str | None:
+    """Plus petit palier publie (un palier autre que `none` prefere).
+
+    Le plus bas est choisi par rang (`_effort_rank`), pas par position dans la
+    liste : l'ordre publie n'est pas garanti ascendant. Un palier autre que
+    `none` est prefere des qu'il en existe un ; sans liste publiee, aucun
+    defaut.
+    """
+    values = options.get("values") if isinstance(options, dict) else None
+    if not isinstance(values, list) or not values:
+        return None
+    published = [value for value in values if isinstance(value, str)]
+    if not published:
+        return None
+    candidates = [value for value in published if value != "none"] or published
+    return min(candidates, key=_effort_rank)
+
+
 @dataclass(frozen=True)
 class ModelsConfig:
     version: int

@@ -243,10 +243,16 @@ def plan_translation_windows(
         if value is not None
     ]
     output_cap = min(output_caps) if output_caps else TRANSLATE_DEFAULT_OUTPUT_CAP
-    budget = int(output_cap * TRANSLATE_OUTPUT_SAFETY_RATIO)
+    # Budget de raisonnement effectif (profil `budget_tokens`, explicite ou
+    # defaut resolu) : il consomme le meme plafond de sortie que la reponse.
+    # Un profil `effort` n'a pas de montant de tokens : aucune reserve (comportement
+    # historique), la marge de securite couvre l'incertitude.
+    reasoning_reserve = positive_int(role.reasoning_budget) or 0
+    budget = int(output_cap * TRANSLATE_OUTPUT_SAFETY_RATIO) - reasoning_reserve
     if budget <= 0:
         raise TranslateWindowingError(
-            f"budget de sortie non exploitable : plafond {output_cap} tokens"
+            f"budget de sortie non exploitable : plafond {output_cap} tokens, "
+            f"reserve de raisonnement {reasoning_reserve} tokens"
         )
     units: list[tuple[Segment, ...]] = []
     current: list[Segment] = []
