@@ -5,17 +5,19 @@
   reste `POST /api/llm/test`) ;
 - `GET /api/budget` + `POST /api/budget/{pause,resume,stop}` : plafond, consommé,
   statut auto (90 % / 100 %) et commandes de l'opérateur (rôle éditeur+, journal
-  d'audit) — voir `factory/web/budgetstate.py`.
+  d'audit) — voir `factory/web/budgetstate.py` ; `POST /api/budget/reset` purge
+  l'historique `llm_calls` (le consomme repart a zero, le plafond reste).
 """
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import text
+from sqlalchemy import CursorResult, delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from factory.db.orm import LlmCall
 from factory.llm import config_store as llm_config
 from factory.llm.config_store import effective_models
 from factory.web import audit, budgetstate
@@ -78,6 +80,39 @@ async def system_health(request: Request, auth: Viewer, session: DbSession) -> H
 @router.get("/budget", response_model=BudgetOut)
 async def get_budget(request: Request, auth: Viewer, session: DbSession) -> BudgetOut:
     del auth
+    settings = request.app.state.orchestrator.settings
+    return await budgetstate.budget_out(session, settings)
+
+
+@router.post(
+    "/budget/reset",
+    response_model=BudgetOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def reset_budget(
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BudgetOut:
+    """Supprime tout l'historique des appels LLM : le consomme repart a zero."""
+    expected = int((await session.execute(select(func.count(LlmCall.id)))).scalar_one())
+    result = cast(
+        "CursorResult[Any]",
+        await session.execute(
+            delete(LlmCall).execution_options(synchronize_session=False)
+        ),
+    )
+    rowcount = result.rowcount
+    deleted = rowcount if rowcount is not None and rowcount >= 0 else expected
+    audit.record(
+        session,
+        action="budget.reset",
+        user_id=auth.user.id,
+        entity_type="budget",
+        entity_id=None,
+        detail={"deleted": deleted},
+    )
+    await session.flush()
     settings = request.app.state.orchestrator.settings
     return await budgetstate.budget_out(session, settings)
 

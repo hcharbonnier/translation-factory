@@ -51,6 +51,17 @@ const PROGRESS_KEY: Record<string, string> = {
   interrupted: "system.languages_status_interrupted",
 };
 
+const BUDGET_RESET_INVALIDATED_KEYS = [
+  ["analytics"],
+  ["budget"],
+  ["works"],
+  ["work"],
+  ["llm-calls"],
+  ["llm-payload"],
+  ["live"],
+  ["audit-log"],
+];
+
 interface LocaleInfoOut {
   code: string;
   label: string;
@@ -135,6 +146,18 @@ export function SystemPage() {
     onError,
   });
 
+  const budgetReset = useMutation({
+    mutationFn: () =>
+      api<Budget>("/budget/reset", { method: "POST", body: JSON.stringify({}) }),
+    onSuccess: () => {
+      setError(null);
+      for (const key of BUDGET_RESET_INVALIDATED_KEYS) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
+    },
+    onError,
+  });
+
   const revoke = useMutation({
     mutationFn: (id: number) => api<{ ok: boolean }>(`/auth/sessions/${id}`, { method: "DELETE" }),
     onSuccess: () => {
@@ -176,6 +199,24 @@ export function SystemPage() {
       }
     }
     budgetCmd.mutate(action);
+  }
+
+  async function resetBudgetHistory() {
+    const ok = await confirm({
+      title: t("system.budget.reset_title"),
+      message: t("system.budget.reset_message"),
+      topic: "sys.budget",
+      consequences: [
+        t("system.budget.reset_consequence_1"),
+        t("system.budget.reset_consequence_2"),
+        t("system.budget.reset_consequence_3"),
+      ],
+      confirmLabel: t("system.budget.reset_confirm"),
+      danger: true,
+    });
+    if (ok) {
+      budgetReset.mutate();
+    }
   }
 
   async function startTranslation(event: FormEvent) {
@@ -335,6 +376,16 @@ export function SystemPage() {
               <Button size="sm" variant="quiet" onClick={() => void budgetAction("stop")}>
                 {t("system.budget.stop")}
                 <HelpTip topic="job.stop" />
+              </Button>
+              <Button
+                size="sm"
+                variant="quiet"
+                disabled={budgetReset.isPending}
+                onClick={() => void resetBudgetHistory()}
+              >
+                {budgetReset.isPending
+                  ? t("system.budget.reset_pending")
+                  : t("system.budget.reset")}
               </Button>
             </>
           )

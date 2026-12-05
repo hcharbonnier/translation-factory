@@ -5,17 +5,20 @@
  * prompt, aucun secret, aucun texte d'histoire).
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import {
   api,
   type Analytics,
   type AnalyticsCostBreakdown,
+  type AnalyticsResetResult,
   type Work,
 } from "../api";
-import { HelpNote, HelpTip } from "../help";
+import { useAuth } from "../auth";
+import { HelpNote, HelpTip, useConfirm } from "../help";
 import { useI18n } from "../i18n";
 import {
+  Button,
   Chip,
   EmptyState,
   PageHeader,
@@ -32,6 +35,17 @@ import {
 } from "../ui";
 
 const PERIODS = [7, 30, 90, 0] as const;
+
+const RESET_INVALIDATED_KEYS = [
+  ["analytics"],
+  ["budget"],
+  ["works"],
+  ["work"],
+  ["llm-calls"],
+  ["llm-payload"],
+  ["live"],
+  ["audit-log"],
+];
 
 function percent(value: number): string {
   return `${value.toFixed(1)} %`;
@@ -131,6 +145,10 @@ function BreakdownTable({
 
 export function AnalyticsPage() {
   const { t } = useI18n();
+  const { hasRole } = useAuth();
+  const canEdit = hasRole("editor");
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const [days, setDays] = useState<number>(30);
   const [workId, setWorkId] = useState<string>("");
 
@@ -144,6 +162,40 @@ export function AnalyticsPage() {
       return api<Analytics>(`/analytics?${params.toString()}`);
     },
   });
+
+  const reset = useMutation({
+    mutationFn: () =>
+      api<AnalyticsResetResult>("/analytics/reset", {
+        method: "POST",
+        body: JSON.stringify(workId ? { work_id: workId } : {}),
+      }),
+    onSuccess: () => {
+      for (const key of RESET_INVALIDATED_KEYS) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
+    },
+  });
+
+  async function resetAnalytics() {
+    const selected = works.data?.find((work) => work.id === workId);
+    const ok = await confirm({
+      title: t("analytics.reset_title"),
+      message: workId
+        ? t("analytics.reset_message_work", { work: selected?.title ?? workId })
+        : t("analytics.reset_message_all"),
+      topic: "analytics.cost",
+      consequences: [
+        t("analytics.reset_consequence_1"),
+        t("analytics.reset_consequence_2"),
+        t("analytics.reset_consequence_3"),
+      ],
+      confirmLabel: t("analytics.reset_confirm"),
+      danger: true,
+    });
+    if (ok) {
+      reset.mutate();
+    }
+  }
 
   const data = analytics.data;
 
@@ -210,6 +262,16 @@ export function AnalyticsPage() {
                 ))}
               </Select>
             </label>
+            {canEdit && (
+              <Button
+                size="sm"
+                variant="quiet"
+                disabled={reset.isPending}
+                onClick={() => void resetAnalytics()}
+              >
+                {reset.isPending ? t("analytics.reset_pending") : t("analytics.reset")}
+              </Button>
+            )}
           </Toolbar>
         }
       >
@@ -219,6 +281,18 @@ export function AnalyticsPage() {
       {error && (
         <HelpNote tone="danger" className="mb-4">
           {error instanceof Error ? error.message : t("common.error")}
+        </HelpNote>
+      )}
+
+      {reset.error && (
+        <HelpNote tone="danger" className="mb-4">
+          {reset.error instanceof Error ? reset.error.message : t("common.error")}
+        </HelpNote>
+      )}
+
+      {reset.data && (
+        <HelpNote tone="success" className="mb-4">
+          {t("analytics.reset_done", { count: reset.data.deleted })}
         </HelpNote>
       )}
 

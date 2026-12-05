@@ -16,16 +16,20 @@ Conventions de mesure :
   de cle, d'en-tete ou de texte d'histoire.
 
 Les pourcentages sont calcules serveur, 0.0 quand le denominateur est nul.
+
+`POST /api/analytics/reset` (editeur+, CSRF) supprime l'historique de
+`llm_calls` (toute l'instance ou une oeuvre) ; la provenance du pipeline
+(runs, jobs, segments, traductions) reste intacte.
 """
 
 from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import distinct, func, or_, select
+from sqlalchemy import CursorResult, delete, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import (
@@ -64,8 +68,8 @@ from factory.db.orm import (
 from factory.db.orm import (
     utcnow,
 )
-from factory.web import budgetstate
-from factory.web.deps import AuthContext, get_auth, get_session
+from factory.web import audit, budgetstate
+from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
     AnalyticsChapterVolumesOut,
     AnalyticsCostBreakdownOut,
@@ -77,6 +81,8 @@ from factory.web.schemas import (
     AnalyticsOut,
     AnalyticsQaQualityOut,
     AnalyticsQualityOut,
+    AnalyticsResetIn,
+    AnalyticsResetOut,
     AnalyticsRunOut,
     AnalyticsRunsOut,
     AnalyticsSecondChanceOut,
@@ -87,11 +93,13 @@ from factory.web.schemas import (
     AnalyticsWindowOut,
     AnalyticsWorkRefOut,
     AnalyticsWorkVolumesOut,
+    Role,
 )
 
 router = APIRouter(prefix="/api", tags=["analytics"])
 
 Viewer = Annotated[AuthContext, Depends(get_auth)]
+EditorUser = Annotated[AuthContext, Depends(require_role(Role.EDITOR))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
 DEFAULT_DAYS = 30
@@ -100,6 +108,19 @@ FAILED_JOBS_LIMIT = 5
 RECENT_RUNS_LIMIT = 5
 ERROR_SUMMARY_MAX = 240
 RUN_PREFIXES = ("prepass-", "translate-", "bench-", "retranslate-", "synonyms-")
+# Runs attribues a une oeuvre (pipeline, renommage, evaluation).
+WORK_RUN_PREFIXES = (
+    "prepass-",
+    "translate-",
+    "seam-",
+    "retranslate-",
+    "review-",
+    "audit-",
+    "rename-",
+    "bench-",
+    "synonyms-",
+    "repair-eval-",
+)
 _SECRET_RE = re.compile(
     r"(?i)\b(?:api[_-]?key|authorization|bearer|password|secret|token)\b"
     r"(?:\s*[:=]\s*|\s+)\S+"
@@ -127,6 +148,34 @@ def _window(days: int) -> AnalyticsWindowOut:
 
 def _run_scope(work_id: str) -> Any:
     return or_(*[RunRow.id.startswith(f"{prefix}{work_id}", autoescape=True) for prefix in RUN_PREFIXES])
+
+
+def _work_call_scope(work_id: str) -> Any:
+    run_clauses: list[Any] = []
+    for prefix in WORK_RUN_PREFIXES:
+        base = f"{prefix}{work_id}"
+        run_clauses.append(LlmCallRow.run_id == base)
+        run_clauses.append(LlmCallRow.run_id.startswith(f"{base}#", autoescape=True))
+    return or_(
+        *run_clauses,
+        LlmCallRow.job_id.in_(select(JobRow.id).where(JobRow.work_id == work_id)),
+        LlmCallRow.chapter_id.in_(select(ChapterRow.id).where(ChapterRow.work_id == work_id)),
+    )
+
+
+async def _delete_calls(session: AsyncSession, condition: Any | None) -> int:
+    count_stmt = select(func.count(LlmCallRow.id))
+    delete_stmt = delete(LlmCallRow)
+    if condition is not None:
+        count_stmt = count_stmt.where(condition)
+        delete_stmt = delete_stmt.where(condition)
+    expected = int((await session.execute(count_stmt)).scalar_one())
+    result = cast(
+        "CursorResult[Any]",
+        await session.execute(delete_stmt.execution_options(synchronize_session=False)),
+    )
+    rowcount = result.rowcount
+    return rowcount if rowcount is not None and rowcount >= 0 else expected
 
 
 def _error_summary(raw: str | None) -> str | None:
@@ -579,6 +628,33 @@ async def _resolve_work(session: AsyncSession, work_id: str | None) -> WorkRow |
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="oeuvre introuvable")
     return row
+
+
+@router.post(
+    "/analytics/reset",
+    response_model=AnalyticsResetOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def reset_analytics(
+    auth: EditorUser,
+    session: DbSession,
+    payload: AnalyticsResetIn | None = None,
+) -> AnalyticsResetOut:
+    """Supprime l'historique des appels LLM (cout et usage), pas la provenance."""
+    work_id = payload.work_id if payload else None
+    await _resolve_work(session, work_id)
+    condition = _work_call_scope(work_id) if work_id else None
+    deleted = await _delete_calls(session, condition)
+    audit.record(
+        session,
+        action="analytics.reset",
+        user_id=auth.user.id,
+        entity_type="analytics",
+        entity_id=work_id,
+        detail={"deleted": deleted, "work_id": work_id},
+    )
+    await session.flush()
+    return AnalyticsResetOut(deleted=deleted, work_id=work_id)
 
 
 @router.get("/analytics", response_model=AnalyticsOut)
