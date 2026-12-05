@@ -357,6 +357,8 @@ async def _run_translation(
                 prompts_dir=settings.prompts_dir,
                 prompt_version=settings.prompts_version,
                 on_progress=on_progress,
+                session_factory=session_factory,
+                concurrency=settings.llm_phase_concurrency,
             )
             await session.commit()
         bundle.generated_at = utcnow().isoformat()
