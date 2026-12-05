@@ -229,6 +229,7 @@ d'interaction) vérifié fichier par fichier. Seuls des **déplacements** et que
 - `pytest tests/web` : **128 tests verts** (contrats API et statique inchangés).
 - Audit de clés i18n : 0 manquant.
 - Synchronisation post-J8 (06/11) : audit G-1/G-4 (gravité, rondes persistées, lancement), réglages `audit_*`/`style_*` et journal d'audit admin ; `npm run build` et tests backend rejoués.
+- Santé système (05/12, D-W5) : la page System affiche des états réels — DB par `SELECT 1`, Temporal par RPC de santé borné, chaque backend LLM par une sonde HTTP (toute réponse = joignable, échec transport = `down`, `not_configured` distinct). Le mono-conteneur sans Temporal affiche `down` au lieu d'un faux `ok` ; aide `sys.health` et carte-guide du rôle `namer` mises à jour dans le bundle anglais.
 - Non-régression fonctionnelle : la logique applicative (mutations, payloads,
   confirmations, invalidations, polling d'import, SSE) n'a pas été modifiée — seuls
   le JSX et les classes ont bougé, hors déménagements listés §8.

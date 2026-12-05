@@ -256,6 +256,28 @@ d'environnement 0600 ou un coffre de secrets, jamais dans la crontab, un ticket
 ou un log. Les scripts masquent systematiquement le mot de passe (`***`) avant
 d'afficher une URL ; les dumps eux-memes restent sensibles.
 
+## Santé des services (D-W5)
+
+`GET /api/system/health` (écran **Système**) répond avec trois services et un
+statut global `degraded` dès qu'un service n'est pas `ok` :
+
+- **DB** : `SELECT 1` réel ; l'échec est rapporté avec un message court et sans
+  secret.
+- **Temporal** : RPC de santé du `WorkflowService`, client éphémère et timeout
+  court (`TEMPORAL_PROBE_TIMEOUT_S`, 3 s). `factory web` construit **toujours** le
+  pont Temporal réel, donc un serveur absent affiche `down`, jamais un faux `ok`.
+- **LLM** : **une sonde HTTP par backend configuré**, pas par modèle, en
+  parallèle et sans envoyer de secret. Toute réponse HTTP, y compris 401/403/404,
+  prouve que l'API est joignable ; seuls DNS/TCP/TLS/timeout/transport valent
+  `down`. Aucun backend configuré vaut `not_configured`, distinct de `down`. L'UI
+  affiche le détail par backend (statut HTTP, latence, message court).
+
+L'endpoint est **borné** et ne sonde pas en arrière-plan : il effectue ses sondes
+à la demande, sans polling ni état persistant. Le **mode durable** exige
+Temporal, un worker et une base partagée (voir `docker-compose.yml`) ; un
+déploiement mono-conteneur sans Temporal reste utilisable en local, mais la santé
+affiche honnêtement Temporal `down` (ce n'est pas une panne de la base ni du LLM).
+
 ## Points de vigilance
 
 - **LLM distant** : aucun composant LLM n'est opéré par ce projet ; la connexion aux

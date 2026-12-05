@@ -315,7 +315,7 @@
     },
     "bible.naming": {
       "title": "Naming: proposals, undecided entities, identity fallbacks",
-      "plain": "Three levels decide how a name is translated: mechanical rules first (romanisation), then the namer — a model dedicated to editorial naming — which proposes and justifies a form, then a control pass (reviewer, then council) which re-reads those proposals. The strategy tells why a form was chosen (keep, translate, transliterate, hybrid); the confidence tells how sure the namer was.",
+      "plain": "The namer — a model dedicated to editorial naming — decides every entity that has no decision yet and justifies each form. Mechanical transliteration (pinyin, Hepburn) is only a candidate list to help it, never a decision: a transliteration must reuse one of those candidates. The work's name policy is binding (keep the source form, translate, or leave it to meaning). A control pass (reviewer, then council) re-reads the proposals. The strategy tells why a form was chosen (keep, translate, transliterate, hybrid); the confidence tells how sure the namer was.",
       "steps": [
         "Entities with no decision yet show up in the header indicator. 'Run the naming on the undecided' asks the namer to fill them, then re-reads only those new decisions.",
         "The namer's proposals are marked author: namer. 'Apply the proposed forms' ratifies them under your name: the forms do not change, but a later run will never re-open them.",
@@ -734,10 +734,10 @@
     },
     "sys.health": {
       "title": "Service health",
-      "plain": "A quick check that the database, the orchestrator and the translation service answer correctly. \"Out of service\" reports an infrastructure problem, not a content problem.",
+      "plain": "Checks that the services this application depends on are reachable right now. The database answers a real query, Temporal answers a real health call with a short timeout, and each configured LLM backend is probed once over HTTP. \"ok\" means the service answered; \"out of service\" means it could not be reached; \"not configured\" is a separate state, not a failure. Any HTTP response, including 401 or 404, proves a backend is reachable; only a network, DNS, TLS or timeout failure marks it down. The check is bounded and runs on demand, never in the background.",
       "steps": [],
-      "technical": "",
-      "warning": "",
+      "technical": "DB: SELECT 1. Temporal: WorkflowService health RPC with a 3 s timeout; the web app always builds the real bridge, so a missing server shows down. LLM: one GET per configured backend, no model call and no secret; any HTTP status proves reachability. The overall status is degraded if any service is not ok. Durable mode needs Temporal, a worker and a shared database (docker-compose.yml).",
+      "warning": "A reachable backend only proves its API answers, not that a given model works. Use the model test in the Models screen for that.",
       "related": []
     },
     "sys.budget": {

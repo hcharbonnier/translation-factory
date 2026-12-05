@@ -66,7 +66,7 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       flexionné, matrice d'appel ; juge MQM multi-passes + calibration κ, routage adaptatif,
       détection d'omission, bench stratifié + piège de contamination — 18/10
 
-## 2. Nommage des entités — livré 27/10 (`N1`…`N9`, décisions D-N1…D-N9)
+## 2. Nommage des entités — livré 27/10 (`N1`…`N9`), étendu D-N10/D-N11 (`N10`/`N11`)
 
 - [x] **N1** plus de non-décision persistée (`decide()` sans repli identité)
 - [x] **N2** rôle `namer` (optionnel, repli `analyst`), `prepass/naming.py`, `prompts/v5/namer.md`,
@@ -78,7 +78,7 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 - [x] **N6** webui : colonnes stratégie/confiance, filtres, indicateur non décidées, actions en
       masse (ratification des propositions, nommage des non décidées), carte-guide `namer`
 - [x] **N7** `rename-entities` (job `rename`, CLI, aperçu borne haute, invalidation)
-- [x] **N8/N9** docs (`architecture.md` §6 en trois niveaux, `rapport.md` D-N1…D-N9, `AGENTS.md`)
+- [x] **N8/N9** docs (`architecture.md` §6 en trois niveaux, `rapport.md` D-N1…D-N11, `AGENTS.md`)
 - [x] B5 résiduel (revue au-delà de `TOP_N`, résolution des collisions) clos par N3
 - [x] **Jeu annote de noms propres par paire** (zh->fr) **livre le 02/12** :
       `tests/fixtures/naming/zh-fr.jsonl` (108 candidats : wpilot 80 plafonnes aux entites les
@@ -99,8 +99,10 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       des modeles : etiquettes d'or du proxy `sonnet-5.5`, predictions (c)/(d) deepseek/glm/mimo,
       sans recouvrement ; matrice (c)/(d) : 88 translate->translate, 0 translate->keep,
       13 keep->keep, 3 keep->translate. (a) est un contrefactuel de mesure, jamais persiste par
-      la production (D-N1). Le perimetre namer de production pour zh-s est vide (profil pinyin
-      total) : (c) desactive la persistance mecanique (D-N2) ; (c) litteral vaut (b) avec 0 appel.
+      la production (D-N1). **Caveat ferme le 05/12/2026 (D-N11)** : la pre-passe normale ne
+      persiste plus aucune decision mecanique et donne au namer tout le perimetre, avec les
+      candidats bornes et la politique de noms contraignante ; (c) et (d) decrivent desormais
+      le comportement de production, (c) litteral restant l'etat historique mesure (0 appel).
 
 ## 3. Qualité du pipeline — lots A et B (livrés en grande partie)
 
@@ -1761,6 +1763,24 @@ Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
       `keep`, `meaningful` ; entre dans le contexte et la cle du `namer` ; en serie,
       copie depuis le parent si l'enfant est `NULL`/`auto`, `translation_policy_origin`
       renseigne, choix local jamais ecrase ; migration **0032**.
+- [x] **Nommage SOTA (D-N11, 05/12)** : la translittération mécanique (pinyin/Hepburn)
+      est un **candidat** borné (forme par défaut en tête), jamais une décision en
+      pré-passe normale ; le `namer` tranche **toutes** les entités encore non
+      décidées ; `transliterate` doit réutiliser un candidat (hors liste ramené au
+      défaut, compteur/log visibles) ; politique de noms contraignante (`keep` forcé,
+      `translate` routé au conseil) ; seul le repli dégradé (prompt `namer.md` absent)
+      persiste encore une décision mécanique, de façon visible. Les décisions
+      persistées ne sont jamais re-tranchées (`rename-entities` ou nouvelle œuvre pour
+      un backfill). `confidence` renseignée pour zh/ja après pré-passe fraîche,
+      sémantique inchangée. Caveat J1 « périmètre namer vide » fermé.
+- [x] **Santé système véridique (D-W5, 05/12)** : DB via `SELECT 1` ; Temporal via un
+      RPC de santé borné (client éphémère) ; chaque backend LLM configuré sondé **une
+      fois** en HTTP, en parallèle (toute réponse, y compris 401, prouve la
+      joignabilité ; DNS/TCP/TLS/timeout/transport = `down` ; pas de sonde par
+      modèle) ; états `ok`/`down`/`not_configured` distincts ; UI par backend ; global
+      `degraded` si un service n'est pas `ok`. Le mono-conteneur sans Temporal affiche
+      `down`, plus de faux `ok`. Mode durable = Temporal + worker + base partagée
+      (`docker-compose.yml`).
 - [x] **Garde dernier admin** : PATCH refuse la retrogradation/desactivation du
       dernier admin actif (409) et DELETE refuse sa suppression (409), verrou
       `FOR UPDATE` des admins actifs, UI desactive les controles concernes.
@@ -1788,6 +1808,10 @@ Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
 - [x] **Verification** (03/12) : suite complete **2055 passes, 2 skips** ;
       `ruff` et `mypy` propres (**181 fichiers**) ; webui `npm test`
       **12 fichiers / 54 tests** et `npm run build` OK.
+- [x] **Verification docs nommage/sante** (05/12, sur `ai`) : suite complete
+      **2231 passes, 2 skips** ; `ruff` propre ; `mypy` propre (**185 fichiers**) ;
+      webui `npm run i18n:bundle` puis `npm run i18n:check` verts (1286 chaines,
+      74 libelles, 126 sujets d'aide, bundle a jour).
 - [x] **Deploiement `ai`** : conteneur `tf-web` sur l'image
       `translation-factory:litellm-669d7dc` (id `63bc2ba89de1`), base, secret et
       artefacts conserves, migrations idempotentes (colonnes 0032 et 0031 presentes),

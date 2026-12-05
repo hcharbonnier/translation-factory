@@ -22,7 +22,7 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Bloc | État | Détail |
 |---|---|---|
 | Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
-| Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; jeu annote zh->fr livre 02/12 ; ablations (a)-(d) mesurees le 02/12/2026 (section 7) |
+| Nommage des entités (`N1`–`N11`) | **Livré** | décisions §4.2 ; jeu annote zh->fr livre 02/12 ; ablations (a)-(d) mesurees le 02/12/2026 (section 7) ; D-N11 (05/12) ferme le caveat de perimetre namer |
 | Lot A (corrections de correction) | **Livre** | `A-1`...`A-8` ; marge de seconde chance mesuree le 02/12/2026 (A/B 23 fenetres : 0,05 inatteignable, gain brut non significatif) |
 | Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
 | Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
@@ -360,7 +360,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 - **D-Q9** Toute dégradation silencieuse devient visible dans le bilan du job.
 - **D-Q10** Aucune correction ne contourne un invariant.
 
-### 4.2 Nommage des entités (D-N1…D-N9) — livré
+### 4.2 Nommage des entités (D-N1…D-N11) — livré
 
 - **D-N1** Une décision n'est écrite que si elle a été tranchée : le repli « identité » n'est
   jamais persisté ; sans règle déterministe l'entité est **non décidée** (`(non décidé)`).
@@ -394,6 +394,29 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   aucune retraduction immédiate n'est déclenchée par l'écriture de la politique —
   c'est la prochaine pré-passe qui décide, la bible et le contexte de traduction ne
   changeant qu'après de nouvelles décisions.
+- **D-N11 (05/12/2026) — la translittération mécanique est un candidat, jamais une
+  décision** : l'ablation du 02/12/2026 (17,3 % d'exactitude de traitement pour la
+  mécanique seule contre 97,1 % avec le `namer`, §7 J1) montre que la décision
+  éditoriale porte le gain. La pré-passe normale ne persiste donc plus aucune
+  décision mécanique : pinyin/Hepburn produisent une liste **bornée de candidats**
+  (forme par défaut en tête, variantes d'ordre et d'espacement), jamais une forme
+  faisant autorité. Le `namer` tranche **toutes** les entités encore non décidées,
+  y compris celles qui ont un candidat ; une translittération doit **réutiliser un
+  candidat** (hors liste, elle est ramenée au candidat par défaut, compteur
+  `transliteration_normalized` et log visibles). La **politique de noms par œuvre
+  est contraignante** : `keep` est forcé déterministiquement (choix tracé, D-N5),
+  `translate` est routé au conseil par la revue, `meaningful`/`auto` ne
+  contraignent rien de plus. Le seul chemin qui persiste encore une décision
+  mécanique est le **repli dégradé visible** quand `prompts/{version}/namer.md`
+  est absent (bilan de job explicite). Les décisions déjà persistées (humaines,
+  héritées, lots précédents) ne sont **jamais re-tranchées** : un backfill des
+  anciennes bibles exige `rename-entities` ou une nouvelle œuvre, aucun rejeu
+  automatique. `confidence` est désormais renseignée pour les œuvres zh/ja après
+  une pré-passe fraîche (le namer voit tout le périmètre), avec la **même
+  sémantique** qu'avant : valeur déclarée par le namer, utilisée pour le routage
+  par risque, non calibrée. La production implémente ainsi le comportement (c)+(d)
+  de l'ablation, avec les contraintes de candidats et de politique en plus : le
+  caveat « périmètre namer de production vide pour zh-s » est **fermé**.
 
 ### 4.3 Sémantique des livraisons du lot B (font foi)
 
@@ -2027,9 +2050,14 @@ les tranche pas.
   `z-ai/glm-5.3-flash`, council `xiaomi/mimo-v2.6-pro` ; `qwen/qwen3.8-flash` (namer configure)
   a echoue en rate limit apres 14 retries, substitution de mesure uniquement, configuration de
   production inchangee. Limites : 108 noms, un seul annotateur machine, classifieur de
-  traitement grossier ; le perimetre namer de production pour zh-s est vide (le profil pinyin
-  decide tous les types), donc (c) desactive la persistance mecanique conformement a D-N2 et
-  (c) litteral vaut (b) avec 0 appel. Le harnais refuse la base `pilot.db` du depot, n'ecrit
+  traitement grossier. **Caveat ferme le 05/12/2026 (D-N11)** : la production n'est plus la
+  configuration litterale (b') ; la pre-passe normale ne persiste plus aucune decision
+  mecanique et donne au namer **tout le perimetre** (toutes les entites non decidees), avec les
+  candidats bornes et la politique de noms contraignante. (c) et (d) decrivent donc desormais
+  le comportement de production, pas seulement un contrefactuel de mesure ; (c) litteral reste
+  l'etat historique mesure (0 appel). Les mesures et leurs caveats historiques (etiquettes
+  machine, annotateur proxy unique, exactitude de traitement et non qualite de forme) sont
+  inchanges. Le harnais refuse la base `pilot.db` du depot, n'ecrit
   que sous `artifacts/` et rejoue les appels par cle d'idempotence (ordre du jeu fixe).
 - **Collisions d'alias residuelles (02/12/2026)** : mesure deterministe Aho-Corasick
   (`scripts/measure_alias_collisions.py`, artefact

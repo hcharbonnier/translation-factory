@@ -531,7 +531,7 @@
       "help": "sys.health"
     },
     "system.intro": {
-      "text": "This page gathers the settings of the production machine: the state of the services, the spending cap and the connections open on your account.",
+      "text": "This page gathers the settings of the production machine: the real state of the services (database, Temporal, LLM backends), the spending cap and the connections open on your account.",
       "context": "Introduction note at the top of the System page, listing what the page shows.",
       "help": "sys.health"
     },

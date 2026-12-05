@@ -11,9 +11,10 @@ Configurations (all measured on the same 108 fixture rows):
 (c) mechanical + namer: the production namer (`prepass.naming.name_entities`)
     decides the fixture. Doctrine D-N2 says a mechanical form is indicative,
     never a decision, so the measurement disables the mechanical decision
-    persistence step and gives the namer the whole perimeter. The
-    production-literal perimeter for zh-s is empty (the pinyin profile decides
-    every entity type); this is reported as a caveat.
+    persistence step and gives the namer the whole perimeter. This now matches
+    production (D-N11): the normal prepass never persists a mechanical decision
+    and gives the namer every undecided entity; mechanical persistence remains
+    only the visible degraded fallback when the namer prompt is absent.
 (d) mechanical + namer + council: the production review
     (`prepass.review.review_decisions`) is applied to the (c) decisions. The
     reviewer relit tout, then the council arbitrates the risky points
@@ -557,11 +558,14 @@ async def _measure(
         actions=mechanical_actions,
     )
 
-    # Production-literal (c): mechanical decisions are persisted first, so the
-    # namer perimeter is empty for zh-s and the result is identical to (b) with
-    # 0 namer calls (`test_name_entities_never_calls_when_all_decided`). The
-    # measured (c) below disables that persistence step (D-N2: a mechanical form
-    # is indicative, never a decision) to give the namer its editorial perimeter.
+    # Historical production-literal (c): before D-N11 the normal prepass
+    # persisted mechanical decisions first, so the namer perimeter was empty for
+    # zh-s and the result was identical to (b) with 0 namer calls
+    # (`test_name_entities_never_calls_when_all_decided`). Since D-N11,
+    # production gives the namer the whole perimeter (the measured (c) below);
+    # mechanical persistence remains only the visible degraded fallback when
+    # namer.md is absent. The `c_literal` counterfactual and its label are kept
+    # unchanged so the 02/12/2026 measurements stay reproducible.
     results["c_literal"] = dict(results["b"])
     results["c_literal"].update(
         {
