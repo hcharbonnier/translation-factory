@@ -295,6 +295,15 @@ def test_arabic_rtl_handling_preserves_text_semantics() -> None:
         assert mark not in out
 
 
+def test_arabic_glued_quote_role_is_scoped_to_arabic_profiles() -> None:
+    """Le rôle de guillemet collé aux lettres arabes n'altère pas le legacy `fr`."""
+    from factory.export.typography import _straight_quote_role
+
+    text = 'قال"'
+    assert _straight_quote_role(text, 3) is False
+    assert _straight_quote_role(text, 3, glued_scripts=True) is None
+
+
 def test_unknown_language_falls_back_to_explicit_identity() -> None:
     source = '"x" 50 % 1,234,567'
     profile = get_profile("sv")

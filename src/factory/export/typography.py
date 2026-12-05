@@ -104,20 +104,26 @@ def fix_apostrophes(text: str) -> str:
     return _APOS_RE.sub(APOSTROPHE, text)
 
 
-def _straight_quote_role(text: str, i: int) -> bool | None:
+def _straight_quote_role(text: str, i: int, *, glued_scripts: bool = False) -> bool | None:
     """Rôle d'un guillemet droit : ``True`` ouvrant, ``False`` fermant, ``None`` = à la profondeur.
 
     Décidé par la position (début, espace, ouverture) ou son contraire ; les
     contextes **collés** (« 他说"你好"。 », « dit :"x" ») ne sont pas déductibles
     et alternent selon la profondeur courante — les CJK n'espacent pas leurs
-    guillemets.
+    guillemets. ``glued_scripts`` étend cette indétermination aux lettres
+    arabes/devanagari **uniquement pour les profils concernés** : le
+    comportement historique `fr` reste inchangé.
     """
     if i == 0:
         return True
     prev = text[i - 1]
     if prev.isspace() or prev in "([{":
         return True
-    if _CJK_LETTER_RE.match(prev) or _GLUED_SCRIPT_LETTER_RE.match(prev) or prev in _PARITY_PREV_CHARS:
+    if (
+        _CJK_LETTER_RE.match(prev)
+        or (glued_scripts and _GLUED_SCRIPT_LETTER_RE.match(prev))
+        or prev in _PARITY_PREV_CHARS
+    ):
         return None
     return False
 
@@ -144,7 +150,9 @@ def convert_quotes(text: str, profile: TypographyProfile | None = None) -> str:
             out.append(ch)
             continue
         if ch == '"':
-            role = _straight_quote_role(text, i)
+            role = _straight_quote_role(
+                text, i, glued_scripts=profile.code in ("ar", "hi")
+            )
             # Contexte collé non déductible : ouvrant au niveau 0, fermant sinon.
             opening = (depth == 0) if role is None else role
         elif ch in _QUOTE_OPENS:
