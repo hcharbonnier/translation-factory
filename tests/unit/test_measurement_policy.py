@@ -1,0 +1,130 @@
+"""Conventions d'unites de la politique de traduction, par oeuvre.
+
+La politique de noms existante est etendue d'un objet `measurements` a six
+dimensions. Toutes les dimensions valent `original` par defaut : une oeuvre
+existante (ou une politique stockee sans `measurements`) ne change ni de
+prefixe ni de `context_hash` tant qu'un choix explicite n'est pas pose.
+"""
+
+from __future__ import annotations
+
+from factory.context.alias_index import AliasIndex
+from factory.context.assembler import Continuity, Window, assemble_context
+from factory.models.bible import Alias, Bible, Entity, EntityType, TermDecision
+from factory.models.ir import Segment, SegmentType, source_hash
+from factory.translation_policy import (
+    MEASUREMENT_DIMENSIONS,
+    default_measurements,
+    is_explicit,
+    measurement_policy_block,
+    normalize_measurements,
+    normalize_policy,
+    policy_fingerprint,
+)
+
+
+def _window() -> Window:
+    text = "Alice"
+    segment = Segment(
+        id="w1.c0001.p00001",
+        chapter_index=1,
+        index=1,
+        source_text=text,
+        source_hash=source_hash(text),
+        char_count=len(text),
+        type=SegmentType.NARRATION,
+    )
+    return Window(work_id="w1", chapter_index=1, segments=(segment,))
+
+
+def _bible() -> Bible:
+    return Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="Alice")
+        ],
+        aliases=[Alias(entity_id="e1", alias_form="Alice", frequency=10)],
+        decisions=[TermDecision(id="d1", entity_id="e1", target_form="Alicia", version=1)],
+    )
+
+
+def _assemble(policy: dict[str, object] | None = None):
+    return assemble_context(
+        window=_window(),
+        bible=_bible(),
+        alias_index=AliasIndex([("Alice", "e1")]),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v4",
+        translation_policy=policy,
+    )
+
+
+def test_default_measurements_are_original() -> None:
+    assert set(default_measurements()) == {dimension.value for dimension in MEASUREMENT_DIMENSIONS}
+    assert all(value == "original" for value in default_measurements().values())
+    assert normalize_measurements(None) == default_measurements()
+
+
+def test_legacy_policy_without_measurements_normalizes_safely() -> None:
+    normalized = normalize_policy({"characters": "keep"})
+    assert normalized["characters"] == "keep"
+    assert normalized["measurements"] == default_measurements()
+
+
+def test_unknown_measurement_value_falls_back_to_original() -> None:
+    normalized = normalize_policy(
+        {"measurements": {"distance": "furlong", "temperature": "celsius"}}
+    )
+    assert normalized["measurements"]["distance"] == "original"
+    assert normalized["measurements"]["temperature"] == "celsius"
+
+
+def test_is_explicit_covers_names_and_measurements() -> None:
+    assert not is_explicit(None)
+    assert not is_explicit({"characters": "auto", "measurements": default_measurements()})
+    assert is_explicit({"characters": "keep"})
+    assert is_explicit({"measurements": {"weight": "imperial"}})
+
+
+def test_fingerprint_includes_measurements() -> None:
+    base = policy_fingerprint(None)
+    assert policy_fingerprint({"measurements": {"distance": "metric"}}) != base
+    assert policy_fingerprint({"measurements": default_measurements()}) == base
+
+
+def test_measurement_block_lists_each_dimension_and_rule() -> None:
+    block = measurement_policy_block(
+        {"measurements": {"distance": "metric", "temperature": "celsius"}}
+    )
+    for dimension in MEASUREMENT_DIMENSIONS:
+        assert dimension.value in block
+    assert "original" in block
+    assert "conversion" in block
+
+
+def test_default_policy_keeps_context_hash_and_stable_prefix() -> None:
+    default = _assemble(None)
+    explicit_default = _assemble({"measurements": default_measurements()})
+    assert default.context_hash == explicit_default.context_hash
+    assert default.stable_prefix == explicit_default.stable_prefix
+    assert default.measurement_block == ""
+
+
+def test_measurement_change_changes_hash_and_adds_block() -> None:
+    default = _assemble(None)
+    metric = _assemble({"measurements": {"distance": "metric"}})
+    assert default.context_hash != metric.context_hash
+    assert default.stable_prefix != metric.stable_prefix
+    assert metric.measurement_block
+    assert metric.measurement_block in metric.stable_prefix
+
+
+def test_name_only_change_still_changes_hash_without_measurement_block() -> None:
+    default = _assemble(None)
+    names = _assemble({"characters": "keep"})
+    assert default.context_hash != names.context_hash
+    assert names.measurement_block == ""
