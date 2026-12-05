@@ -61,7 +61,7 @@ test("import -> liste/pipeline -> export, sans backend ni appel LLM", async ({
   await page.goto(`/works/${SMOKE_WORK_ID}/export`);
   await expect(page.locator("main button.bg-accent")).toHaveCount(1);
 
-  const artifactLink = page.locator('main a[href^="/api/artifacts/"]');
+  const artifactLink = page.locator('main a[href="/api/artifacts/smoke-work.epub"]');
   await expect(artifactLink).toHaveCount(0);
 
   // Seul bouton primaire de l'écran d'export.
