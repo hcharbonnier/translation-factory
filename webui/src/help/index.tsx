@@ -27,7 +27,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { useDialogFocus, FOCUSABLE } from "../a11y";
+import { useDialogFocus } from "../a11y";
 import { useI18n } from "../i18n";
 
 export { useSimpleMode } from "../i18n";
@@ -213,7 +213,11 @@ function useHelpPopover() {
   const pinnedRef = useRef(pinned);
   const overPanelRef = useRef(overPanel);
   const hideTimer = useRef<number | null>(null);
-  const focusMoved = useRef(false);
+
+  useDialogFocus(panelRef, undefined, open && pinned, () => {
+    setOpen(false);
+    setPinned(false);
+  });
 
   useEffect(() => {
     pinnedRef.current = pinned;
@@ -245,31 +249,14 @@ function useHelpPopover() {
 
   useEffect(() => clearHide, [clearHide]);
 
-  // Une infobulle épinglée (clic ou Entrée) contient des liens et un bouton de
-  // fermeture : le focus doit y entrer, puis revenir au déclencheur à la
-  // fermeture. Une ouverture au survol ne déplace jamais le focus.
-  useEffect(() => {
-    if (open && pinned && panelRef.current) {
-      const panel = panelRef.current;
-      const first = panel.querySelector<HTMLElement>(FOCUSABLE) ?? panel;
-      first.focus();
-      focusMoved.current = true;
-    } else if (!open && focusMoved.current) {
-      focusMoved.current = false;
-      triggerRef.current?.focus();
-    }
-    return () => {
-      if (focusMoved.current) {
-        focusMoved.current = false;
-        triggerRef.current?.focus();
-      }
-    };
-  }, [open, pinned, panelRef, triggerRef]);
-
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        // Capture + stopImmediatePropagation : l'infobulle est la couche la
+        // plus haute et ferme seule, sans fermer le dialogue qui la contient.
+        event.preventDefault();
+        event.stopImmediatePropagation();
         setOpen(false);
         setPinned(false);
         setOverPanel(false);
@@ -283,10 +270,10 @@ function useHelpPopover() {
       setPinned(false);
       setOverPanel(false);
     };
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onPointerDown);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onPointerDown);
     };
   }, [open, triggerRef, panelRef]);
@@ -701,15 +688,7 @@ function ConfirmDialog({
   const confirmRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
-  useDialogFocus(dialogRef, confirmRef);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+  useDialogFocus(dialogRef, confirmRef, true, onCancel);
 
   return (
     <div
@@ -847,15 +826,7 @@ function PromptDialog({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLFormElement | null>(null);
 
-  useDialogFocus(dialogRef, inputRef);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+  useDialogFocus(dialogRef, inputRef, true, onCancel);
 
   function submit(event: React.FormEvent) {
     event.preventDefault();

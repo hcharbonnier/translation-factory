@@ -222,8 +222,10 @@ export function LiveHud() {
   const listDialogRef = useRef<HTMLDivElement | null>(null);
   const detailDialogRef = useRef<HTMLDivElement | null>(null);
 
-  useDialogFocus(listDialogRef, undefined, open !== null && selectedCall === null);
-  useDialogFocus(detailDialogRef, undefined, selectedCall !== null);
+  useDialogFocus(listDialogRef, undefined, open !== null && selectedCall === null, () =>
+    setOpen(null),
+  );
+  useDialogFocus(detailDialogRef, undefined, selectedCall !== null, () => setSelectedCall(null));
 
   const live = useQuery({
     queryKey: ["live"],
@@ -246,20 +248,6 @@ export function LiveHud() {
   const jobsCount = asNumber(data?.jobs.count);
   const calls = (data?.llm.calls ?? []).slice(0, DETAIL_LIMIT);
   const jobs = (data?.jobs.jobs ?? []).slice(0, DETAIL_LIMIT);
-
-  useEffect(() => {
-    if (!open && !selectedCall) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (selectedCall) {
-        setSelectedCall(null);
-      } else {
-        setOpen(null);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, selectedCall]);
 
   useEffect(() => {
     if (!open && !selectedCall) return;

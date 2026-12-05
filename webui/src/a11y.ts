@@ -1,6 +1,6 @@
 /** Utilitaires d'accessibilité partagés (dialogue modal). */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 export const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -27,7 +27,13 @@ export function useDialogFocus<T extends HTMLElement>(
   containerRef: RefLike<T>,
   initialRef?: RefLike<HTMLElement>,
   enabled = true,
+  onEscape?: () => void,
 ): void {
+  const escapeRef = useRef(onEscape);
+  useEffect(() => {
+    escapeRef.current = onEscape;
+  }, [onEscape]);
+
   useEffect(() => {
     if (!enabled) return;
     const container = containerRef.current;
@@ -43,6 +49,11 @@ export function useDialogFocus<T extends HTMLElement>(
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (dialogStack[dialogStack.length - 1] !== id) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        escapeRef.current?.();
+        return;
+      }
       if (event.key !== "Tab") return;
       const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
         (node) => node.offsetParent !== null || node === document.activeElement,

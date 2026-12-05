@@ -678,21 +678,13 @@ function ModelEditDialog({
   const { t, label } = useI18n();
   const titleId = useId();
   const dialogRef = useRef<HTMLFormElement | null>(null);
-  useDialogFocus(dialogRef);
+  useDialogFocus(dialogRef, undefined, true, onCancel);
   const [form, setForm] = useState<LlmModelInput>(() => ({
     model_name: model?.model_name ?? "",
     source: model?.source ?? "manual",
     context_window: model?.context_window ?? null,
     supports_structured_output: model?.supports_structured_output ?? null,
   }));
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
