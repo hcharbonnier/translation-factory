@@ -1283,7 +1283,11 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       clos la calibration de confiance post-hoc comme negative (ECE test/challenge
       0,2565 / 0,2546 pour v7-1), sans integration ; D-J30 (04/12/2026) a applique
       l'avis consultatif au routage (le juge ne repare plus, seuls les controles
-      deterministes bloquants reparent) ; le juge reste en avis consultatif
+      deterministes bloquants reparent) ; D-J31 (05/12/2026) a execute
+      l'experience v8 (confiance par segment) et l'a close **run_invalide** par
+      defaut de harnais (segments candidate-only omis, validite tout-ou-rien),
+      pas comme negatif scientifique, avec un pre-enregistrement v8.1 a venir
+      sur approbation de l'operateur ; le juge reste en avis consultatif
       seulement.
       Origine : D-J19 (`deepseek/deepseek-v4.1-flash-1017`, kappa test 0.138 / ECE 0.715),
       D-J20 (`google/gemini-3.1-pro-preview`, 0.041 / 0.847), D-J21
@@ -1395,6 +1399,35 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       publication `flagged`. Le comparateur operationnel de l'audit juge suit la
       meme regle. Seuils, score, statuts par segment, prompts, modele, passes et
       seconde chance inchanges ; D-J27 reste en vigueur, J9/R1 restent ouverts.
+- [ ] **Mise a jour D-J31 (05/12/2026, experience v8 close `run_invalide`)** :
+      experience pre-enregistree v8 (confiance par segment, severite v7) executee
+      sur `deepseek/deepseek-v4.1-flash-1017` (backend `bk_f00815c91768`,
+      `openrouter`), protocole `3ec03a0`, harnais `c6c9667`. Verdict fige
+      **`run_invalide`** : regle d'exclusion declenchee (test 12/61 = 19,67 %
+      a 0/3 > 5 %) et couverture 3/3 test 34/61 = 55,74 % < 95 % ; donc aucun
+      `v8-B`, aucun second annotateur, aucune promotion, metriques non
+      interpretables. Cause racine : segments presents uniquement dans la
+      traduction candidate omis de `segment_acceptance`, `ParsedOutput.valid`
+      tout-ou-rien, 10/40 lots panel avec au moins une passe perdue et 5 lots
+      avec les trois, 25 segments a 0/3 (12 test, 13 dev) ; aucune panne
+      transport/5xx/troncature, 23 payloads invalides apres 2 tentatives.
+      Metriques (non interpretables) : test n=34 3/3, kappa indefini (0 repair
+      Opus), ECE 0,401765, BSS -0,580058, AUC 0,656140 ; challenge n=32 kappa
+      0,452055, ECE 0,310938, BSS -0,233684, AUC 0,710526 ; enrichi ECE
+      0,171738, BSS -0,067539 ; panel_dev ECE 0,214583. P1 echoue (kappa test
+      indefini), P2 echoue, P3 echoue (BSS), P4/P6 passent, P5 echoue
+      test/dev/enrichi. Appels/cout : 489/489 payloads, 519 tentatives HTTP,
+      466 ok, 23 erreur, 0 split, 0 not_run ; 1,16308054 USD sur plafond 25,
+      point 80 % non atteint, `consecutive_failures` 0. Note d'environnement :
+      `tf-web` recree en externe le `2026-12-05T00:49:47Z` avec l'image
+      `translation-factory:litellm-94cbaaf` (demande operateur, autre agent) ;
+      le harnais n'a pas ecrit la base de production. Suite : v8 close comme
+      **run invalide, pas negatif scientifique**, protocole non rejouable tel
+      quel ; prochain pre-enregistrement **v8.1** (interaction candidate-only /
+      validite tout-ou-rien, construction des payloads et completude par
+      segment, detection du defaut avant run payant), non concu ni execute ici,
+      sur approbation de l'operateur. J9/R1 restent ouverts ; seuils, modele et
+      passes inchanges.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit

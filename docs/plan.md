@@ -1141,6 +1141,57 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   `tests/unit/test_routing.py`, `tests/unit/test_repair_targets.py`,
   `tests/integration/test_translation_pipeline.py`,
   `tests/unit/test_audit_judge_metrics.py`.
+- **D-J31 (experience juge v8 : run invalide, defaut de harnais, 05/12/2026)** :
+  l'experience pre-enregistree v8 (refonte de la confiance par segment,
+  severite v7 conservee) a ete executee sur `deepseek/deepseek-v4.1-flash-1017`
+  (backend `bk_f00815c91768`, `openrouter`), protocole
+  `docs/preregistration-judge-confidence-v8.md` au commit `3ec03a0`, harnais
+  `scripts/audit/judge_v8.py` au commit `c6c9667`. **Verdict fige :
+  `run_invalide`.** La regle d'exclusion du protocole est declenchee : sur le
+  test, **12/61 segments a 0/3 = 19,67 %** depasse le seuil de 5 %, et le
+  prealable de couverture echoue (**34/61 = 55,74 %** a 3/3, sous 95 %). En
+  consequence, **aucun `v8-B`, aucun second annotateur, aucune promotion** ; les
+  metriques sont rapportees mais **non interpretables** car la population
+  primaire est invalide. **Cause racine** (diagnostiquee sur le journal brut et
+  les payloads figes, sans texte d'histoire reproduit) : 10 des 40 lots du panel
+  ont perdu au moins une passe et 5 lots ont perdu les trois ; le modele ne
+  renvoyait `segment_acceptance` que pour les segments presents dans la fenetre
+  source et omettait les segments presents uniquement dans la traduction
+  candidate ; `ParsedOutput.valid` etant tout-ou-rien, une omission invalide la
+  passe entiere, et 25 segments (12 test, 13 dev) tombent a 0/3. **Aucune panne
+  de transport, 5xx ni troncature** ; les 23 payloads en erreur sont des
+  `segment_acceptance` invalides (entrees omises) apres les 2 tentatives. C'est
+  une interaction harnais/payloads figes (commit `c6c9667`, payloads v7 figes),
+  pas une defaillance modele/backend, et elle n'a pas ete modifiee en cours de
+  run. **Metriques (non interpretables, primaire invalide)** : test n=34 a 3/3,
+  kappa majeur **indefini** (0 `repair` Opus dans la population test
+  survivante), ECE **0,401765** [0,253162, 0,560588], BSS **-0,580058**
+  [-1,612730, -0,139131], AUC **0,656140** ; challenge n=32, kappa **0,452055**,
+  ECE **0,310938**, BSS **-0,233684**, AUC **0,710526** ; enrichi (diagnostic)
+  ECE **0,171738**, BSS **-0,067539** ; panel_dev (diagnostic) ECE **0,214583**.
+  Predictions : **P1** echoue sur la jambe kappa test (indefini), **P2** echoue,
+  **P3** echoue sur la jambe BSS, **P4/P6** passent, **P5** echoue sur
+  test/dev/enrichi. **Appels et cout** : 489/489 payloads executes, 519
+  tentatives HTTP, 466 ok, 23 erreur, 0 split, 0 not_run ; cout
+  **1,16308054 USD** sur un plafond de 25 USD, point de controle a 80 % non
+  atteint, `consecutive_failures = 0`. **Artefacts** sur `ai`, gitignores et
+  contenant du texte d'histoire (reference de chemin seulement, contenu non
+  copie dans les docs) :
+  `<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-run-606759-61ffc09808/artifacts/audit/2026-12-04-judge-v8`
+  (`manifest.json`, `metrics.json`, `metrics.md`, `raw.jsonl`, `payloads.jsonl`,
+  `prompt_v8.md`). **Note d'environnement d'execution** : `tf-web` a ete recree
+  en externe pendant le run avec l'image `translation-factory:litellm-94cbaaf`
+  le `2026-12-05T00:49:47Z`, a la demande de l'operateur, par un autre agent ;
+  le harnais n'a pas ecrit dans la base de production. **Suite** : v8 est
+  **close comme `run_invalide`, pas comme negatif scientifique** ; le protocole
+  **ne doit pas etre rejoue tel quel**. Prochaine etape : un **pre-enregistrement
+  v8.1** qui corrige l'interaction segments presents uniquement dans la
+  candidate / validite tout-ou-rien de la passe (construction des payloads et
+  completude de la sortie par segment) et definit la detection d'un tel defaut
+  de harnais avant tout run payant ; v8.1 n'est **ni concu ni execute** par
+  cette unite, il reste soumis a l'approbation de l'operateur. **Statut** :
+  J9/R1 restent ouverts ; **aucune promotion, aucun changement de production** ;
+  seuils, modele et passes inchanges.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
