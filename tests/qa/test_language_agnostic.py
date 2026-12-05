@@ -162,6 +162,21 @@ def test_ratio_bounds_are_configurable() -> None:
     assert injected.calibration.state == "pair"
     assert injected.calibration.bounds == {"narration": [0.1, 4.0]}
 
+    # Le registre injecté traverse aussi l'exécution complète des contrôles.
+    checks = det.run_deterministic_checks(
+        window,
+        translations,
+        Bible(work_id="w1", version=1),
+        AliasIndex([]),
+        "en",
+        "fr",
+        ratio_bounds={("en", "fr"): {"narration": (0.1, 4.0)}},
+    )
+    ratio_check = next(check for check in checks if check.name == "ratio")
+    assert ratio_check.passed
+    assert ratio_check.calibration is not None
+    assert ratio_check.calibration.state == "pair"
+
 
 def test_ratio_unknown_pair_falls_back_safely() -> None:
     """Paire inconnue : défauts de la famille `other`, `warning`, aucun échec."""
