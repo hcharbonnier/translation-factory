@@ -25,6 +25,8 @@ import json
 import math
 import os
 import random
+import re
+import sqlite3
 import stat
 import statistics
 import subprocess
@@ -84,7 +86,14 @@ SENSITIVITY_SEED_OFFSET = 10_000
 DEFAULT_V7_DIR = Path("artifacts/audit/2026-12-04-rubric-v7")
 DEFAULT_ENRICHED_DIR = Path("artifacts/audit/2026-12-04-positive-enrichment-v2")
 DEFAULT_OUT = Path("artifacts/audit/2026-12-04-judge-v8")
+DEFAULT_REPAIR_OUT = Path("artifacts/audit/2026-12-04-judge-v8-repair")
 DEFAULT_PROTOCOL = Path("docs/preregistration-judge-confidence-v8.md")
+DEFAULT_REPAIR_PROTOCOL = Path("docs/preregistration-judge-v8.1-payload-repair.md")
+
+REPAIR_UNIT = "judge-v8.1-repair"
+SOURCE_WINDOW_HEADER = "== FENÊTRE SOURCE (à traduire) =="
+CANDIDATE_WINDOW_HEADER = "== TRADUCTION CANDIDATE =="
+SOURCE_ID_RE = re.compile(r"^\[(S\d+)(?:\|[^\]]*)?\]")
 
 #: Protocol section 4.5, plus the frozen v7 prompt (section 3) and the frozen
 #: payload artifacts used to rebuild the lots. Hashes are byte hashes.
@@ -3100,6 +3109,523 @@ def spec_from_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
     return load_spec(path)
 
 
+# ---------------------------------------------------------------------------
+# v8.1 payload repair (offline, deterministic)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class SegmentSource:
+    segment_id: str
+    source_text: str
+    source_hash: str
+    source_type: str
+
+
+def _sid_number(segment_id: str) -> int:
+    match = re.fullmatch(r"S(\d+)", segment_id)
+    if not match:
+        raise JudgeV8Error(f"invalid prompt segment id: {segment_id}")
+    return int(match.group(1))
+
+
+def _ids_in_lines(lines: Sequence[str]) -> list[str]:
+    out: list[str] = []
+    for line in lines:
+        match = SOURCE_ID_RE.match(line)
+        if match:
+            out.append(match.group(1))
+    return out
+
+
+def window_ids(content: str) -> tuple[list[str], list[str]]:
+    """Return (source ids, candidate ids) rendered in a v7/v8 payload window."""
+    lines = content.split("\n")
+    source_index = next(
+        (index for index, line in enumerate(lines) if SOURCE_WINDOW_HEADER in line), None
+    )
+    candidate_index = next(
+        (index for index, line in enumerate(lines) if CANDIDATE_WINDOW_HEADER in line), None
+    )
+    if source_index is None or candidate_index is None or candidate_index <= source_index:
+        raise JudgeV8Error("payload window headers not found")
+    source_ids = _ids_in_lines(lines[source_index + 1 : candidate_index])
+    candidate_end = len(lines)
+    for index in range(candidate_index + 1, len(lines)):
+        if not lines[index].strip():
+            candidate_end = index
+            break
+    candidate_ids = _ids_in_lines(lines[candidate_index + 1 : candidate_end])
+    return source_ids, candidate_ids
+
+
+def candidate_only_ids(payload: Mapping[str, Any]) -> list[str]:
+    """Candidate ids absent from the source window; empty for non-panel sets."""
+    if str(payload.get("set_name")) != "panel":
+        return []
+    messages = payload.get("messages") or []
+    user = next((message for message in messages if message.get("role") == "user"), None)
+    if user is None:
+        raise JudgeV8Error(f"payload {payload.get('audit_id')}: no user message")
+    source_ids, candidate_ids = window_ids(str(user.get("content") or ""))
+    source_set = set(source_ids)
+    missing = [segment_id for segment_id in candidate_ids if segment_id not in source_set]
+    return sorted(set(missing), key=_sid_number)
+
+
+def insert_missing_source_lines(
+    content: str, missing: Sequence[SegmentSource]
+) -> str:
+    """Insert missing source lines in ascending S-id order, preserving the rest."""
+    if not missing:
+        return content
+    lines = content.split("\n")
+    source_index = next(
+        (index for index, line in enumerate(lines) if SOURCE_WINDOW_HEADER in line), None
+    )
+    candidate_index = next(
+        (index for index, line in enumerate(lines) if CANDIDATE_WINDOW_HEADER in line), None
+    )
+    if source_index is None or candidate_index is None or candidate_index <= source_index:
+        raise JudgeV8Error("payload window headers not found")
+    block = lines[source_index + 1 : candidate_index]
+    trailing: list[str] = []
+    while block and not block[-1].strip():
+        trailing.insert(0, block.pop())
+    existing = list(block)
+    for source in sorted(missing, key=lambda item: _sid_number(item.segment_id)):
+        new_line = f"[{source.segment_id}|{source.source_type}] {source.source_text}"
+        position = len(existing)
+        for index, line in enumerate(existing):
+            match = SOURCE_ID_RE.match(line)
+            if match and _sid_number(match.group(1)) > _sid_number(source.segment_id):
+                position = index
+                break
+        existing.insert(position, new_line)
+    lines[source_index + 1 : candidate_index] = existing + trailing
+    return "\n".join(lines)
+
+
+def load_segment_sources(
+    pilot_db: Path, segment_ids: Sequence[str]
+) -> dict[str, SegmentSource]:
+    """Read the 17 source texts from a read-only pilot DB copy and verify hashes."""
+    if not pilot_db.exists():
+        raise JudgeV8Error(f"pilot DB not found: {pilot_db}")
+    wanted = sorted(set(segment_ids))
+    out: dict[str, SegmentSource] = {}
+    try:
+        connection = sqlite3.connect(f"file:{pilot_db.as_posix()}?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        raise JudgeV8Error(f"cannot open pilot DB read-only: {exc}") from exc
+    try:
+        connection.execute("PRAGMA query_only=ON")
+        for segment_id in wanted:
+            row = connection.execute(
+                "SELECT source_text, source_hash, type FROM segments WHERE id = ?",
+                (segment_id,),
+            ).fetchone()
+            if row is None:
+                raise JudgeV8Error(f"segment not found in pilot DB: {segment_id}")
+            source_text, source_hash, source_type = row
+            if not isinstance(source_text, str) or not source_text:
+                raise JudgeV8Error(f"empty source_text for segment: {segment_id}")
+            if "\n" in source_text or "\r" in source_text:
+                raise JudgeV8Error(f"multi-line source_text for segment: {segment_id}")
+            if not isinstance(source_hash, str) or not source_hash:
+                raise JudgeV8Error(f"empty source_hash for segment: {segment_id}")
+            digest = sha256_text(source_text)
+            if digest != source_hash:
+                raise JudgeV8Error(
+                    f"source_hash mismatch for segment {segment_id}: "
+                    f"{digest} != {source_hash}"
+                )
+            if not isinstance(source_type, str) or not source_type:
+                raise JudgeV8Error(f"empty type for segment: {segment_id}")
+            out[segment_id] = SegmentSource(
+                segment_id=segment_id,
+                source_text=source_text,
+                source_hash=source_hash,
+                source_type=source_type,
+            )
+    finally:
+        connection.close()
+    return out
+
+
+def _payload_line(payload: Mapping[str, Any]) -> str:
+    return json.dumps(dict(payload), ensure_ascii=False, sort_keys=True)
+
+
+def _read_payload_lines(path: Path) -> list[tuple[str, dict[str, Any]]]:
+    entries: list[tuple[str, dict[str, Any]]] = []
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise JudgeV8Error(f"{path}:{lineno}: invalid JSON ({exc})") from exc
+        if not isinstance(row, dict):
+            raise JudgeV8Error(f"{path}:{lineno}: object expected")
+        entries.append((line, row))
+    return entries
+
+
+def repair_payloads(
+    *,
+    in_dir: Path,
+    out_dir: Path,
+    pilot_db: Path,
+    dry_run: bool = False,
+    harness_commit: str | None = None,
+) -> dict[str, Any]:
+    """Repair the candidate-only source lines of the prepared v8 payloads.
+
+    Unaffected payload lines are copied byte-for-byte from the input file. Only
+    the payloads of the affected lots are rewritten, with the missing source
+    lines inserted in deterministic S-id order. The pilot DB is opened read-only
+    and every source text is verified against ``segments.source_hash``.
+    """
+    _assert_safe_out_dir(out_dir)
+    input_path = in_dir / "payloads.jsonl"
+    if not input_path.exists():
+        raise JudgeV8Error(f"missing prepared payloads: {input_path}")
+    input_manifest_path = in_dir / "manifest.json"
+    if not input_manifest_path.exists():
+        raise JudgeV8Error(f"missing prepared manifest: {input_manifest_path}")
+    input_manifest = read_json(input_manifest_path)
+    input_sha = sha256_file(input_path)
+    declared_input_sha = input_manifest.get("payloads_sha256")
+    if declared_input_sha and declared_input_sha != input_sha:
+        raise JudgeV8Error(
+            "prepared payload hash mismatch: "
+            f"{input_sha} != {declared_input_sha}"
+        )
+    entries = _read_payload_lines(input_path)
+    payloads = [row for _, row in entries]
+
+    by_base: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in payloads:
+        by_base[str(row.get("base_id"))].append(row)
+    affected: dict[str, list[str]] = {}
+    for base_id, group in by_base.items():
+        missing = candidate_only_ids(group[0])
+        if missing:
+            if len(group) != PASSES:
+                raise JudgeV8Error(
+                    f"lot {base_id}: {len(group)} payloads, expected {PASSES}"
+                )
+            affected[base_id] = missing
+    lot_id_maps: dict[str, dict[str, str]] = {}
+    for base_id in affected:
+        lot_id_maps[base_id] = {
+            str(key): str(value)
+            for key, value in (by_base[base_id][0].get("id_map") or {}).items()
+        }
+    missing_production_ids = sorted(
+        {
+            lot_id_maps[base_id][segment_id]
+            for base_id, ids in affected.items()
+            for segment_id in ids
+        }
+    )
+    sources_by_production = load_segment_sources(pilot_db, missing_production_ids)
+
+    affected_details: dict[str, list[dict[str, str]]] = {}
+    lot_sources: dict[str, list[SegmentSource]] = {}
+    for base_id, ids in affected.items():
+        id_map = lot_id_maps[base_id]
+        details: list[dict[str, str]] = []
+        items: list[SegmentSource] = []
+        for segment_id in ids:
+            production_id = id_map.get(segment_id)
+            if not production_id:
+                raise JudgeV8Error(
+                    f"lot {base_id}: prompt id {segment_id} has no production id"
+                )
+            source = sources_by_production[production_id]
+            items.append(
+                SegmentSource(
+                    segment_id=segment_id,
+                    source_text=source.source_text,
+                    source_hash=source.source_hash,
+                    source_type=source.source_type,
+                )
+            )
+            details.append(
+                {
+                    "prompt_segment_id": segment_id,
+                    "segment_id": production_id,
+                    "source_hash": source.source_hash,
+                    "type": source.source_type,
+                    "source_text_sha256": sha256_text(source.source_text),
+                }
+            )
+        lot_sources[base_id] = items
+        affected_details[base_id] = details
+
+    repaired_entries: list[tuple[str, dict[str, Any]]] = []
+    changed_ids: list[str] = []
+    changed_payloads: list[dict[str, Any]] = []
+    identical = 0
+    inserted_occurrences = 0
+    for line, row in entries:
+        base_id = str(row.get("base_id"))
+        if base_id not in affected:
+            repaired_entries.append((line, row))
+            identical += 1
+            continue
+        new_payload = dict(row)
+        messages = [dict(message) for message in row.get("messages") or []]
+        user_index = next(
+            (
+                index
+                for index, message in enumerate(messages)
+                if message.get("role") == "user"
+            ),
+            None,
+        )
+        if user_index is None:
+            raise JudgeV8Error(f"payload {row.get('audit_id')}: no user message")
+        old_content = str(messages[user_index].get("content") or "")
+        new_content = insert_missing_source_lines(
+            old_content, lot_sources[base_id]
+        )
+        if new_content == old_content:
+            raise JudgeV8Error(
+                f"payload {row.get('audit_id')}: repair produced no change"
+            )
+        messages[user_index]["content"] = new_content
+        new_payload["messages"] = messages
+        changed_ids.append(str(row.get("audit_id")))
+        inserted_occurrences += len(affected[base_id])
+        repaired_entries.append((_payload_line(new_payload), new_payload))
+        changed_payloads.append(new_payload)
+
+    for (_, old), (_, new) in zip(entries, repaired_entries, strict=True):
+        for key in (
+            "audit_id",
+            "base_id",
+            "set_name",
+            "pass_index",
+            "segment_ids",
+            "prompt_segment_ids",
+            "id_map",
+        ):
+            if old.get(key) != new.get(key):
+                raise JudgeV8Error(
+                    f"payload {old.get('audit_id')}: {key} changed during repair"
+                )
+
+    inserted_lines = sum(len(ids) for ids in affected.values())
+    out_dir.mkdir(parents=True, exist_ok=True)
+    repaired_text = "".join(line + "\n" for line, _ in repaired_entries)
+    _atomic_write_text(out_dir / "payloads.jsonl", repaired_text)
+    _atomic_write_text(
+        out_dir / "payloads_repair.jsonl",
+        "".join(_payload_line(row) + "\n" for row in changed_payloads),
+    )
+    prompt_in = in_dir / "prompt_v8.md"
+    if prompt_in.exists():
+        _atomic_write_text(out_dir / "prompt_v8.md", prompt_in.read_text(encoding="utf-8"))
+
+    repaired_sha = sha256_file(out_dir / "payloads.jsonl")
+    repair_protocol_commit = _git_commit_for_path(_repo_root() / DEFAULT_REPAIR_PROTOCOL)
+    repair_manifest = {
+        "unit": REPAIR_UNIT,
+        "created_at": utcnow(),
+        "input_dir": str(in_dir),
+        "input_payloads_sha256": input_sha,
+        "input_payloads_count": len(entries),
+        "repaired_payloads_sha256": repaired_sha,
+        "repaired_payloads_count": len(repaired_entries),
+        "changed_payload_count": len(changed_ids),
+        "identical_payload_count": identical,
+        "missing_source_count": len(missing_production_ids),
+        "affected_lot_count": len(affected),
+        "inserted_line_count": inserted_lines,
+        "inserted_line_occurrences": inserted_occurrences,
+        "affected_lots": sorted(affected),
+        "affected_details": affected_details,
+        "changed_payload_ids": changed_ids,
+        "segments": [
+            {
+                "segment_id": detail["segment_id"],
+                "source_hash": detail["source_hash"],
+                "type": detail["type"],
+                "source_text_sha256": detail["source_text_sha256"],
+            }
+            for detail in (
+                affected_details[base_id][index]
+                for base_id in sorted(affected_details)
+                for index in range(len(affected_details[base_id]))
+            )
+        ],
+        "insertion_rule": (
+            "ascending S-id insertion before the first greater existing source id"
+        ),
+        "network_calls": 0,
+        "dry_run": bool(dry_run),
+        "v8_protocol_commit": input_manifest.get("protocol_commit"),
+        "v8_protocol_sha256": input_manifest.get("protocol_sha256"),
+        "v8_harness_commit": input_manifest.get("harness_commit")
+        or input_manifest.get("git_commit"),
+        "harness_commit": harness_commit or _git_commit(),
+        "repair_protocol_path": str(DEFAULT_REPAIR_PROTOCOL),
+        "repair_protocol_commit": repair_protocol_commit,
+    }
+    write_json(out_dir / "repair_manifest.json", repair_manifest)
+
+    report = {
+        "status": "repair-dry-run" if dry_run else "repaired",
+        "created_at": utcnow(),
+        "network_calls": 0,
+        "input_payloads": len(entries),
+        "repaired_payloads": len(repaired_entries),
+        "changed_payloads": len(changed_ids),
+        "identical_payloads": identical,
+        "affected_lots": len(affected),
+        "missing_source_lines": len(missing_production_ids),
+        "inserted_lines": inserted_lines,
+        "inserted_line_occurrences": inserted_occurrences,
+        "input_payloads_sha256": input_sha,
+        "repaired_payloads_sha256": repaired_sha,
+    }
+    write_json(out_dir / "repair_report.json", report)
+
+    full_manifest = dict(input_manifest)
+    for key in (
+        "run",
+        "verdict",
+        "metrics_sha256",
+        "second_annotator",
+        "score_deferred",
+    ):
+        full_manifest.pop(key, None)
+    full_manifest.update(
+        {
+            "unit": REPAIR_UNIT,
+            "created_at": utcnow(),
+            "status": "repair-dry-run" if dry_run else "prepared",
+            "payloads_sha256": repaired_sha,
+            "calls": len(repaired_entries),
+            "repair": {
+                "input_payloads_sha256": input_sha,
+                "repaired_payloads_sha256": repaired_sha,
+                "changed_payload_count": len(changed_ids),
+                "affected_lots": sorted(affected),
+                "changed_payload_ids": changed_ids,
+                "repair_protocol_path": str(DEFAULT_REPAIR_PROTOCOL),
+                "repair_protocol_commit": repair_protocol_commit,
+            },
+        }
+    )
+    write_json(out_dir / "manifest.json", full_manifest)
+
+    if not dry_run:
+        run_dir = out_dir / "run"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        _atomic_write_text(
+            run_dir / "payloads.jsonl",
+            "".join(_payload_line(row) + "\n" for row in changed_payloads),
+        )
+        if prompt_in.exists():
+            _atomic_write_text(
+                run_dir / "prompt_v8.md", prompt_in.read_text(encoding="utf-8")
+            )
+        run_manifest = dict(full_manifest)
+        run_manifest.update(
+            {
+                "created_at": utcnow(),
+                "status": "prepared",
+                "payloads_sha256": sha256_file(run_dir / "payloads.jsonl"),
+                "calls": len(changed_payloads),
+            }
+        )
+        write_json(run_dir / "manifest.json", run_manifest)
+
+    return report
+
+
+def merge_raw_rows(
+    old_rows: Sequence[Mapping[str, Any]],
+    new_rows: Sequence[Mapping[str, Any]],
+    affected_base_ids: Iterable[str],
+    changed_payload_ids: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Keep unaffected v8 rows, discard all affected-lot v8 rows, append new rows."""
+    affected = {str(base_id) for base_id in affected_base_ids}
+    merged: list[dict[str, Any]] = []
+    for row in old_rows:
+        if str(row.get("base_id")) in affected:
+            continue
+        merged.append(dict(row))
+    for row in new_rows:
+        base_id = str(row.get("base_id"))
+        if base_id not in affected:
+            raise JudgeV8Error(
+                f"new raw row for a non-affected lot: {row.get('audit_id')}"
+            )
+        merged.append(dict(row))
+    if changed_payload_ids is not None:
+        expected = {str(audit_id) for audit_id in changed_payload_ids}
+        got = {
+            str(row.get("audit_id"))
+            for row in new_rows
+            if str(row.get("base_id")) in affected
+        }
+        if got != expected:
+            missing = sorted(expected - got)
+            extra = sorted(got - expected)
+            raise JudgeV8Error(
+                f"new raw coverage mismatch: missing={missing} extra={extra}"
+            )
+    return merged
+
+
+def merge(
+    *,
+    in_dir: Path,
+    repair_dir: Path,
+    new_raw: Path,
+    merged_raw: Path,
+) -> dict[str, Any]:
+    """Merge the 456 unaffected v8 rows with the 33 repaired rows."""
+    _assert_safe_out_dir(merged_raw.parent)
+    repair_manifest = read_json(repair_dir / "repair_manifest.json")
+    affected = [str(base_id) for base_id in repair_manifest.get("affected_lots") or []]
+    changed = [
+        str(audit_id) for audit_id in repair_manifest.get("changed_payload_ids") or []
+    ]
+    old_raw_path = in_dir / "raw.jsonl"
+    if not old_raw_path.exists():
+        raise JudgeV8Error(f"missing v8 raw journal: {old_raw_path}")
+    if not new_raw.exists():
+        raise JudgeV8Error(f"missing repaired raw journal: {new_raw}")
+    old_rows = read_jsonl(old_raw_path)
+    new_rows = read_jsonl(new_raw)
+    affected_set = set(affected)
+    discarded = sum(
+        1 for row in old_rows if str(row.get("base_id")) in affected_set
+    )
+    merged = merge_raw_rows(old_rows, new_rows, affected, changed)
+    write_jsonl(merged_raw, merged)
+    report = {
+        "status": "merged",
+        "created_at": utcnow(),
+        "network_calls": 0,
+        "old_raw_rows": len(old_rows),
+        "old_rows_discarded": discarded,
+        "old_rows_kept": len(old_rows) - discarded,
+        "new_raw_rows": len(new_rows),
+        "merged_raw_rows": len(merged),
+        "affected_lot_count": len(affected),
+        "changed_payload_count": len(changed),
+        "merged_raw_sha256": sha256_file(merged_raw),
+    }
+    write_json(repair_dir / "merge_report.json", report)
+    return report
+
+
 def score(
     *,
     v7_dir: Path,
@@ -3151,11 +3677,16 @@ def build_parser() -> argparse.ArgumentParser:
         "command",
         nargs="?",
         default="dry-run",
-        choices=("prepare", "run", "score", "dry-run"),
+        choices=("prepare", "run", "score", "dry-run", "repair", "merge"),
     )
     parser.add_argument("--v7-dir", type=Path, default=DEFAULT_V7_DIR)
     parser.add_argument("--enriched-dir", type=Path, default=DEFAULT_ENRICHED_DIR)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--in-dir", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--repair-out", type=Path, default=DEFAULT_REPAIR_OUT)
+    parser.add_argument("--pilot-db", type=Path, default=None)
+    parser.add_argument("--new-raw", type=Path, default=None)
+    parser.add_argument("--merged-raw", type=Path, default=None)
     parser.add_argument("--protocol", type=Path, default=DEFAULT_PROTOCOL)
     parser.add_argument("--spec", type=Path, default=None)
     parser.add_argument("--raw", type=Path, default=None)
@@ -3171,6 +3702,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--second-annotator-model", default=None)
     parser.add_argument("--second-annotator-key-file", type=Path, default=None)
     parser.add_argument("--harness-commit", default=None)
+    parser.add_argument("--no-score", action="store_true")
     return parser
 
 
@@ -3217,6 +3749,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             resamples=args.resamples,
         )
         print(json.dumps({"verdict": metrics["classification"]["verdict"]}, indent=1))
+        return 0
+    if args.command == "repair":
+        if args.pilot_db is None:
+            raise JudgeV8Error("repair requires --pilot-db (read-only pilot DB copy)")
+        report = repair_payloads(
+            in_dir=args.in_dir,
+            out_dir=args.repair_out,
+            pilot_db=args.pilot_db,
+            dry_run=args.dry_run,
+            harness_commit=args.harness_commit,
+        )
+        print(json.dumps(report, indent=1))
+        return 0
+    if args.command == "merge":
+        if args.new_raw is None:
+            raise JudgeV8Error("merge requires --new-raw (repaired raw journal)")
+        merged_raw = args.merged_raw or (args.repair_out / "raw_merged.jsonl")
+        report = merge(
+            in_dir=args.in_dir,
+            repair_dir=args.repair_out,
+            new_raw=args.new_raw,
+            merged_raw=merged_raw,
+        )
+        print(json.dumps(report, indent=1))
         return 0
     if args.command == "run":
         if not (args.out / "manifest.json").exists():
@@ -3294,6 +3850,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if summary["blocked"]:
             print(json.dumps({"status": "BLOCKED", **manifest["run"]}, indent=1))
             return 3
+        if args.no_score:
+            manifest["score_deferred"] = True
+            write_json(args.out / "manifest.json", manifest)
+            print(
+                json.dumps(
+                    {"status": "done", "score": "deferred", **manifest["run"]},
+                    indent=1,
+                )
+            )
+            return 0
         metrics = score(
             v7_dir=args.v7_dir,
             enriched_dir=args.enriched_dir,

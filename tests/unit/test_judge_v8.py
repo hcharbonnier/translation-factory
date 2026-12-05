@@ -6,6 +6,7 @@ import asyncio
 import json
 import math
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -1420,3 +1421,380 @@ def test_protocol_commit_is_asserted() -> None:
     jv8.verify_protocol_commit(jv8.PROTOCOL_COMMIT_FULL)
     with pytest.raises(jv8.JudgeV8Error, match="protocol commit"):
         jv8.verify_protocol_commit("deadbeef")
+
+# ---------------------------------------------------------------------------
+# v8.1 payload repair
+# ---------------------------------------------------------------------------
+REPAIR_MISSING_COUNTS = (1, 3, 2, 2, 2, 1, 2, 1, 1, 1, 1)
+
+
+def _repair_content(
+    source_ids: list[str], candidate_ids: list[str], texts: dict[str, str]
+) -> str:
+    lines = [jv8.SOURCE_WINDOW_HEADER]
+    for segment_id in source_ids:
+        lines.append(f"[{segment_id}|narration] {texts[segment_id]}")
+    lines.append("")
+    lines.append(jv8.CANDIDATE_WINDOW_HEADER)
+    for segment_id in candidate_ids:
+        lines.append(f"[{segment_id}] Cible {segment_id}.")
+    lines.append("")
+    lines.append("Angle d'abord l'exactitude du sens et la completude.")
+    lines.append("")
+    lines.append("Langue de sortie : francais.")
+    return "\n".join(lines) + "\n"
+
+
+def _repair_payload(
+    base_id: str,
+    pass_index: int,
+    source_ids: list[str],
+    candidate_ids: list[str],
+    texts: dict[str, str],
+    id_map: dict[str, str],
+) -> dict:
+    return {
+        "audit_id": f"{base_id}.v8p{pass_index + 1}of{jv8.PASSES}",
+        "base_id": base_id,
+        "set_name": "panel",
+        "pass_index": pass_index,
+        "passes": jv8.PASSES,
+        "segment_ids": [id_map[segment_id] for segment_id in candidate_ids],
+        "prompt_segment_ids": list(candidate_ids),
+        "id_map": dict(id_map),
+        "messages": [
+            {"role": "system", "content": "prompt v8"},
+            {
+                "role": "user",
+                "content": _repair_content(source_ids, candidate_ids, texts),
+            },
+        ],
+        "prompt_sha256": "p" * 64,
+    }
+
+
+def _build_repair_fixture(
+    root: Path, *, tamper: bool = False
+) -> tuple[Path, Path, list[dict]]:
+    root.mkdir(parents=True, exist_ok=True)
+    db_path = root / "pilot.db"
+    connection = sqlite3.connect(db_path)
+    connection.execute(
+        "CREATE TABLE segments ("
+        "id TEXT PRIMARY KEY, source_text TEXT, source_hash TEXT, type TEXT)"
+    )
+    payloads: list[dict] = []
+    missing_seen = 0
+    lot_index = 0
+    for count in REPAIR_MISSING_COUNTS:
+        base_id = f"lot{lot_index:02d}"
+        source_ids = ["S0001"]
+        missing = [f"S{2 + offset:04d}" for offset in range(count)]
+        candidate_ids = source_ids + missing
+        texts: dict[str, str] = {}
+        id_map: dict[str, str] = {}
+        for offset, segment_id in enumerate(candidate_ids):
+            production_id = f"wfake.c{lot_index:03d}.p{offset + 1:05d}"
+            id_map[segment_id] = production_id
+            text = f"Texte source {production_id}."
+            texts[segment_id] = text
+            digest = jv8.sha256_text(text)
+            if tamper and missing_seen == 0 and segment_id == missing[0]:
+                digest = "0" * 64
+            connection.execute(
+                "INSERT INTO segments VALUES (?, ?, ?, ?)",
+                (production_id, text, digest, "narration"),
+            )
+            if segment_id in missing:
+                missing_seen += 1
+        for pass_index in range(jv8.PASSES):
+            payloads.append(
+                _repair_payload(
+                    base_id, pass_index, source_ids, candidate_ids, texts, id_map
+                )
+            )
+        lot_index += 1
+    for lot in range(lot_index, lot_index + 152):
+        base_id = f"lot{lot:03d}"
+        production_id = f"wfake.c{lot:03d}.p00001"
+        text = f"Texte source {production_id}."
+        connection.execute(
+            "INSERT INTO segments VALUES (?, ?, ?, ?)",
+            (production_id, text, jv8.sha256_text(text), "narration"),
+        )
+        texts = {"S0001": text}
+        id_map = {"S0001": production_id}
+        for pass_index in range(jv8.PASSES):
+            payloads.append(
+                _repair_payload(
+                    base_id, pass_index, ["S0001"], ["S0001"], texts, id_map
+                )
+            )
+    connection.commit()
+    connection.close()
+
+    in_dir = root / "in"
+    in_dir.mkdir()
+    jv8.write_jsonl(in_dir / "payloads.jsonl", payloads)
+    (in_dir / "prompt_v8.md").write_text("prompt v8", encoding="utf-8")
+    jv8.write_json(
+        in_dir / "manifest.json",
+        {
+            "unit": "judge-v8-harness",
+            "prompt_sha256": "p" * 64,
+            "protocol_commit": jv8.PROTOCOL_COMMIT_FULL,
+            "protocol_sha256": "q" * 64,
+            "harness_commit": "c6c96677abb5c37870a1a705dc4b043199417f18",
+            "calls": len(payloads),
+            "spec": {"frozen": True, "sha256": "x" * 64},
+            "inputs": {},
+            "datasets": {},
+            "batches": {"panel": 163},
+            "lot_composition": [],
+            "lot_composition_sha256": "y" * 64,
+        },
+    )
+    return in_dir, db_path, payloads
+
+
+@pytest.fixture(scope="module")
+def repair_fixture(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, list[dict]]:
+    return _build_repair_fixture(tmp_path_factory.mktemp("judge_v8_repair"))
+
+
+def _user_content(payload: dict) -> str:
+    return next(
+        message["content"]
+        for message in payload["messages"]
+        if message["role"] == "user"
+    )
+
+
+def test_repair_counts_and_inventory(repair_fixture, tmp_path: Path) -> None:
+    in_dir, db_path, payloads = repair_fixture
+    out_dir = tmp_path / "out"
+    report = jv8.repair_payloads(
+        in_dir=in_dir, out_dir=out_dir, pilot_db=db_path
+    )
+    assert report["network_calls"] == 0
+    assert report["input_payloads"] == 489
+    assert report["repaired_payloads"] == 489
+    assert report["changed_payloads"] == 33
+    assert report["identical_payloads"] == 456
+    assert report["affected_lots"] == 11
+    assert report["missing_source_lines"] == 17
+    assert report["inserted_lines"] == 17
+    assert report["inserted_line_occurrences"] == 51
+    assert len(jv8.read_jsonl(out_dir / "payloads.jsonl")) == 489
+    assert len(jv8.read_jsonl(out_dir / "payloads_repair.jsonl")) == 33
+    manifest = jv8.read_json(out_dir / "repair_manifest.json")
+    assert len(manifest["changed_payload_ids"]) == 33
+    assert len(manifest["affected_lots"]) == 11
+    assert len(manifest["segments"]) == 17
+    assert manifest["input_payloads_count"] == 489
+    assert manifest["repaired_payloads_count"] == 489
+
+
+def test_repair_inserts_exactly_17_source_lines(repair_fixture, tmp_path: Path) -> None:
+    in_dir, db_path, payloads = repair_fixture
+    out_dir = tmp_path / "out"
+    jv8.repair_payloads(in_dir=in_dir, out_dir=out_dir, pilot_db=db_path)
+    repaired = {
+        payload["audit_id"]: payload
+        for payload in jv8.read_jsonl(out_dir / "payloads.jsonl")
+    }
+    inserted: dict[str, int] = {}
+    for payload in payloads:
+        after = repaired[payload["audit_id"]]
+        source_before, candidate_before = jv8.window_ids(_user_content(payload))
+        source_after, candidate_after = jv8.window_ids(_user_content(after))
+        assert candidate_before == candidate_after
+        inserted[payload["base_id"]] = len(source_after) - len(source_before)
+        assert set(source_after) == set(candidate_after)
+    assert sum(inserted.values()) == 17
+
+
+def test_repair_unaffected_payloads_are_byte_identical(
+    repair_fixture, tmp_path: Path
+) -> None:
+    in_dir, db_path, _ = repair_fixture
+    out_dir = tmp_path / "out"
+    jv8.repair_payloads(in_dir=in_dir, out_dir=out_dir, pilot_db=db_path)
+    manifest = jv8.read_json(out_dir / "repair_manifest.json")
+    affected = set(manifest["affected_lots"])
+    input_lines = {
+        row["audit_id"]: line
+        for line, row in jv8._read_payload_lines(in_dir / "payloads.jsonl")
+    }
+    output_lines = {
+        row["audit_id"]: line
+        for line, row in jv8._read_payload_lines(out_dir / "payloads.jsonl")
+    }
+    identical = 0
+    for audit_id, line in input_lines.items():
+        base_id = audit_id.split(".v8p", 1)[0]
+        if base_id in affected:
+            assert output_lines[audit_id] != line
+        else:
+            assert output_lines[audit_id] == line
+            identical += 1
+    assert identical == 456
+
+
+def test_repair_manifest_hashes_are_stable(repair_fixture, tmp_path: Path) -> None:
+    in_dir, db_path, _ = repair_fixture
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    jv8.repair_payloads(in_dir=in_dir, out_dir=first, pilot_db=db_path)
+    jv8.repair_payloads(in_dir=in_dir, out_dir=second, pilot_db=db_path)
+    assert jv8.sha256_file(first / "payloads.jsonl") == jv8.sha256_file(
+        second / "payloads.jsonl"
+    )
+    left = jv8.read_json(first / "repair_manifest.json")
+    right = jv8.read_json(second / "repair_manifest.json")
+    for key in (
+        "input_payloads_sha256",
+        "repaired_payloads_sha256",
+        "changed_payload_ids",
+        "affected_lots",
+        "segments",
+        "inserted_line_count",
+        "missing_source_count",
+    ):
+        assert left[key] == right[key]
+
+
+def test_repair_source_hash_mismatch_fails_closed(tmp_path: Path) -> None:
+    in_dir, db_path, _ = _build_repair_fixture(tmp_path, tamper=True)
+    out_dir = tmp_path / "out"
+    with pytest.raises(jv8.JudgeV8Error, match="source_hash mismatch"):
+        jv8.repair_payloads(in_dir=in_dir, out_dir=out_dir, pilot_db=db_path)
+    assert not (out_dir / "payloads.jsonl").exists()
+    assert not (out_dir / "payloads_repair.jsonl").exists()
+
+
+def test_repair_dry_run_has_no_network(
+    repair_fixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    in_dir, db_path, _ = repair_fixture
+    constructed: list[bool] = []
+
+    class _NoClient:
+        def __init__(self, *args, **kwargs):
+            constructed.append(True)
+            raise AssertionError("network client must not be constructed")
+
+    monkeypatch.setattr(jv8, "HttpJudgeClient", _NoClient)
+    out_dir = tmp_path / "out"
+    report = jv8.repair_payloads(
+        in_dir=in_dir, out_dir=out_dir, pilot_db=db_path, dry_run=True
+    )
+    assert report["network_calls"] == 0
+    assert constructed == []
+    assert not (out_dir / "run").exists()
+
+
+def test_repair_population_ids_unchanged(repair_fixture, tmp_path: Path) -> None:
+    in_dir, db_path, payloads = repair_fixture
+    out_dir = tmp_path / "out"
+    jv8.repair_payloads(in_dir=in_dir, out_dir=out_dir, pilot_db=db_path)
+    repaired = {
+        payload["audit_id"]: payload
+        for payload in jv8.read_jsonl(out_dir / "payloads.jsonl")
+    }
+    assert len(repaired) == len(payloads)
+    for payload in payloads:
+        after = repaired[payload["audit_id"]]
+        for key in (
+            "audit_id",
+            "base_id",
+            "set_name",
+            "pass_index",
+            "segment_ids",
+            "prompt_segment_ids",
+            "id_map",
+        ):
+            assert after[key] == payload[key]
+
+
+def test_merge_discards_old_affected_rows(repair_fixture, tmp_path: Path) -> None:
+    in_dir, db_path, payloads = repair_fixture
+    repair_dir = tmp_path / "repair"
+    jv8.repair_payloads(in_dir=in_dir, out_dir=repair_dir, pilot_db=db_path)
+    manifest = jv8.read_json(repair_dir / "repair_manifest.json")
+    affected = set(manifest["affected_lots"])
+    changed = list(manifest["changed_payload_ids"])
+
+    old_rows = [
+        {
+            "audit_id": payload["audit_id"],
+            "base_id": payload["base_id"],
+            "status": "ok",
+            "marker": "old",
+        }
+        for payload in payloads
+    ]
+    new_rows = [
+        {
+            "audit_id": payload["audit_id"],
+            "base_id": payload["base_id"],
+            "status": "ok",
+            "marker": "new",
+        }
+        for payload in payloads
+        if payload["base_id"] in affected
+    ]
+    merged = jv8.merge_raw_rows(old_rows, new_rows, affected, changed)
+    assert len(merged) == 489
+    assert not any(
+        row["base_id"] in affected and row["marker"] == "old" for row in merged
+    )
+    for row in merged:
+        if row["base_id"] in affected:
+            assert row["marker"] == "new"
+        else:
+            assert row["marker"] == "old"
+    assert {row["audit_id"] for row in merged} == {
+        payload["audit_id"] for payload in payloads
+    }
+
+    jv8.write_jsonl(in_dir / "raw.jsonl", old_rows)
+    new_raw = tmp_path / "new_raw.jsonl"
+    jv8.write_jsonl(new_raw, new_rows)
+    merged_raw = tmp_path / "merged.jsonl"
+    report = jv8.merge(
+        in_dir=in_dir,
+        repair_dir=repair_dir,
+        new_raw=new_raw,
+        merged_raw=merged_raw,
+    )
+    assert report["old_rows_discarded"] == 33
+    assert report["old_rows_kept"] == 456
+    assert report["new_raw_rows"] == 33
+    assert report["merged_raw_rows"] == 489
+    assert len(jv8.read_jsonl(merged_raw)) == 489
+
+
+def test_merge_refuses_new_rows_outside_affected_lots(
+    repair_fixture, tmp_path: Path
+) -> None:
+    in_dir, db_path, payloads = repair_fixture
+    repair_dir = tmp_path / "repair"
+    jv8.repair_payloads(in_dir=in_dir, out_dir=repair_dir, pilot_db=db_path)
+    manifest = jv8.read_json(repair_dir / "repair_manifest.json")
+    affected = set(manifest["affected_lots"])
+    unchanged = next(
+        payload for payload in payloads if payload["base_id"] not in affected
+    )
+    with pytest.raises(jv8.JudgeV8Error, match="non-affected lot"):
+        jv8.merge_raw_rows(
+            [],
+            [
+                {
+                    "audit_id": unchanged["audit_id"],
+                    "base_id": unchanged["base_id"],
+                    "status": "ok",
+                }
+            ],
+            affected,
+        )
