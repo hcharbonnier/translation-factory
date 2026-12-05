@@ -10,7 +10,7 @@ import {
   type LiveSnapshot,
 } from "../api";
 import { useI18n } from "../i18n";
-import { Chip, cn, JOB_STATUS_KEYS, StatusPill } from "../ui";
+import { Chip, cn, JOB_STATUS_KEYS, LLM_CALL_STATUS_KEYS, StatusPill } from "../ui";
 
 /** Intervalle de rafraichissement des compteurs (fenetre visible uniquement). */
 const IDLE_POLL_MS = 4000;
@@ -106,7 +106,7 @@ function LlmCallDetailBody({
   onCopy: () => void;
   copyState: "idle" | "copied" | "failed";
 }) {
-  const { t, locale } = useI18n();
+  const { t, label, locale } = useI18n();
   const request = prettyPayload(detail.request_payload);
   const response = prettyPayload(detail.response_payload);
   const thinking =
@@ -121,7 +121,11 @@ function LlmCallDetailBody({
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-4">
         <MetaItem label={t("hud.col.role")}>{detail.role || call.role}</MetaItem>
         <MetaItem label={t("hud.col.model")}>{detail.model || call.model}</MetaItem>
-        <MetaItem label={t("hud.detail.status")}>{detail.status}</MetaItem>
+        <MetaItem label={t("hud.detail.status")}>
+          {LLM_CALL_STATUS_KEYS[detail.status]
+            ? label(LLM_CALL_STATUS_KEYS[detail.status])
+            : detail.status}
+        </MetaItem>
         <MetaItem label={t("hud.col.duration")}>
           {formatDuration(asNumber(detail.elapsed_ms ?? call.elapsed_ms), locale)}
         </MetaItem>
@@ -372,6 +376,7 @@ export function LiveHud() {
                           <tr className="border-b border-line text-start text-xs uppercase tracking-wide text-ink-mute">
                             <th scope="col" className="px-2 py-2">{t("hud.col.role")}</th>
                             <th scope="col" className="px-2 py-2">{t("hud.col.model")}</th>
+                            <th scope="col" className="px-2 py-2">{t("hud.col.status")}</th>
                             <th scope="col" className="px-2 py-2">{t("hud.col.run")}</th>
                             <th scope="col" className="px-2 py-2">{t("hud.col.backend")}</th>
                             <th scope="col" className="px-2 py-2">{t("hud.col.duration")}</th>
@@ -400,6 +405,16 @@ export function LiveHud() {
                             >
                               <td className="px-2 py-2 font-medium text-ink">{call.role}</td>
                               <td className="ui-mono px-2 py-2 text-ink-soft">{call.model}</td>
+                              <td className="px-2 py-2">
+                                <StatusPill
+                                  status={call.status}
+                                  label={
+                                    LLM_CALL_STATUS_KEYS[call.status]
+                                      ? label(LLM_CALL_STATUS_KEYS[call.status])
+                                      : call.status
+                                  }
+                                />
+                              </td>
                               <td className="ui-mono px-2 py-2 text-ink-mute">
                                 {call.run_id ? call.run_id.slice(0, 8) : "--"}
                               </td>

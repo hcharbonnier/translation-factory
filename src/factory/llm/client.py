@@ -1775,12 +1775,15 @@ class LlmGateway:
         if self._limiter is None:
             return await self._dispatch(
                 model, body, tool=tool, structured=structured, conn=target_conn,
-                max_attempts=max_attempts, capture=capture,
+                max_attempts=max_attempts, capture=capture, token=token,
             )
         # File d'attente : au plus N requêtes en vol vers le backend, les autres
         # patientent ici ; chaque tentative passe par la file. Porte d'affinité :
         # la place est demandée **pour ce modèle** — les requêtes d'un même modèle
         # se suivent (O2), avec une borne d'équité.
+        # HUD : tant que la place n'est pas obtenue, l'appel est `queued` (et non
+        # `running`) — le plafond de concurrence explique la file, pas le debit.
+        inflight.set_phase(token, "queued")
         if isinstance(self._limiter, ModelAffinityGate):
             async with self._limiter.slot(model):
                 return await self._dispatch(
@@ -1993,7 +1996,15 @@ class LlmGateway:
             if target.rate_limit_per_second is not None
             else self._rate_limit_per_second
         )
+        # HUD : la phase distingue l'attente de creneau (`rate_limited`) de
+        # l'emission reelle (`running`). Le debit ne change pas : seule la phase
+        # affichee differe ; `acquire` reste appele exactement comme avant.
+        if effective_rate > 0:
+            inflight.set_phase(token, "rate_limited")
+        else:
+            inflight.set_phase(token, "running")
         await self._rate_limiters.acquire(target.bucket_key, effective_rate)
+        inflight.set_phase(token, "running")
 
         start = time.perf_counter()
         try:

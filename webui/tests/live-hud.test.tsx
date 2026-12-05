@@ -31,6 +31,7 @@ const SNAPSHOT = {
         started_at: "2026-01-01T12:00:00+00:00",
         elapsed_ms: 1500,
         thinking: true,
+        status: "running",
       },
       {
         id: "call-2",
@@ -41,6 +42,7 @@ const SNAPSHOT = {
         started_at: "2026-01-01T12:00:01+00:00",
         elapsed_ms: 300,
         thinking: false,
+        status: "rate_limited",
       },
     ],
   },
@@ -105,12 +107,27 @@ const UNAVAILABLE = {
   reason: "debug payloads disabled (llm_debug_payloads off)",
 };
 
-function mockLive(body: unknown, detail: unknown = DETAIL) {
+const RATE_DETAIL = {
+  ...DETAIL,
+  id: "call-2",
+  role: "judge",
+  model: "m/two",
+  status: "rate_limited",
+};
+
+function mockLive(
+  body: unknown,
+  detail: unknown = DETAIL,
+  detailsById: Record<string, unknown> = {},
+) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const path = pathOf(input);
     if (path === "/api/locales") return json({ locales: [] });
     if (path === "/api/live") return json(body);
-    if (path.startsWith("/api/live/llm/")) return json(detail);
+    if (path.startsWith("/api/live/llm/")) {
+      const id = decodeURIComponent(path.slice("/api/live/llm/".length));
+      return json(detailsById[id] ?? detail);
+    }
     return json({ detail: "not found" }, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -178,6 +195,9 @@ describe("LiveHud", () => {
     expect(within(dialog).getByText("m/one")).toBeTruthy();
     expect(within(dialog).getByText("run-1")).toBeTruthy();
     expect(within(dialog).getByText("1.5 s")).toBeTruthy();
+    // La phase reelle de chaque appel est visible (pas un "running" unique).
+    expect(within(dialog).getByText("running")).toBeTruthy();
+    expect(within(dialog).getByText("rate limited")).toBeTruthy();
 
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -245,6 +265,7 @@ describe("LiveHud", () => {
 
     const detail = await screen.findByRole("dialog", { name: "LLM request" });
     expect(await within(detail).findByText("Request")).toBeTruthy();
+    expect(within(detail).getByText("running")).toBeTruthy();
     await waitFor(() => expect(detail.textContent ?? "").toContain('"content": "bonjour"'));
     expect(detail.textContent ?? "").toContain("128 B");
     expect(detail.textContent ?? "").toContain(".0123");
@@ -258,6 +279,23 @@ describe("LiveHud", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("affiche la phase rate limited dans le detail d'une requete en attente", async () => {
+    mockLive(SNAPSHOT, DETAIL, { "call-2": RATE_DETAIL });
+    render(wrap(<LiveHud />));
+
+    const llmButton = await screen.findByRole("button", { name: /2 LLM request/ });
+    fireEvent.click(llmButton);
+    const hud = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    const row = within(hud).getByRole("button", {
+      name: /Open LLM request judge on m\/two/,
+    });
+    fireEvent.click(row);
+
+    const detail = await screen.findByRole("dialog", { name: "LLM request" });
+    expect(await within(detail).findByText("rate limited")).toBeTruthy();
   });
 
   it("affiche l'etat non enregistre quand les payloads de debug sont desactives", async () => {

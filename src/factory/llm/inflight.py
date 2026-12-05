@@ -35,6 +35,11 @@ from typing import Any
 _COMPLETED_MAX = 20
 _COMPLETED_TTL_S = 60.0
 
+#: Phases d'un appel **en vol** (avant un statut terminal `ok`/`error`/`canceled`).
+#: `queued` = en attente du plafond de concurrence ; `rate_limited` = en attente du
+#: creneau de debit ; `running` = requete emise (ou sur le point de l'etre).
+INFLIGHT_PHASES = frozenset({"queued", "rate_limited", "running"})
+
 #: Noms de champs porteurs de credentials : jamais recopies dans un instantane.
 _SECRET_KEYS = frozenset(
     {
@@ -65,7 +70,7 @@ class _Entry:
     request_payload: dict[str, Any] | None = None
     request_bytes: int | None = None
     llm_call_id: int | None = None
-    status: str = "running"
+    status: str = "queued"
     ended_at: datetime | None = None
     ended_monotonic: float | None = None
 
@@ -147,6 +152,7 @@ def begin(
             started_at=datetime.now(UTC),
             started_monotonic=time.monotonic(),
             debug_payloads=bool(debug_payloads),
+            status="queued",
         )
         with _LOCK:
             _ENTRIES[token] = entry
@@ -174,6 +180,26 @@ def set_request(token: str, payload: dict[str, Any]) -> None:
             if entry is None or not entry.debug_payloads:
                 return
             _ENTRIES[token] = replace(entry, request_payload=clean, request_bytes=size)
+    except Exception:  # noqa: BLE001
+        return
+
+
+def set_phase(token: str, phase: str) -> None:
+    """Met a jour la phase d'un appel en vol (`queued`, `rate_limited`, `running`).
+
+    Defensif comme le reste du registre : ne leve jamais, ignore un jeton
+    inconnu, une phase non reconnue ou une entree deja terminee (un statut
+    terminal pose par `set_call` n'est jamais ecrase). Les statuts terminaux
+    restent donc du ressort de `set_call` / `end`.
+    """
+    if not token or phase not in INFLIGHT_PHASES:
+        return
+    try:
+        with _LOCK:
+            entry = _ENTRIES.get(token)
+            if entry is None or entry.status not in INFLIGHT_PHASES:
+                return
+            _ENTRIES[token] = replace(entry, status=phase)
     except Exception:  # noqa: BLE001
         return
 
@@ -212,7 +238,7 @@ def end(token: str) -> None:
                 return
             finished = replace(
                 entry,
-                status="ok" if entry.status == "running" else entry.status,
+                status="ok" if entry.status in INFLIGHT_PHASES else entry.status,
                 ended_at=datetime.now(UTC),
                 ended_monotonic=now,
             )
@@ -278,6 +304,7 @@ def snapshot() -> list[dict[str, Any]]:
                 "run_id": entry.run_id,
                 "backend_id": entry.backend_id,
                 "thinking": entry.thinking,
+                "status": entry.status,
                 "started_at": entry.started_at.isoformat(),
                 "elapsed_ms": max(0, int((now - entry.started_monotonic) * 1000)),
             }

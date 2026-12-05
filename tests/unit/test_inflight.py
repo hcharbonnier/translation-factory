@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import pytest
 from pydantic import BaseModel
@@ -11,7 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.llm import inflight
 from factory.llm import secrets as sec
 from factory.llm.client import LlmError
-from tests.helpers import build_stub_gateway, make_transport
+from factory.llm.rate_limit import RateLimitRegistry
+from factory.llm.roles import ModelsConfig, RoleConfig
+from tests.helpers import build_stub_gateway, make_transport, never_called
 
 MASTER = "master-secret-test-1234567890abcd"
 
@@ -45,6 +48,7 @@ def test_begin_end_balanced_and_snapshot_content() -> None:
     assert call["run_id"] == "run-1"
     assert call["backend_id"] == "b1"
     assert call["thinking"] is True
+    assert call["status"] == "queued", "un appel demarre en file, pas en cours"
     assert isinstance(call["elapsed_ms"], int)
     assert call["elapsed_ms"] >= 0
     assert "started_at" in call
@@ -60,6 +64,42 @@ def test_end_is_idempotent_and_unknown_token_is_noop() -> None:
     inflight.end(token)
     inflight.end("unknown-token")
     assert inflight.snapshot() == []
+
+
+def test_set_phase_transitions_and_snapshot_status() -> None:
+    token = inflight.begin("translator", "m/phase")
+    assert inflight.snapshot()[0]["status"] == "queued"
+
+    inflight.set_phase(token, "rate_limited")
+    assert inflight.snapshot()[0]["status"] == "rate_limited"
+
+    inflight.set_phase(token, "running")
+    assert inflight.snapshot()[0]["status"] == "running"
+
+    inflight.end(token)
+    # `end` sans statut terminal explicite : la phase en vol retombe sur `ok`.
+    entry = inflight.get(token)
+    assert entry is not None
+    assert entry["status"] == "ok"
+
+
+def test_set_phase_is_defensive_and_never_overwrites_terminal() -> None:
+    # Jeton inconnu et phase inconnue : aucune exception, aucun effet.
+    inflight.set_phase("unknown-token", "running")
+    token = inflight.begin("translator", "m/phase")
+    inflight.set_phase(token, "not-a-phase")
+    assert inflight.snapshot()[0]["status"] == "queued"
+
+    # Un statut terminal pose par `set_call` n'est jamais ecrase par une phase.
+    inflight.set_call(token, 7, "error")
+    inflight.set_phase(token, "running")
+    entry = inflight.get(token)
+    assert entry is not None
+    assert entry["status"] == "error"
+    inflight.end(token)
+    ended = inflight.get(token)
+    assert ended is not None
+    assert ended["status"] == "error"
 
 
 def test_snapshot_newest_first() -> None:
@@ -208,3 +248,69 @@ def test_completed_cache_is_bounded_to_twenty_entries() -> None:
     assert inflight.get(tokens[4]) is None
     for token in tokens[5:]:
         assert inflight.get(token) is not None
+
+
+class _ChatResponse:
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    def model_dump(self, mode: str = "json") -> dict[str, Any]:
+        del mode
+        return self._data
+
+
+async def test_complete_phases_rate_limited_then_running(
+    session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le HUD voit `rate_limited` pendant l'attente du creneau puis `running`.
+
+    Registre de debit injecte dont `acquire` est remplace par un stub (aucune
+    attente reelle) : on capture la phase du registre au moment ou la porte est
+    franchie et au moment ou la requete part reellement (SDK simule).
+    """
+    registry = RateLimitRegistry()
+    phases_at_acquire: list[list[str]] = []
+    phases_at_send: list[list[str]] = []
+
+    async def fake_acquire(bucket: str, rate: float) -> None:
+        del bucket, rate
+        phases_at_acquire.append([row["status"] for row in inflight.snapshot()])
+
+    monkeypatch.setattr(registry, "acquire", fake_acquire)
+
+    async def fake_acompletion(**kwargs: Any) -> _ChatResponse:
+        del kwargs
+        phases_at_send.append([row["status"] for row in inflight.snapshot()])
+        return _ChatResponse(
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": '{"a": 1}'},
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            }
+        )
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    models = ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e")})
+    gateway = build_stub_gateway(
+        session,
+        never_called(),
+        tmp_path,
+        models=models,
+        rate_limiters=registry,
+        rate_limit_per_second=1.0,
+    )
+    # Chemin reel du SDK (le stub n'est pas branche) : la porte de debit est
+    # franchie, et le `token` doit traverser la branche `_limiter is None`.
+    gateway._transport = None
+
+    parsed, call = await _complete(gateway, session, "inflight-phases")
+    assert parsed.a == 1
+    assert call.status == "ok"
+    assert phases_at_acquire == [["rate_limited"]], "l'attente du creneau est visible"
+    assert phases_at_send == [["running"]], "l'emission reelle est visible"
+    assert inflight.snapshot() == []

@@ -1365,6 +1365,8 @@ class LiveLlmCallOut(BaseModel):
     started_at: datetime
     elapsed_ms: int
     thinking: bool | None = None
+    # Phase en vol (`queued`, `rate_limited`, `running`) ou statut terminal.
+    status: str
 
 
 class LiveLlmOut(BaseModel):

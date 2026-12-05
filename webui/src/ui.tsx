@@ -155,13 +155,27 @@ export const JOB_STATUS_KEYS: Record<string, string> = {
   canceled: "status.canceled",
 };
 
+/** Phases et statuts terminaux d'un appel LLM en vol (HUD). */
+export const LLM_CALL_STATUS_KEYS: Record<string, string> = {
+  queued: "hud.llm.status.queued",
+  rate_limited: "hud.llm.status.rate_limited",
+  running: "hud.llm.status.running",
+  ok: "hud.llm.status.ok",
+  error: "hud.llm.status.error",
+  canceled: "hud.llm.status.canceled",
+};
+
 const STATUS_TONE: Record<string, string> = {
   none: "bg-idle-soft text-idle",
   pending: "bg-run-soft text-run",
+  queued: "bg-idle-soft text-idle",
+  rate_limited: "bg-warn-soft text-warn",
   running: "bg-run-soft text-run",
   paused: "bg-warn-soft text-warn",
   stopping: "bg-warn-soft text-warn",
+  ok: "bg-ok-soft text-ok",
   done: "bg-ok-soft text-ok",
+  error: "bg-danger-soft text-danger",
   failed: "bg-danger-soft text-danger",
   canceled: "bg-idle-soft text-idle",
 };
@@ -172,10 +186,14 @@ export type ChipTone = "neutral" | "accent" | "ok" | "warn" | "danger" | "run";
 const STATUS_TONE_TOKEN: Record<string, ChipTone> = {
   none: "neutral",
   pending: "run",
+  queued: "neutral",
+  rate_limited: "warn",
   running: "run",
   paused: "warn",
   stopping: "warn",
+  ok: "ok",
   done: "ok",
+  error: "danger",
   failed: "danger",
   canceled: "neutral",
 };
@@ -237,10 +255,14 @@ export function chapterStatusDot(status: string): string {
 const STATUS_DOT: Record<string, string> = {
   none: "bg-idle",
   pending: "bg-run/50",
+  queued: "bg-idle",
+  rate_limited: "bg-warn",
   running: "bg-run",
   paused: "bg-warn",
   stopping: "bg-warn",
+  ok: "bg-ok",
   done: "bg-ok",
+  error: "bg-danger",
   failed: "bg-danger",
   canceled: "bg-idle",
 };
