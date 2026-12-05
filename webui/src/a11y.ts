@@ -18,7 +18,8 @@ const dialogStack: symbol[] = [];
 
 /**
  * Gère le focus d'un dialogue modal : focus initial, piège à l'intérieur du
- * conteneur (Tab / Shift+Tab) et restauration du focus précédent au démontage.
+ * conteneur (Tab / Shift+Tab), restauration du focus précédent au démontage et
+ * Escape pour la seule couche supérieure de la pile.
  *
  * `enabled` permet de désactiver le piège d'un dialogue recouvert par un autre
  * (par exemple la liste LiveHud derrière le détail d'un appel).

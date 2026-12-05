@@ -406,9 +406,11 @@ export function Checkbox({
 
 /** Champ de formulaire : libellé, contrôle, aide contextuelle, indicateur.
  *
- * Le conteneur est un `<label>` : le contrôle qu'il contient (input, select,
- * textarea) reçoit son nom accessible sans `htmlFor` explicite. `HelpTip` sait
- * qu'il est imbriqué et ne rend alors pas de contrôle focalisable.
+ * Le libellé est un `<label>` qui enveloppe le contrôle (input, select,
+ * textarea) : le nom accessible ne contient donc ni l'aide (`hint`) ni le
+ * `HelpTip`, tous deux rendus hors du `<label>` ou masqués aux lecteurs
+ * d'écran. `HelpTip` sait qu'il est imbriqué et ne rend alors pas de contrôle
+ * focalisable.
  */
 export function Field({
   label,
