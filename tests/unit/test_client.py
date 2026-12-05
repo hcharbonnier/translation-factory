@@ -266,6 +266,20 @@ async def test_backoff_is_capped(
     assert clock.delays == [pytest.approx(3.0), pytest.approx(3.0)]
 
 
+async def test_retry_after_is_capped(
+    session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeClock()
+    monkeypatch.setattr("factory.llm.client.random.uniform", lambda _a, _b: 0.0)
+    transport, _calls = _sequence_transport(
+        [TransientError(429, retry_after="99"), '{"a": 1}']
+    )
+    gateway = _gateway(session, tmp_path, transport, cap=3.0, clock=clock)
+
+    await _complete(gateway, session)
+    assert clock.delays == [pytest.approx(3.0)], "Retry-After plafonne par le max"
+
+
 async def test_backoff_jitter_is_bounded(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -308,6 +322,23 @@ async def test_exhausted_429_raises_transport_error_with_attempts(
     assert "(tentatives: 3)" in message
     assert len(calls) == 3
     assert len(clock.delays) == 2
+
+
+async def test_exhausted_transport_error_message_is_bounded(
+    session: AsyncSession, tmp_path: Any
+) -> None:
+    clock = FakeClock()
+    transport, _calls = _sequence_transport(
+        [TransientError(429, "x" * 2000)] * 3
+    )
+    gateway = _gateway(session, tmp_path, transport, max_attempts=3, clock=clock)
+
+    with pytest.raises(LlmTransportError) as excinfo:
+        await _complete(gateway, session)
+    message = str(excinfo.value)
+    assert "(tentatives: 3)" in message
+    assert message.isascii()
+    assert len(message) <= 550
 
 
 async def test_reasoning_mandatory_is_not_retried(

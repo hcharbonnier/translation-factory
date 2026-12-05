@@ -2102,8 +2102,9 @@ class LlmGateway:
             "model": _wire_model(model),
             "messages": body.get("messages", []),
             "temperature": body.get("temperature", 0.0),
-            # Retries applicatifs uniquement (D-M25 revise) : le SDK ne rejoue
-            # jamais en interne, donc chaque tentative franchit la porte.
+            # Retries applicatifs uniquement (D-M25 revise) : LiteLLM mappe
+            # `num_retries` sur `max_retries` puis sur `client.max_retries` du
+            # client OpenAI ; 0 desactive donc aussi la couche SDK interne.
             "num_retries": 0,
             "timeout": target.timeout_s,
         }
