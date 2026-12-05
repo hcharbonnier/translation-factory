@@ -135,6 +135,8 @@ export interface TranslationPolicy {
   measurements: MeasurementPolicy;
   origin: string | null;
   origin_title: string | null;
+  /** Horodatage UTC de la derniere confirmation explicite (PUT reussi). */
+  confirmed_at: string | null;
 }
 
 export interface Work {

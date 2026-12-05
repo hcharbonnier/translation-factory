@@ -72,6 +72,10 @@ class TranslationPolicyOut(BaseModel):
     measurements: MeasurementPolicyOut = Field(default_factory=MeasurementPolicyOut)
     origin: str | None = None
     origin_title: str | None = None
+    #: Horodatage UTC de la derniere confirmation explicite (PUT reussi).
+    #: ``None`` = jamais confirmee. Metadonnee, hors du JSON de politique et
+    #: de toute empreinte : n'invalide rien.
+    confirmed_at: datetime | None = None
 
 
 def default_translation_policy_out() -> TranslationPolicyOut:

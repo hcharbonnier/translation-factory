@@ -1079,3 +1079,126 @@ def test_upgrade_schema_on_postgresql() -> None:
                 conn.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
         finally:
             admin.dispose()
+
+
+def test_migration_0036_adds_policy_confirmation_sqlite(tmp_path: Path) -> None:
+    """Confirmation de politique (0036) : colonne nullable, upgrade/downgrade.
+
+    Une base stampee `0034` ne porte pas la confirmation ; `upgrade` l'ajoute
+    sans backfill (les oeuvres existantes restent non confirmees) ; `downgrade`
+    la retire.
+    """
+    from alembic import command
+
+    from factory.db.migrate import alembic_config
+
+    db = tmp_path / "alembic-0036.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text("CREATE TABLE works (id VARCHAR(32) PRIMARY KEY, title VARCHAR(512))")
+            )
+            conn.execute(text("INSERT INTO works (id, title) VALUES ('w1', 'Existing')"))
+            conn.execute(
+                text(
+                    "CREATE TABLE alembic_version ("
+                    " version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+                )
+            )
+            conn.execute(text("INSERT INTO alembic_version VALUES ('0034')"))
+    finally:
+        setup.dispose()
+
+    settings = Settings(db_url=f"sqlite+aiosqlite:///{db}")
+    cfg = alembic_config(settings)
+    command.upgrade(cfg, "0036")
+
+    def state() -> tuple[dict[str, tuple[object, object, object]], object, str]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1]: (row[2], row[3], row[4])
+                    for row in conn.exec_driver_sql("PRAGMA table_info(works)")
+                }
+                value = conn.exec_driver_sql(
+                    "SELECT translation_policy_confirmed_at FROM works WHERE id = 'w1'"
+                ).scalar_one()
+                version = conn.exec_driver_sql(
+                    "SELECT version_num FROM alembic_version"
+                ).scalar_one()
+            return columns, value, version
+        finally:
+            check.dispose()
+
+    columns, value, version = state()
+    assert columns["translation_policy_confirmed_at"] == ("DATETIME", 0, None)
+    assert value is None, "aucun backfill : une oeuvre existante reste non confirmee"
+    assert version == "0036"
+
+    command.downgrade(cfg, "0034")
+    check = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with check.connect() as conn:
+            columns_after = {
+                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(works)")
+            }
+            version = conn.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one()
+    finally:
+        check.dispose()
+    assert "translation_policy_confirmed_at" not in columns_after
+    assert version == "0034"
+
+
+def test_ensure_schema_replays_0036_on_legacy_sqlite(tmp_path: Path) -> None:
+    """Base dev anterieure a `0036` : `ensure_schema` ajoute la confirmation
+    de politique, sans backfill ni perte de donnees, et reste idempotent."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from factory.db.engine import ensure_schema
+
+    db = tmp_path / "legacy-0036.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text("CREATE TABLE works (id VARCHAR(32) PRIMARY KEY, title VARCHAR(512))")
+            )
+            conn.execute(text("INSERT INTO works (id, title) VALUES ('w1', 'Existing')"))
+    finally:
+        setup.dispose()
+
+    async def run() -> None:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
+        try:
+            await ensure_schema(engine)
+        finally:
+            await engine.dispose()
+
+    def read_state() -> tuple[dict[str, tuple[object, object, object]], tuple[object, ...]]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1]: (row[2], row[3], row[4])
+                    for row in conn.exec_driver_sql("PRAGMA table_info(works)")
+                }
+                row = conn.exec_driver_sql(
+                    "SELECT title, translation_policy_confirmed_at "
+                    "FROM works WHERE id = 'w1'"
+                ).fetchone()
+            return columns, tuple(row)
+        finally:
+            check.dispose()
+
+    asyncio.run(run())
+    columns, existing = read_state()
+    assert columns["translation_policy_confirmed_at"] == ("DATETIME", 0, None)
+    assert existing == ("Existing", None), "donnees preservees, aucun backfill"
+    asyncio.run(run())
+    assert read_state() == (columns, existing), "rejeu idempotent"

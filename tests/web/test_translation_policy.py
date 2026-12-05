@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import httpx
 from sqlalchemy import select
 
@@ -9,7 +11,12 @@ from factory.bible.inherit import declare_relation
 from factory.db.orm import AuditLog
 from factory.db.orm import Work as WorkRow
 from factory.models.relations import RelationKind
-from factory.translation_policy import default_measurements, normalize_policy
+from factory.translation_policy import (
+    default_measurements,
+    name_policy_fingerprint,
+    normalize_policy,
+    policy_fingerprint,
+)
 from tests.web.conftest import login, make_user
 
 
@@ -54,11 +61,13 @@ async def test_policy_default_is_auto_and_visible_in_work_detail(app_lifespan) -
             },
             "origin": None,
             "origin_title": None,
+            "confirmed_at": None,
         }
         detail = await client.get("/api/works/w1")
         assert detail.status_code == 200
         assert detail.json()["translation_policy"]["places"] == "auto"
         assert detail.json()["translation_policy"]["measurements"]["distance"] == "original"
+        assert detail.json()["translation_policy"]["confirmed_at"] is None
         assert (await client.get("/api/works/absente/translation-policy")).status_code == 404
 
 
@@ -88,25 +97,30 @@ async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lif
             },
         )
         assert put.status_code == 200, put.text
-        assert put.json() == {
+        body = put.json()
+        assert {k: body[k] for k in ("characters", "organizations", "places")} == {
             "characters": "meaningful",
             "organizations": "translate",
             "places": "keep",
-            "measurements": {
-                "distance": "metric",
-                "weight": "imperial",
-                "volume": "original",
-                "area": "original",
-                "speed": "original",
-                "temperature": "celsius",
-            },
-            "origin": None,
-            "origin_title": None,
         }
+        assert body["measurements"] == {
+            "distance": "metric",
+            "weight": "imperial",
+            "volume": "original",
+            "area": "original",
+            "speed": "original",
+            "temperature": "celsius",
+        }
+        assert body["origin"] is None
+        assert body["origin_title"] is None
+        confirmed_at = body["confirmed_at"]
+        assert isinstance(confirmed_at, str), "le PUT explicite confirme la politique"
+        datetime.fromisoformat(confirmed_at.replace("Z", "+00:00"))
         again = await client.get("/api/works/w1/translation-policy")
         assert again.json()["organizations"] == "translate"
         assert again.json()["measurements"]["distance"] == "metric"
         assert again.json()["measurements"]["temperature"] == "celsius"
+        assert again.json()["confirmed_at"] == confirmed_at, "GET renvoie la confirmation"
 
         invalid = await client.put(
             "/api/works/w1/translation-policy",
@@ -336,3 +350,84 @@ async def test_series_inheritance_copies_measurements_and_keeps_local_choice(
     assert normalized_local["measurements"]["distance"] == "original"
     assert normalized_local["characters"] == "auto", "un choix de mesure n'ecrase pas les noms"
     assert local.translation_policy_origin is None, "un choix local n'est jamais ecrase"
+
+async def test_put_default_policy_confirms_without_changing_values(app_lifespan) -> None:
+    """Enregistrer les valeurs par defaut est une validation explicite."""
+    await _seed_work(app_lifespan, "w1")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        headers = await login(client, "admin", "admin")
+        put = await client.put(
+            "/api/works/w1/translation-policy", headers=headers, json={}
+        )
+        assert put.status_code == 200, put.text
+        body = put.json()
+        assert body["characters"] == "auto"
+        assert body["measurements"] == default_measurements()
+        assert body["confirmed_at"] is not None, (
+            "une politique par defaut enregistree est confirmee"
+        )
+
+
+async def test_confirmation_is_not_copied_to_child_work(session) -> None:
+    """L'heritage de serie copie la politique, jamais la confirmation."""
+    parent_policy = _policy(characters="keep")
+    session.add(
+        WorkRow(
+            id="parent",
+            title="Parent",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=parent_policy,
+            translation_policy_confirmed_at=datetime(2026, 12, 5, 12, 0),
+        )
+    )
+    session.add(
+        WorkRow(id="child", title="Child", source_language="zh-s", target_language="fr")
+    )
+    await session.commit()
+
+    await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
+    await session.commit()
+
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    assert normalize_policy(child.translation_policy) == parent_policy
+    assert child.translation_policy_origin == "parent"
+    assert child.translation_policy_confirmed_at is None, (
+        "un tome enfant demarre non confirme : il doit etre relu et valide"
+    )
+
+
+async def test_confirmation_metadata_does_not_change_fingerprints(app_lifespan) -> None:
+    """La confirmation ne touche ni la politique stockee ni les empreintes."""
+    policy = normalize_policy(
+        {"characters": "keep", "measurements": {"distance": "metric"}}
+    )
+    await _seed_work(app_lifespan, "w1", policy=policy)
+    before_policy = policy_fingerprint(policy)
+    before_names = name_policy_fingerprint(policy)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        headers = await login(client, "admin", "admin")
+        put = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=headers,
+            json={
+                "characters": "keep",
+                "organizations": "auto",
+                "places": "auto",
+                "measurements": {"distance": "metric"},
+            },
+        )
+        assert put.status_code == 200, put.text
+        assert put.json()["confirmed_at"] is not None
+
+    async with app_lifespan.state.session_factory() as session:
+        work = await session.get(WorkRow, "w1")
+        assert work is not None
+        assert work.translation_policy == policy, "la confirmation n'entre pas dans le JSON"
+        assert policy_fingerprint(work.translation_policy) == before_policy
+        assert name_policy_fingerprint(work.translation_policy) == before_names
