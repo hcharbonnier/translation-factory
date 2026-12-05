@@ -151,6 +151,12 @@ def listing_details(item: dict[str, Any]) -> dict[str, Any]:
     top = item.get("top_provider")
     if isinstance(top, dict) and isinstance(top.get("max_completion_tokens"), int):
         details["max_completion_tokens"] = top["max_completion_tokens"]
+    # OpenRouter publie `reasoning.mandatory` : le raisonnement ne peut pas y
+    # etre desactive. C'est la seule information de listing qui change la
+    # garde de borne (profil `toggle` impose).
+    reasoning = item.get("reasoning")
+    if isinstance(reasoning, dict) and "mandatory" in reasoning:
+        details["reasoning"] = {"mandatory": reasoning.get("mandatory") is True}
     return details
 
 
@@ -160,13 +166,20 @@ def derive_reasoning_options(details: dict[str, Any] | None) -> dict[str, Any] |
     `reasoning_effort` publié → profil `effort` (valeurs non énumérées par le
     listing : la saisie reste envoyée telle quelle, §7.2) ; `reasoning` /
     `thinking` publiés → profil `toggle` (pensée on/off) ; sinon `None` —
-    métadonnées inconnues, tolérées.
+    métadonnées inconnues, tolérées. Un raisonnement **imposé**
+    (`reasoning.mandatory`) est conservé dans le profil : la garde le marque
+    incompatible.
     """
-    params = (details or {}).get("supported_parameters") or []
+    details = details or {}
+    params = details.get("supported_parameters") or []
+    reasoning = details.get("reasoning")
+    mandatory = isinstance(reasoning, dict) and reasoning.get("mandatory") is True
     if "reasoning_effort" in params:
-        return {"type": "effort"}
+        return {"type": "effort", "mandatory": True} if mandatory else {"type": "effort"}
     if "reasoning" in params or "thinking" in params:
-        return {"type": "toggle"}
+        return {"type": "toggle", "mandatory": True} if mandatory else {"type": "toggle"}
+    if mandatory:
+        return {"type": "toggle", "mandatory": True}
     return None
 
 

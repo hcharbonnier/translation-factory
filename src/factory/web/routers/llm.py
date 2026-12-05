@@ -20,6 +20,7 @@ from factory.llm import config_store as cs
 from factory.llm import presets as presets_mod
 from factory.llm import secrets as sec
 from factory.llm.config_store import effective_models
+from factory.llm.roles import reasoning_compatibility
 from factory.web import audit
 from factory.web.deps import AuthContext, get_session, require_csrf, require_role
 from factory.web.schemas import (
@@ -40,6 +41,7 @@ from factory.web.schemas import (
     ModelsRefreshOut,
     ModelUpsertRequest,
     ProviderPresetOut,
+    ReasoningCompatibilityOut,
     Role,
     RoleAssignmentOut,
     RoleConfigOut,
@@ -143,6 +145,9 @@ def _model_out(row: Any) -> ModelOut:
         context_window=row.context_window,
         supports_structured_output=row.supports_structured_output,
         reasoning_options=row.reasoning_options,
+        reasoning_compatibility=ReasoningCompatibilityOut(
+            **reasoning_compatibility(row.reasoning_options).as_dict()
+        ),
         fetched_at=row.fetched_at,
         sdk_card=catalog_mod.model_card(row.model_name),
         published_card=catalog_mod.published_card(row.raw),
@@ -951,6 +956,9 @@ async def get_catalog(auth: Viewer, session: DbSession) -> CatalogOut:
                 known=True,
                 supports_structured_output=supported,
                 reasoning_options=row.reasoning_options,
+                reasoning_compatibility=ReasoningCompatibilityOut(
+                    **reasoning_compatibility(row.reasoning_options).as_dict()
+                ),
             )
         )
     return CatalogOut(models=out)

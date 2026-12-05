@@ -791,6 +791,21 @@ class ProviderPresetOut(BaseModel):
     endpoint_editable: bool
 
 
+class ReasoningCompatibilityOut(BaseModel):
+    """Compatibilite d'un modele avec la garde de borne du raisonnement.
+
+    `status` : `compatible` (borne dure ou bascule fiable), `indicative`
+    (effort seulement, borne douce) ou `incompatible` (profil inconnu ou
+    raisonnement impose). `reason` est une cle stable traduite par l'UI.
+    """
+
+    status: str
+    profile: str | None = None
+    hard_bound: bool = False
+    can_disable: bool = False
+    reason: str = ""
+
+
 class ModelOut(BaseModel):
     backend_id: str
     model_name: str
@@ -803,6 +818,8 @@ class ModelOut(BaseModel):
     # Profil de thinking **publié** par le provider : le mode actif
     # (thinking / effort / budget) vit désormais sur le rôle.
     reasoning_options: dict[str, Any] | None = None
+    # Garde de borne : le modèle peut-il borner son raisonnement ?
+    reasoning_compatibility: ReasoningCompatibilityOut | None = None
     fetched_at: datetime | None = None
     # Carte du SDK (registre `model_cost`, D-M6) : contexte et coûts **en lecture
     # seule** — hors carte / local : `None` et coût 0 $ (D-M22).
@@ -934,6 +951,9 @@ class CatalogModelOut(BaseModel):
     # Profil publié (type, valeurs d'effort, bornes de budget) : la page Rôles
     # y borne les leviers de raisonnement du rôle (migration 0030).
     reasoning_options: dict[str, Any] | None = None
+    # Garde de borne : la page Rôles désactive la sauvegarde d'un rôle qui
+    # demanderait un raisonnement non bornable.
+    reasoning_compatibility: ReasoningCompatibilityOut | None = None
 
 
 class CatalogOut(BaseModel):

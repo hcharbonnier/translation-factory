@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-05T18:46:49.491Z",
+  "generated_at": "2026-12-05T22:21:56.721Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -5205,6 +5205,46 @@
       "context": "Information line for a manual model with unknown metadata.",
       "help": "models.thinking"
     },
+    "models.models.compat.badge_compatible": {
+      "text": "bounded",
+      "context": "Badge on a model whose reasoning can be bounded (hard budget or a reliable on/off switch).",
+      "help": "models.thinking"
+    },
+    "models.models.compat.badge_indicative": {
+      "text": "indicative",
+      "context": "Badge on an effort-only model: reasoning is guided, not hard-capped.",
+      "help": "models.thinking"
+    },
+    "models.models.compat.badge_incompatible": {
+      "text": "non compatible",
+      "context": "Badge on a model that cannot bound its reasoning (unknown profile or mandatory reasoning).",
+      "help": "models.thinking"
+    },
+    "models.models.compat.budget": {
+      "text": "Hard bound: this model accepts a reasoning token budget.",
+      "context": "Explanation for a budget_tokens profile in the reasoning guard.",
+      "help": "models.thinking"
+    },
+    "models.models.compat.effort": {
+      "text": "Indicative bound only: the provider's effort level guides reasoning but does not hard-cap it.",
+      "context": "Explanation for an effort profile in the reasoning guard.",
+      "help": "models.thinking"
+    },
+    "models.models.compat.toggle": {
+      "text": "On/off model: reasoning can be disabled, so it is bounded.",
+      "context": "Explanation for a toggle profile that honors the kill-switch.",
+      "help": "models.thinking"
+    },
+    "models.models.compat.mandatory": {
+      "text": "This model mandates reasoning and ignores the kill-switch: it cannot be bounded.",
+      "context": "Explanation for a model whose reasoning is mandatory and cannot be disabled.",
+      "help": "models.thinking"
+    },
+    "models.models.compat.unknown": {
+      "text": "No published reasoning profile: this model cannot bound its reasoning tokens.",
+      "context": "Explanation for a model with no published reasoning profile.",
+      "help": "models.thinking"
+    },
     "models.models.cost_off_card": {
       "text": "cost $0 (outside the SDK card)",
       "context": "Model cost line when the model is not in the SDK pricing card (local or recent model).",
@@ -5378,6 +5418,16 @@
     "models.roles.field.budget_hint": {
       "text": "Budget profiles only; it must stay within the published bounds.",
       "context": "Hint under the role budget input.",
+      "help": "models.thinking"
+    },
+    "models.roles.reasoning_guard_blocked": {
+      "text": "Cannot save: this model cannot bound its reasoning tokens. Choose a budget_tokens (hard bound) or effort (indicative) model, or disable thinking.",
+      "context": "Save-block explanation when the selected model has no published reasoning profile and the role requests reasoning.",
+      "help": "models.thinking"
+    },
+    "models.roles.reasoning_guard_mandatory": {
+      "text": "Cannot save: this model mandates reasoning and ignores thinking: off. Choose a budget_tokens (hard bound) or effort (indicative) model.",
+      "context": "Save-block explanation when the selected model mandates reasoning and cannot be disabled.",
       "help": "models.thinking"
     },
     "models.roles.spec": {
