@@ -281,6 +281,17 @@ assert.equal(
 );
 assert.equal(longCadence.msPerUnit, 60_000, "cadence longue : duree par unite");
 
+// Un echantillon trop vieux (job bloque) n'est jamais extrapole indefiniment.
+assert.equal(
+  computeEta(
+    [etaSample(0, 0), etaSample(120, 2)],
+    120_000 + 31 * 60_000,
+    { adaptiveWindow: true },
+  ).remainingMs,
+  null,
+  "echantillon adaptatif trop vieux -> pas d'estimation",
+);
+
 // Ancre de demarrage : un seul echantillon posterieur au debut du job suffit.
 const anchoredStart = computeEta([etaSample(10, 2)], 10_000, {
   adaptiveWindow: true,

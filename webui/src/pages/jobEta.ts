@@ -44,12 +44,15 @@ export interface EtaOptions {
   adaptiveWindow?: boolean;
   /** Synthetic sample marking the start of the current stage (0 processed). */
   anchor?: EtaSample | null;
+  /** Reject an estimate whose latest sample is older than this, in milliseconds. */
+  staleMs?: number;
 }
 
 const DEFAULT_WINDOW_SIZE = 5;
 const DEFAULT_WINDOW_MS = 45_000;
 const DEFAULT_MIN_SAMPLES = 2;
 const DEFAULT_MAX_REMAINING_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_STALE_MS = 30 * 60 * 1000;
 
 const EMPTY: EtaEstimate = { remainingMs: null, msPerUnit: null, samples: 0 };
 
@@ -174,6 +177,7 @@ export function computeEta(
   const windowMs = Math.max(1, options.windowMs ?? DEFAULT_WINDOW_MS);
   const minSamples = Math.max(2, options.minSamples ?? DEFAULT_MIN_SAMPLES);
   const maxRemainingMs = options.maxRemainingMs ?? DEFAULT_MAX_REMAINING_MS;
+  const staleMs = Math.max(1, options.staleMs ?? DEFAULT_STALE_MS);
 
   if (!Array.isArray(samples) || samples.length === 0) {
     return { ...EMPTY, samples: samples?.length ?? 0 };
@@ -182,6 +186,9 @@ export function computeEta(
   const last = samples[samples.length - 1];
   if (!isNumber(last.current) || !isNumber(last.total) || !isNumber(last.at)) {
     return EMPTY;
+  }
+  if (isNumber(now) && now - last.at > staleMs) {
+    return { ...EMPTY, samples: 0 };
   }
 
   // Keep the suffix belonging to the latest total and stage: a new stage or a
