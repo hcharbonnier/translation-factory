@@ -10,7 +10,7 @@ test("import -> liste/pipeline -> export, sans backend ni appel LLM", async ({ p
 
   // 1. Import d'un fichier synthétique déterministe.
   await page.goto("/import");
-  await expect(page.getByRole("heading", { level: 1, name: "Import" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /Add a book|Import/ })).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles(FIXTURE);
   await page.getByRole("button", { name: /Import the book/ }).click();
 
@@ -19,7 +19,7 @@ test("import -> liste/pipeline -> export, sans backend ni appel LLM", async ({ p
   await expect(page.getByText("chapters: 2")).toBeVisible();
 
   // 2. L'œuvre est visible dans la liste puis dans la vue pipeline.
-  await page.getByRole("link", { name: "Dashboard" }).click();
+  await page.getByRole("link", { name: /My books|Dashboard/ }).click();
   await expect(page).toHaveURL(/\/$/);
   const workLink = page.getByRole("link", { name: SMOKE_TITLE });
   await expect(workLink).toBeVisible();
@@ -28,7 +28,7 @@ test("import -> liste/pipeline -> export, sans backend ni appel LLM", async ({ p
   await expect(page).toHaveURL(new RegExp(`/works/${SMOKE_WORK_ID}$`));
   await expect(page.getByRole("heading", { level: 1, name: SMOKE_TITLE })).toBeVisible();
   await expect(
-    page.getByRole("navigation", { name: "Work sections" }).getByRole("link", { name: /Pipeline/ }),
+    page.getByRole("navigation", { name: "Work sections" }).getByRole("link", { name: /Steps|Pipeline/ }),
   ).toBeVisible();
 
   // 3. Déclenchement de l'export puis téléchargement de l'artefact.
