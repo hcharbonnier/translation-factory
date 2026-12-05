@@ -315,9 +315,9 @@ _DECISION_RANK: dict[RoutingDecision, int] = {
 
 def is_better(
     decision: RoutingDecision,
-    candidate_score: float,
+    candidate_score: float | None,
     baseline: RoutingDecision,
-    baseline_score: float,
+    baseline_score: float | None,
     *,
     candidate_accepted: int,
     baseline_accepted: int,
@@ -333,12 +333,18 @@ def is_better(
     amélioration stricte suffit). À stricte égalité, `False` : le candidat de
     référence (le premier traduit) est conservé — la seconde chance n'est
     retenue que si elle **améliore** quelque chose (statu quo sinon).
+
+    Un score `None` signifie **juge indisponible** (jamais `1.0` fabriqué) : la
+    comparaison de scores est alors impossible, et à décision et compte
+    d'acceptés égaux, le candidat de référence est conservé.
     """
     rank = _DECISION_RANK[decision] - _DECISION_RANK[baseline]
     if rank != 0:
         return rank > 0
     if candidate_accepted != baseline_accepted:
         return candidate_accepted > baseline_accepted
+    if candidate_score is None or baseline_score is None:
+        return False
     if min_gain > 0:
         return candidate_score >= baseline_score + min_gain
     return candidate_score > baseline_score

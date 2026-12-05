@@ -25,8 +25,9 @@ from factory.db import persist
 from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Base, Job, LlmCall, QaResult, Segment, SegmentRisk, Translation
 from factory.db.orm import Chapter as ChapterRow
+from factory.db.qa_payload import decode_qa_payload
 from factory.ingestion import pipeline
-from factory.llm.client import LlmError, Usage, idempotency_key
+from factory.llm.client import LlmError, LlmTruncatedError, Usage, idempotency_key
 from factory.llm.roles import ModelsConfig, RoleConfig, escalate_effort, without_thinking
 from factory.models.qa import DeterministicCheck, QaCategory, QaIssue, QaSeverity
 from factory.models.translation import SceneAnalysis
@@ -217,6 +218,58 @@ async def test_translation_pipeline(file_engine, tmp_path: Path) -> None:
         kinds = {q.kind for q in qa}
         assert "deterministic" in kinds
         assert "judge" in kinds
+
+
+async def test_judge_truncation_is_non_blocking_and_marks_unavailable(
+    file_engine, tmp_path: Path
+) -> None:
+    """Troncature du juge : le run continue, la traduction est persistée, la QA
+    juge est marquée indisponible avec `score=None` (jamais un `1.0` fabriqué)."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    def truncating_judge(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "correcteur bilingue" in system:
+            raise LlmTruncatedError("sortie tronquée")
+        return _handler(model, body)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session,
+            make_transport(truncating_judge),
+            tmp_path / "art",
+            run_id="translate-w1",
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+        # Le run n'a pas échoué : toutes les fenêtres sont publiées.
+        assert result.total_segments == 6
+        final = [
+            t
+            for t in (await session.execute(select(Translation))).scalars().all()
+            if t.status in ("accepted", "flagged")
+        ]
+        assert len(final) == 6
+
+        judge_rows = [
+            q
+            for q in (await session.execute(select(QaResult))).scalars().all()
+            if q.kind == "judge"
+        ]
+        assert judge_rows, "une ligne juge est écrite même indisponible"
+        for row in judge_rows:
+            payload = decode_qa_payload(row.checks)
+            assert isinstance(payload, dict)
+            assert payload.get("unavailable") == "truncated"
+            assert payload.get("issues") == []
+            assert row.score is None, "aucun score fabriqué pour un juge indisponible"
+            assert row.verdict is not None
 
 
 async def test_rejudge_releases_sqlite_write_lock_before_judging(

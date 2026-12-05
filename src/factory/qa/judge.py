@@ -75,7 +75,7 @@ from factory.llm.client import (
     prompt_fingerprint,
 )
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
-from factory.llm.roles import ModelWindowLimits, RoleConfig, positive_int
+from factory.llm.roles import ModelWindowLimits, RoleConfig, positive_int, without_thinking
 from factory.models.qa import ConfirmationResult, JudgeResult, QaCategory, QaIssue, QaSeverity
 from factory.models.translation import SceneAnalysis, Speaker
 
@@ -740,19 +740,49 @@ class JudgeBatchPlan:
 
 @dataclass(frozen=True)
 class _TruncatedUnit:
-    """Marque un lot divisible à diviser : troncature au plafond de sortie, ou
-    sortie dégradée (`LlmSchemaError`) — deux défaillances de longueur."""
+    """Marque un lot divisible à diviser pour une **dégradation de schéma**
+    (`LlmSchemaError`) — la troncature, elle, n'est plus divisée : elle reçoit un
+    unique repli « pensée coupée » borné (voir `_one`)."""
 
     batch_index: int
 
 
 #: Classes re-levées depuis le mémo de défaillance de longueur, par
-#: `error_type` journalisé : la reprise pré-divise sans appel modèle et
-#: re-lève la **bonne** classe (jamais une troncature pour une dégradation).
+#: `error_type` journalisé : la reprise re-lève la **bonne** classe (jamais une
+#: troncature pour une dégradation). La troncature mène au repli borné, la
+#: dégradation de schéma à la division d'un lot divisible.
 _KNOWN_FAILURE_CLASSES: dict[str, type[LlmResponseError]] = {
     "LlmTruncatedError": LlmTruncatedError,
     "LlmSchemaError": LlmSchemaError,
 }
+
+#: Namespace de la clé du repli « pensée coupée » (troncature) : le repli est un
+#: **appel différent** (invariant 6) et sa clé dérivée est mémorisée avec lui —
+#: un second run ne refacture ni ne rejoue la tentative déjà consignée.
+_JUDGE_TRUNCATION_RETRY_NAMESPACE = "sans-pensée"
+
+
+class JudgeUnavailableError(RuntimeError):
+    """Le juge n'a produit aucun verdict exploitable (dégradation bornée).
+
+    Le juge est **consultatif** (D-J30/D-J33) : son indisponibilité ne bloque ni
+    la traduction ni la publication. `reason` est un code borné — `truncated`,
+    `schema` ou `response` — jamais le texte brut du modèle (invariant 9 :
+    aucune donnée narrative hors des artefacts contrôlés).
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _unavailable_reason(error: BaseException) -> str:
+    """Code borné d'indisponibilité pour une défaillance de réponse du juge."""
+    if isinstance(error, LlmTruncatedError):
+        return "truncated"
+    if isinstance(error, LlmSchemaError):
+        return "schema"
+    return "response"
 
 
 async def _known_truncation(
@@ -760,12 +790,12 @@ async def _known_truncation(
 ) -> tuple[type[LlmResponseError], str] | None:
     """Défaillance de longueur déjà journalisée pour cette requête exacte.
 
-    Les erreurs ne sont pas un cache de succès : seule cette preuve déterministe
-    (troncature ou sortie dégradée) est utilisée pour pré-diviser un lot, avec
-    sa classe d'origine pour la re-lever sans appel modèle — jamais de
-    `LlmTruncatedError` pour une dégradation `LlmSchemaError`. Une panne, un
-    artefact absent ou un autre type d'erreur suit le chemin normal de la
-    passerelle.
+    Les erreurs ne sont pas un cache de succès : cette preuve déterministe
+    (troncature ou sortie dégradée) sert à **ne pas rejouer** l'appel parent à
+    l'identique — la troncature passe directement au repli « pensée coupée »
+    borné, la dégradation de schéma divise le lot. Sa classe d'origine est
+    conservée pour ne jamais confondre les deux. Une panne, un artefact absent
+    ou un autre type d'erreur suit le chemin normal de la passerelle.
     """
     existing = await find_llm_call(session, key)
     if existing is None or existing.status == "ok":
@@ -1035,16 +1065,36 @@ async def _confirm_pending(
             user_message=messages[1]["content"],
         )
         async with unit_session(session_factory, session) as s:
-            verdict, _call = await gateway.complete(
-                session=s,
-                role="judge",
-                messages=messages,
-                schema=ConfirmationResult,
-                idempotency_key=key,
-                prompt_version=prompt_version,
-                bible_version=bible_version,
-                call_context=call_context,
-            )
+            try:
+                verdict, _call = await gateway.complete(
+                    session=s,
+                    role="judge",
+                    messages=messages,
+                    schema=ConfirmationResult,
+                    idempotency_key=key,
+                    prompt_version=prompt_version,
+                    bible_version=bible_version,
+                    call_context=call_context,
+                )
+            except LlmTruncatedError:
+                # Même remède borné que `_one` : une seule tentative « pensée
+                # coupée ». Si elle échoue, le défaut est **conservé** (jamais
+                # écarté ni bloquant) — le juge reste consultatif.
+                retry_key = idempotency_key(key, _JUDGE_TRUNCATION_RETRY_NAMESPACE)
+                try:
+                    verdict, _call = await gateway.complete(
+                        session=s,
+                        role="judge",
+                        messages=messages,
+                        schema=ConfirmationResult,
+                        idempotency_key=retry_key,
+                        prompt_version=prompt_version,
+                        thinking=False,
+                        bible_version=bible_version,
+                        call_context=call_context,
+                    )
+                except LlmResponseError:
+                    return True
             await s.commit()
         return bool(verdict.confirmed)
 
@@ -1101,11 +1151,14 @@ async def judge_window(
     conservés hors majorité par le plancher `critical` sont arbitrés par la
     passe de confirmation dédiée (`confirm_prompt`) **avant** toute réparation.
 
-    Une troncature divise tous les lots fautifs du balayage, sans relancer les
-    succès déjà obtenus ; lors d'une nouvelle invocation, ceux-ci reprennent le
-    cache d'idempotence. Un seul paragraphe tronqué reste un échec explicite,
-    jamais un verdict sauvagement reconstruit. `passes` reste borné par le
-    nombre d'amorces distinctes.
+    Une **troncature** ne divise plus le lot : elle reçoit un unique repli
+    « pensée coupée » (même requête, clé dérivée) ; s'il échoue, le juge est
+    déclaré indisponible (`JudgeUnavailableError`, borné) et le pipeline continue
+    avec un verdict consultatif absent. Une **dégradation de schéma**
+    (`LlmSchemaError`) divise encore les lots de plus d'un segment (sortie plus
+    courte) ; un singleton qui la reproduit est lui aussi indisponible, jamais
+    bloquant. Les succès du balayage courant sont conservés par le cache
+    d'idempotence, sans relancer les lots inchangés.
 
     `scene` (B-7) : analyse de scène de la fenêtre — le juge la reçoit en
     version **compacte** (locuteurs du lot, registre) dans chaque passe ; `None`
@@ -1172,57 +1225,91 @@ async def judge_window(
             judge_passes=passes,
             batch_index=batch_index,
         )
-        try:
-            async with unit_session(session_factory, session) as s:
-                known_failure = await _known_truncation(gateway, s, key)
-                if known_failure is not None:
+        messages = build_judge_messages(
+            batch_context,
+            batch_translations,
+            judge_prompt,
+            pass_index=pass_index,
+            passes=passes,
+            target_language=target_language,
+            scene=scene,
+        )
+        # Le repli « pensée coupée » est un **appel différent** (invariant 6) :
+        # clé dérivée, mémorisée avec l'issue de l'appel (succès ou échec).
+        retry_key = idempotency_key(key, _JUDGE_TRUNCATION_RETRY_NAMESPACE)
+        pass_key = key
+        pass_model = judge_model
+        async with unit_session(session_factory, session) as s:
+            known_failure = await _known_truncation(gateway, s, key)
+            result: JudgeResult | None = None
+            if known_failure is not None:
+                error_cls, _ = known_failure
+                if error_cls is LlmSchemaError:
+                    # D-J16 : une dégradation de schéma sur un lot divisible est
+                    # récupérée par division (sortie plus courte) ; un singleton
+                    # qui la reproduit rend le juge indisponible, jamais bloquant.
                     if len(batch) > 1:
                         return _TruncatedUnit(batch_index)
-                    error_cls, message = known_failure
-                    raise error_cls(message)
-                result, _call = await gateway.complete(
-                    session=s,
-                    role="judge",
-                    messages=build_judge_messages(
-                        batch_context,
-                        batch_translations,
-                        judge_prompt,
-                        pass_index=pass_index,
-                        passes=passes,
-                        target_language=target_language,
-                        scene=scene,
-                    ),
-                    schema=JudgeResult,
-                    idempotency_key=key,
-                    prompt_version=prompt_version,
+                    raise JudgeUnavailableError("schema")
+                # Troncature déjà journalisée : ne pas rejouer le parent à
+                # l'identique (coût inutile), passer directement au repli borné.
+            else:
+                try:
+                    result, _call = await gateway.complete(
+                        session=s,
+                        role="judge",
+                        messages=messages,
+                        schema=JudgeResult,
+                        idempotency_key=key,
+                        prompt_version=prompt_version,
                         bible_version=bible_version,
-                    call_context=pass_context,
-                )
-                # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
-                await s.commit()
-        except (LlmTruncatedError, LlmSchemaError):
-            # Division du lot — deux défaillances de **longueur** : la
-            # troncature au plafond de sortie, et la dégradation du JSON sur
-            # les longues listes imbriquées (D-J16 : `issues` stringifyé,
-            # interne malformé — observé sur les lots de 25 avec des modèles
-            # flash). Un lot plus court restaure une sortie exploitable ; un
-            # lot réduit à 1 segment qui échoue encore lève (défaillance
-            # réelle du modèle, jamais masquée). Les autres `LlmResponseError`
-            # (auth/crédits, `SDK : …`, réponse vide, `JsonSchemaUnsupported`,
-            # `ReasoningMandatory`) ne dépendent pas de la taille du lot : ils
-            # **propagent** pour un rejeu à lot identique — les diviser ne
-            # ferait qu'amplifier la panne (jusqu'à 2N−1 appels facturés par
-            # lot et par passe).
-            if len(batch) <= 1:
-                raise
-            return _TruncatedUnit(batch_index)
+                        call_context=pass_context,
+                    )
+                    # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
+                    await s.commit()
+                except LlmTruncatedError:
+                    # Troncature (finish_reason=length, content=null) : **aucune**
+                    # division de lot. Un seul repli « pensée coupée », même
+                    # messages, même schéma, clé dérivée — puis indisponibilité.
+                    result = None
+                except LlmSchemaError as exc:
+                    if len(batch) > 1:
+                        return _TruncatedUnit(batch_index)
+                    raise JudgeUnavailableError("schema") from exc
+            if result is None:
+                # Une seule tentative de repli : si elle est déjà consignée en
+                # échec, ne pas refacturer un appel identique (reprise).
+                retry_failure = await _known_truncation(gateway, s, retry_key)
+                if retry_failure is not None:
+                    raise JudgeUnavailableError(_unavailable_reason(retry_failure[0]))
+                try:
+                    result, _call = await gateway.complete(
+                        session=s,
+                        role="judge",
+                        messages=messages,
+                        schema=JudgeResult,
+                        idempotency_key=retry_key,
+                        prompt_version=prompt_version,
+                        thinking=False,
+                        bible_version=bible_version,
+                        call_context=pass_context,
+                    )
+                    await s.commit()
+                except LlmResponseError as exc:
+                    # Le repli borné a échoué : le juge est indisponible, le
+                    # pipeline continue (avis consultatif, D-J30/D-J33).
+                    raise JudgeUnavailableError(_unavailable_reason(exc)) from exc
+                # Provenance : la passe a été obtenue par le spec « pensée coupée ».
+                pass_key = retry_key
+                pass_model = without_thinking(gateway.models.get("judge")).spec
+        assert result is not None, "un verdict ou une indisponibilité est toujours rendu"
         # Garde-fou anti-boucle : une passe dégénérée (même issue répétée) est
         # bornée avant d'entrer dans l'agrégation et la réparation.
         bounded, dropped = sanitize_judge_result(result)
         return bounded, JudgePass(
             index=pass_index,
-            judge_model=judge_model,
-            idempotency_key=key,
+            judge_model=pass_model,
+            idempotency_key=pass_key,
             confidence=bounded.confidence,
             issue_count=len(bounded.issues),
             dropped_issues=dropped,
@@ -1234,8 +1321,9 @@ async def judge_window(
         )
 
     # Les succès du balayage courant sont conservés par (passe, composition) :
-    # une division ne relit ni ne relance les lots inchangés. Les troncatures
-    # sont collectées pour diviser tous les lots fautifs au même balayage.
+    # une division ne relit ni ne relance les lots inchangés. Les dégradations
+    # de schéma divisibles sont collectées pour diviser tous les lots fautifs au
+    # même balayage (la troncature ne divise plus).
     completed: dict[tuple[int, tuple[str, ...]], tuple[JudgeResult, JudgePass]] = {}
     while True:
         tasks = [

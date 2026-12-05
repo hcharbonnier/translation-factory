@@ -159,6 +159,18 @@ def build_flag_reasons(
         judge = _judge_payload(payload)
         if judge is None:
             continue
+        unavailable = judge.get("unavailable")
+        if isinstance(unavailable, str) and unavailable:
+            # Juge indisponible : marque explicite, distincte d'un verdict propre.
+            reasons.append(
+                FlagReasonOut(
+                    source="judge",
+                    code="judge_unavailable",
+                    severity="warning",
+                    detail=_safe_detail(unavailable) or "unavailable",
+                )
+            )
+            continue
         issues = judge.get("issues")
         issue_items = issues if isinstance(issues, list) else []
         for issue in issue_items:

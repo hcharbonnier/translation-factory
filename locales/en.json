@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-05T18:46:49.491Z",
+  "generated_at": "2026-12-05T22:22:04.176Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3516,6 +3516,11 @@
       "context": "Flag reason used when the judge verdict alone explains the flag. Parameter: localized verdict label.",
       "help": "review.qa"
     },
+    "review.flag_reason.judge_unavailable": {
+      "text": "Judge unavailable: {reason}",
+      "context": "Flag reason when the advisory judge could not produce a usable result (truncation, schema, response). Parameter: bounded reason code such as truncated.",
+      "help": "review.qa"
+    },
     "review.flag_reason.severity.critical": {
       "text": "critical",
       "context": "Localized severity label for a critical judge issue in the flag-reason block.",
@@ -4768,6 +4773,10 @@
     "review.draft.confidence": {
       "text": "confidence {value}",
       "context": "Judge confidence score of a manual proposal. Parameter: numeric value between 0 and 1."
+    },
+    "review.draft.judge_unavailable": {
+      "text": "Judge unavailable ({reason}) — translation kept, review manually.",
+      "context": "Shown instead of a judge verdict when the advisory judge could not produce a usable result (truncation, schema, response). Parameter: bounded reason code such as truncated. The translation is still published and must be reviewed manually."
     },
     "review.draft.issues": {
       "text": "Defects noted",

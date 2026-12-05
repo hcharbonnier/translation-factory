@@ -359,12 +359,27 @@ async def _original_qa_out(
     ]
 
 
+async def _judge_qa_state(session: AsyncSession, row: Translation) -> str:
+    """État de l'évaluation juge : `clean`, `unavailable` ou `absent`.
+
+    Un juge **indisponible** (marque bornée `unavailable` dans la charge QA) est
+    distinct d'un verdict propre : il compte comme évaluation effectuée (le
+    brouillon reste promouvable) mais l'interface doit l'afficher comme tel —
+    jamais comme un score `1.0` ou une absence d'issue.
+    """
+    for out in await _qa_outs(session, row):
+        if out.kind != "judge":
+            continue
+        if isinstance(out.checks, dict) and out.checks.get("unavailable"):
+            return "unavailable"
+        if out.verdict is not None:
+            return "clean"
+    return "absent"
+
+
 async def _has_judge_qa(session: AsyncSession, row: Translation) -> bool:
-    """La publication courante a-t-elle un verdict du juge exploitable ?"""
-    return any(
-        qa.kind == "judge" and qa.verdict is not None
-        for qa in await _qa_rows_for_translation(session, row)
-    )
+    """La publication courante a-t-elle été évaluée par le juge (verdict ou indisponibilité) ?"""
+    return await _judge_qa_state(session, row) != "absent"
 
 
 @router.get("/works/{work_id}/chapters", response_model=list[ChapterOut])

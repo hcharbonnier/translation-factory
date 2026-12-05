@@ -220,6 +220,11 @@
       "context": "Flag reason used when the judge verdict alone explains the flag. Parameter: localized verdict label.",
       "help": "review.qa"
     },
+    "review.flag_reason.judge_unavailable": {
+      "text": "Judge unavailable: {reason}",
+      "context": "Flag reason when the advisory judge could not produce a usable result (truncation, schema, response). Parameter: bounded reason code such as truncated.",
+      "help": "review.qa"
+    },
     "review.flag_reason.severity.critical": {
       "text": "critical",
       "context": "Localized severity label for a critical judge issue in the flag-reason block.",
