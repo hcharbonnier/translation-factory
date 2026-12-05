@@ -876,12 +876,12 @@ def test_ensure_schema_replays_0034_on_legacy_sqlite(tmp_path: Path) -> None:
         finally:
             await engine.dispose()
 
-    def read_state() -> tuple[set[str], tuple[object, ...]]:
+    def read_state() -> tuple[dict[str, tuple[object, ...]], tuple[object, ...]]:
         check = create_engine(f"sqlite:///{db}", future=True)
         try:
             with check.connect() as conn:
                 columns = {
-                    row[1]
+                    row[1]: (row[2], row[3], row[4])
                     for row in conn.exec_driver_sql("PRAGMA table_info(llm_backends)")
                 }
                 row = conn.exec_driver_sql(
@@ -894,7 +894,10 @@ def test_ensure_schema_replays_0034_on_legacy_sqlite(tmp_path: Path) -> None:
 
     asyncio.run(run())
     columns, existing = read_state()
-    assert "rate_limit_per_second" in columns, "la colonne de la migration 0034 est rejouee"
+    # Parite avec la migration `0034` : `sa.Float()`, nullable, sans defaut.
+    assert columns["rate_limit_per_second"] == ("FLOAT", 0, None), (
+        "la colonne de la migration 0034 est rejouee avec le meme type"
+    )
     assert existing == ("or", "https://x", None), (
         "donnees preservees, debit existant NULL = herite du reglage global"
     )
