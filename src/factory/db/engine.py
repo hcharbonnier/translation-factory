@@ -247,6 +247,14 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE llm_calls ADD COLUMN hard_window_reason VARCHAR(64)",
         (),
     ),
+    # `0034` : debit LLM par backend, nullable sans backfill (NULL herite du
+    # reglage global `llm_rate_limit_per_second`) ; rejouee en dev SQLite.
+    (
+        "llm_backends",
+        "rate_limit_per_second",
+        "ALTER TABLE llm_backends ADD COLUMN rate_limit_per_second FLOAT",
+        (),
+    ),
 )
 
 

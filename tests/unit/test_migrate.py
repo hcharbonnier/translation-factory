@@ -830,6 +830,82 @@ def test_ensure_schema_replays_0033_on_legacy_sqlite(tmp_path: Path) -> None:
     assert read_state() == (columns, existing), "rejeu idempotent"
 
 
+def test_ensure_schema_replays_0034_on_legacy_sqlite(tmp_path: Path) -> None:
+    """Base dev anterieure a `0034` : le chemin dev (`ensure_schema`) ajoute
+    `llm_backends.rate_limit_per_second`, sans backfill (les backends existants
+    heritent du reglage global via `NULL`), sans perte de donnees, et reste
+    idempotent."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from factory.db.engine import ensure_schema
+
+    db = tmp_path / "legacy-0034.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_backends ("
+                    " id VARCHAR(64) PRIMARY KEY,"
+                    " name VARCHAR(120) NOT NULL,"
+                    " provider VARCHAR(64) NOT NULL,"
+                    " base_url VARCHAR(512) NOT NULL,"
+                    " protocol VARCHAR(32) NOT NULL,"
+                    " timeout_s FLOAT NOT NULL,"
+                    " max_concurrency INTEGER NOT NULL,"
+                    " enabled BOOLEAN NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_backends "
+                    "(id, name, provider, base_url, protocol, timeout_s, max_concurrency, enabled) "
+                    "VALUES ('bk_0123456789ab', 'or', 'openrouter', 'https://x', "
+                    "'openai_chat', 600.0, 0, 1)"
+                )
+            )
+    finally:
+        setup.dispose()
+
+    async def run() -> None:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
+        try:
+            await ensure_schema(engine)
+        finally:
+            await engine.dispose()
+
+    def read_state() -> tuple[dict[str, tuple[object, ...]], tuple[object, ...]]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1]: (row[2], row[3], row[4])
+                    for row in conn.exec_driver_sql("PRAGMA table_info(llm_backends)")
+                }
+                row = conn.exec_driver_sql(
+                    "SELECT name, base_url, rate_limit_per_second "
+                    "FROM llm_backends WHERE id = 'bk_0123456789ab'"
+                ).fetchone()
+            return columns, tuple(row)
+        finally:
+            check.dispose()
+
+    asyncio.run(run())
+    columns, existing = read_state()
+    # Parite avec la migration `0034` : `sa.Float()`, nullable, sans defaut.
+    assert columns["rate_limit_per_second"] == ("FLOAT", 0, None), (
+        "la colonne de la migration 0034 est rejouee avec le meme type"
+    )
+    assert existing == ("or", "https://x", None), (
+        "donnees preservees, debit existant NULL = herite du reglage global"
+    )
+    # Idempotence : rejouer le complement ne casse rien.
+    asyncio.run(run())
+    assert read_state() == (columns, existing), "rejeu idempotent"
+
+
 def test_ensure_schema_replays_0031_0032_on_legacy_sqlite(tmp_path: Path) -> None:
     """Base dev anterieure a `0031`/`0032` : le chemin dev (`ensure_schema`,
     sans Alembic) doit ajouter les colonnes de debug LLM et la politique de
