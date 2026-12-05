@@ -311,9 +311,9 @@ def build_judge_messages(
     entities_block = context.blocks[2]
     style_block = context.style_guide
     head_blocks = [style_block]
-    # Conventions d'unités de l'oeuvre : une conversion exigée par la politique
-    # ne doit jamais être signalée comme une erreur d'exactitude. Le bloc est
-    # vide (donc absent) quand la politique de mesures est par défaut.
+    # Conventions d'unites de l'oeuvre : une conversion exigee par la politique
+    # ne doit jamais etre signalee comme une erreur d'exactitude. Le bloc est
+    # vide (donc absent) quand la politique de mesures est par defaut.
     if context.measurement_block:
         head_blocks.append(context.measurement_block)
     if context.prior_work_summary:

@@ -1435,7 +1435,7 @@ def _context_hashes(
     context_payload = {
         **refs,
         # Conventions de mesures : la cle n'existe que si la politique n'est pas
-        # par defaut — une oeuvre sans choix explicite garde exactement le hash
+        # par defaut ; une oeuvre sans choix explicite garde exactement le hash
         # historique (invariant 6), un changement de dimension l'invalide.
         **({"measurements": dict(measurements)} if measurements is not None else {}),
         "bible_version": bible_version,
@@ -1492,9 +1492,9 @@ def assemble_context(
     l'empreinte est structurelle, pas conventionnelle.
 
     `translation_policy` : politique de l'oeuvre. Ses conventions de mesures
-    n'entrent dans le préfixe stable et dans le `context_hash` que si au moins
-    une dimension n'est pas ``original`` — une politique par défaut (ou absente)
-    reproduit exactement le préfixe et le hash historiques.
+    n'entrent dans le prefixe stable et dans le `context_hash` que si au moins
+    une dimension n'est pas ``original`` ; une politique par defaut (ou absente)
+    reproduit exactement le prefixe et le hash historiques.
     """
     present = _present_entities_at_date(alias_index, window, bible)
     decisions = _decision_by_entity(bible, window.chapter_index)
@@ -1532,9 +1532,9 @@ def assemble_context(
     # F-4 : extrait voix/temps du guide, en tête du préfixe-scène (à la place
     # du guide complet). Rendu unique partagé avec l'empreinte `scene_hash`.
     voice_tense = _style_voice_tense_block(bible)
-    # Conventions d'unités : bloc contraignant dans le préfixe stable uniquement
-    # quand la politique n'est pas par défaut. Le payload de hash suit la même
-    # condition : une oeuvre existante garde préfixe et hash historiques.
+    # Conventions d'unites : bloc contraignant dans le prefixe stable uniquement
+    # quand la politique n'est pas par defaut. Le payload de hash suit la meme
+    # condition : une oeuvre existante garde prefixe et hash historiques.
     measurement_block = (
         measurement_policy_block(translation_policy)
         if has_measurement_policy(translation_policy)
