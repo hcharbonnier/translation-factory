@@ -203,10 +203,12 @@ async def test_backoff_releases_concurrency_slot(
     """Le slot de concurrence est libere avant le backoff (pas de famine)."""
     limiter = asyncio.Semaphore(1)
     locked_during_backoff: list[bool] = []
+    phases_during_backoff: list[list[str]] = []
 
     class SlotClock(FakeClock):
         async def sleep(self, delay: float) -> None:
             locked_during_backoff.append(limiter.locked())
+            phases_during_backoff.append([row["status"] for row in inflight.snapshot()])
             await super().sleep(delay)
 
     clock = SlotClock()
@@ -218,6 +220,7 @@ async def test_backoff_releases_concurrency_slot(
     assert parsed.a == 1
     assert len(calls) == 2
     assert locked_during_backoff == [False], "le slot doit etre libre pendant le backoff"
+    assert phases_during_backoff == [["rate_limited"]]
 
 
 async def test_retry_after_seconds_is_honored(
