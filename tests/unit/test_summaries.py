@@ -62,6 +62,42 @@ async def test_arc_summaries_one_per_arc(session: AsyncSession, tmp_path: Path) 
     assert arcs == {f"{work.id}.a00", f"{work.id}.a01"}
 
 
+async def test_arc_summaries_unlimited_keeps_chunk_folds_unlimited(
+    session: AsyncSession,
+    session_factory,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """0 = illimite : pas de division par zero, les pliages recoivent 0 + fabrique."""
+    work = _work()
+    await _store_chapters(session, work)
+    await session.commit()  # libere le verrou d'ecriture avant les sessions de pliage
+    captured: list[tuple[int, object]] = []
+
+    async def fake_fold(gateway, fold_session, work, label, entries, **kwargs):
+        captured.append((kwargs["concurrency"], kwargs["session_factory"]))
+        return "Resume de synthese.", False, 0
+
+    async def fake_store(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(summaries_mod, "_fold", fake_fold)
+    monkeypatch.setattr(summaries_mod, "store_summary", fake_store)
+    gateway = build_stub_gateway(session, never_called(), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway,
+        session,
+        work,
+        prompt_version="v1",
+        model="m",
+        session_factory=session_factory,
+        concurrency=0,
+    )
+    await session.commit()
+    assert outcome.units == 2
+    assert captured == [(0, session_factory), (0, session_factory)]
+
+
 async def test_work_summary_from_arc_summaries(session: AsyncSession, tmp_path: Path) -> None:
     work = _work()
     await _store_chapters(session, work)

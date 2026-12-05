@@ -457,9 +457,11 @@ async def build_arc_summaries(
 
     Les arcs sont indépendants (chacun plie ses propres résumés de chapitre) :
     ils tournent en parallèle, session DB par arc. Budget de sessions : au plus
-    ≈ `concurrency + arcs_actifs` (lots de pliage parallèles seulement si peu
-    d'arcs — `concurrency` réparti entre les deux niveaux) ; borne à connaître
-    pour dimensionner le pool (`db.engine.make_engine`).
+    ≈ `concurrency + arcs_actifs` pour une concurrence positive (lots de pliage
+    parallèles seulement si peu d'arcs — `concurrency` réparti entre les deux
+    niveaux) ; `concurrency = 0` (illimité) n'a pas de borne de phase et suit le
+    nombre d'items. Borne à connaître pour dimensionner le pool
+    (`db.engine.make_engine`).
     """
     chapters = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: (version, text) for ref, version, text in chapters}
@@ -469,7 +471,10 @@ async def build_arc_summaries(
         if entries:
             active.append((arc, entries))
     limit = unit_limit(session_factory, concurrency)
-    chunk_parallelism = max(1, limit // min(limit, max(1, len(active))))
+    # 0 = illimité (avec fabrique de session) : les lots de pliage le restent.
+    chunk_parallelism = (
+        0 if limit <= 0 else max(1, limit // min(limit, max(1, len(active))))
+    )
 
     async def _one(item: tuple[Arc, list[tuple[str, int, str]]]) -> tuple[int, int, int]:
         arc, entries = item
@@ -487,7 +492,7 @@ async def build_arc_summaries(
                 role=role,
                 thinking=thinking,
                 progress=progress,
-                session_factory=session_factory if chunk_parallelism > 1 else None,
+                session_factory=session_factory if chunk_parallelism != 1 else None,
                 concurrency=chunk_parallelism,
             )
             await store_summary(s, work.id, "arc", arc_ref_id(work.id, arc.index), summary)

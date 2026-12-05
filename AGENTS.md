@@ -91,6 +91,8 @@ processus (worker Temporal, gestionnaire de jobs), jamais distribué (pas de
 Redis/DB). Les retries sont **applicatifs** (D-M25 revise) : le SDK est emis
 avec `num_retries=0` et chaque tentative, retries et replis compris, franchit
 cette porte. Ce n'est pas la borne de concurrence (`llm_max_concurrency`).
+`llm_phase_concurrency` (défaut 4, 0 = illimité) lance les unités indépendantes
+d'une phase ; la borne réelle reste `llm_max_concurrency` et la porte de débit.
 
 ## Rôles LLM (config en base, carte-guide par rôle — annexe 2 du plan LiteLLM)
 

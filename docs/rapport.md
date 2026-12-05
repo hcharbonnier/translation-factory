@@ -211,7 +211,7 @@ quotas) + **piège de contamination** (pseudonymes, masque de nom, témoin marqu
 **Constat d'origine** (20/10) : `FACTORY_LLM_MAX_CONCURRENCY` ne fait que **plafonner**
 les requêtes en vol ; les boucles séquentielles ne le saturaient jamais. D'où la
 distinction désormais en place : `FACTORY_LLM_MAX_CONCURRENCY` **plafonne**,
-`FACTORY_LLM_PHASE_CONCURRENCY` (défaut 4, `Settings.llm_phase_concurrency`) **lance**.
+`FACTORY_LLM_PHASE_CONCURRENCY` (défaut 4, `Settings.llm_phase_concurrency`, 0 = illimité) **lance**.
 
 **Fait** : helper unique `factory/llm/parallel.py` (`fan_out` — résultats **dans l'ordre
 des unités**, `unit_session` — session DB par unité, `unit_limit`) branché sur les dix

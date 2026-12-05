@@ -3056,7 +3056,7 @@ async def retranslate_segments(
             await session.commit()
 
     for wave_chapters in waves:
-        await fan_out(wave_chapters, _one, limit=max(1, settings.llm_phase_concurrency))
+        await fan_out(wave_chapters, _one, limit=settings.llm_phase_concurrency)
     missing = sorted(targets - set(done))
     return {
         "work_id": work.id,

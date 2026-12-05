@@ -7,6 +7,7 @@ ouvre une session par chapitre : plusieurs connexions sûres).
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from factory.config import Settings
 from factory.db.orm import Base, Entity, Run, StyleGuide, Summary, TermDecision
 from factory.ingestion import pipeline
+from factory.prepass import map as map_mod
 from factory.prepass import naming as naming_mod
 from factory.prepass import pipeline as prepass_pipeline
 from tests.helpers import build_stub_gateway, default_models, make_transport
@@ -191,6 +193,35 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
             "max_token", "output_mode", "backend_id",
         } <= set(manifest)
         assert "fallback" not in manifest
+
+
+async def test_prepass_map_unlimited_concurrency_processes_all_chapters(
+    file_engine, tmp_path: Path
+) -> None:
+    """`concurrency=0` = illimité : le map ne bloque pas et couvre tous les chapitres."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(WORK, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w-unlimited")
+        assert not rep.fatal
+
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="map-unlimited"
+        )
+        extractions = await asyncio.wait_for(
+            map_mod.map_work(
+                gateway,
+                session_factory,
+                work,
+                prompt_version=_settings().prompts_version,
+                model=default_models().get("extractor").spec,
+                concurrency=0,
+            ),
+            timeout=10,
+        )
+        await session.commit()
+        assert sorted(extractions) == [chapter.index for chapter in work.chapters]
 
 
 async def test_prepass_without_namer_prompt_persists_mechanical_with_warning(

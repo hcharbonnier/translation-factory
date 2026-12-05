@@ -349,6 +349,50 @@ async def test_retranslate_commits_scene_before_repair(
     assert visible_counts == [baseline + 1]
 
 
+async def test_retranslate_passes_raw_unlimited_phase_concurrency(
+    file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`llm_phase_concurrency=0` traverse tel quel et les chapitres adjacents
+    restent dans des vagues distinctes (jamais deux chapitres consecutifs)."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    waves: list[tuple[int, int]] = []
+
+    async def fake_fan_out(items, worker, *, limit):
+        waves.append((limit, len(items)))
+        return []
+
+    monkeypatch.setattr(translation_pipeline, "fan_out", fake_fan_out)
+    settings = _settings().model_copy(update={"llm_phase_concurrency": 0})
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, never_called(), tmp_path / "art", run_id="retranslate-unlimited"
+        )
+        targets = [
+            next(
+                segment.id
+                for segment in chapter.segments
+                if not segment.id.endswith(".p00000")
+            )
+            for chapter in work.chapters[:2]
+        ]
+        result = await translation_pipeline.retranslate_segments(
+            session,
+            session_factory,
+            work,
+            gateway,
+            settings,
+            default_models(),
+            targets,
+        )
+
+    assert waves == [(0, 1), (0, 1)], (
+        "0 traverse tel quel ; chapitres adjacents dans des vagues distinctes"
+    )
+    assert result["missing"] == sorted(targets)
 
 
 async def test_rejudge_failure_preserves_previous_qa(

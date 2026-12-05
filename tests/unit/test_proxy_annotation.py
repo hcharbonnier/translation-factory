@@ -142,6 +142,33 @@ async def test_fill_sheet_proxy_annotates_blindly(
     assert all(b["messages"][0]["role"] == "system" for b in bodies)
 
 
+async def test_fill_sheet_proxy_unlimited_concurrency_does_not_block(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path,
+) -> None:
+    """`concurrency=0` = illimité : toutes les lignes sont annotées, sans blocage."""
+    await _seed(session)
+    await session.commit()
+
+    def handler(model: str, body: dict) -> str:
+        return json.dumps({"issues": [], "notes": "ok"})
+
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, models=_models()
+    )
+    rows = await proxy.fill_sheet_proxy(
+        gateway,
+        session_factory,
+        [_row(1), _row(2)],
+        source_language="zh-s",
+        target_language="fr",
+        model="m/proxy",
+        concurrency=0,
+    )
+    assert [r.human for r in rows] == ["accepted", "accepted"]
+
+
 async def test_fill_keeps_rows_already_annotated(
     session: AsyncSession,
     session_factory: async_sessionmaker[AsyncSession],

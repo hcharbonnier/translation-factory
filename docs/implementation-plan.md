@@ -170,7 +170,7 @@ Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md
 6. `report.py` : anomalies (doublons, trous, tronqué, fusionné) → rapport ; **le pipeline s'arrête sur un trou**.
 
 ### 6.2 Pré-passe (M1)
-1. `map.py` : par chapitre, extraction structurée (JSON schema `prompts/v1/extract.json`) : entités, alias, relations, faits, registre, résumé 5–10 lignes. Indépendant → parallélisé, éligible Batch.
+1. `map.py` : par chapitre, extraction structurée (JSON schema `prompts/v1/extract.json`) : entités, alias, relations, faits, registre, résumé 5–10 lignes. Indépendant → parallélisé, éligible Batch. Chaque phase parallélise ses unités indépendantes via `fan_out` (`llm_phase_concurrency`, défaut 4, 0 = illimité) ; la borne réelle reste `llm_max_concurrency` et le débit.
 2. `reduce.py` : résolution d'entités (règles puis validation LLM des regroupements ambigus), fréquences, 1re apparition.
 3. `nomenclature.py` : décisions par ordre décroissant de fréquence, règles par défaut (pinyin sans ton, nom de famille d'abord ; lieux pinyin + générique traduit ; sectes/techniques sémantique stable ; appellations via `address_matrix` ; tu/vous par couple + plage ; chengyu sans glose).
 4. `style_guide.py` : voix, temps, registre par type de scène, chengyu, poésie, onomatopées, messages système.

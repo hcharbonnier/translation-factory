@@ -288,6 +288,37 @@ async def test_score_texts_blind_and_idempotent(
     assert rows[0].prompt_version == "ab-judge-score-v2"
 
 
+async def test_score_texts_unlimited_concurrency_does_not_block(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """`concurrency=0` = illimité : les deux notations partent sans sémaphore à 0."""
+
+    def handler(model: str, body: dict) -> str:
+        return json.dumps({"score": 8, "justification": "ok"})
+
+    gateway = build_stub_gateway(
+        session,
+        make_transport(handler),
+        tmp_path,
+        models=ModelsConfig(version=0, roles={"judge": RoleConfig(model="m/judge")}),
+    )
+    items = [
+        ("w1.c0001.p00001", "source 1", "cible 1"),
+        ("w1.c0001.p00002", "source 2", "cible 2"),
+    ]
+    scores = await score_texts(
+        gateway,
+        session_factory,
+        items,
+        source_language="zh-s",
+        target_language="fr",
+        concurrency=0,
+    )
+    assert scores == {"w1.c0001.p00001": 8.0, "w1.c0001.p00002": 8.0}
+
+
 def test_ab_report_judge_aggregates() -> None:
     pairs = (
         AbPair(

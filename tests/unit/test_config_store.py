@@ -204,6 +204,17 @@ def test_setting_strict_types() -> None:
     assert cs.validate_setting("llm_timeout_s", 600) == 600.0
 
 
+def test_setting_phase_concurrency_accepts_zero() -> None:
+    """0 = illimité : le réglage admin l'accepte, les négatifs restent refusés."""
+    spec = cs.SETTING_SCHEMAS["llm_phase_concurrency"]
+    assert spec.minimum == 0
+    assert spec.default == 4
+    assert cs.validate_setting("llm_phase_concurrency", 0) == 0
+    assert cs.validate_setting("llm_phase_concurrency", 6) == 6
+    with pytest.raises(cs.SettingValidationError, match="minimum"):
+        cs.validate_setting("llm_phase_concurrency", -1)
+
+
 def test_setting_bounds_and_enum() -> None:
     with pytest.raises(cs.SettingValidationError, match="minimum"):
         cs.validate_setting("judge_passes", 0)

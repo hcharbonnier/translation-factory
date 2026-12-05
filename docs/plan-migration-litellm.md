@@ -515,7 +515,7 @@ double déclaration type/UI.
 | `budget_usd` | `float` | `100.0` | `>= 0` (0 = sans plafond) |
 | `llm_timeout_s` | `float` | `600.0` | `> 0` |
 | `llm_max_concurrency` | `int` | `0` | `>= 0` (0 = illimité) |
-| `llm_phase_concurrency` | `int` | `4` | `>= 1` |
+| `llm_phase_concurrency` | `int` | `4` | `>= 0` (0 = illimité) |
 | `arc_concurrency` | `int` | `2` | `>= 1` |
 | `batch_enabled` | `bool` | `false` | — |
 | `second_chance_enabled` | `bool` | `false` | — |

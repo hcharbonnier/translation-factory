@@ -71,6 +71,17 @@ def test_settings_rejects_negative_concurrency(no_dotenv: None) -> None:
         Settings(_env_file=None, llm_max_concurrency=-1)
 
 
+def test_settings_phase_concurrency_accepts_zero_as_unlimited(no_dotenv: None) -> None:
+    assert Settings(_env_file=None).llm_phase_concurrency == 4
+    assert Settings(_env_file=None, llm_phase_concurrency=0).llm_phase_concurrency == 0
+    assert Settings(_env_file=None, llm_phase_concurrency=7).llm_phase_concurrency == 7
+
+
+def test_settings_phase_concurrency_rejects_negative(no_dotenv: None) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_phase_concurrency=-1)
+
+
 def test_build_gateway_rate_limit_defaults_to_one_per_second(
     no_dotenv: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
