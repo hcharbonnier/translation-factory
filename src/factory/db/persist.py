@@ -894,7 +894,7 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
     La ligne `works` est mise a jour **en place** (jamais supprimee) : `jobs`,
     entites et bible la referencent (FK stricte sur PG, provenance invariant 9).
     Les dependances des segments (QA, traductions, termes, risques, signalements
-    d'audit) sont purgees avant recreation — sur **tous** les chapitres existants
+    d'audit) sont purgees avant recreation - sur **tous** les chapitres existants
     de l'oeuvre, pas seulement ceux de la nouvelle IR (un fichier tronque ne doit
     pas laisser d'orphelins). La bible est conservee.
 
@@ -902,7 +902,7 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
     `works` et les arcs sont commites d'abord ; chaque chapitre (avec ses notes
     et segments) est ensuite commite dans sa propre transaction courte. Le
     `source_sha256` n'est ecrit qu'au commit final : une ingestion interrompue
-    laisse le hash a `NULL` et seulement les chapitres deja commites — elle ne
+    laisse le hash a `NULL` et seulement les chapitres deja commites - elle ne
     peut donc pas se faire passer pour une oeuvre complete. La re-ingestion est
     idempotente (la purge retire l'etat partiel). La session de l'appelant est
     commitee par cette fonction : elle doit etre dediee a l'ingestion (aucune
@@ -1246,6 +1246,9 @@ async def delete_llm_calls(
         rowcount = result.rowcount
         deleted += int(rowcount) if rowcount is not None and rowcount >= 0 else len(ids)
         await session.commit()
+    # Ferme la transaction de lecture ouverte par le dernier SELECT vide (le
+    # dernier lot a deja son propre commit).
+    await session.commit()
     return deleted
 
 

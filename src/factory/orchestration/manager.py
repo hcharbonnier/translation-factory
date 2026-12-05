@@ -1027,7 +1027,7 @@ class _Gate:
 
         La persistance est **au mieux** : une transaction d'ecriture ouverte
         sur une autre connexion (SQLite serialise les ecritures) ne doit jamais
-        faire echouer le job pour un indicateur de progression — meme contrat
+        faire echouer le job pour un indicateur de progression - meme contrat
         que `_watch_temporal_progress`. Le premier echec est journalise en
         `warning` (une seule fois par porte, pas de spam) pour rendre la
         contention de verrou visible ; les suivants restent silencieux.
@@ -1048,7 +1048,7 @@ class _Gate:
                         if key in payload
                     }
                     await session.commit()
-        except Exception as exc:  # noqa: BLE001 — la progression ne doit jamais faire echouer le job
+        except Exception as exc:  # noqa: BLE001 - la progression ne doit jamais faire echouer le job
             if not self._progress_warning_logged:
                 self._progress_warning_logged = True
                 logger.warning(

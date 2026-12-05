@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from factory.audit import invalidation
 from factory.audit.invalidation import mark_stale
 from factory.db import persist
 from factory.db.orm import Base, Chapter, LlmCall, Translation
@@ -100,10 +101,16 @@ def _work(chapters: int = 3) -> Work:
 async def _seed(
     session_factory: async_sessionmaker[AsyncSession],
     *,
-    translated_chapters: tuple[int, ...] = (1, 2, 3),
+    chapters: int = 3,
+    translated_chapters: tuple[int, ...] | None = None,
 ) -> None:
+    translated = (
+        tuple(range(1, chapters + 1))
+        if translated_chapters is None
+        else translated_chapters
+    )
     async with session_factory() as session:
-        await persist.save_work(session, _work(3))
+        await persist.save_work(session, _work(chapters))
         session.add_all(
             [
                 Translation(
@@ -117,7 +124,7 @@ async def _seed(
                     bible_version=1,
                     status="accepted",
                 )
-                for index in translated_chapters
+                for index in translated
             ]
         )
         await session.commit()
@@ -223,3 +230,46 @@ async def test_mark_stale_bulk_skips_chapters_without_final_rows(
             (await session.execute(select(Chapter.index, Chapter.status))).all()
         )
     assert statuses == {1: "stale", 2: "ingested", 3: "stale"}
+
+
+async def test_mark_stale_bulk_chunks_large_work(
+    lock_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La voie atomique borne les clauses `IN` par lots de chapitres."""
+    monkeypatch.setattr(invalidation, "STALE_CHAPTER_CHUNK", 2)
+    session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
+    await _seed(session_factory, chapters=5)
+
+    async with session_factory() as session:
+        count = await mark_stale(
+            session, "w-inv", [1, 2, 3, 4, 5], batch_commit=False
+        )
+        await session.commit()
+
+    assert count == 5
+    async with session_factory() as session:
+        statuses = (await session.execute(select(Translation.status))).scalars().all()
+    assert statuses == ["stale"] * 5
+
+
+async def test_mark_stale_bulk_opt_out_does_not_commit(
+    lock_engine: AsyncEngine,
+) -> None:
+    """`batch_commit=False` laisse le commit a l'appelant (atomicite)."""
+    session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
+    await _seed(session_factory, chapters=3)
+
+    async with session_factory() as session:
+        count = await mark_stale(session, "w-inv", [1, 2, 3], batch_commit=False)
+        assert count == 3
+        # Une autre connexion ne voit pas les ecritures non commitees.
+        async with session_factory() as other:
+            statuses = (
+                (await other.execute(select(Translation.status))).scalars().all()
+            )
+        assert statuses == ["accepted", "accepted", "accepted"]
+        await session.commit()
+
+    async with session_factory() as session:
+        statuses = (await session.execute(select(Translation.status))).scalars().all()
+    assert statuses == ["stale", "stale", "stale"]

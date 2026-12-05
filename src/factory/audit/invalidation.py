@@ -52,6 +52,8 @@ from factory.models.ir import Segment as IrSegment
 
 FINAL_STATUSES = ("accepted", "flagged")
 LAST_LINES_LIMIT = 3
+# Borne les clauses `IN` de l'invalidation non batchee (tres grandes oeuvres).
+STALE_CHAPTER_CHUNK = 500
 
 
 async def rebuild_window_context(
@@ -265,41 +267,15 @@ async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index
     return int(n)
 
 
-async def mark_stale(
-    session: AsyncSession,
-    work_id: str,
-    chapter_indices: list[int],
-    *,
-    batch_commit: bool = True,
-    lock_work: bool = False,
+async def _mark_chapters_stale_chunk(
+    session: AsyncSession, work_id: str, chapter_indices: list[int]
 ) -> int:
-    """Marque les traductions finales des chapitres comme `stale`.
+    """Marque un lot de chapitres en une transaction (sans commit).
 
-    Par defaut (`batch_commit=True`), chaque chapitre est commite separement :
-    le verrou d'ecriture SQLite est relache entre deux chapitres et une panne
-    laisse un prefixe `stale` (reprise idempotente : les lignes deja `stale` ne
-    sont plus finales et les autres restent a marquer). Passer
-    `batch_commit=False` fait une seule instruction atomique avec l'appelant
-    (utile quand des ecritures de bible doivent rester dans la meme
-    transaction). `lock_work` re-acquiert le verrou de ligne `works` a chaque
-    lot pour serialiser les ecritures avec la creation de jobs.
+    Le lot est borne par `STALE_CHAPTER_CHUNK` pour eviter une clause `IN`
+    geante (limite de variables SQLite/PostgreSQL sur les tres grandes oeuvres).
     """
-    if not chapter_indices:
-        return 0
-    if batch_commit:
-        count = 0
-        for ci in sorted({int(index) for index in chapter_indices}):
-            if lock_work:
-                await session.execute(
-                    update(WorkRow)
-                    .where(WorkRow.id == work_id)
-                    .values(job_lock_seq=WorkRow.job_lock_seq + 1)
-                )
-            count += await _mark_chapter_stale(session, work_id, ci)
-            await session.commit()
-        return count
-
-    chapter_ids = [f"{work_id}.c{int(ci):04d}" for ci in sorted(set(chapter_indices))]
+    chapter_ids = [f"{work_id}.c{int(ci):04d}" for ci in chapter_indices]
     target_segments = select(Segment.id).where(Segment.chapter_id.in_(chapter_ids))
     n = (
         (
@@ -345,8 +321,52 @@ async def mark_stale(
             .where(ChapterRow.id.in_(chapters_with_final))
             .values(status="stale")
         )
-    await session.flush()
     return int(n)
+
+
+async def mark_stale(
+    session: AsyncSession,
+    work_id: str,
+    chapter_indices: list[int],
+    *,
+    batch_commit: bool = True,
+    lock_work: bool = False,
+) -> int:
+    """Marque les traductions finales des chapitres comme `stale`.
+
+    Par defaut (`batch_commit=True`), chaque chapitre est commite separement :
+    le verrou d'ecriture SQLite est relache entre deux chapitres et une panne
+    laisse un prefixe `stale` (reprise idempotente : les lignes deja `stale` ne
+    sont plus finales et les autres restent a marquer). Passer
+    `batch_commit=False` fait une seule transaction atomique avec l'appelant
+    (utile quand des ecritures de bible doivent rester dans la meme
+    transaction) ; les chapitres sont alors traites par lots bornes pour
+    eviter une clause `IN` geante. `lock_work` re-acquiert le verrou de ligne
+    `works` a chaque lot pour serialiser les ecritures avec la creation de jobs.
+    """
+    if not chapter_indices:
+        return 0
+    indices = sorted({int(index) for index in chapter_indices})
+    if batch_commit:
+        count = 0
+        for ci in indices:
+            if lock_work:
+                await session.execute(
+                    update(WorkRow)
+                    .where(WorkRow.id == work_id)
+                    .values(job_lock_seq=WorkRow.job_lock_seq + 1)
+                )
+            count += await _mark_chapter_stale(session, work_id, ci)
+            await session.commit()
+        return count
+
+    count = 0
+    for start in range(0, len(indices), STALE_CHAPTER_CHUNK):
+        count += await _mark_chapters_stale_chunk(
+            session, work_id, indices[start : start + STALE_CHAPTER_CHUNK]
+        )
+    await session.flush()
+    return count
 
 
 async def mark_segments_stale(
