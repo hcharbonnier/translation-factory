@@ -2,13 +2,16 @@
 
 Chaque contrôle retourne un `DeterministicCheck` (nom, passé, détails, segments
 suspects). Les contrôles sont purs et testables unitairement. Couvrent :
-alignement, balisage inline, résiduel de script source, ratio de longueur
+alignement, balisage inline, résiduel de script source (filtré par le script de
+la cible : `zh->ja` ne signale pas les kanji légitimes), ratio de longueur
 (politique à trois niveaux : bornes mesurées de la paire, sinon défauts
 génériques par famille de scripts du source avec état `default` explicite,
 sinon estimation en ligne au-delà de `RATIO_ONLINE_MIN_SAMPLES` segments
 mesurés — B-9),
-nombres (frontières, séparateurs par profil, numéraux chinois, mots — B-9),
-noms de bible, omissions, boucles, ponctuation des dialogues (typographie de
+nombres (frontières, séparateurs par profil + groupement arabe universel,
+numéraux chinois, mots — B-9),
+noms de bible, omissions, boucles, ponctuation des dialogues (guillemets du
+profil source élargis à sa typographie, sortie attendue selon la typographie de
 la cible — B-9), vouvoiement (par profil cible).
 
 `segment_ids` porte les IDs stables des segments fautifs (invariant 1) : la
@@ -21,6 +24,7 @@ from __future__ import annotations
 import re
 import statistics
 from collections import Counter
+from collections.abc import Mapping
 from typing import Literal
 
 from factory.context.alias_index import AliasIndex
@@ -43,6 +47,12 @@ from factory.models.translation import SceneAnalysis
 from factory.qa import term_check
 from factory.qa.generic import GenericThresholds, run_generic_checks
 from factory.qa.omission import check_omission
+from factory.qa.scripts import (
+    augment_number_separators,
+    residual_matches,
+    roman_numerals_for_target,
+    source_dialogue_quotes,
+)
 
 # Types de segments traduits (author_note est conservé tel quel, non traduit).
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
@@ -197,11 +207,19 @@ def check_inline_tags(window: Window, translations: dict[str, str]) -> Determini
 
 
 def check_cjk_residual(
-    window: Window, translations: dict[str, str], source_language: str = "zh-s"
+    window: Window,
+    translations: dict[str, str],
+    source_language: str = "zh-s",
+    target_language: str = "fr",
 ) -> DeterministicCheck:
     """Aucun caractère du script source résiduel dans la traduction (hors author_note).
 
-    Collecte exhaustive (B-6) : tous les segments avec résidu.
+    Le motif vient du profil **source** (`LanguageProfile.residual_re`) ; chaque
+    match est ensuite filtré par le script accepté de la **cible** (`qa.scripts`)
+    pour ne pas signaler un caractère légitime partagé par les deux scripts
+    (`zh->ja` : kanji ; `ja->zh` : seuls les kana restent résiduels). Cible de
+    script inconnu : contrôle inerte. Collecte exhaustive (B-6) : tous les
+    segments avec résidu.
     """
     profile = get_profile(source_language)
     residual_re = profile.residual_re
@@ -214,7 +232,7 @@ def check_cjk_residual(
         if seg.type not in TRANSLATED_TYPES:
             continue
         fr = translations.get(seg.id, "")
-        matches = residual_re.findall(fr)
+        matches = residual_matches(residual_re, fr, target_language)
         if matches:
             sample = "".join(matches[:10])
             suspects.append(seg.id)
@@ -229,14 +247,16 @@ def check_ratio(
     translations: dict[str, str],
     source_language: str = "zh-s",
     target_language: str = "fr",
+    *,
+    ratio_bounds: Mapping[tuple[str, str], Mapping[str, tuple[float, float]]] | None = None,
 ) -> DeterministicCheck:
     """Le ratio de longueur reste dans les bornes effectives de la paire.
 
     B-9, politique à trois niveaux (revue 03/12) :
 
-    - **paire calibrée** (`RATIO_BOUNDS`) : bornes mesurées **par type** de
-      segment, comportement historique (non-régression du couple de référence),
-      état ``pair`` ;
+    - **paire calibrée** (`RATIO_BOUNDS`, ou le registre injecté via
+      `ratio_bounds`) : bornes mesurées **par type** de segment, comportement
+      historique (non-régression du couple de référence), état ``pair`` ;
     - **paire non calibrée, sous `RATIO_ONLINE_MIN_SAMPLES` segments mesurés** :
       bornes **génériques** de la famille de scripts du source
       (`LanguageProfile.ratio_bounds`), état ``default`` explicitement non
@@ -246,6 +266,10 @@ def check_ratio(
       fenêtre (`médiane*0.4 .. médiane*3.0`), élargies aux bornes de famille
       (`min`/`max`) pour rester au moins aussi permissives, état ``online`` avec
       provenance.
+
+    `ratio_bounds` permet d'injecter un registre de calibration (tests,
+    expériences) sans muter `RATIO_BOUNDS` : les bornes restent configurables et
+    déterministes.
 
     Plancher de longueur source (`ratio_min_source_chars`) : sous le plancher,
     un segment est trop court pour porter un signal de ratio (2 hanzi → 8
@@ -257,7 +281,8 @@ def check_ratio(
 
     Collecte exhaustive (B-6) : tous les segments hors bornes.
     """
-    calibrated = RATIO_BOUNDS.get((source_language, target_language))
+    registry = RATIO_BOUNDS if ratio_bounds is None else ratio_bounds
+    calibrated = registry.get((source_language, target_language))
     source_profile = get_profile(source_language)
     floor = source_profile.ratio_min_source_chars
     family_lo, family_hi = source_profile.ratio_bounds
@@ -464,31 +489,35 @@ def check_numbers(
 
     Extraction à **frontières** des deux côtés (plus de sous-chaîne : « 12 »
     ne satisfait plus « 123 ») ; les **séparateurs de groupement** par profil
-    (`number_separators`) reforment « 10 000 » / « 10,000 » — les décimaux ne
-    sont jamais reformés (ambiguïté « 1,234 » documentée E-2). Le source
+    (`number_separators`) reforment « 10 000 » / « 10,000 », complétés du
+    séparateur de milliers arabe U+066C (`qa.scripts`) — les décimaux ne sont
+    jamais reformés (ambiguïté « 1,234 » documentée E-2). Le source
     chinois porte ses **numéraux structurés** (unité 十/百/千/万, via
     `chinese_to_int` ; chiffres nus grammaticaux exclus). La cible satisfait
     aussi par **mots** (table optionnelle `number_words` + composition des
     chaînes adjacentes : « trois cents ») et par **romains canoniques**
-    (« chapitre XII »). Cible CJK : ses propres numéraux comptent symétriquement.
+    (« chapitre XII ») dès que la cible est de script latin. Cible CJK : ses
+    propres numéraux comptent symétriquement.
 
     Collecte exhaustive (B-6) : tous les segments avec nombre absent.
     """
     source_profile = get_profile(source_language)
     target_profile = get_profile(target_language)
     target_cjk = target_profile.script in ("han", "japanese")
+    source_separators = augment_number_separators(source_profile)
+    target_separators = augment_number_separators(target_profile)
     parts: list[str] = []
     suspects: list[str] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
         fr = translations.get(seg.id, "")
-        source_ints = _digit_ints(seg.source_text, source_profile.number_separators)
+        source_ints = _digit_ints(seg.source_text, source_separators)
         if source_profile.script in ("han", "japanese"):
             source_ints |= _chinese_ints(seg.source_text)
-        target_ints = _digit_ints(fr, target_profile.number_separators)
+        target_ints = _digit_ints(fr, target_separators)
         target_ints |= _composed_ints(_word_number_runs(fr, target_profile.number_words))
-        if target_profile.number_words:
+        if roman_numerals_for_target(target_language):
             target_ints |= _roman_ints(fr)
         if target_cjk:
             target_ints |= _chinese_ints(fr)
@@ -621,17 +650,16 @@ def check_dialogue_punctuation(
 ) -> DeterministicCheck:
     """Les dialogues du source contenant des guillemets typographiques en gardent en sortie.
 
-    Guillemets attendus côté cible : ceux du `TypographyProfile` de la cible
-    (B-9/E-1 : `fr`, `en`, `es`, `de`, `it`, `ru`, `pt`, `ja`, `zh`, `ko` ;
-    couverture historique `"`/`«` + `”` pour `fr`/`none`). Pour zh : vérifie les
-    guillemets chinois (avant normalisation) ; pour les autres langues : les
-    `dialog_quotes` du profil source. Collecte exhaustive (B-6) : tous les
-    dialogues sans guillemets en sortie.
+    Guillemets du **source** : jeu du profil source élargi à son
+    `TypographyProfile` (`qa.scripts.source_dialogue_quotes` — `es`/`ru` « »,
+    `en` “ ”, `de` „ “ ; branche `zh` historique). Guillemets attendus côté
+    **cible** : ceux du `TypographyProfile` de la cible (B-9/E-1 : `fr`, `en`,
+    `es`, `de`, `it`, `ru`, `pt`, `ja`, `zh`, `ko` ; couverture historique
+    `"`/`«` + `”` pour `fr`/`none`). Cible sans profil de typographie
+    enregistré : contrôle inerte. Collecte exhaustive (B-6) : tous les dialogues
+    sans guillemets en sortie.
     """
-    if source_language.startswith("zh"):
-        src_quote_chars = "\u201c\u201d\u300c\u300d\u300e\u300f"
-    else:
-        src_quote_chars = "".join(get_profile(source_language).dialog_quotes)
+    src_quote_chars = source_dialogue_quotes(source_language)
     dst_quote_chars = _target_dialogue_quotes(target_language)
     if not dst_quote_chars:
         # Pas de conventions déclarées pour cette cible : le contrôle est
@@ -860,13 +888,21 @@ def run_deterministic_checks(
     *,
     scene: SceneAnalysis | None = None,
     generic: GenericThresholds | None = None,
+    ratio_bounds: Mapping[tuple[str, str], Mapping[str, tuple[float, float]]] | None = None,
 ) -> list[DeterministicCheck]:
-    """Tous les contrôles déterministes, dans l'ordre (spécifiques puis génériques B-5)."""
+    """Tous les contrôles déterministes, dans l'ordre (spécifiques puis génériques B-5).
+
+    `ratio_bounds` est transmis à `check_ratio` (registre de calibration injecté,
+    jamais muté) ; par défaut le registre du module (`RATIO_BOUNDS`) s'applique.
+    """
     return [
         check_alignment(window, translations),
         check_inline_tags(window, translations),
-        check_cjk_residual(window, translations, source_language),
-        check_ratio(window, translations, source_language, target_language),
+        check_cjk_residual(window, translations, source_language, target_language),
+        check_ratio(
+            window, translations, source_language, target_language,
+            ratio_bounds=ratio_bounds,
+        ),
         check_numbers(window, translations, source_language, target_language),
         check_names(window, translations, bible, alias_index, target_language),
         check_omission(window, translations, source_language),
