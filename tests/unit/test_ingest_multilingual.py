@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from factory.ingestion.chapter_rules import heading_number
+from factory.ingestion.chapter_rules import heading_number, validate_chapter_rule
 from factory.ingestion.encoding import decode_text
 from factory.ingestion.parser import parse_text
 from factory.ingestion.report import IngestionError
@@ -25,6 +25,7 @@ EN = "Chapter 1 Alpha\nSynthetic body one.\nChapter 2 Beta\nSynthetic body two."
 FR = "Chapitre 1 Alpha\nTexte synthétique un.\nChapitre 2 Beta\nTexte synthétique deux."
 ES = "Capítulo 1 Inicio\nTexto sintético uno.\nCapítulo 2 Fin\nTexto sintético dos."
 ZH = "第一章 测试\n合成正文一。\n第二章 结束\n合成正文二。"
+ZHT = "第一章 測試\n這是合成文字。\n第二章 結束\n這是合成文字。"
 JA = "第一話 テスト\n合成本文一。\n第二話 終わり\n合成本文二。"
 KO = "제1장 테스트\n합성 본문 하나입니다.\n제2장 끝\n합성 본문 둘입니다."
 RU = "Глава 1 Начало\nСинтетический текст один.\n\nГлава 2 Конец\nСинтетический текст два."
@@ -50,6 +51,7 @@ ENCODING_CASES: tuple[EncodingCase, ...] = (
     EncodingCase("utf-16-le-bom", EN, _utf16_bom(EN, "le"), frozenset({"utf-16"})),
     EncodingCase("utf-16-be-bom", FR, _utf16_bom(FR, "be"), frozenset({"utf-16"})),
     EncodingCase("gb18030", ZH, ZH.encode("gb18030"), frozenset({"gb18030"})),
+    EncodingCase("big5", ZHT, ZHT.encode("big5"), frozenset({"big5"})),
     EncodingCase(
         "shift-jis",
         JA,
@@ -57,9 +59,21 @@ ENCODING_CASES: tuple[EncodingCase, ...] = (
         frozenset({"shift_jis", "cp932"}),
     ),
     EncodingCase(
+        "euc-jp",
+        JA,
+        JA.encode("euc_jp"),
+        frozenset({"euc_jp", "cp932"}),
+    ),
+    EncodingCase(
         "euc-kr",
         KO,
         KO.encode("euc_kr"),
+        frozenset({"euc_kr", "cp949"}),
+    ),
+    EncodingCase(
+        "cp949",
+        KO,
+        KO.encode("cp949"),
         frozenset({"euc_kr", "cp949"}),
     ),
     EncodingCase(
@@ -95,6 +109,15 @@ def test_euc_kr_is_not_misread_as_gb18030() -> None:
     result = decode_text(KO.encode("euc_kr"))
     assert result.text == KO
     assert any("\uac00" <= ch <= "\ud7af" for ch in result.text)
+
+
+@pytest.mark.parametrize("codec", ["shift_jis", "euc_jp"])
+def test_short_japanese_with_single_kana_stays_japanese(codec: str) -> None:
+    # Un seul kana dans tout le texte : le vote kana borné (codecs japonais,
+    # ≥ 2 kana) ne doit pas faire régresser ce cas japonais minimal.
+    text = "第1話 序\n本文だ。\n第2話 終\n本文。"
+    result = decode_text(text.encode(codec))
+    assert result.text == text
 
 
 def test_bom_with_incoherent_content_raises() -> None:
@@ -142,6 +165,31 @@ def test_cr_only_russian_heuristic_splits() -> None:
     assert [c.index for c in parsed.chapters] == [1, 2]
     assert parsed.chapters[0].title == "Глава 1 Начало"
     assert "\r" not in parsed.chapters[0].text
+
+
+def test_chapter_rule_validation_normalizes_cr_only() -> None:
+    # L'aperçu E8 lit aussi les lignes : un fichier CR seul doit produire les
+    # mêmes matchs que le même fichier en LF (pas un faux TOO_FEW_MATCHES).
+    text = "Chapter 1 Alpha\rBody one.\rChapter 2 Beta\rBody two."
+    result = validate_chapter_rule(r"^Chapter ([0-9]+) (.*)$", text)
+    assert result.ok
+    assert result.match_count == 2
+
+
+def test_digits_in_prose_are_not_headings() -> None:
+    # Les chiffres d'une phrase de corps ne créent pas de chapitre : la garde
+    # « ligne isolée » et la ponctuation de fin restent prioritaires.
+    raw = (
+        "Глава 1 Начало\n"
+        "В 2024 году он вернулся в город.\n\n"
+        "Глава 2 Конец\n"
+        "В 2025 году всё изменилось.\n"
+    )
+    parsed = parse_text(raw)
+    assert parsed.fallback == "heuristic-headings"
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert "2024" in parsed.chapters[0].text
+    assert "2025" in parsed.chapters[1].text
 
 
 # ---------------------------------------------------------------------------

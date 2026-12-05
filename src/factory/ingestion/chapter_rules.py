@@ -109,6 +109,11 @@ _SENTENCE_END_CHARS = frozenset(".!?。！？…；;:")
 _CLOSING_CHARS = frozenset("'\"”’」』）)]}>》")
 
 
+def _normalize_newlines(text: str) -> str:
+    """Unifie CRLF/CR en LF avant toute lecture ligne à ligne (E8/aperçu)."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 class RuleRejection(ValueError):
     """Rejet d'une règle, avec son code typé (hérite ValueError : compat parser)."""
 
@@ -579,6 +584,7 @@ def validate_chapter_rule(pattern: str, text: str) -> ChapterRuleValidation:
             examples=(),
         )
 
+    text = _normalize_newlines(text)
     lines = text.split("\n")
     total = max(len(text), 1)
     offset = 0

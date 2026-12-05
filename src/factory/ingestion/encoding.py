@@ -262,11 +262,14 @@ def _best_candidate(raw: bytes) -> DecodingResult | None:
     # asymétrique). Si un candidat **japonais** en contient assez, les textes
     # sans kana sont du mojibake (ex. décodage gb18030 d'un texte shift_jis) et
     # sont pénalisés — décisif là où la cohérence est nulle des deux côtés (cas
-    # CJK). Le vote est borné aux codecs japonais et à un minimum de kana : un
-    # décodage big5/euc-jp accidentel d'octets coréens peut produire un kana
-    # isolé, qui ne doit pas disqualifier le hangul exact.
+    # CJK). Le vote est borné aux codecs japonais, à un minimum de kana et à un
+    # ratio minimal : un décodage big5/euc-jp accidentel d'octets coréens ou
+    # chinois peut produire un kana isolé, qui ne doit pas disqualifier le
+    # hangul ou le hanzi exact.
     kana_seen = any(
-        _family_key(codec) in _JA_CODECS and _kana_count(text) >= _KANA_MIN_COUNT
+        _family_key(codec) in _JA_CODECS
+        and _kana_count(text) >= _KANA_MIN_COUNT
+        and _kana_ratio(text) >= _KANA_RATIO
         for codec, (_, _, text) in candidates.items()
     )
     if kana_seen:
@@ -302,8 +305,12 @@ def _family_key(codec: str) -> str:
 
 def _family_bonus(codec: str, text: str) -> float:
     """Bonus si le script du texte correspond à la famille du codec."""
-    counts = script_counts(text)
-    hangul = len(_HANGUL_RE.findall(text))
+    # Même échantillon que ``script_counts`` : un hangul compté sur tout le
+    # texte alors que les lettres sont bornées aux 50 000 premiers caractères
+    # fausserait le ratio (et le bonus) sur les gros fichiers.
+    sample = text[:_SAMPLE_CHARS]
+    counts = script_counts(sample)
+    hangul = len(_HANGUL_RE.findall(sample))
     letters = sum(counts.values()) + hangul
     if letters == 0:
         return 0.0
