@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
 from factory.llm.client import LlmGateway, Transport, Usage
+from factory.llm.rate_limit import RateLimitRegistry
 from factory.llm.roles import ModelsConfig, RoleConfig
 
 
@@ -77,6 +78,8 @@ def build_stub_gateway(
     data_collection: Literal["deny", "allow"] | None = None,
     zdr: bool = True,
     debug_payloads: bool = False,
+    rate_limiters: RateLimitRegistry | None = None,
+    rate_limit_per_second: float = 0.0,
 ) -> LlmGateway:
     # `session` est conservé pour compatibilité : la passerelle reçoit la session
     # par appel (`complete(session=...)`), pas au constructeur.
@@ -92,4 +95,6 @@ def build_stub_gateway(
         data_collection=data_collection,
         zdr=zdr,
         debug_payloads=debug_payloads,
+        rate_limiters=rate_limiters,
+        rate_limit_per_second=rate_limit_per_second,
     )

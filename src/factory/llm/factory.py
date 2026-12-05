@@ -23,6 +23,7 @@ from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
 from factory.llm.client import LlmGateway, unpriced_role_models
+from factory.llm.rate_limit import RateLimitRegistry
 from factory.llm.roles import ModelsConfig
 
 
@@ -33,6 +34,7 @@ def build_gateway(
     *,
     run_id: str | None = None,
     limiter: Limiter | None = None,
+    rate_limiters: RateLimitRegistry | None = None,
     json_mode: bool | None = None,
 ) -> LlmGateway:
     # Plafond de requêtes concurrentes vers le backend (`llm_max_concurrency`,
@@ -45,6 +47,12 @@ def build_gateway(
     # d'équité : l'autre modèle n'attend jamais plus de `batch` requêtes).
     if limiter is None and settings.llm_max_concurrency > 0:
         limiter = ModelAffinityGate(settings.llm_max_concurrency)
+    # Debit d'emissions (appels/s, 0 = illimite) : registre processus-local. Un
+    # registre partage peut etre injecte (worker Temporal, gestionnaire de jobs)
+    # pour borner l'ensemble des passerelles du processus ; sinon il est propre
+    # a cette passerelle (cas CLI). Les retries du SDK restent hors de la porte.
+    if rate_limiters is None:
+        rate_limiters = RateLimitRegistry()
     # Les variables OPENAI_* (fichier .env, hors dépôt) donnent l'accès dev/test à un
     # modèle fonctionnel. Elles ne sont pas la config de l'application (FACTORY_*).
     # override=False (défaut) : idempotent, ne surcharge jamais les vars déjà présentes
@@ -77,6 +85,8 @@ def build_gateway(
             (not models.dev_override) if json_mode is None else json_mode
         ),
         limiter=limiter,
+        rate_limiters=rate_limiters,
+        rate_limit_per_second=settings.llm_rate_limit_per_second,
         timeout=settings.llm_timeout,
         data_collection=settings.llm_data_collection,
         zdr=settings.llm_zdr,

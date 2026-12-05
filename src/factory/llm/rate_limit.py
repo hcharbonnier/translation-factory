@@ -1,0 +1,129 @@
+"""Limitation de debit des emissions LLM (appels par seconde, par backend).
+
+Le plafond de concurrence (`affinity.py`) borne les requetes **en vol** ; il ne
+borne pas leur **frequence** : N appels peuvent partir au meme instant des que
+N places se liberent, ce qui sature la fenetre de debit d'un fournisseur. La
+porte ci-dessous impose un **intervalle minimal strict** entre deux emissions
+d'un meme seau (backend) : pas de seau a jetons avec rafale initiale, chaque
+emission ouvre la suivante d'exactement `1 / rate` seconde.
+
+La portee est **processus-local** : le registre est partage par toutes les
+passerelles d'un meme processus (worker Temporal, gestionnaire de jobs), jamais
+entre processus. Aucun limiteur distribue (base, Redis) n'est construit : le
+debit est une protection de l'instance courante, pas une garantie globale.
+
+Les retries du SDK (`num_retries`, D-M25) ne passent pas par cette porte : le
+SDK rejoue en interne, apres l'emission initiale, et son backoff est sa propre
+protection. La porte ne s'applique qu'aux **emissions reelles** de la
+passerelle (`_send_request`), replis de transport compris.
+
+Horloge et sommeil sont injectables : les tests verifient l'espacement strict
+sans attendre reellement.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
+
+Clock = Callable[[], float]
+Sleep = Callable[[float], Awaitable[None]]
+
+
+class RateGate:
+    """Intervalle minimal strict entre deux acquisitions (pas de rafale).
+
+    - `rate <= 0` : illimite, `acquire()` rend la main immediatement ;
+    - sinon `acquire()` attend `next_at`, puis repousse `next_at` a
+      `max(next_at, now) + 1 / rate` ;
+    - une annulation pendant l'attente libere le verrou et **ne consomme pas**
+      de creneau (`next_at` n'est avance qu'apres l'attente complete).
+    """
+
+    def __init__(
+        self,
+        rate: float,
+        *,
+        clock: Clock = time.monotonic,
+        sleep: Sleep = asyncio.sleep,
+    ) -> None:
+        self._rate = float(rate)
+        self._clock = clock
+        self._sleep = sleep
+        self._next_at = 0.0
+        self._lock = asyncio.Lock()
+
+    @property
+    def rate(self) -> float:
+        """Debit courant (appels par seconde ; <= 0 = illimite)."""
+        return self._rate
+
+    def set_rate(self, rate: float) -> None:
+        """Change le debit ; le prochain creneau suit la nouvelle valeur.
+
+        L'ecriture est atomique (un flottant) : aucune attente en cours ne lit
+        un etat intermediaire. Le creneau deja reserve reste honore, puis
+        l'intervalle applique est celui du nouveau debit.
+        """
+        self._rate = float(rate)
+
+    async def acquire(self) -> None:
+        """Attend le prochain creneau autorise, puis le reserve."""
+        if self._rate <= 0:
+            return
+        async with self._lock:
+            if self._rate <= 0:
+                return
+            now = self._clock()
+            if now < self._next_at:
+                await self._sleep(self._next_at - now)
+                now = self._clock()
+            self._next_at = max(self._next_at, now) + 1.0 / self._rate
+
+
+class RateLimitRegistry:
+    """Registre processus-local des portes, indexe par seau (backend).
+
+    Le registre est **conscient de la boucle** : une nouvelle boucle evenementielle
+    (tests, redemarrage du worker) reinitialise les portes, comme la condition de
+    `ModelAffinityGate._condition`. Les portes d'une boucle morte n'ont plus
+    d'attente a proteger.
+
+    `gate(bucket, rate)` renvoie la porte du seau (ou `None` quand le debit est
+    illimite) ; `acquire(bucket, rate)` est le raccourci utilise par la
+    passerelle. Un meme registre injecte dans plusieurs passerelles partage
+    donc l'espacement : c'est la portee attendue du plafond global.
+    """
+
+    def __init__(self) -> None:
+        self._gates: dict[str, RateGate] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _reset_if_new_loop(self) -> None:
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._gates.clear()
+            self._loop = loop
+
+    def gate(self, bucket: str, rate: float) -> RateGate | None:
+        """Porte du seau pour ce debit, ou `None` si le debit est illimite."""
+        self._reset_if_new_loop()
+        if rate <= 0:
+            # Revenir a l'illimite efface la porte : reactiver un debit repart
+            # d'un creneau propre, sans heriter d'une attente perimee.
+            self._gates.pop(bucket, None)
+            return None
+        gate = self._gates.get(bucket)
+        if gate is None:
+            gate = RateGate(rate)
+            self._gates[bucket] = gate
+        else:
+            gate.set_rate(rate)
+        return gate
+
+    async def acquire(self, bucket: str, rate: float) -> None:
+        """Attend le creneau du seau (no-op si le debit est illimite)."""
+        gate = self.gate(bucket, rate)
+        if gate is not None:
+            await gate.acquire()

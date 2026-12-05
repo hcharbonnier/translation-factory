@@ -686,6 +686,9 @@ class LlmBackend(Base):
     extra_headers: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     timeout_s: Mapped[float] = mapped_column(Float, default=600.0)
     max_concurrency: Mapped[int] = mapped_column(Integer, default=0)
+    # Debit d'emissions de ce backend (appels par seconde) : NULL = herite du
+    # reglage global `llm_rate_limit_per_second`, 0 = illimite. Processus-local.
+    rate_limit_per_second: Mapped[float | None] = mapped_column(Float, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

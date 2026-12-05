@@ -670,6 +670,95 @@ def test_migration_0033_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
     assert version == "0032"
 
 
+def test_migration_0034_adds_backend_rate_limit_sqlite(tmp_path: Path) -> None:
+    """Debit par backend (0034) : colonne nullable, upgrade/downgrade SQLite.
+
+    Une base stampee `0033` herite du reglage global : `upgrade` ajoute la
+    colonne `NULL` sans backfill ; `downgrade` la retire.
+    """
+    from alembic import command
+
+    from factory.db.migrate import alembic_config
+
+    db = tmp_path / "alembic-0034.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_backends ("
+                    " id VARCHAR(64) PRIMARY KEY,"
+                    " name VARCHAR(120) NOT NULL,"
+                    " provider VARCHAR(64) NOT NULL,"
+                    " base_url VARCHAR(512) NOT NULL,"
+                    " protocol VARCHAR(32) NOT NULL,"
+                    " timeout_s FLOAT NOT NULL,"
+                    " max_concurrency INTEGER NOT NULL,"
+                    " enabled BOOLEAN NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_backends "
+                    "(id, name, provider, base_url, protocol, timeout_s, max_concurrency, enabled) "
+                    "VALUES ('bk_0123456789ab', 'or', 'openrouter', 'https://x', "
+                    "'openai_chat', 600.0, 0, 1)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE alembic_version ("
+                    " version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+                )
+            )
+            conn.execute(text("INSERT INTO alembic_version VALUES ('0033')"))
+    finally:
+        setup.dispose()
+
+    settings = Settings(db_url=f"sqlite+aiosqlite:///{db}")
+    cfg = alembic_config(settings)
+    command.upgrade(cfg, "0034")
+
+    def state() -> tuple[set[str], object, str]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1]
+                    for row in conn.exec_driver_sql("PRAGMA table_info(llm_backends)")
+                }
+                value = conn.exec_driver_sql(
+                    "SELECT rate_limit_per_second FROM llm_backends "
+                    "WHERE id = 'bk_0123456789ab'"
+                ).scalar_one()
+                version = conn.exec_driver_sql(
+                    "SELECT version_num FROM alembic_version"
+                ).scalar_one()
+            return columns, value, version
+        finally:
+            check.dispose()
+
+    columns, value, version = state()
+    assert "rate_limit_per_second" in columns
+    assert value is None, "les backends existants heritent du reglage global"
+    assert version == "0034"
+
+    command.downgrade(cfg, "0033")
+    check = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with check.connect() as conn:
+            columns_after = {
+                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_backends)")
+            }
+            version = conn.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one()
+    finally:
+        check.dispose()
+    assert "rate_limit_per_second" not in columns_after
+    assert version == "0033"
+
+
 def test_ensure_schema_replays_0033_on_legacy_sqlite(tmp_path: Path) -> None:
     """Base dev anterieure a `0033` : le chemin dev (`ensure_schema`) ajoute les
     colonnes de provenance, sans backfill ni perte de donnees, et reste idempotent."""

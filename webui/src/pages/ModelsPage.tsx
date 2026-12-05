@@ -181,6 +181,7 @@ export function BackendsTab({
     headers_text: "",
     timeout_s: 600,
     max_concurrency: 0,
+    rate_limit_per_second: null,
     enabled: true,
   });
   const [form, setForm] = useState(blankForm);
@@ -279,6 +280,11 @@ export function BackendsTab({
       onError(t("models.backends.form.concurrency_error"));
       return;
     }
+    const rateLimit = form.rate_limit_per_second ?? null;
+    if (rateLimit !== null && (!Number.isFinite(rateLimit) || rateLimit < 0)) {
+      onError(t("models.backends.form.rate_limit_error"));
+      return;
+    }
     const body: LlmBackendInput = {
       name: form.name,
       provider: form.provider,
@@ -288,6 +294,9 @@ export function BackendsTab({
       extra_headers: headers,
       timeout_s: timeoutS,
       max_concurrency: maxConcurrency,
+      rate_limit_per_second: rateLimit,
+      // En edition, un champ vide efface la surcharge (retour a l'heritage).
+      clear_rate_limit: editing !== null && rateLimit === null,
       enabled: form.enabled,
     };
     if (editing) {
@@ -309,6 +318,7 @@ export function BackendsTab({
       headers_text: "",
       timeout_s: backend.timeout_s,
       max_concurrency: backend.max_concurrency,
+      rate_limit_per_second: backend.rate_limit_per_second,
       enabled: backend.enabled,
     });
     onError(null);
@@ -582,6 +592,20 @@ export function BackendsTab({
                 onChange={(e) => {
                   const next = clampNumericInput(e.target.value, 0, true);
                   if (next !== null) setForm({ ...form, max_concurrency: next });
+                }}
+              />
+            </Field>
+            <Field label={t("models.backends.form.rate_limit")}>
+              <TextInput
+                type="number"
+                min={0}
+                step={0.1}
+                aria-label={t("models.backends.form.rate_limit")}
+                placeholder={t("models.backends.form.rate_limit_placeholder")}
+                value={form.rate_limit_per_second ?? ""}
+                onChange={(e) => {
+                  const next = clampNumericInput(e.target.value, 0, false);
+                  setForm({ ...form, rate_limit_per_second: next });
                 }}
               />
             </Field>

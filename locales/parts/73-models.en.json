@@ -200,6 +200,21 @@
       "context": "Inline error when a backend concurrency is negative or not an integer.",
       "help": null
     },
+    "models.backends.form.rate_limit": {
+      "text": "Rate limit (calls/s)",
+      "context": "Form label: per-backend maximum LLM calls per second. Empty inherits the global setting.",
+      "help": null
+    },
+    "models.backends.form.rate_limit_placeholder": {
+      "text": "Inherit global",
+      "context": "Placeholder of the per-backend rate limit input: empty means inherit the global default.",
+      "help": null
+    },
+    "models.backends.form.rate_limit_error": {
+      "text": "Rate limit must be a number greater than or equal to 0.",
+      "context": "Inline error when a backend rate limit is negative or not a number.",
+      "help": null
+    },
     "models.backends.form.enabled": {
       "text": "Enabled",
       "context": "Form label: checkbox allowing the pipeline to use this backend.",
@@ -908,6 +923,16 @@
     "settings.llm_max_concurrency.help": {
       "text": "0 means unlimited. Shared by the whole worker.",
       "context": "Setting help text for LLM concurrency.",
+      "help": "models.settings"
+    },
+    "settings.llm_rate_limit_per_second.label": {
+      "text": "LLM rate limit (calls/s)",
+      "context": "Setting label: maximum LLM calls per second per backend.",
+      "help": "models.settings"
+    },
+    "settings.llm_rate_limit_per_second.help": {
+      "text": "Strict minimum interval between two calls, per backend. 0 means unlimited. A backend may override it; SDK retries are not gated.",
+      "context": "Setting help text for the global LLM rate limit.",
       "help": "models.settings"
     },
     "settings.llm_phase_concurrency.label": {

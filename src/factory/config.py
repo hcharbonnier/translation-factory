@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     # Plafond de requêtes concurrentes vers le backend LLM : 0 = illimité.
     # Les appels en excès patientent dans une file (sémaphore FIFO) avant émission.
     llm_max_concurrency: Annotated[int, Field(ge=0)] = 0
+    # Débit maximal d'émissions LLM par seconde et par backend : 0 = illimité.
+    # Intervalle minimal **strict** entre deux émissions d'un même seau (pas de
+    # rafale), partagé par toutes les passerelles d'un processus (worker
+    # Temporal, gestionnaire de jobs). Un backend peut surcharger ce défaut
+    # (`llm_backends.rate_limit_per_second`). Les retries du SDK ne passent pas
+    # par cette porte (D-M25).
+    llm_rate_limit_per_second: Annotated[float, Field(ge=0)] = 1.0
     # Parallélisme des unités LLM indépendantes d'une phase (fan-out interne :
     # lots de relecture, passes du juge, validations de variantes, pliages
     # d'arcs). Plafond PAR phase : chaque unité ouvre sa session DB — pointe ≈

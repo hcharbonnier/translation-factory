@@ -1203,6 +1203,14 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       conflits de famille, thinking maison, carte de prix, client batch, retries applicatifs),
       catalogue enrichi (`models.dev`, TTL 24 h), correctifs post-bascule 25–26/10 ; décisions
       D-M1…D-M30 dans `plan-migration-litellm.md`
+- [x] **Limiteur de debit LLM applicatif (05/12/2026)** : intervalle minimal strict par backend
+      (`RateGate`/`RateLimitRegistry`, `src/factory/llm/rate_limit.py`), reglage global
+      `llm_rate_limit_per_second` (defaut 1 appel/s, 0 = illimite) et surcharge nullable
+      `llm_backends.rate_limit_per_second` (migration 0034, champ webui « Rate limit »). Registre
+      partage par toutes les passerelles d'un processus (worker Temporal, gestionnaire de jobs ;
+      portee **processus-local**, aucun limiteur distribue). Les retries du SDK (`num_retries`,
+      D-M25) restent hors de la porte. Preuves : `test_rate_limit.py`, `test_factory.py`,
+      `test_config_store.py`, `test_migrate.py`, `test_llm_config.py`, `test_manager.py`.
 - [x] Prix via la carte du SDK ; budget 90/100 % ; CLI `cost` ; remise batch
 - [x] Schémas de sortie (F1–F15), `output_mode`, `max_token` par rôle, sorties tronquées refusées
       et réparées, prompts `v5` (`v1`–`v4` figés), `MAP_INPUT_VERSION=2`, `STYLE_INPUT_VERSION=3`

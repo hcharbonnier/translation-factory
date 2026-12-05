@@ -43,6 +43,7 @@ def test_setting_schemas_inventory() -> None:
         "llm_debug_payloads",
         "llm_timeout_s",
         "llm_max_concurrency",
+        "llm_rate_limit_per_second",
         "llm_phase_concurrency",
         "arc_concurrency",
         "review_max_decisions",
@@ -126,6 +127,10 @@ def test_setting_defaults_are_typed() -> None:
     assert cs.SETTING_SCHEMAS["llm_debug_payloads"].default is False
     assert cs.validate_setting("llm_debug_payloads", True) is True
     assert cs.validate_setting("llm_debug_payloads", False) is False
+    assert cs.SETTING_SCHEMAS["llm_rate_limit_per_second"].kind == "float"
+    assert cs.SETTING_SCHEMAS["llm_rate_limit_per_second"].default == 1.0
+    assert cs.validate_setting("llm_rate_limit_per_second", 0) == 0.0
+    assert cs.validate_setting("llm_rate_limit_per_second", 2.5) == 2.5
     assert cs.validate_setting("artifacts_dir", "artifacts").as_posix() == "artifacts"
     assert cs.validate_setting("log_level", "INFO") == "INFO"
     assert cs.validate_setting("dev_override_model", None) is None
@@ -416,6 +421,32 @@ async def test_backend_contract(session: AsyncSession) -> None:
         await cs.create_backend(session, name="b", provider="p", base_url="u", timeout_s=0)
     with pytest.raises(cs.ConfigError, match="max_concurrency"):
         await cs.create_backend(session, name="c", provider="p", base_url="u", max_concurrency=-1)
+    with pytest.raises(cs.ConfigError, match="rate_limit_per_second"):
+        await cs.create_backend(
+            session, name="d", provider="p", base_url="u", rate_limit_per_second=-1
+        )
+    with pytest.raises(cs.ConfigError, match="rate_limit_per_second"):
+        await cs.create_backend(
+            session, name="e", provider="p", base_url="u", rate_limit_per_second=True
+        )
+
+
+async def test_backend_rate_limit_override_and_snapshot(session: AsyncSession) -> None:
+    """Surcharge nullable : valeur stockee, heritee par NULL, effacee par clear."""
+    backend = await cs.create_backend(
+        session, name="rate", provider="p", base_url="u", rate_limit_per_second=2.5
+    )
+    assert backend.rate_limit_per_second == 2.5
+    snapshot = await cs.config_snapshot(session)
+    stored = next(row for row in snapshot["backends"] if row["id"] == backend.id)
+    assert stored["rate_limit_per_second"] == 2.5
+
+    updated = await cs.update_backend(session, backend.id, rate_limit_per_second=0.0)
+    assert updated.rate_limit_per_second == 0.0
+    with pytest.raises(cs.ConfigError, match="rate_limit_per_second"):
+        await cs.update_backend(session, backend.id, rate_limit_per_second=-0.5)
+    cleared = await cs.update_backend(session, backend.id, clear_rate_limit=True)
+    assert cleared.rate_limit_per_second is None
 
 
 async def test_update_backend_rename_and_key(session: AsyncSession) -> None:

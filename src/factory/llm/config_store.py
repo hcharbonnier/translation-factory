@@ -228,6 +228,7 @@ SETTINGS_FIELDS: dict[str, str] = {
     "budget_token_cap": "budget_token_cap",
     "llm_timeout_s": "llm_timeout",
     "llm_max_concurrency": "llm_max_concurrency",
+    "llm_rate_limit_per_second": "llm_rate_limit_per_second",
     "llm_phase_concurrency": "llm_phase_concurrency",
     "llm_data_collection": "llm_data_collection",
     "llm_zdr": "llm_zdr",
@@ -341,14 +342,24 @@ def _specs() -> tuple[SettingSpec, ...]:
         ),
         SettingSpec("llm_timeout_s", "float", _default("llm_timeout_s"), minimum=0.001, order=20),
         SettingSpec("llm_max_concurrency", "int", _default("llm_max_concurrency"), minimum=0, order=21),
-        SettingSpec("llm_phase_concurrency", "int", _default("llm_phase_concurrency"), minimum=1, order=22),
-        SettingSpec("arc_concurrency", "int", _default("arc_concurrency"), minimum=1, order=23),
+        # Debit maximal d'emissions LLM par seconde et par backend (0 = illimite).
+        # Intervalle minimal strict, partage par les passerelles du processus ;
+        # un backend peut surcharger ce defaut (`llm_backends.rate_limit_per_second`).
+        SettingSpec(
+            "llm_rate_limit_per_second",
+            "float",
+            _default("llm_rate_limit_per_second"),
+            minimum=0.0,
+            order=22,
+        ),
+        SettingSpec("llm_phase_concurrency", "int", _default("llm_phase_concurrency"), minimum=1, order=23),
+        SettingSpec("arc_concurrency", "int", _default("arc_concurrency"), minimum=1, order=24),
         SettingSpec(
             "review_max_decisions",
             "int|null",
             _default("review_max_decisions"),
             minimum=1,
-            order=24,
+            order=25,
         ),
         # Seuils de routage et de score QA (plan §2.1) : valeurs
         # pre-enregistrees le 27/10/2026, editables ici comme les autres
@@ -359,35 +370,35 @@ def _specs() -> tuple[SettingSpec, ...]:
             "float",
             _default("mqm_weight_critical"),
             minimum=0.0,
-            order=25,
+            order=26,
         ),
         SettingSpec(
             "mqm_weight_major",
             "float",
             _default("mqm_weight_major"),
             minimum=0.0,
-            order=26,
+            order=27,
         ),
         SettingSpec(
             "mqm_weight_minor",
             "float",
             _default("mqm_weight_minor"),
             minimum=0.0,
-            order=27,
+            order=28,
         ),
         SettingSpec(
             "mqm_weight_cosmetic",
             "float",
             _default("mqm_weight_cosmetic"),
             minimum=0.0,
-            order=28,
+            order=29,
         ),
         SettingSpec(
             "mqm_fail_threshold",
             "float",
             _default("mqm_fail_threshold"),
             minimum=0.000001,
-            order=29,
+            order=30,
         ),
         SettingSpec(
             "confidence_threshold",
@@ -395,23 +406,23 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("confidence_threshold"),
             minimum=0.0,
             maximum=1.0,
-            order=30,
+            order=31,
         ),
         SettingSpec(
             "minor_issue_threshold",
             "int",
             _default("minor_issue_threshold"),
             minimum=0,
-            order=55,
+            order=56,
         ),
-        SettingSpec("second_chance_enabled", "bool", _default("second_chance_enabled"), order=31),
+        SettingSpec("second_chance_enabled", "bool", _default("second_chance_enabled"), order=32),
         SettingSpec(
             "second_chance_min_gain",
             "float",
             _default("second_chance_min_gain"),
             minimum=0.0,
             maximum=1.0,
-            order=32,
+            order=33,
         ),
         SettingSpec(
             "naming_confidence_threshold",
@@ -419,7 +430,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("naming_confidence_threshold"),
             minimum=0.0,
             maximum=1.0,
-            order=33,
+            order=34,
         ),
         # Boucle d'audit fermée (G-1) et dérive stylistique (G-2) : réglages
         # exécutés par le stage `audit`, donc éditables là où vivent les autres
@@ -430,7 +441,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("audit_max_rounds"),
             minimum=0,
             maximum=10,
-            order=34,
+            order=35,
         ),
         SettingSpec(
             "style_drift_z",
@@ -438,7 +449,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("style_drift_z"),
             minimum=1.0,
             maximum=6.0,
-            order=35,
+            order=36,
         ),
         SettingSpec(
             "style_drift_min_arcs",
@@ -446,16 +457,16 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("style_drift_min_arcs"),
             minimum=2,
             maximum=20,
-            order=36,
+            order=37,
         ),
-        SettingSpec("style_audit_enabled", "bool", _default("style_audit_enabled"), order=37),
+        SettingSpec("style_audit_enabled", "bool", _default("style_audit_enabled"), order=38),
         SettingSpec(
             "style_audit_max_pairs",
             "int",
             _default("style_audit_max_pairs"),
             minimum=0,
             maximum=50,
-            order=38,
+            order=39,
         ),
         SettingSpec(
             "style_audit_segments",
@@ -463,7 +474,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("style_audit_segments"),
             minimum=1,
             maximum=10,
-            order=39,
+            order=40,
         ),
         SettingSpec(
             "style_audit_min_chars",
@@ -471,7 +482,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("style_audit_min_chars"),
             minimum=0,
             maximum=5000,
-            order=40,
+            order=41,
         ),
         SettingSpec(
             "judge_passes",
@@ -479,7 +490,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("judge_passes"),
             minimum=1,
             maximum=JUDGE_PASSES_MAX,
-            order=41,
+            order=42,
         ),
         SettingSpec(
             "judge_passes_reinforced",
@@ -487,7 +498,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("judge_passes_reinforced"),
             minimum=1,
             maximum=JUDGE_PASSES_MAX,
-            order=42,
+            order=43,
         ),
         SettingSpec(
             "judge_disagreement_rejudge",
@@ -495,7 +506,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("judge_disagreement_rejudge"),
             minimum=0.0,
             maximum=0.5,
-            order=43,
+            order=44,
         ),
         # Garde de capacité du juge (B-8, D-J5) : κ minimal par paire — en
         # dessous, le rôle `judge` n'est pas éligible à porter le routage seul.
@@ -506,13 +517,13 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("judge_kappa_min"),
             minimum=0.0,
             maximum=1.0,
-            order=44,
+            order=45,
         ),
         SettingSpec(
             "thresholds_fixed_at",
             "date",
             _default("thresholds_fixed_at"),
-            order=45,
+            order=46,
         ),
         SettingSpec(
             "generic_copy_of_source_ratio",
@@ -520,7 +531,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("generic_copy_of_source_ratio"),
             minimum=50.0,
             maximum=100.0,
-            order=46,
+            order=47,
         ),
         SettingSpec(
             "generic_ngram_min_repeats",
@@ -528,16 +539,16 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("generic_ngram_min_repeats"),
             minimum=2,
             maximum=10,
-            order=47,
+            order=48,
         ),
-        SettingSpec("generic_lingua_enabled", "bool", _default("generic_lingua_enabled"), order=48),
+        SettingSpec("generic_lingua_enabled", "bool", _default("generic_lingua_enabled"), order=49),
         SettingSpec(
             "generic_lingua_min_confidence",
             "float",
             _default("generic_lingua_min_confidence"),
             minimum=0.0,
             maximum=1.0,
-            order=49,
+            order=50,
         ),
         # Paratexte répété (E-5b, plan §6.3) : part des chapitres porteuse d'une
         # même ligne de tête courte pour qu'elle soit du paratexte (repli
@@ -548,16 +559,16 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("paratext_repeat_ratio"),
             minimum=0.0,
             maximum=1.0,
-            order=50,
+            order=51,
         ),
         # Repertoires racine du deploiement : absolu accepte (Docker monte
         # `/data/artifacts`), le `..` reste refuse. Les sous-chemins fournis par
         # l'utilisateur (artefact, `output_dir` d'export) gardent leur propre
         # garde de confinement, jamais affaiblie par cette permissivite.
-        SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=51, allow_absolute=True),
-        SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=52, allow_absolute=True),
-        SettingSpec("archive_dir", "path", _default("archive_dir"), order=53, allow_absolute=True),
-        SettingSpec("locales_dir", "path", _default("locales_dir"), order=54, allow_absolute=True),
+        SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=52, allow_absolute=True),
+        SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=53, allow_absolute=True),
+        SettingSpec("archive_dir", "path", _default("archive_dir"), order=54, allow_absolute=True),
+        SettingSpec("locales_dir", "path", _default("locales_dir"), order=55, allow_absolute=True),
         SettingSpec(
             "log_level",
             "enum",
@@ -708,11 +719,13 @@ async def create_backend(
     extra_headers: dict[str, str] | None = None,
     timeout_s: float = 600.0,
     max_concurrency: int = 0,
+    rate_limit_per_second: float | None = None,
     enabled: bool = True,
     created_by: int | None = None,
     bump: bool = True,
 ) -> LlmBackend:
     _check_backend_fields(name, provider, base_url, protocol, extra_headers, timeout_s, max_concurrency)
+    _check_rate_limit(rate_limit_per_second)
     if await _backend_by_name(session, name) is not None:
         raise ConflictError(f"nom de backend déjà utilisé : {name}")
     key_enc, key_hint, key_cipher_id = _seal_key(api_key)
@@ -728,6 +741,7 @@ async def create_backend(
         extra_headers=_seal_headers(extra_headers),
         timeout_s=timeout_s,
         max_concurrency=max_concurrency,
+        rate_limit_per_second=rate_limit_per_second,
         enabled=enabled,
         created_by=created_by,
     )
@@ -752,6 +766,8 @@ async def update_backend(
     extra_headers: dict[str, str] | None = None,
     timeout_s: float | None = None,
     max_concurrency: int | None = None,
+    rate_limit_per_second: float | None = None,
+    clear_rate_limit: bool = False,
     enabled: bool | None = None,
     bump: bool = True,
 ) -> LlmBackend:
@@ -790,6 +806,12 @@ async def update_backend(
     if max_concurrency is not None:
         _check_concurrency(max_concurrency)
         backend.max_concurrency = max_concurrency
+    if clear_rate_limit:
+        # Retour a l'heritage du reglage global (NULL), comme `clear_api_key`.
+        backend.rate_limit_per_second = None
+    elif rate_limit_per_second is not None:
+        _check_rate_limit(rate_limit_per_second)
+        backend.rate_limit_per_second = rate_limit_per_second
     if enabled is not None:
         backend.enabled = enabled
     await session.flush()
@@ -1452,6 +1474,7 @@ async def config_snapshot(session: AsyncSession) -> dict[str, Any]:
                 "extra_headers": _sec.header_hints(backend.extra_headers),
                 "timeout_s": backend.timeout_s,
                 "max_concurrency": backend.max_concurrency,
+                "rate_limit_per_second": backend.rate_limit_per_second,
                 "enabled": backend.enabled,
             }
         )
@@ -1605,6 +1628,16 @@ def _check_concurrency(max_concurrency: int) -> None:
         or max_concurrency < 0
     ):
         raise ConfigError("max_concurrency : entier >= 0 attendu (0 = illimité)")
+
+
+def _check_rate_limit(rate: float | None) -> None:
+    """Debit du backend : `None` (heritage), `0` (illimite) ou nombre > 0."""
+    if rate is None:
+        return
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate < 0:
+        raise ConfigError(
+            "rate_limit_per_second : nombre >= 0 attendu (NULL = hérite, 0 = illimité)"
+        )
 
 
 # ---------------------------------------------------------------------------

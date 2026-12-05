@@ -478,6 +478,8 @@ export interface LlmBackendInfo {
   extra_headers: Record<string, string> | null;
   timeout_s: number;
   max_concurrency: number;
+  /** Debit du backend (appels/s) : null = herite du global, 0 = illimite. */
+  rate_limit_per_second: number | null;
   enabled: boolean;
   created_at: string | null;
   updated_at: string | null;
@@ -493,6 +495,10 @@ export interface LlmBackendInput {
   extra_headers?: Record<string, string> | null;
   timeout_s?: number;
   max_concurrency?: number;
+  /** Debit du backend (appels/s) : null = herite, 0 = illimite. */
+  rate_limit_per_second?: number | null;
+  /** Efface la surcharge et revient a l'heritage du reglage global. */
+  clear_rate_limit?: boolean;
   enabled?: boolean;
 }
 

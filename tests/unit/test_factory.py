@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from factory.config import Settings
 from factory.llm.factory import build_gateway
+from factory.llm.rate_limit import RateLimitRegistry
 from factory.llm.roles import ModelsConfig, RoleConfig
 from tests.helpers import default_models
 
@@ -68,6 +69,38 @@ def test_build_gateway_max_concurrency_from_env(
 def test_settings_rejects_negative_concurrency(no_dotenv: None) -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, llm_max_concurrency=-1)
+
+
+def test_build_gateway_rate_limit_defaults_to_one_per_second(
+    no_dotenv: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defaut global : 1 appel/s par backend, registre propre a la passerelle."""
+    monkeypatch.delenv("FACTORY_LLM_RATE_LIMIT_PER_SECOND", raising=False)
+    gw = build_gateway(Settings(_env_file=None), default_models(), object())
+    assert gw.rate_limit_per_second == 1.0
+    assert isinstance(gw.rate_limiters, RateLimitRegistry)
+
+
+def test_build_gateway_rate_limit_from_env(
+    no_dotenv: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACTORY_LLM_RATE_LIMIT_PER_SECOND", "0")
+    gw = build_gateway(Settings(_env_file=None), default_models(), object())
+    assert gw.rate_limit_per_second == 0.0
+
+
+def test_build_gateway_shares_injected_rate_limit_registry(no_dotenv: None) -> None:
+    """Le registre injecte (worker Temporal, gestionnaire) est partage tel quel."""
+    registry = RateLimitRegistry()
+    gw = build_gateway(
+        Settings(_env_file=None), default_models(), object(), rate_limiters=registry
+    )
+    assert gw.rate_limiters is registry
+
+
+def test_settings_rejects_negative_rate_limit(no_dotenv: None) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_rate_limit_per_second=-0.5)
 
 
 def test_build_gateway_llm_timeout_default(no_dotenv: None, monkeypatch: pytest.MonkeyPatch) -> None:

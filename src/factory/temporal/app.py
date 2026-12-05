@@ -21,6 +21,7 @@ from factory.llm.affinity import ModelAffinityGate
 from factory.llm.client import LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
+from factory.llm.rate_limit import RateLimitRegistry
 from factory.temporal import deps as deps_mod
 from factory.temporal.activities.audit import (
     arc_audit_activity,
@@ -66,6 +67,10 @@ def build_worker(client: Client, settings: Settings) -> Worker:
     # activité, puis épinglé pour le worker. Porte d'affinité (O2) : même
     # plafond, les requêtes d'un même modèle se suivent.
     llm_limiter: ModelAffinityGate | None = None
+    # Debit d'emissions (appels/s, par backend) : un seul registre pour tout le
+    # worker, partage par les passerelles des activites (construites par appel).
+    # Portee **processus-local** : aucun limiteur distribue.
+    llm_rate_limiters = RateLimitRegistry()
 
     async def make_gateway(run_id: str) -> LlmGateway:
         nonlocal llm_limiter
@@ -77,7 +82,14 @@ def build_worker(client: Client, settings: Settings) -> Worker:
             effective = await effective_settings(session, settings)
         if llm_limiter is None and effective.llm_max_concurrency > 0:
             llm_limiter = ModelAffinityGate(effective.llm_max_concurrency)
-        return build_gateway(effective, models, sessions, run_id=run_id, limiter=llm_limiter)
+        return build_gateway(
+            effective,
+            models,
+            sessions,
+            run_id=run_id,
+            limiter=llm_limiter,
+            rate_limiters=llm_rate_limiters,
+        )
 
     deps_mod.init_deps(
         deps_mod.Deps(
