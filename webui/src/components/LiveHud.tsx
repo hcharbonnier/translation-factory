@@ -277,6 +277,8 @@ export function LiveHud() {
   const resolvedFallbacks = useRef<Set<string>>(new Set());
   /** Generation du dialogue : invalide une resolution lancee avant sa fermeture. */
   const dialogSession = useRef(0);
+  /** Instantane deja consomme par la resolution : borne a un lot par poll. */
+  const fallbackPoll = useRef<unknown>(null);
   const titleId = useId();
   const detailTitleId = useId();
   const listDialogRef = useRef<HTMLDivElement | null>(null);
@@ -333,10 +335,12 @@ export function LiveHud() {
     // posees : la prochaine ouverture repart d'une liste et d'un etat neufs.
     dialogSession.current += 1;
     resolvedFallbacks.current.clear();
+    fallbackPoll.current = null;
   }, [open]);
 
   useEffect(() => {
     if (open !== "llm" || !data) return;
+    if (fallbackPoll.current === data) return;
     const liveIds = new Set((data.llm.calls ?? []).map((row) => row.id));
     const completedIds = new Set((data.llm.completed ?? []).map((row) => row.id));
     // Une ligne disparue des deux listes alors qu'elle etait encore en vol :
@@ -351,6 +355,9 @@ export function LiveHud() {
       )
       .slice(0, MAX_FALLBACK_LOOKUPS);
     if (candidates.length === 0) return;
+    // Un seul lot par instantane : la mise a jour d'etat issue de la reponse ne
+    // declenche pas un second lot dans le meme poll.
+    fallbackPoll.current = data;
     for (const row of candidates) resolvedFallbacks.current.add(row.id);
     const session = dialogSession.current;
     void Promise.all(
@@ -398,6 +405,7 @@ export function LiveHud() {
   const openLlm = () => {
     dialogSession.current += 1;
     resolvedFallbacks.current.clear();
+    fallbackPoll.current = null;
     setRetainedCalls((data?.llm.calls ?? []).slice(0, DETAIL_LIMIT));
     setOpen("llm");
   };
