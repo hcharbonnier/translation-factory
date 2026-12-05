@@ -35,7 +35,8 @@ Sleep = Callable[[float], Awaitable[None]]
 class RateGate:
     """Intervalle minimal strict entre deux acquisitions (pas de rafale).
 
-    - `rate <= 0` : illimite, `acquire()` rend la main immediatement ;
+    - `rate <= 0` (ou non fini) : illimite, `acquire()` rend la main
+      immediatement ;
     - sinon `acquire()` attend `next_at`, puis repousse `next_at` a
       `max(next_at, now) + 1 / rate` ;
     - une annulation pendant l'attente libere le verrou et **ne consomme pas**
