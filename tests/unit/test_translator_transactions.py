@@ -1,16 +1,17 @@
-"""Regression: translation LLM calls never hold a SQLite writer lock.
+"""Regression : les appels LLM de traduction ne tiennent pas le verrou SQLite.
 
-The translation helpers journal every LLM call in `llm_calls` with a flush.
-When a helper runs a second LLM call (missing-segment retry, divided window,
-AI proposal retry) before the caller commits, the flushed row keeps the SQLite
-write lock for the whole second call and other writers fail with
-`database is locked` after the busy timeout.
+Les helpers de traduction journalisent chaque appel LLM dans `llm_calls` avec
+un flush. Quand un helper lance un second appel LLM (reprise des segments
+manquants, fenetre divisee, reprise de proposition IA) avant le commit de
+l'appelant, la ligne flushee tient le verrou d'ecriture SQLite pendant tout le
+second appel : les autres writers echouent en `database is locked` apres le
+delai d'attente.
 
-These tests use a real SQLite file with a short lock timeout. A fake gateway
-journals one row per call (like the real gateway) and, on the second call,
-opens a separate session that updates a `jobs` row and counts the committed
-`llm_calls`: the write must succeed and the first call must already be
-visible before the retry is emitted.
+Ces tests utilisent une vraie base SQLite fichier avec un delai de verrou
+court. Une passerelle factice journalise une ligne par appel (comme la vraie
+passerelle) et, au second appel, ouvre une session distincte qui met a jour
+une ligne `jobs` et compte les `llm_calls` visibles : l'ecriture doit passer et
+le premier appel doit deja etre visible avant l'emission de la reprise.
 """
 
 from __future__ import annotations
@@ -67,19 +68,19 @@ def _assembled(segments: list[Segment]) -> AssembledContext:
 
 
 def _window_ids(messages: list[dict[str, str]]) -> list[str]:
-    """Segment IDs actually carried by the window block of a translate call."""
+    """IDs de segment reellement portes par le bloc fenetre d'un appel."""
     content = messages[-1]["content"]
     return list(dict.fromkeys(re.findall(r"\[(w1\.c\d+\.p\d+)\|", content)))
 
 
 class ProbeGateway:
-    """Gateway stub: journals `llm_calls` and probes the DB on given calls.
+    """Passerelle factice : journalise `llm_calls` et sonde la base.
 
-    `probe_before` lists call indexes that first open a second session, update
-    the seeded `jobs` row and count the visible `llm_calls`. With a writer lock
-    still held by the caller, the update raises `database is locked` (short
-    timeout); after a commit it succeeds and the count proves the previous call
-    is visible before the retry is emitted.
+    `probe_before` liste les index d'appel qui ouvrent d'abord une seconde
+    session, mettent a jour la ligne `jobs` semee et comptent les `llm_calls`
+    visibles. Si l'appelant tient encore le verrou d'ecriture, la mise a jour
+    leve `database is locked` (delai court) ; apres un commit elle passe et le
+    compte prouve que l'appel precedent est visible avant la reprise.
     """
 
     def __init__(
@@ -156,7 +157,7 @@ class ProbeGateway:
 
 @pytest_asyncio.fixture
 async def lock_engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
-    """Real SQLite file, WAL and short busy timeout (fast failure in tests)."""
+    """Vraie base SQLite fichier, WAL et delai d'attente court (echec rapide)."""
     engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'translator-lock.db'}",
         connect_args={"timeout": 0.1},
@@ -192,7 +193,7 @@ async def _seed_job(session_factory: async_sessionmaker[AsyncSession]) -> int:
 async def test_missing_segment_retry_commits_before_second_call(
     lock_engine: AsyncEngine,
 ) -> None:
-    """The first translate call is committed before the missing-segment retry."""
+    """Le premier appel est commite avant la reprise des segments manquants."""
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
     job_id = await _seed_job(session_factory)
     segments = [_seg(0), _seg(1)]
@@ -222,7 +223,7 @@ async def test_missing_segment_retry_commits_before_second_call(
 
 
 async def test_divided_window_commits_each_part(lock_engine: AsyncEngine) -> None:
-    """Each divided part is committed before the next part's LLM call."""
+    """Chaque partie divisee est commitee avant l'appel LLM de la suivante."""
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
     job_id = await _seed_job(session_factory)
     segments = [_seg(index) for index in range(4)]
@@ -248,14 +249,14 @@ async def test_divided_window_commits_each_part(lock_engine: AsyncEngine) -> Non
 
     assert result == {segment.id: f"T({segment.id})" for segment in segments}
     assert gateway.calls == 3
-    # Part 1 sees the committed truncated attempt (1), part 2 sees part 1 (2).
+    # Partie 1 voit la tentative tronquee commitee (1), partie 2 voit la 1 (2).
     assert gateway.visible_counts == [1, 2]
 
 
 async def test_ai_proposal_retry_commits_before_second_call(
     lock_engine: AsyncEngine,
 ) -> None:
-    """The AI proposal call is committed before its missing-segment retry."""
+    """L'appel de proposition IA est commite avant sa reprise."""
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
     job_id = await _seed_job(session_factory)
     segment = _seg(0)

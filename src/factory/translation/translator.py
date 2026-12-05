@@ -323,6 +323,13 @@ async def translate_window(
     (replays épuisés), elle est **divisée en deux** et chaque moitié reprend
     avec sa propre clé (`translation_division_key`) — un chapitre long ne
     échoue plus entièrement ; une unité indivisible re-lève la troncature.
+
+    Frontiere d'etape : la session est commitee avant chaque reprise et chaque
+    partie divisee (les lignes `llm_calls` deja flushees sont validees). Elle
+    doit donc etre dediee a la traduction et configuree avec
+    `expire_on_commit=False` (comme `make_session_factory`). Une unite en
+    echec ne laisse aucune ligne `translations` : seuls les journaux des
+    unites terminees restent acquis (reprise).
     """
     return await _translate_divided(
         gateway,
@@ -368,6 +375,10 @@ async def translate_segment_proposal(
     une demande répétée est servie par le cache d'idempotence du gateway. Une
     réponse qui omet le segment est rejouée **une fois** sous une clé dérivée
     (même régime borné que `_translate_call`), puis échoue explicitement.
+
+    Frontiere d'etape : la session est commitee avant la reprise, apres
+    validation de la ligne `llm_calls` du premier appel. Elle doit donc etre
+    dediee a cette proposition et configuree avec `expire_on_commit=False`.
     """
     segment_ids = list(context.window.segment_ids)
     if len(segment_ids) != 1:
@@ -414,10 +425,11 @@ async def translate_segment_proposal(
             ),
             reasoning_effort=reasoning_effort,
         )
-        # Step boundary: the first call's `llm_calls` row was flushed. Commit it
-        # before the retry LLM call, otherwise the SQLite writer lock is held
-        # for the whole second call. Only journal provenance is committed; the
-        # proposal itself is not persisted by this function.
+        # Frontiere d'etape : la ligne `llm_calls` du premier appel est
+        # flushee. On la commit avant l'appel de reprise, sinon le verrou
+        # d'ecriture SQLite est tenu pendant tout le second appel. Seule la
+        # provenance du journal est commitee ; la proposition n'est pas
+        # persistee ici.
         await session.commit()
         retry_output, retry_call = await gateway.complete_resilient(
             session=session,
@@ -494,9 +506,9 @@ async def _translate_divided(
             "sortie tronquée : division de la fenêtre (%d segments) en deux moitiés",
             len(segment_ids),
         )
-        # Step boundary: the truncated attempt already flushed its `llm_calls`
-        # row. Commit it before the first part starts its own LLM call, so the
-        # SQLite writer lock is not held across that call.
+        # Frontiere d'etape : la tentative tronquee a deja flushe sa ligne
+        # `llm_calls`. On la commit avant que la premiere partie ne lance son
+        # propre appel LLM, pour ne pas tenir le verrou d'ecriture SQLite.
         await session.commit()
         results: dict[str, str] = {}
         for part in (segment_ids[:half], segment_ids[half:]):
@@ -518,10 +530,11 @@ async def _translate_divided(
                     call_context=call_context,
                 )
             )
-            # Commit per part: the next part's LLM call must not run while this
-            # part's journal row keeps the writer lock. Earlier parts stay
-            # committed (resume-friendly); a later failure never persists a
-            # translation row, only journal provenance.
+            # Commit par partie : l'appel LLM suivant ne doit pas tourner
+            # pendant que la ligne de journal de cette partie tient le verrou.
+            # Les parties precedentes restent commitees (reprise) ; un echec
+            # ulterieur ne persiste aucune ligne `translations`, seulement la
+            # provenance du journal.
             await session.commit()
         return results
 
@@ -589,10 +602,11 @@ async def _translate_call(
         ),
         reasoning_effort=reasoning_effort,
     )
-    # Step boundary: the first call's `llm_calls` row was flushed. Commit it
-    # before the retry LLM call, otherwise the SQLite writer lock is held for
-    # the whole second call. Only journal provenance is committed; translation
-    # rows are persisted by the caller after every LLM call returns.
+    # Frontiere d'etape : la ligne `llm_calls` du premier appel est flushee.
+    # On la commit avant l'appel de reprise, sinon le verrou d'ecriture SQLite
+    # est tenu pendant tout le second appel. Seule la provenance du journal est
+    # commitee ; les lignes `translations` sont persistees par l'appelant apres
+    # le retour de tous les appels LLM.
     await session.commit()
     retry_output, _retry_call = await gateway.complete_resilient(
         session=session,
