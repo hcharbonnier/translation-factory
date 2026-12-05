@@ -74,9 +74,9 @@ export function useDialogFocus<T extends HTMLElement>(
       }
     };
 
-    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown);
       const index = dialogStack.indexOf(id);
       if (index !== -1) dialogStack.splice(index, 1);
       // Restaure le focus si ce dialogue était le plus haut de la pile.

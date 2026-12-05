@@ -252,15 +252,15 @@ function useHelpPopover() {
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        // Capture + stopImmediatePropagation : l'infobulle est la couche la
-        // plus haute et ferme seule, sans fermer le dialogue qui la contient.
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setOpen(false);
-        setPinned(false);
-        setOverPanel(false);
-      }
+      // Une infobulle épinglée est gérée par `useDialogFocus` (pile des
+      // dialogues). Ici on ne traite que l'ouverture au survol/focus, qui ne
+      // doit pas fermer le dialogue parent.
+      if (event.key !== "Escape" || pinnedRef.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      setPinned(false);
+      setOverPanel(false);
     };
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
@@ -270,10 +270,10 @@ function useHelpPopover() {
       setPinned(false);
       setOverPanel(false);
     };
-    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onPointerDown);
     return () => {
-      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onPointerDown);
     };
   }, [open, triggerRef, panelRef]);
