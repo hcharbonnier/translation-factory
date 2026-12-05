@@ -103,7 +103,7 @@ migrations 0001->0029, restauration) reste celle du lot docs precedent, non dupl
 9. **Provenance complète** : `llm_calls` (erreurs, annulations, troncatures incluses),
    manifestes `runs`, payloads content-addressés consultables (webui Provenance).
 10. **Nommage des entités — une décision n'existe que si elle a été tranchée**
-    (D-N1…D-N9, `docs/plan.md` §4.2, livré 27/10) :
+    (D-N1…D-N11, `docs/plan.md` §4.2, livré 27/10, D-N11 le 05/12) :
     - **D-N1** : le repli « identité » n'est jamais persisté comme décision ; sans
       règle déterministe, l'entité reste **non décidée** (`(non décidé)` — déjà
       toléré en aval par l'assembleur et `check_names`).
@@ -130,6 +130,19 @@ migrations 0001->0029, restauration) reste celle du lot docs precedent, non dupl
       re-tranchées.
     - **D-N9** : le rôle `namer` est **optionnel** avec repli `analyst` : aucune
       configuration existante n'est cassée.
+    - **D-N10** : la politique de noms par œuvre (`characters`/`organizations`/
+      `places`, `auto`/`translate`/`keep`/`meaningful`) entre dans le contexte et
+      la clé du `namer` ; en série, copie depuis le parent si l'enfant est
+      `NULL`/`auto`, choix local jamais écrasé.
+    - **D-N11 (05/12/2026)** : la translittération mécanique est un **candidat**
+      borné, jamais une décision en pré-passe normale ; le `namer` tranche toutes
+      les entités non décidées, `transliterate` réutilise un candidat et la
+      politique de noms est contraignante (`keep` forcé, `translate` routé au
+      conseil). Seul le repli dégradé (prompt `namer.md` absent) persiste encore
+      une décision mécanique, visiblement. Les décisions persistées ne sont jamais
+      re-tranchées ; `confidence` est renseignée pour zh/ja après pré-passe
+      fraîche, avec une sémantique inchangée (déclarée, non calibrée). Le caveat
+      J1 « périmètre namer vide » est fermé (ablation 17,3 % vs 97,1 %).
 
 Bancs et outils de mesure versionnés : `scripts/bench_llm_schema.py`,
 `scripts/bench_judge_output.py`, `evaluation/bench.py`, `evaluation/calibration.py`,
@@ -473,7 +486,10 @@ hors UI (`.env`/`models.yaml` source de vérité) — la **migration LiteLLM**
 (`docs/plan-migration-litellm.md`, D-M1) a basculé la conf (backends, modèles,
 rôles, réglages) **en base**, éditée par la partie admin de la webui (écran
 « Modèles ») ; monitoring fin du worker Temporal
-(affaire de déploiement ; `/api/system/health` couvre DB, pont Temporal, endpoint LLM).
+(affaire de déploiement ; `/api/system/health` couvre la base par `SELECT 1`, Temporal
+par un RPC de santé borné et chaque backend LLM configuré par une sonde HTTP — toute
+réponse, y compris 401, prouve la joignabilité ; états `ok`/`down`/`not_configured`
+distincts, voir D-W5).
 
 ---
 

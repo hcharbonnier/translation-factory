@@ -78,6 +78,27 @@ Modèle `Job` persisté : `id, work_id, stage, status (pending|running|paused|fa
 
 Voir §6. Toute mutation est journalisée dans une table `audit_log` (utilisateur, action, entité, avant/après succinct).
 
+### D-W5 — Santé des services : sondes réelles, jamais un faux `ok` (05/12/2026)
+
+`GET /api/system/health` répond avec trois services (`db`, `temporal`, `llm`) et un
+statut global `degraded` dès qu'un service n'est pas `ok`.
+
+- **DB** : `SELECT 1` réel, pas un simple état de pool.
+- **Temporal** : RPC de santé du `WorkflowService`, client éphémère et timeout court
+  (`TEMPORAL_PROBE_TIMEOUT_S`, 3 s). `factory web` construit **toujours** le pont réel
+  (`RealTemporalBridge`), donc un serveur absent affiche `down`, jamais un faux `ok`
+  ni un `not_configured` trompeur.
+- **LLM** : une sonde HTTP par **backend configuré** (pas par modèle), en parallèle,
+  sans envoyer de secret. Toute réponse HTTP (y compris 401/403/404/405) prouve la
+  joignabilité ; seuls DNS/TCP/TLS/timeout/transport valent `down`. Aucun backend
+  configuré vaut `not_configured`, distinct de `down`. L'UI affiche le résultat par
+  backend (statut HTTP, latence, détail court sans secret).
+- L'endpoint est **borné** et ne sonde pas en arrière-plan : chaque appel fait ses
+  sondes à la demande, sans polling ni état persistant.
+- Le **mode durable** exige Temporal + worker + base partagée (voir
+  `docker-compose.yml`) ; le mono-conteneur sans Temporal reste utilisable en local,
+  mais la santé affiche honnêtement Temporal `down`.
+
 ## 3. Modèle de données (migration `0008_webui.py`)
 
 > Numérotée `0008_webui.py` (et non `0005`) : les révisions `0005`–`0007` existaient déjà.
@@ -174,7 +195,7 @@ GET  /api/llm-calls/detail                         journal paginé (filtres rôl
 GET  /api/llm-calls/{id}/payload                   brouillon intermédiaire (artefact décodé)
 GET  /api/works/{id}/runs                          manifestes de run (modèles, prompts, commit)
 GET  /api/budget · POST /api/budget/{pause|resume|stop}   plafond/consommé + commandes [éditeur]
-GET  /api/system/health                            DB · Temporal · endpoint LLM
+GET  /api/system/health                            DB (SELECT 1) · Temporal (RPC borné) · backends LLM (une sonde HTTP chacun)
 ```
 
 Sémantique pause/arrêt/reprise/relance :
