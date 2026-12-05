@@ -35,6 +35,11 @@ metrique manquante, jamais un zero. Le sens par defaut est
 ``higher_is_better`` ; une metrique peut le surcharger via
 ``metric_directions`` ou via un bloc ``metrics`` (``{"ratio": {"direction":
 "lower_is_better"}}``).
+
+Les chemins d'entree sont consignes **tels que fournis** (relatifs ou absolus)
+pour rester reproductibles depuis la ligne de commande ; l'identite forte d'un
+etat reste son ``sha256``. Les sorties du harnais vivent sous ``artifacts/``
+(ignore par git) et ne contiennent aucun secret.
 """
 
 from __future__ import annotations
@@ -66,6 +71,14 @@ _Z_ALPHA = 1.959963984540054
 _Z_POWER = 0.8416212335729143
 MDE_METHOD = "paired_normal_approx_power_0.80_alpha_0.05"
 CI_METHOD = "paired_bootstrap_percentile_2.5_97.5"
+
+
+def _ci_method(alpha: float) -> str:
+    return f"paired_bootstrap_percentile_{alpha / 2 * 100:g}_{(1 - alpha / 2) * 100:g}"
+
+
+def _mde_method(alpha: float, power: float) -> str:
+    return f"paired_normal_approx_power_{power:.2f}_alpha_{alpha:.2f}"
 
 
 @dataclass(frozen=True)
@@ -282,7 +295,7 @@ def _metric_seed(seed: int, metric: str) -> int:
 
 
 def _bootstrap_ci(
-    deltas: Sequence[float], *, metric: str, seed: int, replicates: int
+    deltas: Sequence[float], *, metric: str, seed: int, replicates: int, alpha: float
 ) -> tuple[float | None, float | None]:
     if not deltas or replicates <= 0:
         return None, None
@@ -294,7 +307,7 @@ def _bootstrap_ci(
         for _ in range(n):
             total += deltas[rng.randrange(n)]
         means.append(total / n)
-    return _percentile(means, 0.025), _percentile(means, 0.975)
+    return _percentile(means, alpha / 2.0), _percentile(means, 1.0 - alpha / 2.0)
 
 
 def _mde(deltas: Sequence[float], *, alpha: float, power: float) -> float | None:
@@ -438,14 +451,14 @@ def _metric_report(
         candidate_wins, reference_wins = positive, negative
 
     ci_low, ci_high = _bootstrap_ci(
-        deltas, metric=metric, seed=seed, replicates=replicates
+        deltas, metric=metric, seed=seed, replicates=replicates, alpha=alpha
     )
     mde = _mde(deltas, alpha=alpha, power=power)
     mean_delta = _mean(deltas)
-    if n_pairs < min_pairs or ci_low is None or ci_high is None:
+    if n_pairs < min_pairs or ci_low is None or ci_high is None or mde is None:
         verdict = "insufficient_data"
     elif ci_low > 0.0 or ci_high < 0.0:
-        if mde is not None and mean_delta is not None and abs(mean_delta) < mde:
+        if mean_delta is not None and abs(mean_delta) < mde:
             verdict = "below_mde"
         else:
             verdict = "conclusive"
@@ -481,11 +494,11 @@ def _metric_report(
         "ci95": {
             "low": _round(ci_low),
             "high": _round(ci_high),
-            "method": CI_METHOD,
+            "method": _ci_method(alpha),
             "replicates": replicates,
         },
         "mde": _round(mde),
-        "mde_method": MDE_METHOD,
+        "mde_method": _mde_method(alpha, power),
         "sign": {
             "positive": positive,
             "negative": negative,
@@ -511,8 +524,8 @@ def compare_states(
     harness_git_commit: str | None = None,
 ) -> dict[str, Any]:
     """Compare deux etats apparies et retourne le rapport JSON-serialisable."""
-    if replicates < 0:
-        raise ValueError("replicates doit etre >= 0")
+    if replicates < 1:
+        raise ValueError("replicates doit etre >= 1")
     if min_pairs < 1:
         raise ValueError("min_pairs doit etre >= 1")
     if not 0.0 < alpha < 1.0:
@@ -585,8 +598,12 @@ def compare_states(
             "replicates": replicates,
             "alpha": alpha,
             "power": power,
-            "ci_method": CI_METHOD,
-            "mde_method": MDE_METHOD,
+            "ci_method": _ci_method(alpha),
+            "mde_method": _mde_method(alpha, power),
+            "path_note": (
+                "paths are recorded verbatim as supplied; sha256 is the canonical "
+                "identity and output artifacts are gitignored"
+            ),
             "harness_git_commit": harness_git_commit,
         },
     }
@@ -611,6 +628,9 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     candidate = cast(Mapping[str, Any], report["candidate"])
     coverage = cast(Mapping[str, Any], report["coverage"])
     metrics = cast(Sequence[Mapping[str, Any]], report["metrics"])
+    alpha = float(report.get("alpha", DEFAULT_ALPHA))
+    power = float(report.get("power", DEFAULT_POWER))
+    ci_label = f"IC{round((1.0 - alpha) * 100)}"
     lines: list[str] = [
         "# Ablation appariee deterministe",
         "",
@@ -638,10 +658,11 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "",
             "## Metriques appariees",
             "",
-            "Delta = candidat - reference. L'IC est un bootstrap apparie ; le MDE "
-            "est annonce avant campagne (alpha 5 %, puissance 80 %).",
+            f"Delta = candidat - reference. L'IC est un bootstrap apparie bilateral ; "
+            f"le MDE est annonce avant campagne (alpha {_fmt(alpha)}, puissance "
+            f"{_fmt(power)}).",
             "",
-            "| Metrique | Sens | n | Delta moyen | IC95 | MDE | G/P/E | "
+            f"| Metrique | Sens | n | Delta moyen | {ci_label} | MDE | G/P/E | "
             "Victoires/defaites | Verdict |",
             "|---|---|---:|---:|---|---:|---|---|---|",
         ]
@@ -669,18 +690,20 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "d'effet, seulement l'absence de preuve sur cet echantillon.",
             "- `below_mde` : l'IC exclut 0 mais l'effet observe reste sous l'effet "
             "minimal detectable annonce.",
-            "- `insufficient_data` : moins de paires que le minimum declare, ou "
-            "intervalle indisponible.",
+            "- `insufficient_data` : moins de paires que le minimum declare, "
+            "intervalle ou MDE indisponible (par exemple une seule paire).",
             "- `conclusive` : l'IC exclut 0 et l'effet atteint le MDE.",
             "",
             "## Manifeste",
             "",
             f"- graine : {_fmt(report.get('seed'))}",
             f"- replicats bootstrap : {_fmt(report.get('replicates'))}",
-            f"- alpha / puissance : {_fmt(report.get('alpha'))} / "
-            f"{_fmt(report.get('power'))}",
+            f"- alpha / puissance : {_fmt(alpha)} / {_fmt(power)}",
             f"- methode IC : {_fmt(cast(Mapping[str, Any], report['manifest']).get('ci_method'))}",
             f"- methode MDE : {_fmt(cast(Mapping[str, Any], report['manifest']).get('mde_method'))}",
+            "",
+            "Les chemins sont consignes tels que fournis ; le sha256 est l'identite "
+            "canonique et les artefacts de sortie sont ignores par git.",
             "",
             "Entrees (chemin, sha256, commit) :",
             "",
@@ -697,12 +720,29 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _safe_output_name(name: str) -> str:
+    """Refuse tout nom qui sortirait du repertoire de sortie."""
+    forbidden = set('<>:"/\\|?*\x00')
+    if (
+        not name
+        or name in {".", ".."}
+        or not name.strip()
+        or any(char in forbidden for char in name)
+    ):
+        raise ValueError(
+            "name doit etre un nom de fichier simple, sans separateur, "
+            "caractere reserve ni '..'"
+        )
+    return name
+
+
 def write_outputs(report: Mapping[str, Any], output_dir: Path | str, *, name: str) -> tuple[Path, Path]:
     """Ecrit le JSON (clefs triees, ASCII, LF) et le markdown court."""
+    safe_name = _safe_output_name(name)
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
-    json_path = directory / f"{name}.json"
-    markdown_path = directory / f"{name}.md"
+    json_path = directory / f"{safe_name}.json"
+    markdown_path = directory / f"{safe_name}.md"
     json_path.write_text(
         json.dumps(report, ensure_ascii=True, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",

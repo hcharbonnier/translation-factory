@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,8 @@ from factory.evaluation.paired_ablation import (
     load_state,
     write_outputs,
 )
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _write_state(
@@ -45,6 +49,8 @@ def _report(
     seed: int = 1234,
     replicates: int = 500,
     min_pairs: int = 2,
+    alpha: float = 0.05,
+    power: float = 0.80,
 ) -> dict[str, Any]:
     reference = load_state(
         _write_state(
@@ -72,6 +78,8 @@ def _report(
         seed=seed,
         replicates=replicates,
         min_pairs=min_pairs,
+        alpha=alpha,
+        power=power,
     )
 
 
@@ -288,3 +296,197 @@ def test_manifest_records_inputs_hashes_seed_and_commits(tmp_path: Path) -> None
     assert [item["git_commit"] for item in manifest["inputs"]] == ["a" * 40, "b" * 40]
     assert report["reference"]["sha256"] == manifest["inputs"][0]["sha256"]
     assert report["candidate"]["sha256"] == manifest["inputs"][1]["sha256"]
+
+
+def test_empty_intersection_is_explicitly_insufficient(tmp_path: Path) -> None:
+    report = _report(tmp_path, {"a": {"score": 1.0}}, {"b": {"score": 2.0}})
+
+    coverage = report["coverage"]
+    assert coverage["common_segments"] == 0
+    assert coverage["only_reference"] == ["a"]
+    assert coverage["only_candidate"] == ["b"]
+    score = _metric(report, "score")
+    assert score["n_pairs"] == 0
+    assert score["ci95"]["low"] is None
+    assert score["ci95"]["high"] is None
+    assert score["mde"] is None
+    assert score["verdict"] == "insufficient_data"
+
+
+def test_single_pair_cannot_claim_conclusive(tmp_path: Path) -> None:
+    report = _report(
+        tmp_path,
+        {"s1": {"score": 1.0}},
+        {"s1": {"score": 3.0}},
+        min_pairs=1,
+    )
+
+    score = _metric(report, "score")
+    assert score["n_pairs"] == 1
+    assert score["delta"]["mean"] == 2.0
+    assert score["ci95"]["low"] == 2.0
+    assert score["ci95"]["high"] == 2.0
+    assert score["mde"] is None
+    assert score["verdict"] == "insufficient_data"
+
+
+def test_zero_variance_nonzero_effect_is_conclusive(tmp_path: Path) -> None:
+    ids = [f"s{i}" for i in range(3)]
+    reference = {sid: {"score": 1.0} for sid in ids}
+    candidate = {sid: {"score": 3.0} for sid in ids}
+
+    report = _report(tmp_path, reference, candidate)
+
+    score = _metric(report, "score")
+    assert score["delta"]["stdev"] == 0.0
+    assert score["mde"] == 0.0
+    assert score["ci95"]["low"] == 2.0
+    assert score["ci95"]["high"] == 2.0
+    assert score["verdict"] == "conclusive"
+
+
+def test_sign_test_known_two_sided_value(tmp_path: Path) -> None:
+    ids = [f"s{i:02d}" for i in range(10)]
+    reference = {sid: {"score": 0.0} for sid in ids}
+    candidate = {sid: {"score": 1.0} for sid in ids}
+
+    report = _report(tmp_path, reference, candidate)
+
+    score = _metric(report, "score")
+    assert score["sign"]["positive"] == 10
+    assert score["sign"]["negative"] == 0
+    assert score["sign"]["sign_test_p_value"] == pytest.approx(
+        2 / 1024, abs=1e-6
+    )
+
+
+def test_replicates_must_be_positive(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="replicates"):
+        _report(
+            tmp_path,
+            {"s1": {"score": 1.0}, "s2": {"score": 2.0}},
+            {"s1": {"score": 2.0}, "s2": {"score": 3.0}},
+            replicates=0,
+        )
+
+
+def test_custom_alpha_updates_ci_and_mde_methods(tmp_path: Path) -> None:
+    report = _report(
+        tmp_path,
+        {"s1": {"score": 1.0}, "s2": {"score": 2.0}},
+        {"s1": {"score": 2.0}, "s2": {"score": 3.0}},
+        alpha=0.10,
+    )
+
+    score = _metric(report, "score")
+    assert score["ci95"]["method"] == "paired_bootstrap_percentile_5_95"
+    assert score["mde_method"] == "paired_normal_approx_power_0.80_alpha_0.10"
+    assert report["manifest"]["ci_method"] == "paired_bootstrap_percentile_5_95"
+
+
+def test_write_outputs_rejects_path_traversal_name(tmp_path: Path) -> None:
+    report = _report(
+        tmp_path,
+        {"s1": {"score": 1.0}, "s2": {"score": 2.0}},
+        {"s1": {"score": 2.0}, "s2": {"score": 3.0}},
+    )
+
+    with pytest.raises(ValueError, match="name"):
+        write_outputs(report, tmp_path / "out", name="../escape")
+    assert not (tmp_path / "escape.json").exists()
+
+
+def _cli_state_pair(tmp_path: Path) -> tuple[Path, Path]:
+    reference = _write_state(
+        tmp_path / "ref.json",
+        label="ref",
+        commit="a" * 40,
+        segments={f"s{i}": {"score": float(i)} for i in range(6)},
+    )
+    candidate = _write_state(
+        tmp_path / "cand.json",
+        label="cand",
+        commit="b" * 40,
+        segments={f"s{i}": {"score": float(i) + 0.5} for i in range(6)},
+    )
+    return reference, candidate
+
+
+def test_cli_writes_json_and_markdown(tmp_path: Path) -> None:
+    reference, candidate = _cli_state_pair(tmp_path)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/eval/paired_ablation.py",
+            "--reference",
+            str(reference),
+            "--candidate",
+            str(candidate),
+            "--output-dir",
+            str(tmp_path / "out"),
+            "--name",
+            "smoke",
+            "--replicates",
+            "50",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "out" / "smoke.json").exists()
+    assert (tmp_path / "out" / "smoke.md").exists()
+
+
+def test_cli_rejects_path_traversal_name(tmp_path: Path) -> None:
+    reference, candidate = _cli_state_pair(tmp_path)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/eval/paired_ablation.py",
+            "--reference",
+            str(reference),
+            "--candidate",
+            str(candidate),
+            "--output-dir",
+            str(tmp_path / "out"),
+            "--name",
+            "../escape",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert "name" in result.stderr
+    assert not (tmp_path / "escape.json").exists()
+
+
+def test_cli_rejects_zero_replicates(tmp_path: Path) -> None:
+    reference, candidate = _cli_state_pair(tmp_path)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/eval/paired_ablation.py",
+            "--reference",
+            str(reference),
+            "--candidate",
+            str(candidate),
+            "--replicates",
+            "0",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert ">= 1" in result.stderr

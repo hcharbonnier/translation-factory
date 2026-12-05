@@ -32,6 +32,16 @@ from factory.evaluation.paired_ablation import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"entier attendu : {text!r}") from error
+    if value < 1:
+        raise argparse.ArgumentTypeError("valeur >= 1 attendue")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", required=True, help="etat de reference (JSON)")
@@ -44,20 +54,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--name",
         default="paired-ablation",
-        help="nom de base des fichiers de sortie",
+        help="nom de base des fichiers de sortie (nom de fichier simple)",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="graine fixe")
     parser.add_argument(
         "--replicates",
-        type=int,
+        type=_positive_int,
         default=DEFAULT_REPLICATES,
-        help="replicats bootstrap apparies",
+        help="replicats bootstrap apparies (>= 1)",
     )
     parser.add_argument(
         "--min-pairs",
-        type=int,
+        type=_positive_int,
         default=DEFAULT_MIN_PAIRS,
-        help="nombre minimal de paires pour un verdict",
+        help="nombre minimal de paires pour un verdict (>= 1)",
     )
     parser.add_argument(
         "--reference-label", default=None, help="libelle de la reference (sinon le JSON)"
@@ -76,28 +86,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    reference = load_state(
-        args.reference,
-        role="reference",
-        label=args.reference_label,
-        git_commit=args.reference_commit,
-    )
-    candidate = load_state(
-        args.candidate,
-        role="candidate",
-        label=args.candidate_label,
-        git_commit=args.candidate_commit,
-    )
-    report = compare_states(
-        reference,
-        candidate,
-        seed=args.seed,
-        replicates=args.replicates,
-        min_pairs=args.min_pairs,
-        power=DEFAULT_POWER,
-        harness_git_commit=args.harness_commit,
-    )
-    json_path, markdown_path = write_outputs(report, args.output_dir, name=args.name)
+    try:
+        reference = load_state(
+            args.reference,
+            role="reference",
+            label=args.reference_label,
+            git_commit=args.reference_commit,
+        )
+        candidate = load_state(
+            args.candidate,
+            role="candidate",
+            label=args.candidate_label,
+            git_commit=args.candidate_commit,
+        )
+        report = compare_states(
+            reference,
+            candidate,
+            seed=args.seed,
+            replicates=args.replicates,
+            min_pairs=args.min_pairs,
+            power=DEFAULT_POWER,
+            harness_git_commit=args.harness_commit,
+        )
+        json_path, markdown_path = write_outputs(report, args.output_dir, name=args.name)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     coverage = report["coverage"]
     print(
         f"segments communs: {coverage['common_segments']} "
