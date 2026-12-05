@@ -1251,12 +1251,12 @@ async def test_dev_override_recomputes_effective_reasoning(
     await cs.save_role(
         session, "judge", backend_id=backend.id, model="m/orig", max_token=10_000
     )
-    # Modele de surcharge : plafond de sortie publie plus petit.
+    # Modele de surcharge : plafond de sortie publie plus petit, minimum bas.
     await cs.upsert_model(
         session,
         backend.id,
         model_name="m/dev",
-        reasoning_options={"type": "budget_tokens", "min": 1024, "max": 16384},
+        reasoning_options={"type": "budget_tokens", "min": 256, "max": 16384},
         raw={"models_dev": {"limit": {"context": 128_000, "output": 3_000}}},
     )
     await cs.set_setting(session, "dev_override_model", "m/dev")
