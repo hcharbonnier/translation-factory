@@ -36,6 +36,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 - `docs/handover-judge.md` : handover de l'investigation du juge (état au 04/12/2026, décisions D-J19 à D-J30, hypothèses ouvertes, artefacts et pièges) ; point d'entrée pour reprendre sans refaire les expériences closes.
 - `docs/preregistration-judge-confidence-v8.md` : protocole pré-enregistré de l'expérience v8 (refonte de la confiance par segment, sévérité v7 conservée, jeu enrichi), gelé avant tout appel ; non exécuté sans approbation opérateur.
+- `docs/preregistration-judge-v8.1-payload-repair.md` : protocole pré-enregistré de la réparation de payload v8.1 (17 lignes source candidate-only sur 11 lots, 33 payloads repares, 456 identiques), gelé avant tout appel.
 
 ## Invariants de conception (ne jamais violer)
 
