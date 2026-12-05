@@ -423,3 +423,33 @@ async def test_live_llm_detail_persisted_without_capture_keeps_legacy_reason(
     assert detail["request_payload"] is None
     assert detail["response_payload"] is None
     assert detail["truncated"] is False
+
+
+async def test_live_includes_completed_but_counts_only_inflight(harness: Harness) -> None:
+    """`completed` liste les termines recents sans les compter dans `count`."""
+    running = inflight.begin("translator", "m/live", run_id="run-live")
+    inflight.set_phase(running, "running")
+    finished = inflight.begin("judge", "m/done", run_id="run-done")
+    inflight.set_phase(finished, "running")
+    inflight.set_call(finished, 52, "ok")
+    inflight.end(finished)
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get("/api/live", headers=headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["llm"]["count"] == 1, "seuls les appels en vol sont comptes"
+    assert [call["id"] for call in body["llm"]["calls"]] == [running]
+
+    completed = body["llm"]["completed"]
+    assert len(completed) == 1
+    assert completed[0]["id"] == finished
+    assert completed[0]["status"] == "ok"
+    assert completed[0]["role"] == "judge"
+    assert completed[0]["elapsed_ms"] >= 0
+    assert "request_payload" not in completed[0]
+    assert "request_bytes" not in completed[0]
+
+    inflight.end(running)

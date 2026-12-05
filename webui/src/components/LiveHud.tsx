@@ -20,8 +20,54 @@ const IDLE_POLL_MS = 4000;
 const OPEN_POLL_MS = 2000;
 /** Borne d'affichage du detail (l'API borne deja, ceci est une ceinture). */
 const DETAIL_LIMIT = 50;
+/** Phases en vol : tout autre statut est terminal (`ok`, `error`, `canceled`). */
+const INFLIGHT_STATUSES = new Set(["queued", "rate_limited", "running"]);
+/** Borne des resolutions ponctuelles d'un statut final (une par ligne). */
+const MAX_FALLBACK_LOOKUPS = 5;
 
 type DetailKind = "llm" | "jobs";
+
+function isInflightStatus(status: string): boolean {
+  return INFLIGHT_STATUSES.has(status);
+}
+
+/**
+ * Fusionne un instantane (en vol + recemment termines) dans la liste retenue.
+ *
+ * Les lignes disparues de l'instantane restent listees, un statut terminal et sa
+ * duree finale ne sont jamais ecrases par une phase en vol tardive, et les
+ * nouvelles lignes en vol sont ajoutees. `completed` ne fait que mettre a jour
+ * des lignes deja retenues : a la reouverture, la liste repart des seuls appels
+ * en vol courants. L'ordre reste le plus recent d'abord, comme l'API.
+ */
+function mergeRetained(
+  retained: LiveLlmCall[],
+  calls: LiveLlmCall[],
+  completed: LiveLlmCall[],
+): LiveLlmCall[] {
+  const merged = retained.map((row) => ({ ...row }));
+  const index = new Map(merged.map((row, position) => [row.id, position]));
+
+  const upsert = (incoming: LiveLlmCall, final: boolean) => {
+    const position = index.get(incoming.id);
+    if (position === undefined) {
+      // Un termine jamais vu dans `calls` n'entre pas dans la liste retenue.
+      if (final) return;
+      index.set(incoming.id, merged.length);
+      merged.push(incoming);
+      return;
+    }
+    // Une ligne terminee garde son statut final et sa duree figee.
+    if (final || isInflightStatus(merged[position].status)) {
+      merged[position] = { ...merged[position], ...incoming };
+    }
+  };
+
+  for (const call of calls) upsert(call, false);
+  for (const call of completed) upsert(call, true);
+
+  return merged.sort((left, right) => right.started_at.localeCompare(left.started_at));
+}
 
 function asNumber(value: number | null | undefined): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -225,6 +271,10 @@ export function LiveHud() {
   const [open, setOpen] = useState<DetailKind | null>(null);
   const [selectedCall, setSelectedCall] = useState<LiveLlmCall | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  /** Lignes vues pendant que le dialogue LLM est ouvert (elles y restent). */
+  const [retainedCalls, setRetainedCalls] = useState<LiveLlmCall[]>([]);
+  /** Identifiants dont le statut final a deja ete tente d'etre resolu. */
+  const resolvedFallbacks = useRef<Set<string>>(new Set());
   const titleId = useId();
   const detailTitleId = useId();
   const listDialogRef = useRef<HTMLDivElement | null>(null);
@@ -256,6 +306,8 @@ export function LiveHud() {
   const jobsCount = asNumber(data?.jobs.count);
   const calls = (data?.llm.calls ?? []).slice(0, DETAIL_LIMIT);
   const jobs = (data?.jobs.jobs ?? []).slice(0, DETAIL_LIMIT);
+  // Le dialogue garde les lignes vues ; le badge reste le compte en vol seul.
+  const visibleCalls = (open === "llm" ? retainedCalls : calls).slice(0, DETAIL_LIMIT);
 
   useEffect(() => {
     if (!open && !selectedCall) return;
@@ -267,8 +319,74 @@ export function LiveHud() {
   }, [open, selectedCall]);
 
   useEffect(() => {
+    if (open !== "llm" || !data) return;
+    setRetainedCalls((previous) =>
+      mergeRetained(previous, data.llm.calls ?? [], data.llm.completed ?? []),
+    );
+  }, [open, data]);
+
+  useEffect(() => {
+    if (open !== "llm" || !data) return;
+    const liveIds = new Set((data.llm.calls ?? []).map((row) => row.id));
+    const completedIds = new Set((data.llm.completed ?? []).map((row) => row.id));
+    // Une ligne disparue des deux listes alors qu'elle etait encore en vol :
+    // on resout son statut final une seule fois (cache evince, onglet en fond).
+    const candidates = retainedCalls
+      .filter(
+        (row) =>
+          !resolvedFallbacks.current.has(row.id) &&
+          !liveIds.has(row.id) &&
+          !completedIds.has(row.id) &&
+          isInflightStatus(row.status),
+      )
+      .slice(0, MAX_FALLBACK_LOOKUPS);
+    if (candidates.length === 0) return;
+    for (const row of candidates) resolvedFallbacks.current.add(row.id);
+    void Promise.all(
+      candidates.map(async (row) => {
+        try {
+          const detail = await api<LiveLlmCallDetail>(
+            `/live/llm/${encodeURIComponent(row.id)}`,
+          );
+          return {
+            id: row.id,
+            status: detail.status,
+            elapsed_ms:
+              typeof detail.elapsed_ms === "number" ? detail.elapsed_ms : row.elapsed_ms,
+          };
+        } catch {
+          // Detail indisponible : la derniere phase connue est conservee.
+          return null;
+        }
+      }),
+    ).then((results) => {
+      const updates = new Map<string, { status: string; elapsed_ms: number }>();
+      for (const result of results) {
+        if (result !== null) {
+          updates.set(result.id, { status: result.status, elapsed_ms: result.elapsed_ms });
+        }
+      }
+      if (updates.size === 0) return;
+      setRetainedCalls((previous) =>
+        previous.map((row) => {
+          const update = updates.get(row.id);
+          return update === undefined
+            ? row
+            : { ...row, status: update.status, elapsed_ms: update.elapsed_ms };
+        }),
+      );
+    });
+  }, [open, data, retainedCalls]);
+
+  useEffect(() => {
     setCopyState("idle");
   }, [selectedCall?.id]);
+
+  const openLlm = () => {
+    resolvedFallbacks.current.clear();
+    setRetainedCalls((data?.llm.calls ?? []).slice(0, DETAIL_LIMIT));
+    setOpen("llm");
+  };
 
   const close = () => {
     setSelectedCall(null);
@@ -299,7 +417,7 @@ export function LiveHud() {
       <div className="flex items-center gap-1.5">
         <button
           type="button"
-          onClick={() => setOpen("llm")}
+          onClick={openLlm}
           aria-label={t("hud.llm.aria", { count: llmCount })}
           aria-haspopup="dialog"
           aria-expanded={open === "llm"}
@@ -375,7 +493,7 @@ export function LiveHud() {
                 ) : live.isLoading && !data ? (
                   <p className="text-sm text-ink-mute">{t("common.loading")}</p>
                 ) : open === "llm" ? (
-                  calls.length === 0 ? (
+                  visibleCalls.length === 0 ? (
                     <p className="text-sm text-ink-mute">{t("hud.empty.llm")}</p>
                   ) : (
                     <div className="ui-scroll overflow-x-auto">
@@ -393,7 +511,7 @@ export function LiveHud() {
                           </tr>
                         </thead>
                         <tbody>
-                          {calls.map((call) => (
+                          {visibleCalls.map((call) => (
                             <tr
                               key={call.id}
                               role="button"

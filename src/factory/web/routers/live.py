@@ -148,9 +148,11 @@ async def get_live(auth: Viewer, session: DbSession) -> LiveOut:
     del auth
 
     calls = inflight.snapshot()
+    completed = inflight.completed_snapshot()
     llm = LiveLlmOut(
         count=len(calls),
         calls=[LiveLlmCallOut(**call) for call in calls[:LIVE_LIMIT]],
+        completed=[LiveLlmCallOut(**call) for call in completed[:LIVE_LIMIT]],
     )
 
     total_jobs = (

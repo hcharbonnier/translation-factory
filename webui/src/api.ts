@@ -933,8 +933,11 @@ export interface LiveLlmCall {
 }
 
 export interface LiveLlm {
+  /** Requetes en vol uniquement (le compteur ne compte jamais les terminees). */
   count: number;
   calls: LiveLlmCall[];
+  /** Appels recemment termines : statut final et duree figee (cache borne). */
+  completed: LiveLlmCall[];
 }
 
 /** Job actif joint a son oeuvre et a sa progression courante. */
