@@ -144,8 +144,8 @@ async def test_429_then_success_is_gated_each_attempt(
     original = registry.acquire
 
     async def acquire(bucket: str, rate: float) -> None:
-        acquisitions.append((bucket, rate, clock.now))
         await original(bucket, rate)
+        acquisitions.append((bucket, rate, clock.now))
 
     monkeypatch.setattr(registry, "acquire", acquire)
     monkeypatch.setattr("factory.llm.client.random.uniform", lambda _a, _b: 0.0)
