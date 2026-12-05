@@ -1200,7 +1200,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] **Migration LiteLLM (M1–M6, 25/10)** : configuration en base (backends, modèles, rôles,
       réglages typés `app_settings`), webui admin « Modèles », SDK `litellm==1.106.3` épinglé,
       `models.yaml` supprimé (D-M29), presets de backends (D-M30), suppressions (repli de modèle,
-      conflits de famille, thinking maison, carte de prix, client batch, retries applicatifs),
+      conflits de famille, thinking maison, carte de prix, client batch, retries applicatifs
+      d'origine, reintroduits le 05/12 en couche unique applicative, D-M25 revise),
       catalogue enrichi (`models.dev`, TTL 24 h), correctifs post-bascule 25–26/10 ; décisions
       D-M1…D-M30 dans `plan-migration-litellm.md`
 - [x] **Limiteur de debit LLM applicatif (05/12/2026)** : intervalle minimal strict par backend
