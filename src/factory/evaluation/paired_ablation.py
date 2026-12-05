@@ -122,7 +122,7 @@ def _direction(value: object, metric: str) -> str:
             f"metrique {metric!r} : sens invalide {value!r} "
             f"(attendu {sorted(_DIRECTIONS)})"
         )
-    return cast(str, text)
+    return text
 
 
 def _parse_directions(payload: Mapping[str, Any]) -> dict[str, str]:
@@ -372,8 +372,9 @@ def _sign_test_p_value(positive: int, negative: int) -> float:
         return 1.0
     if n <= 200:
         tail = min(positive, negative)
-        count = sum(math.comb(n, i) for i in range(tail + 1))
-        return min(1.0, 2.0 * count / (2**n))
+        count: int = sum(math.comb(n, i) for i in range(tail + 1))
+        p_value = 2.0 * count / float(2**n)
+        return min(1.0, p_value)
     z = (abs(positive - negative) - 1.0) / math.sqrt(n)
     return min(1.0, math.erfc(z / math.sqrt(2.0)))
 
