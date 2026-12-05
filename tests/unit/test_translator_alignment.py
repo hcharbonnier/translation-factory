@@ -123,7 +123,7 @@ async def test_translate_window_retries_only_missing_segments() -> None:
 
     result = await translator.translate_window(
         cast(Any, gateway),
-        cast(Any, SimpleNamespace()),
+        cast(Any, SimpleNamespace(commit=AsyncMock())),
         context,
         SceneAnalysis(),
         translate_prompt="TRADUIS",
