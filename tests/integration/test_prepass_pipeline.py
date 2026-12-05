@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from factory.config import Settings
 from factory.db.orm import Base, Entity, Run, StyleGuide, Summary, TermDecision
 from factory.ingestion import pipeline
+from factory.prepass import naming as naming_mod
 from factory.prepass import pipeline as prepass_pipeline
 from tests.helpers import build_stub_gateway, default_models, make_transport
 
@@ -40,6 +41,32 @@ Gareth raised his hand.
 
 def _handler(model: str, body: dict) -> str:
     system = body["messages"][0]["content"]
+    if "nommeur" in system:
+        payload = json.loads(body["messages"][1]["content"])
+        decisions = []
+        for e in payload["entites_a_trancher"]:
+            candidates = e.get("formes_mecaniques_candidates") or []
+            if candidates:
+                decisions.append(
+                    {
+                        "entity_id": e["entity_id"],
+                        "strategie": "transliterate",
+                        "target_form": candidates[0],
+                        "confidence": 0.9,
+                        "justification": "Candidat mécanique retenu.",
+                    }
+                )
+            else:
+                decisions.append(
+                    {
+                        "entity_id": e["entity_id"],
+                        "strategie": "keep",
+                        "target_form": e["canonical_form"],
+                        "confidence": 0.9,
+                        "justification": "Forme conservée.",
+                    }
+                )
+        return json.dumps({"decisions": decisions}, ensure_ascii=False)
     if "extracteur" in system:
         return json.dumps(
             {
@@ -128,11 +155,16 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
 
         decisions = (await session.execute(select(TermDecision))).scalars().all()
         by_fr = {d.target_form: d for d in decisions}
-        assert by_fr["Lin Daiyu"].strategie == "pinyin (nom de famille d'abord)"
-        assert by_fr["Luoyang (ville)"].strategie == "pinyin + générique traduit"
-        assert by_fr["Secte de Qingyun"].strategie == "sémantique stable"
+        assert by_fr["Lin Daiyu"].strategie == "namer : transliterate"
+        assert by_fr["Luoyang (ville)"].strategie == "namer : transliterate"
+        assert by_fr["Secte de Qingyun"].strategie == "namer : transliterate"
         assert all(d.justification for d in decisions)
-        assert all(d.auteur == "nomenclature" for d in decisions)
+        assert all(d.auteur == "namer" for d in decisions), (
+            "D-N2 : le namer décide le périmètre zh-s, aucune ligne mécanique"
+        )
+        assert all(d.confidence == 0.9 for d in decisions), (
+            "la confiance déclarée par le namer est persistée (N5)"
+        )
 
         guides = (await session.execute(select(StyleGuide))).scalars().all()
         assert len(guides) == 1 and guides[0].version == 1
@@ -159,6 +191,58 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
             "max_token", "output_mode", "backend_id",
         } <= set(manifest)
         assert "fallback" not in manifest
+
+
+async def test_prepass_without_namer_prompt_persists_mechanical_with_warning(
+    file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prompt namer absent : repli dégradé visible — les propositions mécaniques
+    sont persistées et relues, l'état est annoncé dans la progression."""
+    monkeypatch.setattr(naming_mod, "namer_system_prompt", lambda *args, **kwargs: None)
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(WORK, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+
+        events: list[dict] = []
+
+        async def collect(event: dict) -> None:
+            events.append(dict(event))
+
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        result = await prepass_pipeline.run_prepass(
+            session,
+            session_factory,
+            work,
+            gateway,
+            _settings(),
+            default_models(),
+            concurrency=2,
+            progress=collect,
+        )
+        await session.commit()
+
+        assert result.entity_count == 3
+        assert result.decision_count == 3
+        decisions = (await session.execute(select(TermDecision))).scalars().all()
+        assert {d.target_form for d in decisions} == {
+            "Lin Daiyu",
+            "Luoyang (ville)",
+            "Secte de Qingyun",
+        }
+        assert all(d.auteur == "nomenclature" for d in decisions), (
+            "repli dégradé explicite : décisions mécaniques persistées"
+        )
+        assert all(d.confidence is None for d in decisions)
+        nommage_events = [e for e in events if e["phase"] == "nommage"]
+        assert any(
+            "prompt namer absent" in e["message"] and "mécaniques" in e["message"]
+            for e in nommage_events
+        ), "la dégradation est visible dans la progression"
 
 
 async def test_prepass_naming_for_identity_profiles(file_engine, tmp_path: Path) -> None:
@@ -244,6 +328,11 @@ async def test_prepass_naming_for_identity_profiles(file_engine, tmp_path: Path)
             "Gareth",
             "Red Company",
         ]
+        assert all(
+            e["forme_mecanique"] is None
+            and e["formes_mecaniques_candidates"] == []
+            for e in naming_payloads[0]["entites_a_trancher"]
+        ), "profil identité : aucun candidat mécanique"
 
 
 async def test_prepass_never_retranches_human_or_inherited(file_engine, tmp_path: Path) -> None:

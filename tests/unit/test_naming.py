@@ -188,6 +188,154 @@ def test_validate_batch_respects_forms_already_taken() -> None:
     )
 
 
+def test_build_naming_payload_includes_mechanical_candidates() -> None:
+    """Chaque entité porte le candidat mécanique, sa stratégie et la liste bornée."""
+    work = Work(id="w1", title="T", source_language="zh-s", target_language="fr")
+    entity = _entity("林黛玉", frequency=2)
+    payload = naming_mod.build_naming_payload(work, [entity], {})
+    entry = payload["entites_a_trancher"][0]
+    assert entry["forme_mecanique"] == "Lin Daiyu"
+    assert entry["strategie_mecanique"], "stratégie mécanique fournie comme repère"
+    assert entry["formes_mecaniques_candidates"][0] == "Lin Daiyu"
+    assert entry["politique_de_traduction_des_noms"] == "auto"
+
+
+def test_build_naming_payload_identity_has_no_mechanical_candidate() -> None:
+    """Profil identité : forme mécanique nulle et liste vide (aucune règle)."""
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    entity = _entity("Gareth", frequency=2)
+    payload = naming_mod.build_naming_payload(work, [entity], {})
+    entry = payload["entites_a_trancher"][0]
+    assert entry["forme_mecanique"] is None
+    assert entry["strategie_mecanique"] is None
+    assert entry["formes_mecaniques_candidates"] == []
+
+
+def test_validate_batch_normalizes_transliterate_to_mechanical_candidate() -> None:
+    """Une translittération hors candidats est ramenée au candidat par défaut,
+    sans perdre l'entité ; l'écart est compté (validation observable)."""
+    entity = _entity("林黛玉", frequency=1)
+    result = NamingBatch(
+        decisions=[
+            NamingDecision(
+                entity_id=reduce_mod.entity_id("w1", "林黛玉"),
+                strategie="transliterate",
+                target_form="Lin Daivy",
+                confidence=0.8,
+                justification="romanisation libre.",
+            )
+        ]
+    )
+    stats: dict[str, int] = {}
+    validated = naming_mod._validate_batch(
+        "w1",
+        [entity],
+        result,
+        taken_forms=set(),
+        source_language="zh-s",
+        stats=stats,
+    )
+    assert [e.canonical_form for e, _d in validated] == ["林黛玉"]
+    assert validated[0][1].target_form == "Lin Daiyu"
+    assert validated[0][1].strategie == "transliterate"
+    assert stats["transliteration_normalized"] == 1
+
+
+def test_validate_batch_accepts_a_mechanical_candidate_verbatim() -> None:
+    """Une forme recopiée depuis les candidats n'est pas normalisée."""
+    entity = _entity("林黛玉", frequency=1)
+    result = NamingBatch(
+        decisions=[
+            NamingDecision(
+                entity_id=reduce_mod.entity_id("w1", "林黛玉"),
+                strategie="transliterate",
+                target_form="Daiyu Lin",
+                confidence=0.8,
+                justification="variante prénom d'abord.",
+            )
+        ]
+    )
+    stats: dict[str, int] = {}
+    validated = naming_mod._validate_batch(
+        "w1", [entity], result, taken_forms=set(), source_language="zh-s", stats=stats
+    )
+    assert validated[0][1].target_form == "Daiyu Lin"
+    assert stats == {}
+
+
+def test_validate_batch_forces_keep_policy_to_source_form() -> None:
+    """Politique `keep` : stratégie et forme source forcées, écart compté."""
+    entity = _entity("Gareth", frequency=1)
+    result = NamingBatch(
+        decisions=[
+            NamingDecision(
+                entity_id=reduce_mod.entity_id("w1", "Gareth"),
+                strategie="translate",
+                target_form="Guérison",
+                confidence=0.8,
+                justification="traduction proposée.",
+            )
+        ]
+    )
+    stats: dict[str, int] = {}
+    validated = naming_mod._validate_batch(
+        "w1",
+        [entity],
+        result,
+        taken_forms=set(),
+        source_language="en",
+        translation_policy={
+            "characters": "keep",
+            "organizations": "auto",
+            "places": "auto",
+        },
+        stats=stats,
+    )
+    assert validated[0][1].strategie == "keep"
+    assert validated[0][1].target_form == "Gareth"
+    assert stats["policy_kept"] == 1
+
+
+def test_validate_batch_does_not_enforce_translate_policy() -> None:
+    """`translate` n'est pas appliquée ici : la revue route les violations."""
+    entity = _entity("林黛玉", frequency=1)
+    result = NamingBatch(
+        decisions=[
+            NamingDecision(
+                entity_id=reduce_mod.entity_id("w1", "林黛玉"),
+                strategie="transliterate",
+                target_form="Lin Daiyu",
+                confidence=0.8,
+                justification="translittération.",
+            )
+        ]
+    )
+    validated = naming_mod._validate_batch(
+        "w1",
+        [entity],
+        result,
+        taken_forms=set(),
+        source_language="zh-s",
+        translation_policy={
+            "characters": "translate",
+            "organizations": "translate",
+            "places": "translate",
+        },
+    )
+    assert validated[0][1].strategie == "transliterate"
+    assert validated[0][1].target_form == "Lin Daiyu"
+
+
+def test_lot_digest_depends_on_mechanical_candidates() -> None:
+    """La clé du lot change avec les candidats mécaniques, sans texte brut."""
+    entity = _entity("田中太郎", frequency=1)
+    zh = naming_mod._lot_digest("w1", [entity], "zh-s")
+    assert zh == naming_mod._lot_digest("w1", [entity], "zh-s"), "déterministe"
+    ja = naming_mod._lot_digest("w1", [entity], "ja")
+    assert zh != ja, "les candidats (pinyin vs Hepburn) entrent dans la clé"
+    assert naming_mod.NAMING_INPUT_VERSION == 2
+
+
 def test_decision_row_carries_confidence_and_short_form() -> None:
     """Confiance en donnée (N5 : colonne `term_decisions.confidence`), diminutif
     seul dans la justification — plus de marqueur « Confiance : » (N3 → N5)."""
