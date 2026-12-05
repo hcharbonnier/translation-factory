@@ -16,6 +16,7 @@ from factory.context.assembler import Window
 from factory.models.bible import Bible, Entity, EntityType, TermDecision
 from factory.models.ir import Segment, SegmentType
 from factory.qa import deterministic as det
+from factory.qa.scripts import source_dialogue_quotes
 
 
 def _seg(
@@ -330,6 +331,14 @@ def test_zh_fr_reference_behaviour_unchanged() -> None:
     straight = _window(_seg("s1", '"你好。"他说。', SegmentType.DIALOGUE))
     assert det.check_dialogue_punctuation(
         straight, {"s1": "Bonjour, dit-il."}, "zh-s", "fr"
+    ).passed
+
+    # Le jeu historique s'applique aussi à un code chinois non normalisé.
+    assert source_dialogue_quotes("ZH-S") == source_dialogue_quotes("zh-s")
+    assert source_dialogue_quotes("zh-Hans") == source_dialogue_quotes("zh-s")
+    upper = _window(_seg("s1", '"你好。"他说。', SegmentType.DIALOGUE))
+    assert det.check_dialogue_punctuation(
+        upper, {"s1": "Bonjour, dit-il."}, "ZH-S", "fr"
     ).passed
 
 

@@ -49,6 +49,7 @@ from factory.qa.generic import GenericThresholds, run_generic_checks
 from factory.qa.omission import check_omission
 from factory.qa.scripts import (
     augment_number_separators,
+    is_chinese_language,
     residual_matches,
     roman_numerals_for_target,
     source_dialogue_quotes,
@@ -225,7 +226,7 @@ def check_cjk_residual(
     residual_re = profile.residual_re
     if residual_re is None:
         return _check("cjk_residual", True)
-    label = "CJK" if source_language.startswith("zh") else source_language.upper().replace("-", "_")
+    label = "CJK" if is_chinese_language(source_language) else source_language.upper().replace("-", "_")
     parts: list[str] = []
     suspects: list[str] = []
     for seg in window.segments:

@@ -29,7 +29,12 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from factory.languages import TYPOGRAPHY_REGISTRY, LanguageProfile, get_profile
+from factory.languages import (
+    TYPOGRAPHY_REGISTRY,
+    LanguageProfile,
+    get_profile,
+    normalize_language_code,
+)
 from factory.qa.generic import SCRIPT_FAMILIES, letter_script_family
 
 #: Séparateurs de groupement sans ambiguïté décimale, valables pour tout profil :
@@ -55,6 +60,16 @@ def _dedup(values: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(value for value in values if value))
 
 
+def is_chinese_language(language: str) -> bool:
+    """Vrai pour un code chinois normalisé (`zh-s`, `zh-t`, `zh-Hans`, `ZH-S`).
+
+    Le test porte sur le code **normalisé** : `startswith` brut laissait passer
+    une casse ou une sous-étiquette et changeait le jeu de guillemets.
+    """
+    normalized = normalize_language_code(language)
+    return normalized is not None and normalized.startswith("zh")
+
+
 def source_dialogue_quotes(source_language: str) -> tuple[str, ...]:
     """Guillemets à reconnaître dans le **source** d'un segment de dialogue.
 
@@ -63,7 +78,7 @@ def source_dialogue_quotes(source_language: str) -> tuple[str, ...]:
     deux pour ne pas manquer un dialogue `« … »` espagnol ou `“ … ”` anglais.
     La branche chinoise reste le jeu historique (non-régression `zh->fr`).
     """
-    if source_language.startswith("zh"):
+    if is_chinese_language(source_language):
         return _ZH_SOURCE_QUOTES
     profile = get_profile(source_language)
     typography = TYPOGRAPHY_REGISTRY.get(profile.typography)
