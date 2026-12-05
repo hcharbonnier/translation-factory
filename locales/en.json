@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-05T12:56:50.674Z",
+  "generated_at": "2026-12-05T13:03:43.978Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -223,6 +223,16 @@
     "hud.llm.row_title": {
       "text": "Open the request (read-only)",
       "context": "Tooltip of a row in the LLM table of the detail dialog.",
+      "help": null
+    },
+    "hud.jobs.row_aria": {
+      "text": "Open work {work} (stage {stage})",
+      "context": "Accessible name of a row in the jobs table of the detail dialog; pressing it closes the dialog and opens the pipeline page of the work.",
+      "help": null
+    },
+    "hud.jobs.row_title": {
+      "text": "Open the work pipeline",
+      "context": "Tooltip of a row in the jobs table of the detail dialog; it navigates to the work pipeline page.",
       "help": null
     },
     "hud.llm.status.queued": {

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, SimpleModeProvider } from "../src/i18n";
 import { LiveHud } from "../src/components/LiveHud";
@@ -162,6 +163,11 @@ function mockLive(
   return fetchMock;
 }
 
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="hud-location">{location.pathname}</div>;
+}
+
 function wrap(node: ReactNode): ReactNode {
   const client = new QueryClient({
     defaultOptions: {
@@ -172,7 +178,12 @@ function wrap(node: ReactNode): ReactNode {
   return (
     <QueryClientProvider client={client}>
       <SimpleModeProvider>
-        <I18nProvider>{node}</I18nProvider>
+        <I18nProvider>
+          <MemoryRouter initialEntries={["/"]}>
+            {node}
+            <LocationProbe />
+          </MemoryRouter>
+        </I18nProvider>
       </SimpleModeProvider>
     </QueryClientProvider>
   );
@@ -265,6 +276,53 @@ describe("LiveHud", () => {
     expect(within(dialog).getByText("translate")).toBeTruthy();
     expect(dialog.textContent ?? "").toMatch(/running|in progress/i);
     expect(within(dialog).getByText("prepass : 3 / 10")).toBeTruthy();
+  });
+
+  it("navigue vers le pipeline de l'oeuvre au clic sur une ligne de job", async () => {
+    mockLive(SNAPSHOT);
+    render(wrap(<LiveHud />));
+
+    const jobsButton = await screen.findByRole("button", { name: /1 running job/ });
+    fireEvent.click(jobsButton);
+    const dialog = await screen.findByRole("dialog", { name: "Jobs running" });
+
+    const row = within(dialog).getByRole("button", { name: /Open work Alpha/ });
+    fireEvent.click(row);
+
+    await waitFor(() => expect(screen.getByTestId("hud-location").textContent).toBe("/works/w1"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("active une ligne de job au clavier et ferme le detail", async () => {
+    mockLive(SNAPSHOT);
+    render(wrap(<LiveHud />));
+
+    const jobsButton = await screen.findByRole("button", { name: /1 running job/ });
+    fireEvent.click(jobsButton);
+    const dialog = await screen.findByRole("dialog", { name: "Jobs running" });
+
+    const row = within(dialog).getByRole("button", { name: /Open work Alpha/ });
+    fireEvent.keyDown(row, { key: "Enter" });
+
+    await waitFor(() => expect(screen.getByTestId("hud-location").textContent).toBe("/works/w1"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("ne navigue pas depuis une ligne LLM (elle ouvre la requete)", async () => {
+    mockLive(SNAPSHOT);
+    render(wrap(<LiveHud />));
+
+    const llmButton = await screen.findByRole("button", { name: /2 LLM request/ });
+    fireEvent.click(llmButton);
+    const hud = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    const row = within(hud).getByRole("button", {
+      name: /Open LLM request translator on m\/one/,
+    });
+    fireEvent.click(row);
+
+    await screen.findByRole("dialog", { name: "LLM request" });
+    expect(screen.getByTestId("hud-location").textContent).toBe("/");
   });
 
   it("rend un etat vide lisible quand aucun job ni requete n'est en vol", async () => {

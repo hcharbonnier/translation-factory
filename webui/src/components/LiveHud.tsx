@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { useDialogFocus } from "../a11y";
 import {
   api,
   type JobProgress,
+  type LiveJob,
   type LiveLlmCall,
   type LiveLlmCallDetail,
   type LiveSnapshot,
@@ -213,11 +215,13 @@ function LlmCallDetailBody({
  * compteurs sont rafraichis regulierement tant que la fenetre est visible ; le
  * detail ouvert passe a 2 s. Un clic sur une ligne LLM ouvre une seconde vue,
  * en lecture seule, du corps de requete et de la reponse (debug opt-in).
+ * Un clic sur une ligne de job ferme le bandeau et ouvre le pipeline de l'oeuvre.
  * Le registre LLM est process-local : les appels du worker Temporal ne sont pas
  * comptes ici (limite assumee, jamais inventee).
  */
 export function LiveHud() {
   const { t, label, locale } = useI18n();
+  const navigate = useNavigate();
   const [open, setOpen] = useState<DetailKind | null>(null);
   const [selectedCall, setSelectedCall] = useState<LiveLlmCall | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -272,6 +276,11 @@ export function LiveHud() {
   };
 
   const closeCall = () => setSelectedCall(null);
+
+  const openWork = (job: LiveJob) => {
+    setOpen(null);
+    navigate(`/works/${job.work_id}`);
+  };
 
   const copyRequest = async () => {
     if (!detail.data) return;
@@ -457,7 +466,24 @@ export function LiveHud() {
                           const statusKey = JOB_STATUS_KEYS[job.status];
                           const progress = progressLine(job.progress, t);
                           return (
-                            <tr key={job.id} className="border-b border-line/60 last:border-0">
+                            <tr
+                              key={job.id}
+                              role="button"
+                              tabIndex={0}
+                              aria-label={t("hud.jobs.row_aria", {
+                                work: job.work_title ?? job.work_id,
+                                stage: job.stage,
+                              })}
+                              title={t("hud.jobs.row_title")}
+                              onClick={() => openWork(job)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  openWork(job);
+                                }
+                              }}
+                              className="cursor-pointer border-b border-line/60 last:border-0 hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
                               <td className="px-2 py-2">
                                 <div className="font-medium text-ink">
                                   {job.work_title ?? job.work_id}
