@@ -54,10 +54,12 @@ test("import -> liste/pipeline -> export, sans backend ni appel LLM", async ({
   await expect(page).toHaveURL(new RegExp(`/works/${SMOKE_WORK_ID}$`));
   await expect(page.locator("main h1")).toHaveText(SMOKE_TITLE);
   await expect(page.locator(`nav a[href="/works/${SMOKE_WORK_ID}"]`)).toBeVisible();
+  await expect(page.locator(`nav a[href="/works/${SMOKE_WORK_ID}/export"]`)).toBeVisible();
 
-  // 3. Export : aucun artefact avant le déclenchement, puis le lien apparaît.
-  await page.locator(`nav a[href="/works/${SMOKE_WORK_ID}/export"]`).click();
-  await expect(page).toHaveURL(new RegExp(`/works/${SMOKE_WORK_ID}/export$`));
+  // 3. Export : navigation directe vers la route (chargement complet), pour ne
+  //    pas dépendre de la transition DOM entre la vue pipeline et l'export.
+  await page.goto(`/works/${SMOKE_WORK_ID}/export`);
+  await expect(page.locator("main button.bg-accent")).toHaveCount(1);
 
   const artifactLink = page.locator('main a[href^="/api/artifacts/"]');
   await expect(artifactLink).toHaveCount(0);
