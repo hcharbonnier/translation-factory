@@ -383,18 +383,24 @@ export function Checkbox({
   className,
   ...rest
 }: InputHTMLAttributes<HTMLInputElement> & { label: ReactNode; hint?: ReactNode }) {
+  const hintId = useId();
   return (
-    <label className={cn("flex items-start gap-2 text-sm text-ink", className)}>
-      <input
-        type="checkbox"
-        className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
-        {...rest}
-      />
-      <span>
-        {label}
-        {hint && <span className="mt-0.5 block text-xs text-ink-mute">{hint}</span>}
-      </span>
-    </label>
+    <div className={className}>
+      <label className="flex items-start gap-2 text-sm text-ink">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
+          aria-describedby={hint ? hintId : undefined}
+          {...rest}
+        />
+        <span>{label}</span>
+      </label>
+      {hint && (
+        <span id={hintId} className="mt-0.5 ms-6 block text-xs text-ink-mute">
+          {hint}
+        </span>
+      )}
+    </div>
   );
 }
 
