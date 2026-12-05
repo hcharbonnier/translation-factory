@@ -712,7 +712,7 @@ class BackendCreateRequest(BaseModel):
     extra_headers: dict[str, str] | None = None
     timeout_s: float = Field(default=600.0, gt=0)
     max_concurrency: int = Field(default=0, ge=0)
-    rate_limit_per_second: float | None = Field(default=None, ge=0)
+    rate_limit_per_second: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     enabled: bool = True
 
 
@@ -726,7 +726,7 @@ class BackendUpdateRequest(BaseModel):
     extra_headers: dict[str, str] | None = None
     timeout_s: float | None = Field(default=None, gt=0)
     max_concurrency: int | None = Field(default=None, ge=0)
-    rate_limit_per_second: float | None = Field(default=None, ge=0)
+    rate_limit_per_second: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     clear_rate_limit: bool = False
     enabled: bool | None = None
 

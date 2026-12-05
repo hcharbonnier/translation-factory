@@ -98,9 +98,21 @@ def test_build_gateway_shares_injected_rate_limit_registry(no_dotenv: None) -> N
     assert gw.rate_limiters is registry
 
 
+def test_build_gateway_without_injection_gets_a_per_gateway_registry(
+    no_dotenv: None,
+) -> None:
+    """CLI/autres appelants : un registre par passerelle, jamais partage a l'aveugle."""
+    first = build_gateway(Settings(_env_file=None), default_models(), object())
+    second = build_gateway(Settings(_env_file=None), default_models(), object())
+    assert first.rate_limiters is not second.rate_limiters
+
+
 def test_settings_rejects_negative_rate_limit(no_dotenv: None) -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, llm_rate_limit_per_second=-0.5)
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, llm_rate_limit_per_second=bad)
 
 
 def test_build_gateway_llm_timeout_default(no_dotenv: None, monkeypatch: pytest.MonkeyPatch) -> None:

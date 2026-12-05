@@ -48,7 +48,9 @@ class Settings(BaseSettings):
     # Temporal, gestionnaire de jobs). Un backend peut surcharger ce défaut
     # (`llm_backends.rate_limit_per_second`). Les retries du SDK ne passent pas
     # par cette porte (D-M25).
-    llm_rate_limit_per_second: Annotated[float, Field(ge=0)] = 1.0
+    llm_rate_limit_per_second: Annotated[
+        float, Field(ge=0, allow_inf_nan=False)
+    ] = 1.0
     # Parallélisme des unités LLM indépendantes d'une phase (fan-out interne :
     # lots de relecture, passes du juge, validations de variantes, pliages
     # d'arcs). Plafond PAR phase : chaque unité ouvre sa session DB — pointe ≈

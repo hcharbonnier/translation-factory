@@ -1208,6 +1208,9 @@ class LlmGateway:
             timeout_s=timeout,
             bucket_key=f"default:{self.base_url}",
         )
+        # Cache par backend : comme le timeout, la surcharge de debit est figee
+        # pour la duree de la passerelle. Un changement admin s'applique a la
+        # prochaine passerelle (activite/job), jamais a un vol deja engage.
         self._conn_cache: dict[str, BackendConn] = {}
         # `response_format: json_object` est un mode standard OpenAI, mais certains
         # modèles de raisonnement (backend dev/test) y répondent en plaçant le JSON

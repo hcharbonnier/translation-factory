@@ -23,6 +23,7 @@ un backend n'invalide rien.
 
 from __future__ import annotations
 
+import math
 import secrets as _secrets
 from dataclasses import dataclass, replace
 from datetime import date
@@ -155,7 +156,12 @@ class SettingSpec:
         if self.kind == "float":
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise SettingValidationError(f"{self.key} : nombre attendu (reçu {type(value).__name__})")
-            return self._check_bounds(float(value))
+            number = float(value)
+            # Un réglage n'est jamais NaN/infini : `NaN` échapperait aux bornes
+            # (`NaN < minimum` est faux) et `inf` produirait des intervalles nuls.
+            if not math.isfinite(number):
+                raise SettingValidationError(f"{self.key} : nombre fini attendu (reçu {value})")
+            return self._check_bounds(number)
         if self.kind == "enum":
             if not isinstance(value, str) or value not in self.choices:
                 raise SettingValidationError(
@@ -1631,12 +1637,18 @@ def _check_concurrency(max_concurrency: int) -> None:
 
 
 def _check_rate_limit(rate: float | None) -> None:
-    """Debit du backend : `None` (heritage), `0` (illimite) ou nombre > 0."""
+    """Debit du backend : `None` (heritage), `0` (illimite) ou nombre fini > 0."""
     if rate is None:
         return
-    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate < 0:
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)):
         raise ConfigError(
             "rate_limit_per_second : nombre >= 0 attendu (NULL = hérite, 0 = illimité)"
+        )
+    number = float(rate)
+    if not math.isfinite(number) or number < 0:
+        raise ConfigError(
+            "rate_limit_per_second : nombre fini >= 0 attendu "
+            "(NULL = hérite, 0 = illimité)"
         )
 
 

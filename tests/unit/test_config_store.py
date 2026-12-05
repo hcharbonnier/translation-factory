@@ -131,6 +131,9 @@ def test_setting_defaults_are_typed() -> None:
     assert cs.SETTING_SCHEMAS["llm_rate_limit_per_second"].default == 1.0
     assert cs.validate_setting("llm_rate_limit_per_second", 0) == 0.0
     assert cs.validate_setting("llm_rate_limit_per_second", 2.5) == 2.5
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(cs.SettingValidationError, match="nombre fini"):
+            cs.validate_setting("llm_rate_limit_per_second", bad)
     assert cs.validate_setting("artifacts_dir", "artifacts").as_posix() == "artifacts"
     assert cs.validate_setting("log_level", "INFO") == "INFO"
     assert cs.validate_setting("dev_override_model", None) is None
@@ -445,6 +448,9 @@ async def test_backend_rate_limit_override_and_snapshot(session: AsyncSession) -
     assert updated.rate_limit_per_second == 0.0
     with pytest.raises(cs.ConfigError, match="rate_limit_per_second"):
         await cs.update_backend(session, backend.id, rate_limit_per_second=-0.5)
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(cs.ConfigError, match="rate_limit_per_second"):
+            await cs.update_backend(session, backend.id, rate_limit_per_second=bad)
     cleared = await cs.update_backend(session, backend.id, clear_rate_limit=True)
     assert cleared.rate_limit_per_second is None
 

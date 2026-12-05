@@ -296,7 +296,8 @@ export function BackendsTab({
       max_concurrency: maxConcurrency,
       rate_limit_per_second: rateLimit,
       // En edition, un champ vide efface la surcharge (retour a l'heritage).
-      clear_rate_limit: editing !== null && rateLimit === null,
+      // Le champ n'existe qu'en mise a jour : la creation n'a rien a effacer.
+      ...(editing !== null ? { clear_rate_limit: rateLimit === null } : {}),
       enabled: form.enabled,
     };
     if (editing) {

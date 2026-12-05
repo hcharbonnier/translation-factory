@@ -24,6 +24,7 @@ sans attendre reellement.
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from collections.abc import Awaitable, Callable
 
@@ -64,21 +65,31 @@ class RateGate:
 
         L'ecriture est atomique (un flottant) : aucune attente en cours ne lit
         un etat intermediaire. Le creneau deja reserve reste honore, puis
-        l'intervalle applique est celui du nouveau debit.
+        l'intervalle applique est celui du nouveau debit. Un debit nul (ou non
+        fini) desactive la porte : une attente en cours se termine sans reserver
+        de creneau (jamais de division par zero).
         """
         self._rate = float(rate)
 
+    def _enabled(self) -> bool:
+        """Debit actif : strictement positif et fini."""
+        return self._rate > 0 and math.isfinite(self._rate)
+
     async def acquire(self) -> None:
         """Attend le prochain creneau autorise, puis le reserve."""
-        if self._rate <= 0:
+        if not self._enabled():
             return
         async with self._lock:
-            if self._rate <= 0:
+            if not self._enabled():
                 return
             now = self._clock()
             if now < self._next_at:
                 await self._sleep(self._next_at - now)
                 now = self._clock()
+            # Le debit a pu changer pendant l'attente (0, negatif, NaN/inf) :
+            # ne pas reserver de creneau et ne jamais diviser par zero.
+            if not self._enabled():
+                return
             self._next_at = max(self._next_at, now) + 1.0 / self._rate
 
 
@@ -94,6 +105,11 @@ class RateLimitRegistry:
     illimite) ; `acquire(bucket, rate)` est le raccourci utilise par la
     passerelle. Un meme registre injecte dans plusieurs passerelles partage
     donc l'espacement : c'est la portee attendue du plafond global.
+
+    Un debit nul/non fini **desactive** la porte du seau sans la detruire : une
+    attente en cours sur cette porte se termine sans reserver (voir `RateGate`),
+    et reactiver un debit reutilise la meme porte. Detruire la porte laisserait
+    un waiter orphelin reserver un creneau invisible du nouveau debit.
     """
 
     def __init__(self) -> None:
@@ -109,10 +125,13 @@ class RateLimitRegistry:
     def gate(self, bucket: str, rate: float) -> RateGate | None:
         """Porte du seau pour ce debit, ou `None` si le debit est illimite."""
         self._reset_if_new_loop()
-        if rate <= 0:
-            # Revenir a l'illimite efface la porte : reactiver un debit repart
-            # d'un creneau propre, sans heriter d'une attente perimee.
-            self._gates.pop(bucket, None)
+        if rate <= 0 or not math.isfinite(rate):
+            # Desactiver la porte (sans la detruire) : les waiters deja engages
+            # verront le debit nul a leur reveil et ne reserveront pas. Un debit
+            # reactive reutilise la meme porte, donc le meme espacement.
+            gate = self._gates.get(bucket)
+            if gate is not None:
+                gate.set_rate(0.0)
             return None
         gate = self._gates.get(bucket)
         if gate is None:

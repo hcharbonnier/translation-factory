@@ -300,4 +300,94 @@ describe("BackendsTab numeric bounds", () => {
     expect(body.max_concurrency).toBe(7);
     expect(onError).toHaveBeenCalledWith(null);
   });
+
+  it("posts an empty rate limit as inherit on create", async () => {
+    const onError = vi.fn();
+    await renderBackendForm(onError);
+
+    const rate = (await screen.findByLabelText("Rate limit (calls/s)")) as HTMLInputElement;
+    expect(rate.value).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    await waitFor(() => expect(backendPosts()).toHaveLength(1));
+    const body = backendPosts()[0]?.body as {
+      rate_limit_per_second?: number | null;
+      clear_rate_limit?: boolean;
+    };
+    expect(body.rate_limit_per_second).toBeNull();
+    expect(body.clear_rate_limit).toBeUndefined();
+  });
+});
+
+const BACKEND = {
+  id: "b1",
+  name: "Backend",
+  provider: "openai_compatible",
+  protocol: "openai_chat",
+  base_url: "https://llm.example/v1",
+  key_set: false,
+  key_hint: null,
+  extra_headers: null,
+  timeout_s: 600,
+  max_concurrency: 0,
+  rate_limit_per_second: 2.5,
+  enabled: true,
+};
+
+function mockBackendsFetchWithBackend() {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = pathOf(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    requests.push({ path, method, body: requestBody(init) });
+
+    if (path === "/api/locales") return json({ locales: [] });
+    if (path === "/api/llm/backends" && method === "GET") return json([BACKEND]);
+    if (path === "/api/llm/provider-presets" && method === "GET") return json([PRESET]);
+    if (path === "/api/llm/backends/b1" && method === "PATCH") {
+      const body = requestBody(init) as Record<string, unknown> | null;
+      return json({
+        ...BACKEND,
+        rate_limit_per_second: body?.clear_rate_limit
+          ? null
+          : body?.rate_limit_per_second,
+      });
+    }
+    return json({ detail: "not found" }, 404);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("BackendsTab rate limit override", () => {
+  beforeEach(() => {
+    requests = [];
+    mockBackendsFetchWithBackend();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("clears the override when the edit field is emptied", async () => {
+    render(wrap(<BackendsTab canWrite onError={() => undefined} />, true));
+
+    fireEvent.click(await screen.findByRole("button", { name: /edit/i }));
+    const rate = (await screen.findByLabelText("Rate limit (calls/s)")) as HTMLInputElement;
+    expect(rate.value).toBe("2.5");
+
+    fireEvent.change(rate, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    await waitFor(() => {
+      const patch = requests.find(
+        (request) => request.method === "PATCH" && request.path === "/api/llm/backends/b1",
+      );
+      expect(patch?.body).toMatchObject({
+        rate_limit_per_second: null,
+        clear_rate_limit: true,
+      });
+    });
+  });
 });
