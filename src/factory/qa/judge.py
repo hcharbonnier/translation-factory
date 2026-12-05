@@ -785,6 +785,15 @@ def _unavailable_reason(error: BaseException) -> str:
     return "response"
 
 
+def _unavailable_reason_for_class(error_cls: type[BaseException]) -> str:
+    """Comme `_unavailable_reason`, depuis une classe journalisée (mémo d'échec)."""
+    if issubclass(error_cls, LlmTruncatedError):
+        return "truncated"
+    if issubclass(error_cls, LlmSchemaError):
+        return "schema"
+    return "response"
+
+
 async def _known_truncation(
     gateway: LlmGateway, session: AsyncSession, key: str
 ) -> tuple[type[LlmResponseError], str] | None:
@@ -1281,7 +1290,7 @@ async def judge_window(
                 # échec, ne pas refacturer un appel identique (reprise).
                 retry_failure = await _known_truncation(gateway, s, retry_key)
                 if retry_failure is not None:
-                    raise JudgeUnavailableError(_unavailable_reason(retry_failure[0]))
+                    raise JudgeUnavailableError(_unavailable_reason_for_class(retry_failure[0]))
                 try:
                     result, _call = await gateway.complete(
                         session=s,

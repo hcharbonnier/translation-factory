@@ -536,7 +536,7 @@ async def test_truncated_batch_retries_once_without_thinking_without_split(
     assert attempted_sizes == [4, 4], "aucune division : le repli rejoue le même lot"
     assert len(outcome.passes) == 1
     pass_info = outcome.passes[0]
-    assert pass_info.segment_ids == ctx.window.segment_ids
+    assert pass_info.segment_ids == tuple(ctx.window.segment_ids)
     assert pass_info.judge_model == without_thinking(gateway.models.get("judge")).spec
     assert len(keys) == 2
     assert keys[0][1] is None, "l'appel nominal ne force pas la pensée"
