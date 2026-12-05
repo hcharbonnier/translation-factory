@@ -15,6 +15,7 @@ import {
   type LlmBackendInput,
   type LlmBackendTest,
   type LlmCatalog,
+  type LlmCatalogModel,
   type LlmConfig,
   type LlmConfigVersions,
   type LlmModelInfo,
@@ -28,9 +29,12 @@ import {
   type LlmSettingInfo,
   type LlmSettings,
   type LlmTestResult,
+  type ReasoningCompatibility,
 } from "../api";
 import {
   modelFormPayload,
+  reasoningCompatibility,
+  reasoningGuardBlocks,
   roleReasoningFromRole,
   roleReasoningImpactParams,
   roleReasoningPayload,
@@ -649,6 +653,67 @@ export function BackendsTab({
 
 type Translate = ReturnType<typeof useI18n>["t"];
 
+/** Compatibilite effective : champ backend, repli pur sur le profil publie. */
+function modelCompatibility(
+  model: LlmModelInfo | LlmCatalogModel,
+): ReasoningCompatibility {
+  return model.reasoning_compatibility ?? reasoningCompatibility(model.reasoning_options);
+}
+
+function compatibilityTone(compat: ReasoningCompatibility): "ok" | "warn" | "danger" {
+  if (compat.status === "compatible") return "ok";
+  if (compat.status === "indicative") return "warn";
+  return "danger";
+}
+
+function compatibilityBadgeKey(compat: ReasoningCompatibility): string {
+  if (compat.status === "compatible") return "models.models.compat.badge_compatible";
+  if (compat.status === "indicative") return "models.models.compat.badge_indicative";
+  return "models.models.compat.badge_incompatible";
+}
+
+function compatibilityReasonKey(compat: ReasoningCompatibility): string {
+  switch (compat.reason) {
+    case "budget_tokens":
+      return "models.models.compat.budget";
+    case "effort_indicative":
+      return "models.models.compat.effort";
+    case "toggle":
+      return "models.models.compat.toggle";
+    case "reasoning_mandatory":
+      return "models.models.compat.mandatory";
+    default:
+      return "models.models.compat.unknown";
+  }
+}
+
+/**
+ * Badge de garde de raisonnement : borne dure (ok), indicative (warn) ou non
+ * compatible (danger). L'explication n'est affichee que lorsqu'elle informe
+ * vraiment (indicative / incompatible).
+ */
+function ReasoningCompatibilityNote({
+  t,
+  compat,
+  className,
+}: {
+  t: Translate;
+  compat: ReasoningCompatibility;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <Chip tone={compatibilityTone(compat)}>{t(compatibilityBadgeKey(compat))}</Chip>
+      {compat.status !== "compatible" && (
+        <p className="mt-1 text-xs text-ink-mute">{t(compatibilityReasonKey(compat))}</p>
+      )}
+      {!compat.can_disable && compat.status !== "incompatible" && (
+        <p className="mt-1 text-xs text-warn">{t("models.models.compat.cannot_disable")}</p>
+      )}
+    </div>
+  );
+}
+
 function modelProfileLine(t: Translate, model: LlmModelInfo): string {
   const options = model.reasoning_options;
   if (!options) return t("models.models.profile_none");
@@ -800,6 +865,7 @@ function ModelEditDialog({
                 <span className="font-medium text-ink-soft">{t("models.models.form.profile")}</span>{" "}
                 {modelProfileLine(t, model)}
               </p>
+              <ReasoningCompatibilityNote t={t} compat={modelCompatibility(model)} />
               <p className="text-xs text-ink-mute">{t("models.models.form.reasoning_on_role")}</p>
             </section>
           )}
@@ -1080,6 +1146,11 @@ export function ModelsTab({
                   <TD className="text-xs">{model.context_window ?? "—"}</TD>
                   <TD>
                     <p className="text-xs text-ink-mute">{profileLine(t, model)}</p>
+                    <ReasoningCompatibilityNote
+                      t={t}
+                      compat={modelCompatibility(model)}
+                      className="mt-1"
+                    />
                     {canWrite && (
                       <Toolbar>
                         <Button size="sm" variant="secondary" onClick={() => openEdit(model)}>
@@ -1156,6 +1227,11 @@ export function ModelsTab({
                   <TD className="text-xs">{model.context_window ?? "—"}</TD>
                   <TD>
                     <p className="text-xs text-ink-mute">{profileLine(t, model)}</p>
+                    <ReasoningCompatibilityNote
+                      t={t}
+                      compat={modelCompatibility(model)}
+                      className="mt-1"
+                    />
                     {canWrite && (
                       <Toolbar>
                         <Button
@@ -1193,7 +1269,7 @@ export function ModelsTab({
 
 // ---------------------------------------------------------------------- rôles
 
-function RolesTab({
+export function RolesTab({
   canWrite,
   onError,
 }: {
@@ -1332,6 +1408,17 @@ function RoleCard({
   const thinkingOff = reasoning.thinking === "off";
   const showEffort = reasoningProfileType === null || reasoningProfileType === "effort";
   const showBudget = reasoningProfileType === "budget_tokens";
+  // Garde de borne : le modele choisi peut-il porter le raisonnement demande ?
+  const selectedCompatibility = selectedModel
+    ? modelCompatibility(selectedModel)
+    : reasoningCompatibility(null);
+  const guardBlocked = selectedModel
+    ? reasoningGuardBlocks(selectedCompatibility, reasoning)
+    : false;
+  const guardMessageKey =
+    selectedCompatibility.reason === "reasoning_mandatory"
+      ? "models.roles.reasoning_guard_mandatory"
+      : "models.roles.reasoning_guard_blocked";
   const defaultOutputMode = (backendId: string, model: string) => {
     const entry = (catalog.data?.models ?? []).find(
       (candidate) => candidate.backend_id === backendId && candidate.model_name === model,
@@ -1368,6 +1455,10 @@ function RoleCard({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (guardBlocked) {
+      onError(t(guardMessageKey));
+      return;
+    }
     const ladder = form.effort_ladder
       .split(",")
       .map((item) => item.trim())
@@ -1488,6 +1579,14 @@ function RoleCard({
             ))}
           </Select>
         </HelpField>
+        {selectedModel && (
+          <div className="sm:col-span-2">
+            <ReasoningCompatibilityNote t={t} compat={selectedCompatibility} />
+            {guardBlocked && (
+              <p className="mt-1 text-xs font-medium text-danger">{t(guardMessageKey)}</p>
+            )}
+          </div>
+        )}
         <Field label={t("models.roles.field.max_token")}>
           <TextInput
             type="number"
@@ -1621,7 +1720,13 @@ function RoleCard({
         </Field>
         <Toolbar className="items-end">
           {canWrite && (
-            <Button type="submit" variant="primary" busy={save.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              busy={save.isPending}
+              disabled={guardBlocked}
+              title={guardBlocked ? t(guardMessageKey) : undefined}
+            >
               {label("models.action.save")}
             </Button>
           )}

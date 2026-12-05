@@ -40,6 +40,64 @@ def test_derive_reasoning_options_from_published_params() -> None:
     assert catalog.derive_reasoning_options(None) is None
 
 
+def test_listing_carries_mandatory_reasoning() -> None:
+    """OpenRouter `reasoning.mandatory` : le profil toggle est marque impose."""
+    item = {
+        "id": "z-ai/glm-5.3",
+        "supported_parameters": ["reasoning"],
+        "reasoning": {"mandatory": True},
+    }
+    details = catalog.listing_details(item)
+    assert details["reasoning"] == {"mandatory": True}
+    assert catalog.derive_reasoning_options(details) == {
+        "type": "toggle",
+        "mandatory": True,
+    }
+    # Mandatory sans parametre publie : le profil reste detecte (impose).
+    assert catalog.derive_reasoning_options(
+        catalog.listing_details({"id": "m", "reasoning": {"mandatory": True}})
+    ) == {"type": "toggle", "mandatory": True}
+    # Mandatory false ne change pas le profil.
+    assert catalog.derive_reasoning_options(
+        catalog.listing_details(
+            {"supported_parameters": ["reasoning"], "reasoning": {"mandatory": False}}
+        )
+    ) == {"type": "toggle"}
+    # Variantes de refus de desactivation, meme sans `mandatory`.
+    for flag in ("can_disable", "disable"):
+        details = catalog.listing_details(
+            {"supported_parameters": ["reasoning"], "reasoning": {flag: False}}
+        )
+        assert details["reasoning"] == {flag: False}
+        assert catalog.derive_reasoning_options(details) == {
+            "type": "toggle",
+            flag: False,
+        }
+    # Champs contradictoires : le risque publie gagne, jamais un faux compatible.
+    contradictory = catalog.listing_details(
+        {
+            "supported_parameters": ["reasoning"],
+            "reasoning": {"mandatory": True, "can_disable": True},
+        }
+    )
+    assert contradictory["reasoning"] == {"mandatory": True}
+    assert catalog.derive_reasoning_options(contradictory) == {
+        "type": "toggle",
+        "mandatory": True,
+    }
+    both_refusals = catalog.listing_details(
+        {
+            "supported_parameters": ["reasoning"],
+            "reasoning": {"mandatory": False, "can_disable": False, "disable": False},
+        }
+    )
+    assert catalog.derive_reasoning_options(both_refusals) == {
+        "type": "toggle",
+        "can_disable": False,
+        "disable": False,
+    }
+
+
 def test_dev_reasoning_options_keeps_the_most_expressive_profile() -> None:
     """models.dev publie une liste ; la colonne n'en porte qu'un (D-M16)."""
     dev = {

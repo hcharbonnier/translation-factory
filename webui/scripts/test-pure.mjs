@@ -18,6 +18,8 @@ import {
 import { nextStepFor } from "../src/pages/nextStep.ts";
 import {
   modelFormPayload,
+  reasoningCompatibility,
+  reasoningGuardBlocks,
   roleReasoningFromRole,
   roleReasoningImpactParams,
   roleReasoningPayload,
@@ -560,6 +562,94 @@ assert.deepEqual(
 for (const forbidden of ["thinking", "reasoning_effort", "reasoning_budget"]) {
   assert.equal(forbidden in modelBody, false, `le modele n'envoie pas ${forbidden}`);
 }
+
+// --- Garde de borne du raisonnement -------------------------------------------
+assert.equal(
+  reasoningCompatibility({ type: "budget_tokens", min: 1024, max: 8192 }).status,
+  "compatible",
+  "budget_tokens : borne dure",
+);
+assert.equal(
+  reasoningCompatibility({ type: "budget_tokens" }).hard_bound,
+  true,
+  "budget_tokens : hard_bound",
+);
+assert.equal(
+  reasoningCompatibility({ type: "budget_tokens", mandatory: true }).can_disable,
+  false,
+  "budget_tokens mandatory : borne dure mais kill-switch ignore",
+);
+assert.equal(
+  reasoningCompatibility({ type: "effort" }).can_disable,
+  true,
+  "effort : kill-switch disponible",
+);
+assert.equal(
+  reasoningCompatibility({ type: "effort", mandatory: true }).can_disable,
+  false,
+  "effort mandatory : borne indicative mais kill-switch ignore",
+);
+assert.equal(
+  reasoningCompatibility({ type: "effort", values: ["low", "high"] }).status,
+  "indicative",
+  "effort : borne indicative, pas un plafond dur",
+);
+assert.equal(
+  reasoningCompatibility({ type: "toggle" }).status,
+  "compatible",
+  "toggle qui honore le kill-switch : compatible",
+);
+assert.equal(
+  reasoningCompatibility({ type: "toggle", mandatory: true }).status,
+  "incompatible",
+  "toggle mandatory : incompatible",
+);
+assert.equal(
+  reasoningCompatibility({ type: "toggle", can_disable: false }).reason,
+  "reasoning_mandatory",
+  "toggle can_disable=false : raisonnement impose",
+);
+assert.equal(
+  reasoningCompatibility({ type: "toggle", disable: false }).reason,
+  "reasoning_mandatory",
+  "toggle disable=false : raisonnement impose",
+);
+assert.equal(
+  reasoningCompatibility({ type: "toggle", mandatory: "true" }).status,
+  "incompatible",
+  "mandatory truthy (chaine) : incompatible, pas de faux compatible",
+);
+assert.equal(
+  reasoningCompatibility({ type: "toggle", mandatory: true, can_disable: true }).status,
+  "incompatible",
+  "champs contradictoires : le risque publie gagne",
+);
+assert.equal(reasoningCompatibility(null).status, "incompatible", "profil absent : incompatible");
+assert.equal(reasoningCompatibility(null).reason, "unknown", "profil absent : unknown");
+
+const unknownCompat = reasoningCompatibility(null);
+const reasoningOn = { thinking: "on", reasoning_effort: "", reasoning_budget: "" };
+const reasoningOff = { thinking: "off", reasoning_effort: "", reasoning_budget: "" };
+assert.equal(
+  reasoningGuardBlocks(unknownCompat, reasoningOn),
+  true,
+  "profil inconnu + raisonnement demande : sauvegarde bloquee",
+);
+assert.equal(
+  reasoningGuardBlocks(unknownCompat, reasoningOff),
+  false,
+  "profil inconnu + pensee coupee : sauvegarde autorisee",
+);
+assert.equal(
+  reasoningGuardBlocks(reasoningCompatibility({ type: "toggle", mandatory: true }), reasoningOff),
+  true,
+  "raisonnement impose : thinking off ne debloque pas",
+);
+assert.equal(
+  reasoningGuardBlocks(reasoningCompatibility({ type: "effort" }), reasoningOn),
+  false,
+  "effort : autorise (indicatif), pas bloque",
+);
 
 // --- Politique de traduction des noms ------------------------------------------
 assert.deepEqual(

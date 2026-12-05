@@ -6,10 +6,120 @@
  * l'apercu d'impact, et portent le contrat teste sans framework de composant.
  */
 
+import type { ReasoningCompatibility } from "../api";
+
 export type RoleThinkingChoice = "inherit" | "on" | "off";
 
 /** Type du profil publie par le provider ; `null` = aucune liste/bornes. */
 export type ReasoningProfileType = "effort" | "toggle" | "budget_tokens" | null;
+
+export interface ReasoningOptionsLike {
+  type?: string;
+  values?: string[];
+  min?: number;
+  max?: number;
+  /** Raisonnement impose : le kill-switch est ignore (OpenRouter). */
+  mandatory?: boolean;
+  /** Variantes de metadata : le provider refuse la desactivation. */
+  can_disable?: boolean;
+  disable?: boolean;
+}
+
+function reasoningRefusesDisable(options: ReasoningOptionsLike): boolean {
+  return (
+    Boolean(options.mandatory) ||
+    options.can_disable === false ||
+    options.disable === false
+  );
+}
+
+/**
+ * Repli pur de la garde backend : classe un profil publie en borne dure
+ * (`budget_tokens`), indicative (`effort`) ou incompatible (inconnu, raisonnement
+ * impose). Le backend expose la meme classification ; ce repli sert quand une
+ * reponse plus ancienne ne la porte pas encore.
+ */
+export function reasoningCompatibility(
+  options: ReasoningOptionsLike | null | undefined,
+): ReasoningCompatibility {
+  if (!options || typeof options.type !== "string") {
+    return {
+      status: "incompatible",
+      profile: null,
+      hard_bound: false,
+      can_disable: false,
+      reason: "unknown",
+    };
+  }
+  if (options.type === "budget_tokens") {
+    return {
+      status: "compatible",
+      profile: options.type,
+      hard_bound: true,
+      can_disable: !reasoningRefusesDisable(options),
+      reason: "budget_tokens",
+    };
+  }
+  if (options.type === "effort") {
+    return {
+      status: "indicative",
+      profile: options.type,
+      hard_bound: false,
+      can_disable: !reasoningRefusesDisable(options),
+      reason: "effort_indicative",
+    };
+  }
+  if (options.type === "toggle") {
+    const mandatory = reasoningRefusesDisable(options);
+    if (mandatory) {
+      return {
+        status: "incompatible",
+        profile: options.type,
+        hard_bound: false,
+        can_disable: false,
+        reason: "reasoning_mandatory",
+      };
+    }
+    return {
+      status: "compatible",
+      profile: options.type,
+      hard_bound: false,
+      can_disable: true,
+      reason: "toggle",
+    };
+  }
+  return {
+    status: "incompatible",
+    profile: options.type,
+    hard_bound: false,
+    can_disable: false,
+    reason: "unknown",
+  };
+}
+
+/** Le role demande-t-il explicitement du raisonnement ? */
+export function reasoningRequested(form: RoleReasoningForm): boolean {
+  return (
+    form.thinking === "on" ||
+    form.reasoning_effort.trim() !== "" ||
+    form.reasoning_budget.trim() !== ""
+  );
+}
+
+/**
+ * La sauvegarde doit-elle etre bloquee ? Un raisonnement impose est toujours
+ * incompatible ; un profil inconnu ne bloque que si le role demande du
+ * raisonnement. Un role qui coupe la pensee reste autorise quand le modele
+ * honore le kill-switch.
+ */
+export function reasoningGuardBlocks(
+  compat: ReasoningCompatibility,
+  form: RoleReasoningForm,
+): boolean {
+  if (compat.status !== "incompatible") return false;
+  if (compat.reason === "reasoning_mandatory") return true;
+  return reasoningRequested(form);
+}
 
 export interface RoleReasoningForm {
   thinking: RoleThinkingChoice;

@@ -183,6 +183,180 @@ class ModelWindowLimits:
 #: strictement sous le plafond ; voir `resolve_effective_reasoning`.
 DEFAULT_REASONING_BUDGET_FRACTION = 0.2
 
+#: Statuts de la garde de raisonnement (invariant 4 : sortie fiable et bornee).
+#:
+#: - `compatible` : le provider expose une borne exploitable (budget dur ou
+#:   bascule on/off qui honore le kill-switch) ;
+#: - `indicative` : le provider n'expose qu'un effort, une borne **douce** :
+#:   le role reste utilisable, mais la garde le signale comme non dur ;
+#: - `incompatible` : aucune borne exploitable (profil inconnu, ou raisonnement
+#:   impose qui ignore `thinking: false`).
+REASONING_COMPATIBLE = "compatible"
+REASONING_INDICATIVE = "indicative"
+REASONING_INCOMPATIBLE = "incompatible"
+
+#: Raisons stables (l'UI les traduit, le backend les utilise pour le message).
+REASONING_REASON_BUDGET = "budget_tokens"
+REASONING_REASON_EFFORT = "effort_indicative"
+REASONING_REASON_TOGGLE = "toggle"
+REASONING_REASON_MANDATORY = "reasoning_mandatory"
+REASONING_REASON_UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class ReasoningCompatibility:
+    """Classification d'un profil publie vis-a-vis de la borne du raisonnement.
+
+    Source unique de la regle, partagee par la validation de sauvegarde
+    (`config_store`) et l'exposition catalogue (webui) : un modele qui ne peut
+    pas borner son raisonnement doit etre visible comme tel, et un role qui
+    demanderait ce raisonnement doit etre refuse.
+    """
+
+    status: str
+    profile: str | None
+    hard_bound: bool
+    can_disable: bool
+    reason: str
+
+    @property
+    def compatible(self) -> bool:
+        return self.status != REASONING_INCOMPATIBLE
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "profile": self.profile,
+            "hard_bound": self.hard_bound,
+            "can_disable": self.can_disable,
+            "reason": self.reason,
+        }
+
+
+def _reasoning_refuses_disable(reasoning_options: dict[str, Any]) -> bool:
+    """Le provider refuse-t-il explicitement la desactivation du raisonnement ?
+
+    Tout refus publie gagne : `mandatory` lu par verite (bool, 1, chaine non
+    vide), `can_disable: false` ou `disable: false`. Des champs contradictoires
+    ne peuvent donc jamais produire un faux compatible.
+    """
+    return (
+        bool(reasoning_options.get("mandatory"))
+        or reasoning_options.get("can_disable") is False
+        or reasoning_options.get("disable") is False
+    )
+
+
+def reasoning_compatibility(
+    reasoning_options: dict[str, Any] | None,
+) -> ReasoningCompatibility:
+    """Classe le profil publie d'un modele (budget / effort / toggle / inconnu).
+
+    Regles (documentees dans l'interface) :
+
+    - `budget_tokens` -> `compatible`, borne **dure** ;
+    - `effort` -> `indicative` : le niveau oriente le raisonnement sans le
+      plafonner (degradation assumee, signalee dans l'UI) ;
+    - `toggle` -> `compatible` si la desactivation est possible, sinon
+      `incompatible` (`mandatory: true`, `can_disable: false` ou
+      `disable: false` publies par le provider). Un `toggle` sans refus publie
+      est suppose desactivable (le provider ne publie que on/off) ; un refus
+      explicite gagne toujours, y compris face a un champ contradictoire ;
+    - profil absent ou inconnu -> `incompatible` (raison `unknown`).
+
+    `None`/`unknown` n'est **pas** un refus inconditionnel : la validation ne
+    bloque que si le role demande reellement du raisonnement (voir
+    `reasoning_guard_blocks`), ce qui preserve les affectations existantes qui
+    n'activent rien.
+    """
+    if not isinstance(reasoning_options, dict):
+        return ReasoningCompatibility(
+            status=REASONING_INCOMPATIBLE,
+            profile=None,
+            hard_bound=False,
+            can_disable=False,
+            reason=REASONING_REASON_UNKNOWN,
+        )
+    profile = reasoning_options.get("type")
+    if profile == "budget_tokens":
+        return ReasoningCompatibility(
+            status=REASONING_COMPATIBLE,
+            profile=profile,
+            hard_bound=True,
+            can_disable=not _reasoning_refuses_disable(reasoning_options),
+            reason=REASONING_REASON_BUDGET,
+        )
+    if profile == "effort":
+        return ReasoningCompatibility(
+            status=REASONING_INDICATIVE,
+            profile=profile,
+            hard_bound=False,
+            can_disable=not _reasoning_refuses_disable(reasoning_options),
+            reason=REASONING_REASON_EFFORT,
+        )
+    if profile == "toggle":
+        # Tout risque publie gagne : `mandatory` est lu par verite (bool, 1,
+        # chaine non vide) et une desactivation explicitement refusee
+        # (`can_disable: false`, `disable: false`) suffit. Des champs
+        # contradictoires ne peuvent donc jamais produire un faux compatible.
+        mandatory = _reasoning_refuses_disable(reasoning_options)
+        if mandatory:
+            return ReasoningCompatibility(
+                status=REASONING_INCOMPATIBLE,
+                profile=profile,
+                hard_bound=False,
+                can_disable=False,
+                reason=REASONING_REASON_MANDATORY,
+            )
+        return ReasoningCompatibility(
+            status=REASONING_COMPATIBLE,
+            profile=profile,
+            hard_bound=False,
+            can_disable=True,
+            reason=REASONING_REASON_TOGGLE,
+        )
+    return ReasoningCompatibility(
+        status=REASONING_INCOMPATIBLE,
+        profile=profile if isinstance(profile, str) else None,
+        hard_bound=False,
+        can_disable=False,
+        reason=REASONING_REASON_UNKNOWN,
+    )
+
+
+def reasoning_requested(
+    thinking: bool | None,
+    reasoning_effort: str | None,
+    reasoning_budget: int | None,
+) -> bool:
+    """Le role demande-t-il explicitement du raisonnement ?
+
+    `thinking: true`, un effort ou un budget posent la demande. `thinking: None`
+    (heritage du provider) n'est pas une demande explicite : les affectations
+    existantes qui ne reglent rien restent valides. Un profil qui **impose** le
+    raisonnement est traite a part (il ne peut pas etre desactive).
+    """
+    return thinking is True or reasoning_effort is not None or reasoning_budget is not None
+
+
+def reasoning_guard_blocks(
+    compat: ReasoningCompatibility,
+    *,
+    thinking: bool | None,
+    reasoning_effort: str | None,
+    reasoning_budget: int | None,
+) -> bool:
+    """La sauvegarde doit-elle etre refusee pour ce modele et ce choix ?
+
+    Un raisonnement **impose** est toujours incompatible (le kill-switch est
+    ignore). Un profil inconnu ne bloque que si le role demande du raisonnement.
+    """
+    if compat.status != REASONING_INCOMPATIBLE:
+        return False
+    if compat.reason == REASONING_REASON_MANDATORY:
+        return True
+    return reasoning_requested(thinking, reasoning_effort, reasoning_budget)
+
 
 def resolve_effective_reasoning(
     role: RoleConfig,

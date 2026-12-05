@@ -538,6 +538,20 @@ export interface LlmProviderPreset {
   endpoint_editable: boolean;
 }
 
+/** Garde de borne du raisonnement (source : backend, repli calcule cote UI). */
+export interface ReasoningCompatibility {
+  status: "compatible" | "indicative" | "incompatible";
+  profile: string | null;
+  hard_bound: boolean;
+  can_disable: boolean;
+  reason:
+    | "budget_tokens"
+    | "effort_indicative"
+    | "toggle"
+    | "reasoning_mandatory"
+    | "unknown";
+}
+
 export interface LlmModelInfo {
   backend_id: string;
   model_name: string;
@@ -548,6 +562,8 @@ export interface LlmModelInfo {
   supports_structured_output: boolean | null;
   /** Profil de thinking publie : le mode actif vit sur le role (migration 0030). */
   reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
+  /** Garde de borne : ce modele peut-il borner son raisonnement ? */
+  reasoning_compatibility: ReasoningCompatibility | null;
   fetched_at: string | null;
   /** Carte du SDK (registre `model_cost`) : contexte, coûts et paliers, lecture seule. */
   sdk_card: {
@@ -607,6 +623,8 @@ export interface LlmCatalogModel {
   supports_structured_output: boolean | null;
   /** Profil de thinking publie : borne les leviers du role (migration 0030). */
   reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
+  /** Garde de borne : la page Roles desactive une sauvegarde non bornable. */
+  reasoning_compatibility: ReasoningCompatibility | null;
 }
 
 export interface LlmCatalog {

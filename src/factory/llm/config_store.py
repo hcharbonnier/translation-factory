@@ -46,12 +46,16 @@ from factory.llm.roles import (
     DEFAULT_OUTPUT_MODE,
     DEFAULT_ROLE_TEMPERATURES,
     OUTPUT_MODES,
+    REASONING_REASON_MANDATORY,
     ModelsConfig,
     ModelWindowLimits,
+    ReasoningCompatibility,
     RoleConfig,
     RoleConfigError,
     ensure_effort_ladder_ordered,
     positive_int,
+    reasoning_compatibility,
+    reasoning_guard_blocks,
     resolve_effective_reasoning,
 )
 
@@ -100,6 +104,15 @@ class ConflictError(ConfigError):
 
 class NotFoundError(ConfigError):
     """Ressource absente (404)."""
+
+
+class ReasoningCompatibilityError(ConfigError):
+    """Modele incapable de borner le raisonnement demande par le role (400).
+
+    Erreur typee : la webui peut la distinguer d'une erreur structurelle et
+    afficher l'explication profile-aware (budget dur, effort indicatif, ou
+    desactivation du raisonnement).
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -1047,14 +1060,23 @@ def _check_reasoning_choice(
     thinking: bool | None,
     reasoning_effort: str | None,
     reasoning_budget: int | None,
+    *,
+    role: str,
+    model: str,
 ) -> None:
     """Choix de raisonnement du role parmi les options publiees (D-M7/D-M16).
 
     Source unique de la validation, partagee par la sauvegarde de role et
     l'apercu d'impact. Profil publie (`reasoning_options`) -> le choix doit y
-    etre conforme ; profil inconnu (saisie libre) -> controle structurel
-    seulement. Regle absolue : `thinking: false` + un levier de raisonnement est
-    refuse.
+    etre conforme ; profil inconnu -> controle structurel **et** garde de
+    borne (aucun profil publie ne permet de garantir la borne). Regle absolue :
+    `thinking: false` + un levier de raisonnement est refuse.
+
+    Garde de borne : un modele dont le raisonnement ne peut pas etre borne
+    (profil inconnu, ou raisonnement impose) refuse la sauvegarde quand le role
+    demande du raisonnement. Un modele `toggle` qui honore `thinking: false`
+    reste utilisable des que le role coupe la pensee ; un modele `effort` reste
+    autorise mais est signale `indicative` par `reasoning_compatibility`.
     """
     if thinking is not None and not isinstance(thinking, bool):
         raise ConfigError("thinking : booléen attendu")
@@ -1067,37 +1089,63 @@ def _check_reasoning_choice(
     ):
         raise ConfigError("reasoning_budget : entier > 0 attendu")
     profile_type = _profile_type(reasoning_options)
-    if profile_type is None:
-        return
-    if profile_type == "effort":
-        if reasoning_budget is not None:
-            raise ConfigError("profil `effort` : reasoning_budget non applicable")
-        values = reasoning_options.get("values") if isinstance(reasoning_options, dict) else None
-        # Valeurs non énumérées par le provider (profil publié sans liste) :
-        # la saisie reste envoyée telle quelle (§7.2) — seule une liste publiée
-        # restreint les choix (D-M7/D-M16).
-        if (
-            reasoning_effort is not None
-            and isinstance(values, list)
-            and values
-            and reasoning_effort not in values
-        ):
-            raise ConfigError(
-                f"reasoning_effort {reasoning_effort!r} hors options publiées par le provider"
-            )
-    elif profile_type == "toggle":
-        if reasoning_effort is not None or reasoning_budget is not None:
-            raise ConfigError("profil `toggle` : seul `thinking` (on/off) est publié")
-    else:  # budget_tokens
-        if reasoning_effort is not None:
-            raise ConfigError("profil `budget_tokens` : reasoning_effort non applicable")
-        if reasoning_budget is not None:
-            low = reasoning_options.get("min") if isinstance(reasoning_options, dict) else None
-            high = reasoning_options.get("max") if isinstance(reasoning_options, dict) else None
-            if isinstance(low, int) and reasoning_budget < low:
-                raise ConfigError(f"reasoning_budget {reasoning_budget} < minimum publié ({low})")
-            if isinstance(high, int) and reasoning_budget > high:
-                raise ConfigError(f"reasoning_budget {reasoning_budget} > maximum publié ({high})")
+    if profile_type is not None:
+        if profile_type == "effort":
+            if reasoning_budget is not None:
+                raise ConfigError("profil `effort` : reasoning_budget non applicable")
+            values = reasoning_options.get("values") if isinstance(reasoning_options, dict) else None
+            # Valeurs non énumérées par le provider (profil publié sans liste) :
+            # la saisie reste envoyée telle quelle (§7.2) — seule une liste publiée
+            # restreint les choix (D-M7/D-M16).
+            if (
+                reasoning_effort is not None
+                and isinstance(values, list)
+                and values
+                and reasoning_effort not in values
+            ):
+                raise ConfigError(
+                    f"reasoning_effort {reasoning_effort!r} hors options publiées par le provider"
+                )
+        elif profile_type == "toggle":
+            if reasoning_effort is not None or reasoning_budget is not None:
+                raise ConfigError("profil `toggle` : seul `thinking` (on/off) est publié")
+        else:  # budget_tokens
+            if reasoning_effort is not None:
+                raise ConfigError("profil `budget_tokens` : reasoning_effort non applicable")
+            if reasoning_budget is not None:
+                low = reasoning_options.get("min") if isinstance(reasoning_options, dict) else None
+                high = reasoning_options.get("max") if isinstance(reasoning_options, dict) else None
+                if isinstance(low, int) and reasoning_budget < low:
+                    raise ConfigError(f"reasoning_budget {reasoning_budget} < minimum publié ({low})")
+                if isinstance(high, int) and reasoning_budget > high:
+                    raise ConfigError(f"reasoning_budget {reasoning_budget} > maximum publié ({high})")
+
+    compat = reasoning_compatibility(reasoning_options)
+    if reasoning_guard_blocks(
+        compat,
+        thinking=thinking,
+        reasoning_effort=reasoning_effort,
+        reasoning_budget=reasoning_budget,
+    ):
+        raise ReasoningCompatibilityError(_reasoning_guard_message(role, model, compat))
+
+
+def _reasoning_guard_message(
+    role: str, model: str, compat: ReasoningCompatibility
+) -> str:
+    """Message profile-aware : pourquoi le modele est refuse, quoi choisir."""
+    if compat.reason == REASONING_REASON_MANDATORY:
+        return (
+            f"role `{role}` : le modele `{model}` impose le raisonnement et ignore "
+            "`thinking: false` ; choisissez un modele `budget_tokens` (borne dure) "
+            "ou `effort` (borne indicative)."
+        )
+    return (
+        f"role `{role}` : le modele `{model}` ne publie aucun profil de raisonnement "
+        "borne ; le raisonnement demande ne peut pas etre borne. Choisissez un modele "
+        "`budget_tokens` (borne dure) ou `effort` (borne indicative), ou desactivez "
+        "le raisonnement (`thinking: false`)."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1155,6 +1203,8 @@ async def save_role(
         thinking,
         reasoning_effort,
         reasoning_budget,
+        role=role,
+        model=model,
     )
     ladder = _check_effort_ladder(role, effort_ladder, model_row)
     row = await session.get(LlmRole, role)
@@ -1877,6 +1927,8 @@ async def role_impact(
         projected_thinking,
         projected_effort,
         projected_budget,
+        role=role,
+        model=target_model,
     )
     # Projection = **exactement** ce que `load_models_config` produira après
     # `save_role` : même constructeur `_resolve_role_config` (reasoning du rôle,

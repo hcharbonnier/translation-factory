@@ -643,22 +643,123 @@ async def test_role_thinking_false_with_effort_refused(session: AsyncSession) ->
         )
 
 
-async def test_model_manual_without_metadata_allows_free_role_values(
-    session: AsyncSession,
-) -> None:
+async def test_model_manual_without_metadata_guardrail(session: AsyncSession) -> None:
+    """Profil inconnu : raisonnement demande refuse, raisonnement coupe autorise."""
     backend = await _backend(session)
     row = await cs.upsert_model(session, backend.id, model_name="m/custom", source="manual")
     assert row.source == "manual" and row.reasoning_options is None
-    # Saisie libre : sans profil publie, seuls les controles structurels jouent.
+    with pytest.raises(cs.ReasoningCompatibilityError, match="aucun profil"):
+        await cs.save_role(
+            session,
+            "judge",
+            backend_id=backend.id,
+            model="m/custom",
+            thinking=True,
+            reasoning_effort="whatever",
+        )
+    # Le kill-switch reste autorise : le role ne demande plus de raisonnement.
     role = await cs.save_role(
         session,
         "judge",
         backend_id=backend.id,
         model="m/custom",
-        thinking=True,
-        reasoning_effort="whatever",
+        thinking=False,
     )
-    assert role.reasoning_effort == "whatever"
+    assert role.thinking is False
+
+
+async def test_reasoning_guard_classification_and_save(session: AsyncSession) -> None:
+    """Garde de borne : budget dur, effort indicatif, toggle, impose, inconnu."""
+    backend = await _backend(session)
+    budget = await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/budget",
+        reasoning_options={"type": "budget_tokens", "min": 1024, "max": 16384},
+    )
+    effort = await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/effort",
+        reasoning_options={"type": "effort", "values": ["low", "high"]},
+    )
+    toggle = await cs.upsert_model(
+        session, backend.id, model_name="m/toggle", reasoning_options={"type": "toggle"}
+    )
+    mandatory = await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/mandatory",
+        reasoning_options={"type": "toggle", "mandatory": True},
+    )
+    unknown = await cs.upsert_model(session, backend.id, model_name="m/unknown")
+
+    from factory.llm.roles import reasoning_compatibility
+
+    assert reasoning_compatibility(budget.reasoning_options).status == "compatible"
+    assert reasoning_compatibility(effort.reasoning_options).status == "indicative"
+    assert reasoning_compatibility(toggle.reasoning_options).status == "compatible"
+    assert reasoning_compatibility(mandatory.reasoning_options).status == "incompatible"
+    assert reasoning_compatibility(unknown.reasoning_options).status == "incompatible"
+
+    # Bornes dures et indicatives : autorisees avec raisonnement.
+    await cs.save_role(
+        session,
+        "analyst",
+        backend_id=backend.id,
+        model="m/budget",
+        thinking=True,
+        reasoning_budget=8192,
+    )
+    await cs.save_role(
+        session,
+        "judge",
+        backend_id=backend.id,
+        model="m/effort",
+        thinking=True,
+        reasoning_effort="high",
+    )
+    await cs.save_role(
+        session,
+        "translator",
+        backend_id=backend.id,
+        model="m/toggle",
+        thinking=True,
+    )
+
+    # Raisonnement impose : refuse meme avec thinking false (kill-switch ignore).
+    for thinking in (None, True, False):
+        with pytest.raises(cs.ReasoningCompatibilityError, match="impose le raisonnement"):
+            await cs.save_role(
+                session,
+                "reviewer",
+                backend_id=backend.id,
+                model="m/mandatory",
+                thinking=thinking,
+            )
+
+    # Profil inconnu : refuse si le role demande du raisonnement, autorise sinon.
+    with pytest.raises(cs.ReasoningCompatibilityError, match="aucun profil"):
+        await cs.save_role(
+            session, "reviewer", backend_id=backend.id, model="m/unknown", thinking=True
+        )
+    await cs.save_role(
+        session, "reviewer", backend_id=backend.id, model="m/unknown", thinking=False
+    )
+
+
+async def test_reasoning_guard_applies_to_impact_preview(session: AsyncSession) -> None:
+    """L'apercu d'impact refuse la meme projection non bornable que `save_role`."""
+    backend = await _backend(session)
+    await cs.upsert_model(session, backend.id, model_name="m/unknown")
+    await cs.save_role(
+        session, "judge", backend_id=backend.id, model="m/unknown", thinking=False
+    )
+    with pytest.raises(cs.ReasoningCompatibilityError, match="aucun profil"):
+        await cs.role_impact(session, "judge", thinking=True)
+    # La projection qui coupe la pensee reste valide.
+    impact = await cs.role_impact(session, "judge", thinking=False)
+    assert "thinking:off" in impact["new_spec"]
 
 
 async def test_delete_model_allowed_when_assigned(session: AsyncSession) -> None:
@@ -810,7 +911,12 @@ async def test_reasoning_comes_from_role_not_model(session: AsyncSession) -> Non
     valeur : seule la ligne de role decide.
     """
     backend = await _backend(session)
-    model = await cs.upsert_model(session, backend.id, model_name="m/shared")
+    model = await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/shared",
+        reasoning_options={"type": "effort", "values": ["low", "high"]},
+    )
     # Valeurs legacy simulees (comme une base migree avant edition des roles).
     model.thinking = True
     model.reasoning_effort = "low"

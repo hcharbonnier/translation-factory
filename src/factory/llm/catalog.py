@@ -151,7 +151,34 @@ def listing_details(item: dict[str, Any]) -> dict[str, Any]:
     top = item.get("top_provider")
     if isinstance(top, dict) and isinstance(top.get("max_completion_tokens"), int):
         details["max_completion_tokens"] = top["max_completion_tokens"]
+    # OpenRouter publie `reasoning.mandatory` : le raisonnement ne peut pas y
+    # etre desactive. `can_disable`/`disable` sont acceptes comme variantes et
+    # conserves seulement s'ils refusent la desactivation.
+    flags = _reasoning_risk_flags(item.get("reasoning"))
+    if flags:
+        details["reasoning"] = flags
     return details
+
+
+def _reasoning_risk_flags(reasoning: Any) -> dict[str, Any]:
+    """Drapeaux de listing qui interdisent de borner le raisonnement.
+
+    Seuls les drapeaux **risquants** sont conserves (raisonnement impose ou
+    desactivation refusee), pour eviter tout faux `compatible` : `mandatory`
+    est lu par verite (bool, 1, chaine non vide), `can_disable`/`disable` ne
+    comptent que s'ils valent explicitement `false`. Les champs absents ou
+    contradictoires ne peuvent donc jamais retirer un risque publie.
+    """
+    if not isinstance(reasoning, dict):
+        return {}
+    flags: dict[str, Any] = {}
+    if bool(reasoning.get("mandatory")):
+        flags["mandatory"] = True
+    if reasoning.get("can_disable") is False:
+        flags["can_disable"] = False
+    if reasoning.get("disable") is False:
+        flags["disable"] = False
+    return flags
 
 
 def derive_reasoning_options(details: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -160,13 +187,20 @@ def derive_reasoning_options(details: dict[str, Any] | None) -> dict[str, Any] |
     `reasoning_effort` publié → profil `effort` (valeurs non énumérées par le
     listing : la saisie reste envoyée telle quelle, §7.2) ; `reasoning` /
     `thinking` publiés → profil `toggle` (pensée on/off) ; sinon `None` —
-    métadonnées inconnues, tolérées.
+    métadonnées inconnues, tolérées. Un raisonnement **imposé** ou une
+    désactivation refusée (`reasoning.mandatory`, `can_disable: false`,
+    `disable: false`) est conservé dans le profil : la garde le marque
+    incompatible.
     """
-    params = (details or {}).get("supported_parameters") or []
+    details = details or {}
+    params = details.get("supported_parameters") or []
+    flags = _reasoning_risk_flags(details.get("reasoning"))
     if "reasoning_effort" in params:
-        return {"type": "effort"}
+        return {"type": "effort", **flags}
     if "reasoning" in params or "thinking" in params:
-        return {"type": "toggle"}
+        return {"type": "toggle", **flags}
+    if flags:
+        return {"type": "toggle", **flags}
     return None
 
 
