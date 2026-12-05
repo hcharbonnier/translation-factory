@@ -205,7 +205,10 @@ function useHelpPopover() {
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [overPanel, setOverPanel] = useState(false);
-  const [nested, setNested] = useState(false);
+  // On démarre en indicateur non focalisable : le premier rendu ne peut donc
+  // jamais imbriquer un bouton dans un bouton. Après montage, si le déclencheur
+  // n'est pas dans un contrôle interactif, il devient un vrai bouton.
+  const [nested, setNested] = useState(true);
   const { triggerRef, panelRef, rect } = usePopover(open);
   const pinnedRef = useRef(pinned);
   const overPanelRef = useRef(overPanel);
