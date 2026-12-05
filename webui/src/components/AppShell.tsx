@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, type LlmConfig, type User } from "../api";
@@ -84,6 +84,15 @@ const ICON_ANALYTICS = (
     <path d="M22 20H2" />
   </>
 );
+const ICON_COLLAPSE = <path d="m15 6-6 6 6 6" />;
+const ICON_EXPAND = <path d="m9 6 6 6-6 6" />;
+const ICON_LOGOUT = (
+  <>
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <path d="m16 17 5-5-5-5" />
+    <path d="M21 12H9" />
+  </>
+);
 
 // ------------------------------------------------------------ navigation
 
@@ -118,13 +127,25 @@ const NAV_GROUPS: Array<{ labelKey: string; items: NavItem[] }> = [
   },
 ];
 
-function navClass({ isActive }: { isActive: boolean }): string {
+function navClass({ isActive }: { isActive: boolean }, collapsed = false): string {
   return cn(
-    "flex items-center gap-2.5 rounded-control px-3 py-2 text-sm font-medium transition-colors",
+    "flex items-center rounded-control text-sm font-medium transition-colors",
+    collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2",
     isActive
       ? "bg-accent-soft text-accent-ink"
       : "text-ink-soft hover:bg-surface-3 hover:text-ink",
   );
+}
+
+// Collapsed preference is browser-local and must survive reloads.
+const SIDEBAR_STORAGE_KEY = "factory.sidebar.collapsed";
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
 }
 
 // --------------------------------------------------- changement de mot de passe
@@ -188,6 +209,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, logout, hasRole } = useAuth();
   const navigate = useNavigate();
   const { t, label, locale, setLocale, locales } = useI18n();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((current) => {
+      const next = !current;
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
+      } catch {
+        // Without storage the state still holds for this session.
+      }
+      return next;
+    });
+  }, []);
 
   // Bandeau « mode dev/test » (D-M13) : la surcharge de modèle est active, les
   // résultats valident la pipeline et non la qualité.
@@ -211,25 +245,61 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen">
       {/* Rail de navigation (desktop) */}
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-surface lg:flex">
-        <Link to="/" className="flex items-center gap-2.5 px-5 py-5">
-          <span className="flex size-8 items-center justify-center rounded-control bg-accent text-sm font-bold text-on-accent">
-            tf
-          </span>
-          <span className="text-sm font-semibold tracking-tight text-ink">translation-factory</span>
-        </Link>
+      <aside
+        id="app-sidebar"
+        className={cn(
+          "sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-[width] duration-200 ease-out lg:flex",
+          sidebarCollapsed ? "w-16" : "w-60",
+        )}
+      >
+        <div
+          className={cn(
+            "flex",
+            sidebarCollapsed ? "flex-col items-center px-2 py-4" : "items-center px-5 py-5",
+          )}
+        >
+          <Link
+            to="/"
+            aria-label="translation-factory"
+            title={sidebarCollapsed ? "translation-factory" : undefined}
+            className="flex min-w-0 items-center gap-2.5"
+          >
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-accent text-sm font-bold text-on-accent">
+              tf
+            </span>
+            {!sidebarCollapsed && (
+              <span className="truncate text-sm font-semibold tracking-tight text-ink">
+                translation-factory
+              </span>
+            )}
+          </Link>
+        </div>
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4">
+        <nav
+          className={cn(
+            "flex-1 overflow-y-auto pb-4",
+            sidebarCollapsed ? "space-y-1 px-2" : "space-y-5 px-3",
+          )}
+        >
           {visibleGroups.map((group) => (
             <div key={group.labelKey}>
-              <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-mute">
-                {t(group.labelKey)}
-              </div>
+              {!sidebarCollapsed && (
+                <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-mute">
+                  {t(group.labelKey)}
+                </div>
+              )}
               <div className="space-y-0.5">
                 {group.items.map((item) => (
-                  <NavLink key={item.to} to={item.to} end={item.end} className={navClass}>
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    className={(props) => navClass(props, sidebarCollapsed)}
+                    title={sidebarCollapsed ? label(item.labelKey) : undefined}
+                    aria-label={sidebarCollapsed ? label(item.labelKey) : undefined}
+                  >
                     <Icon path={item.icon} />
-                    {label(item.labelKey)}
+                    {!sidebarCollapsed && label(item.labelKey)}
                   </NavLink>
                 ))}
               </div>
@@ -237,26 +307,48 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        <div className="border-t border-line px-4 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-pill bg-accent-soft text-xs font-semibold text-accent-ink">
-              {(user?.username ?? "?").slice(0, 2).toUpperCase()}
-            </span>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-medium text-ink">{user?.username}</div>
-              <div className="text-xs text-ink-mute">{user ? label(`role.${user.role}`) : ""}</div>
+        <div className={cn("border-t border-line", sidebarCollapsed ? "px-2 py-3" : "px-4 py-3.5")}>
+          {sidebarCollapsed ? (
+            <div className="flex flex-col items-center gap-2">
+              <span
+                title={user?.username}
+                className="flex size-8 items-center justify-center rounded-pill bg-accent-soft text-xs font-semibold text-accent-ink"
+              >
+                {(user?.username ?? "?").slice(0, 2).toUpperCase()}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void logout().then(() => navigate("/login"));
+                }}
+                aria-label={t("app.logout")}
+                title={t("app.logout")}
+                className="inline-flex size-8 items-center justify-center rounded-control text-ink-soft transition-colors hover:bg-surface-3 hover:text-ink"
+              >
+                <Icon path={ICON_LOGOUT} />
+              </button>
             </div>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="ml-auto"
-              onClick={() => {
-                void logout().then(() => navigate("/login"));
-              }}
-            >
-              {t("app.logout")}
-            </Button>
-          </div>
+          ) : (
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-8 items-center justify-center rounded-pill bg-accent-soft text-xs font-semibold text-accent-ink">
+                {(user?.username ?? "?").slice(0, 2).toUpperCase()}
+              </span>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium text-ink">{user?.username}</div>
+                <div className="text-xs text-ink-mute">{user ? label(`role.${user.role}`) : ""}</div>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto"
+                onClick={() => {
+                  void logout().then(() => navigate("/login"));
+                }}
+              >
+                {t("app.logout")}
+              </Button>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -270,6 +362,17 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
               <span className="text-sm font-semibold text-ink">translation-factory</span>
             </Link>
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="app-sidebar"
+              aria-label={sidebarCollapsed ? t("nav.expand") : t("nav.collapse")}
+              title={sidebarCollapsed ? t("nav.expand") : t("nav.collapse")}
+              className="hidden size-8 shrink-0 items-center justify-center rounded-control border border-line-strong bg-surface text-ink-soft transition-colors hover:bg-surface-3 hover:text-ink lg:inline-flex"
+            >
+              <Icon path={sidebarCollapsed ? ICON_EXPAND : ICON_COLLAPSE} />
+            </button>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <LiveHud />
               <BudgetBadge />
