@@ -66,7 +66,7 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       flexionné, matrice d'appel ; juge MQM multi-passes + calibration κ, routage adaptatif,
       détection d'omission, bench stratifié + piège de contamination — 18/10
 
-## 2. Nommage des entités — livré 27/10 (`N1`…`N9`), étendu D-N10/D-N11 (`N10`/`N11`)
+## 2. Nommage des entités — livré 27/10 (`N1`…`N9`), étendu D-N10/D-N11
 
 - [x] **N1** plus de non-décision persistée (`decide()` sans repli identité)
 - [x] **N2** rôle `namer` (optionnel, repli `analyst`), `prepass/naming.py`, `prompts/v5/namer.md`,

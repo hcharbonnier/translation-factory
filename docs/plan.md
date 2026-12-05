@@ -400,14 +400,15 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   éditoriale porte le gain. La pré-passe normale ne persiste donc plus aucune
   décision mécanique : pinyin/Hepburn produisent une liste **bornée de candidats**
   (forme par défaut en tête, variantes d'ordre et d'espacement), jamais une forme
-  faisant autorité. Le `namer` tranche **toutes** les entités encore non décidées,
-  y compris celles qui ont un candidat ; une translittération doit **réutiliser un
+  faisant autorité. Le `namer` tranche **toutes** les entités encore non décidées
+  (une entité qu'il omet reste explicitement non décidée), y compris celles qui ont
+  un candidat ; une translittération doit **réutiliser un
   candidat** (hors liste, elle est ramenée au candidat par défaut, compteur
   `transliteration_normalized` et log visibles). La **politique de noms par œuvre
   est contraignante** : `keep` est forcé déterministiquement (choix tracé, D-N5),
-  `translate` est routé au conseil par la revue, `meaningful`/`auto` ne
-  contraignent rien de plus. Le seul chemin qui persiste encore une décision
-  mécanique est le **repli dégradé visible** quand `prompts/{version}/namer.md`
+  `translate` est routé au conseil par la revue, `meaningful` est porté par le
+  prompt du `namer` et `auto` ne contraint rien. Le seul chemin qui persiste encore
+  une décision mécanique est le **repli dégradé visible** quand `prompts/{version}/namer.md`
   est absent (bilan de job explicite). Les décisions déjà persistées (humaines,
   héritées, lots précédents) ne sont **jamais re-tranchées** : un backfill des
   anciennes bibles exige `rename-entities` ou une nouvelle œuvre, aucun rejeu

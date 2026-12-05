@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-05T00:24:36.078Z",
+  "generated_at": "2026-12-05T00:31:57.014Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -5256,7 +5256,7 @@
       "help": "models.thinking"
     },
     "models.guide.namer.method": {
-      "text": "Method reminder: this role decides every entity that has no decision yet — the mechanical form (pinyin, Hepburn) is only a candidate, never a decision. A transliteration must reuse one of the candidates. The work's name policy is binding: keep is applied as is, translate goes to the council. A bad form propagates everywhere, so favour quality. Pick a model from a different family than the reviewer and the council (self-preference bias). Until you assign one, naming falls back to the analyst.",
+      "text": "Method reminder: this role decides every entity that has no decision yet — the mechanical form (pinyin, Hepburn) is only a candidate, never a decision. A transliteration must reuse one of the candidates. The work's name policy is binding: keep is applied as is; a translate policy is enforced through the council. A bad form propagates everywhere, so favour quality. Pick a model from a different family than the reviewer and the council (self-preference bias). Until you assign one, naming falls back to the analyst.",
       "context": "Guide card of the namer role: methodological note (candidate mechanics, namer decides all undecided entities, transliteration constrained to candidates, binding name policy, cross-family reminder, analyst fallback).",
       "help": "models.roles"
     },
