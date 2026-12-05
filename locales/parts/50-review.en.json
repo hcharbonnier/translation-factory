@@ -115,6 +115,26 @@
       "context": "Score of an automatic check on a paragraph, shown in the QA column of the review table.",
       "help": "review.qa"
     },
+    "review.qa.window_label": {
+      "text": "Window-level QA",
+      "context": "Heading of the QA column on the review screen for a machine translation: the automatic checks are computed once for the whole translation window and shared by all its paragraphs.",
+      "help": "review.qa"
+    },
+    "review.qa.window_note": {
+      "text": "computed for the whole window and shared by its paragraphs",
+      "context": "Muted note under the window-level QA heading, explaining that these checks are not local to the displayed paragraph.",
+      "help": "review.qa"
+    },
+    "review.qa.segment_label": {
+      "text": "Segment QA",
+      "context": "Heading of the QA column on the review screen for a draft or a human correction, whose checks are specific to that paragraph.",
+      "help": "review.qa"
+    },
+    "review.qa.segment_note": {
+      "text": "computed for this paragraph only",
+      "context": "Muted note under the segment QA heading, explaining that these checks apply to the displayed paragraph only.",
+      "help": "review.qa"
+    },
     "review.edit.reason_placeholder": {
       "text": "reason (audit log)",
       "context": "Placeholder of the reason field of the manual correction form, explaining that the reason is kept in the audit log.",

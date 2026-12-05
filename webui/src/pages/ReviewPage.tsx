@@ -524,6 +524,12 @@ export function SegmentRow({
   const tr = segment.translation;
   const flagged = tr?.status === "flagged";
   const pending = tr?.status === "draft";
+  // QA de fenêtre : une paire de résultats par fenêtre, ancrée sur la première
+  // ligne publiée et partagée par tous ses segments. Les brouillons et les
+  // retouches humaines gardent, eux, une QA propre au segment.
+  const human = (tr?.model ?? "").split("|", 1)[0] === "human";
+  const windowQa = tr !== null && !pending && !human;
+  const hasQa = flagged || segment.qa.length > 0;
 
   return (
     <>
@@ -630,17 +636,34 @@ export function SegmentRow({
           </div>
         )}
       </TD>
-      <TD className="text-xs">
-        {flagged && <FlagReasons reasons={segment.flag_reasons ?? []} />}
-        {segment.qa.map((q, i) => (
-          <div key={i} className="text-ink-soft">
-            {q.kind}
-            {q.score !== null && ` · ${t("review.qa.score", { score: q.score.toFixed(2) })}`}
-            {q.verdict && ` · ${q.verdict}`}
-            {q.judge_model && ` · ${q.judge_model}`}
-          </div>
-        ))}
-        {segment.qa.length === 0 && <span className="text-ink-mute">—</span>}
+      <TD className="border-l border-line text-xs">
+        {hasQa ? (
+          <>
+            {/* Séparateur textuel explicite : sans lui, copier la ligne ou en
+                extraire le textContent colle la traduction aux libellés QA.
+                Le libellé porte aussi la portée (fenêtre vs segment). */}
+            <div className="mb-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-mute">
+                <span aria-hidden="true">{"| "}</span>
+                {windowQa ? t("review.qa.window_label") : t("review.qa.segment_label")}
+              </p>
+              <p className="text-[11px] leading-snug text-ink-mute">
+                {windowQa ? t("review.qa.window_note") : t("review.qa.segment_note")}
+              </p>
+            </div>
+            {flagged && <FlagReasons reasons={segment.flag_reasons ?? []} />}
+            {segment.qa.map((q, i) => (
+              <div key={i} className="text-ink-soft">
+                {q.kind}
+                {q.score !== null && ` · ${t("review.qa.score", { score: q.score.toFixed(2) })}`}
+                {q.verdict && ` · ${q.verdict}`}
+                {q.judge_model && ` · ${q.judge_model}`}
+              </div>
+            ))}
+          </>
+        ) : (
+          <span className="text-ink-mute">—</span>
+        )}
       </TD>
       <TD>
         {error && (
