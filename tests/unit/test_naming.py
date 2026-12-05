@@ -779,3 +779,71 @@ async def test_naming_context_and_key_include_translation_policy(
         (await session.execute(select(LlmCall.idempotency_key))).scalars().all()
     )
     assert len(all_keys) == 2, "la politique entre dans la cle du nommage"
+
+
+async def test_measurement_only_change_does_not_replay_naming(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une convention de mesure ne rejoue pas le nommage (empreinte noms seule)."""
+    work = Work(
+        id="w1",
+        title="T",
+        source_language="en",
+        target_language="fr",
+        translation_policy={
+            "characters": "keep",
+            "organizations": "translate",
+            "places": "auto",
+        },
+    )
+    await persist.save_work(session, work)
+    entity = _entity("Gareth", frequency=2)
+    await reduce_mod.persist_entities(session, work, [entity])
+    await session.commit()
+
+    payloads: list[dict] = []
+    gateway = build_stub_gateway(
+        session, make_transport(_naming_handler(payloads)), tmp_path, run_id="meas-w1"
+    )
+    system_prompt = naming_mod.namer_system_prompt(REPO_ROOT / "prompts", "v5", "en", "fr")
+    assert system_prompt is not None
+    await naming_mod.name_entities(
+        gateway,
+        session,
+        work,
+        [entity],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+    assert len(payloads) == 1
+    keys = set((await session.execute(select(LlmCall.idempotency_key))).scalars().all())
+    assert len(keys) == 1
+
+    # Seules les mesures changent : meme cle de nommage, rejeu depuis le cache.
+    work.translation_policy = {
+        "characters": "keep",
+        "organizations": "translate",
+        "places": "auto",
+        "measurements": {"distance": "metric"},
+    }
+    await session.commit()
+    await session.execute(delete(TermDecision))
+    await session.commit()
+
+    cached = build_stub_gateway(session, never_called(), tmp_path, run_id="meas-w1")
+    await naming_mod.name_entities(
+        cached,
+        session,
+        work,
+        [entity],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+    all_keys = set(
+        (await session.execute(select(LlmCall.idempotency_key))).scalars().all()
+    )
+    assert len(all_keys) == 1, "la mesure ne doit pas creer de nouvelle cle de nommage"

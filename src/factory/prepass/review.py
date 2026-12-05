@@ -45,9 +45,9 @@ from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import entity_id
 from factory.translation_policy import (
     PolicyValue,
+    name_policy_fingerprint,
     normalize_policy,
     policy_block,
-    policy_fingerprint,
     value_for_entity,
 )
 
@@ -733,7 +733,7 @@ async def _review(
     chunks = [decisions[i : i + JUDGE_CHUNK] for i in range(0, len(decisions), JUDGE_CHUNK)]
     await _review_report(progress, 0, len(chunks), label)
     policy = normalize_policy(work.translation_policy)
-    policy_print = policy_fingerprint(policy)
+    policy_print = name_policy_fingerprint(policy)
     judge_prompt = _judge_system_prompt(
         work.source_language, work.target_language, policy
     )
@@ -852,7 +852,7 @@ async def _council_batch(
     ).hexdigest()
     policy = normalize_policy(work.translation_policy)
     key = idempotency_key(
-        "review-council", work.id, digest, prompt_version, model, policy_fingerprint(policy)
+        "review-council", work.id, digest, prompt_version, model, name_policy_fingerprint(policy)
     )
     plan = CallPlan(
         role="council",

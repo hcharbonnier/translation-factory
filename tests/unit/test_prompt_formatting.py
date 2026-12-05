@@ -153,3 +153,46 @@ def test_python_pipeline_messages_declare_output_language() -> None:
             assert "Langue de sortie" in content, label_name
             assert label in content, f"{label_name} : libellé du profil cible ({lang})"
 
+
+def test_measurement_conventions_reach_translator_repair_and_judge() -> None:
+    """Le meme bloc d'unites est rendu au traducteur, a la reparation et au juge."""
+    from factory.context.alias_index import AliasIndex
+    from factory.context.assembler import Continuity, Window, assemble_context
+    from factory.models.bible import Bible
+    from factory.models.ir import Segment
+    from factory.models.translation import SceneAnalysis
+    from factory.qa.judge import build_judge_messages
+    from factory.translation.repair import build_repair_messages
+    from factory.translation.translator import build_translate_messages
+
+    seg = Segment(
+        id="w1.c0001.p00001",
+        chapter_index=1,
+        index=1,
+        source_text="He speaks.",
+        source_hash="h" * 64,
+        char_count=10,
+    )
+    window = Window(work_id="w1", chapter_index=1, segments=(seg,))
+    ctx = assemble_context(
+        window=window,
+        bible=Bible(work_id="w1", version=1),
+        alias_index=AliasIndex([]),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+        translation_policy={"measurements": {"distance": "metric"}},
+    )
+    contents = {
+        "juge": build_judge_messages(ctx, {seg.id: "x"}, "PROMPT")[1]["content"],
+        "reparation": build_repair_messages(
+            ctx, window, [seg.id], {seg.id: "x"}, [], [], "PROMPT"
+        )[1]["content"],
+        "traduction": build_translate_messages(ctx, SceneAnalysis(), "PROMPT")[1]["content"],
+    }
+    for label, content in contents.items():
+        assert "CONVENTIONS D'UNITES" in content, label
+        assert "systeme metrique" in content, label
+

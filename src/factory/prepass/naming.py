@@ -55,9 +55,9 @@ from factory.prepass.reduce import ResolvedEntity, entity_id
 from factory.translation_policy import (
     PolicyValue,
     entity_dimension,
+    name_policy_fingerprint,
     normalize_policy,
     policy_block,
-    policy_fingerprint,
     policy_payload,
     value_for_entity,
 )
@@ -547,7 +547,7 @@ async def name_entities(
     # nommage des entites **encore non decidees**, jamais les decisions prises.
     policy = normalize_policy(work.translation_policy)
     system_with_policy = f"{system_prompt}\n\n{policy_block(policy)}"
-    policy_print = policy_fingerprint(policy)
+    policy_print = name_policy_fingerprint(policy)
     decided_rows = (
         (
             await session.execute(
@@ -750,7 +750,7 @@ async def rename_entities(
     style_guide = await _style_guide(session, work.id)
     policy = normalize_policy(work.translation_policy)
     system_with_policy = f"{system_prompt}\n\n{policy_block(policy)}"
-    policy_print = policy_fingerprint(policy)
+    policy_print = name_policy_fingerprint(policy)
     done = 0
 
     async def _one(indexed: tuple[int, list[ResolvedEntity]]) -> NamingBatch:

@@ -29,7 +29,7 @@ from factory.prepass import review as review_mod
 from factory.prepass import style_guide as style_mod
 from factory.prepass import summaries as summaries_mod
 from factory.provenance import git_commit as _git_commit
-from factory.translation_policy import policy_fingerprint
+from factory.translation_policy import name_policy_fingerprint
 
 
 @dataclass
@@ -670,7 +670,7 @@ def _manifest_fields(
                 # manifeste force une nouvelle pre-passe quand elle change. Les
                 # entites deja decidees restent hors du perimetre du namer
                 # (invariant 2) : seules les decisions non prises sont rejouees.
-                "policy": policy_fingerprint(work.translation_policy),
+                "policy": name_policy_fingerprint(work.translation_policy),
             },
         },
         "config_version": models.version,

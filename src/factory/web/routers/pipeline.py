@@ -43,7 +43,11 @@ from factory.orchestration.manager import (
     JobManager,
     UnknownStage,
 )
-from factory.translation_policy import normalize_policy
+from factory.translation_policy import (
+    DIMENSIONS,
+    MEASUREMENT_DIMENSIONS,
+    normalize_policy,
+)
 from factory.web import audit, budgetstate
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
@@ -402,7 +406,20 @@ async def set_translation_policy(
             detail="œuvre archivée : politique non modifiable",
         )
     before = normalize_policy(work.translation_policy)
-    work.translation_policy = payload.model_dump(mode="json")
+    # Fusion section par section : un client legacy qui n'envoie que les noms
+    # ne remet pas les mesures a `original` (et inversement). Les valeurs
+    # absentes conservent la politique effective.
+    effective = normalize_policy(work.translation_policy)
+    for dimension in DIMENSIONS:
+        value = getattr(payload, dimension.value)
+        if value is not None:
+            effective[dimension.value] = value.value
+    if payload.measurements is not None:
+        for dimension in MEASUREMENT_DIMENSIONS:
+            value = getattr(payload.measurements, dimension.value)
+            if value is not None:
+                effective["measurements"][dimension.value] = value
+    work.translation_policy = effective
     work.translation_policy_origin = None
     audit.record(
         session,

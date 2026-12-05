@@ -208,12 +208,30 @@ def is_explicit(policy: Mapping[str, Any] | None) -> bool:
 
 
 def policy_fingerprint(policy: Mapping[str, Any] | None) -> str:
-    """Empreinte stable de la politique, pour les cles d'idempotence (invariant 6).
+    """Empreinte stable de la politique complete, mesures incluses.
 
-    L'empreinte serialise la politique normalisee **entiere**, mesures incluses :
-    un changement de convention de mesure change la cle.
+    Sert aux cles qui doivent suivre toute la politique (identite de
+    configuration). Pour la pre-passe, qui ne depend que des noms, utiliser
+    `name_policy_fingerprint` : une convention de mesure ne doit pas rejouer le
+    nommage.
     """
     payload = json.dumps(normalize_policy(policy), sort_keys=True, ensure_ascii=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def name_policy_fingerprint(policy: Mapping[str, Any] | None) -> str:
+    """Empreinte stable des seules categories de noms (pre-passe).
+
+    Les mesures n'entrent pas dans cette empreinte : elles ne concernent que la
+    traduction. Un changement de mesure ne rejoue donc ni le nommage, ni la
+    relecture, ni le conseil ; le `context_hash` de traduction les couvre.
+    """
+    normalized = normalize_policy(policy)
+    payload = json.dumps(
+        {dimension.value: normalized[dimension.value] for dimension in DIMENSIONS},
+        sort_keys=True,
+        ensure_ascii=True,
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 

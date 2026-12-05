@@ -743,3 +743,41 @@ async def test_repair_window_keeps_group_form_when_context_changed(db) -> None:
     assert tuple(context.window.segments) == tuple(group)
     assert context.context_hash == group_ctx.context_hash
 
+
+async def test_rebuild_window_context_applies_measurement_policy(db) -> None:
+    """Le replay d'invalidation couvre les mesures comme l'assemblage."""
+    from factory.audit.invalidation import rebuild_window_context
+    from factory.translation_policy import default_measurements
+
+    work = _three_segment_work()
+    async with db() as session:
+        await persist.save_work(session, work)
+    bible = _make_bible()
+    index = AliasIndex([])
+    cfg = RoleConfig(model="model-x")
+
+    async with db() as session:
+        loaded = await persist.load_work(session, "w1")
+        assert loaded is not None
+        chapter = loaded.chapters[0]
+        group = list(chapter.segments[:2])
+        default_ctx, _eff_cfg, _effort = await rebuild_window_context(
+            session, loaded, bible, index, chapter, group, cfg, "v1"
+        )
+        loaded.translation_policy = {"measurements": default_measurements()}
+        explicit_default_ctx, _eff_cfg, _effort = await rebuild_window_context(
+            session, loaded, bible, index, chapter, group, cfg, "v1"
+        )
+        loaded.translation_policy = {"measurements": {"distance": "metric"}}
+        metric_ctx, _eff_cfg, _effort = await rebuild_window_context(
+            session, loaded, bible, index, chapter, group, cfg, "v1"
+        )
+
+    assert default_ctx.measurement_block == ""
+    assert explicit_default_ctx.measurement_block == ""
+    assert explicit_default_ctx.stable_prefix == default_ctx.stable_prefix
+    assert explicit_default_ctx.context_hash == default_ctx.context_hash
+    assert metric_ctx.measurement_block
+    assert metric_ctx.measurement_block in metric_ctx.stable_prefix
+    assert default_ctx.context_hash != metric_ctx.context_hash
+

@@ -17,6 +17,7 @@ from factory.translation_policy import (
     default_measurements,
     is_explicit,
     measurement_policy_block,
+    name_policy_fingerprint,
     normalize_measurements,
     normalize_policy,
     policy_fingerprint,
@@ -94,6 +95,14 @@ def test_fingerprint_includes_measurements() -> None:
     base = policy_fingerprint(None)
     assert policy_fingerprint({"measurements": {"distance": "metric"}}) != base
     assert policy_fingerprint({"measurements": default_measurements()}) == base
+
+
+def test_measurement_change_does_not_replay_prepass_naming() -> None:
+    """Une mesure ne doit pas changer la cle de nommage, mais change le contexte."""
+    metric = {"measurements": {"distance": "metric"}}
+    assert name_policy_fingerprint(metric) == name_policy_fingerprint(None)
+    assert name_policy_fingerprint({"characters": "keep"}) != name_policy_fingerprint(None)
+    assert _assemble(metric).context_hash != _assemble(None).context_hash
 
 
 def test_measurement_block_lists_each_dimension_and_rule() -> None:

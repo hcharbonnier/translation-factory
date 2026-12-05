@@ -24,12 +24,23 @@ ROLE_RANK: dict[Role, int] = {Role.READER: 0, Role.EDITOR: 1, Role.ADMIN: 2}
 
 
 class MeasurementPolicyIn(BaseModel):
-    """Conventions de mesures, une valeur par dimension.
+    """Conventions de mesures d'un PUT, une valeur par dimension.
 
-    ``original`` conserve l'unite source sans conversion (li, chi, cun, jin,
-    liang, du...). Toutes les dimensions valent ``original`` par defaut, donc
-    une oeuvre existante ne change pas de comportement sans choix explicite.
+    Chaque dimension est optionnelle : un client qui n'en fournit qu'une partie
+    conserve les valeurs deja stockees (compatibilite ascendante). ``original``
+    conserve l'unite source sans conversion (li, chi, cun, jin, liang, du...).
     """
+
+    distance: Literal["metric", "imperial", "original"] | None = None
+    weight: Literal["metric", "imperial", "original"] | None = None
+    volume: Literal["metric", "imperial", "original"] | None = None
+    area: Literal["metric", "imperial", "original"] | None = None
+    speed: Literal["metric", "imperial", "original"] | None = None
+    temperature: Literal["celsius", "fahrenheit", "original"] | None = None
+
+
+class MeasurementPolicyOut(BaseModel):
+    """Conventions de mesures effectives : toutes les dimensions presentes."""
 
     distance: Literal["metric", "imperial", "original"] = "original"
     weight: Literal["metric", "imperial", "original"] = "original"
@@ -40,17 +51,25 @@ class MeasurementPolicyIn(BaseModel):
 
 
 class TranslationPolicyIn(BaseModel):
-    """Politique de traduction : noms (trois categories) + mesures (six dimensions)."""
+    """Politique de traduction en entree : sections optionnelles, fusionnees.
+
+    Un champ absent (ou ``null``) conserve la valeur stockee. Un client legacy
+    qui n'envoie que les noms ne remet donc pas les mesures a ``original``.
+    """
+
+    characters: PolicyValue | None = None
+    organizations: PolicyValue | None = None
+    places: PolicyValue | None = None
+    measurements: MeasurementPolicyIn | None = None
+
+
+class TranslationPolicyOut(BaseModel):
+    """Politique effective + provenance d'un eventuel heritage de serie."""
 
     characters: PolicyValue = PolicyValue.AUTO
     organizations: PolicyValue = PolicyValue.AUTO
     places: PolicyValue = PolicyValue.AUTO
-    measurements: MeasurementPolicyIn = Field(default_factory=MeasurementPolicyIn)
-
-
-class TranslationPolicyOut(TranslationPolicyIn):
-    """Politique effective + provenance d'un eventuel heritage de serie."""
-
+    measurements: MeasurementPolicyOut = Field(default_factory=MeasurementPolicyOut)
     origin: str | None = None
     origin_title: str | None = None
 

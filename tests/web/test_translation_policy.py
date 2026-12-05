@@ -207,6 +207,46 @@ async def test_series_inheritance_copies_only_when_unset_and_keeps_local_choice(
     assert child.translation_policy_origin == "parent"
 
 
+async def test_policy_put_preserves_sections_not_provided(app_lifespan) -> None:
+    """Un PUT partiel ne remet jamais l'autre section a zero (compatibilite)."""
+    initial = normalize_policy(
+        {
+            "characters": "keep",
+            "measurements": {"distance": "metric", "temperature": "celsius"},
+        }
+    )
+    await _seed_work(app_lifespan, "w1", policy=initial, origin="w0")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        headers = await login(client, "admin", "admin")
+        names_only = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=headers,
+            json={"characters": "translate", "organizations": "auto", "places": "auto"},
+        )
+        assert names_only.status_code == 200, names_only.text
+        body = names_only.json()
+        assert body["characters"] == "translate"
+        assert body["measurements"]["distance"] == "metric"
+        assert body["measurements"]["temperature"] == "celsius"
+        assert body["origin"] is None
+
+        measurements_only = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=headers,
+            json={"measurements": {"weight": "imperial"}},
+        )
+        assert measurements_only.status_code == 200, measurements_only.text
+        merged = measurements_only.json()
+        assert merged["characters"] == "translate"
+        assert merged["organizations"] == "auto"
+        assert merged["places"] == "auto"
+        assert merged["measurements"]["weight"] == "imperial"
+        assert merged["measurements"]["distance"] == "metric"
+        assert merged["measurements"]["temperature"] == "celsius"
+
+
 async def test_inheritance_skips_parent_without_explicit_policy(session) -> None:
     session.add(
         WorkRow(id="parent", title="Parent", source_language="zh-s", target_language="fr")
@@ -294,4 +334,5 @@ async def test_series_inheritance_copies_measurements_and_keeps_local_choice(
     normalized_local = normalize_policy(local.translation_policy)
     assert normalized_local["measurements"]["weight"] == "imperial"
     assert normalized_local["measurements"]["distance"] == "original"
+    assert normalized_local["characters"] == "auto", "un choix de mesure n'ecrase pas les noms"
     assert local.translation_policy_origin is None, "un choix local n'est jamais ecrase"
