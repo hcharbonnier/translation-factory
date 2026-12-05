@@ -11,12 +11,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncEngine
 from temporalio.client import Client
 from temporalio.worker import Worker
 
 from factory.config import Settings, get_settings
+from factory.db.bootstrap import resolve_effective_settings
 from factory.db.engine import make_engine, make_session_factory, session_scope
-from factory.db.migrate import prepare_schema
 from factory.llm.affinity import ModelAffinityGate
 from factory.llm.client import LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
@@ -56,9 +57,11 @@ ACTIVITIES: list[Callable[..., Any]] = [
 ]
 
 
-def build_worker(client: Client, settings: Settings) -> Worker:
+def build_worker(client: Client, settings: Settings, engine: AsyncEngine | None = None) -> Worker:
     """Construit le worker : initialise les dépendances et enregistre les workflows/activités."""
-    engine = make_engine(settings)
+    # Le moteur est fourni par `run_worker` (dimensionne depuis les reglages
+    # effectifs) ; le repli garde `build_worker` utilisable seul (tests).
+    engine = engine if engine is not None else make_engine(settings)
     sessions = make_session_factory(engine)
     # Plafond de requêtes concurrentes vers le backend : un seul limiteur pour tout
     # le worker, partagé par les passerelles des activités (construites par appel —
@@ -108,13 +111,13 @@ def build_worker(client: Client, settings: Settings) -> Worker:
 
 async def run_worker() -> None:
     """Boucle du worker : connecte à Temporal et poll le task queue (jusqu'à arrêt)."""
-    settings = get_settings()
+    # Les reglages effectifs (base avant `.env`, D-M23) resolvent le pool et les
+    # valeurs lues par les activites ; le bootstrap prepare le schema
+    # (idempotent) avant que le moteur reel ne soit cree.
+    settings = await resolve_effective_settings(get_settings())
     engine = make_engine(settings)
-    # SQLite (dev) : create_all ; PostgreSQL : Alembic — le worker ne doit jamais
-    # tourner avec un schéma en retard sur le code.
-    await prepare_schema(engine, settings)
     client = await Client.connect(settings.temporal_address)
-    worker = build_worker(client, settings)
+    worker = build_worker(client, settings, engine=engine)
     try:
         await worker.run()
     finally:

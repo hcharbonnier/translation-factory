@@ -15,8 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory import __version__
 from factory.config import get_settings
 from factory.db import persist
+from factory.db.bootstrap import resolve_effective_settings
 from factory.db.engine import ensure_schema, make_engine, make_session_factory, session_scope
-from factory.db.migrate import prepare_schema, upgrade_schema_sync
+from factory.db.migrate import upgrade_schema_sync
 from factory.db.orm import LlmCall, Segment
 from factory.db.orm import Work as WorkRow
 from factory.evaluation import bench as bench_mod
@@ -416,9 +417,10 @@ async def _run_job(
     `jobs` est le suivi partagé des deux interfaces, `triggered_by=cli` trace
     l'origine (invariant 9) et la webui pilote le job (pause, arrêt, relance).
     """
-    settings = get_settings()
+    settings = await resolve_effective_settings(get_settings())
     engine = make_engine(settings)
-    await ensure_schema(engine)
+    # Le schema a deja ete prepare (de facon idempotente) par le bootstrap :
+    # le moteur reel est dimensionne depuis les reglages effectifs.
     sessions = make_session_factory(engine)
     try:
         manager = JobManager(
@@ -2319,12 +2321,11 @@ def web(
     from factory.orchestration.temporal import RealTemporalBridge
     from factory.web.app import create_app
 
-    settings = get_settings()
+    # Les reglages effectifs (base avant `.env`, D-M23) resolvent le pool et
+    # les valeurs de session/arc ; le bootstrap a deja prepare le schema.
+    settings = asyncio.run(resolve_effective_settings(get_settings()))
     configure_logging(settings.log_level)
     engine = make_engine(settings)
-    # SQLite (dev) : create_all. PostgreSQL : Alembic — une base en retard est
-    # mise à jour au démarrage (idempotent), plus jamais source de 500.
-    asyncio.run(prepare_schema(engine, settings))
     sessions = make_session_factory(engine)
     static_dir = Path("webui/dist") if static else None
     manager = JobManager(

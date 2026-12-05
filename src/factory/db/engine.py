@@ -34,6 +34,14 @@ log = getLogger(__name__)
 # connections: the pool is still finite and uses the full backend ceiling
 # (150 on SQLite, 40 on PostgreSQL). Excess units wait up to `pool_timeout`
 # (120 s / 60 s) and may then fail with the normal QueuePool timeout.
+#
+# The settings used here must be the **effective** ones (DB `app_settings`
+# over `.env`, D-M23), not `get_settings()` alone: long-lived services resolve
+# them first through `factory.db.bootstrap.resolve_effective_settings` (which
+# prepares the schema with a short-lived bootstrap engine), then build their
+# real engine from the result. The startup line below therefore reflects the
+# administrative configuration. The bootstrap engine itself is created with
+# `log_pool_config=False` so its temporary default pool is never logged.
 _DEFAULT_POOL_SIZE = 10
 _DEFAULT_MAX_OVERFLOW = 20
 _DEFAULT_POOL_TIMEOUT = 30.0
@@ -84,7 +92,12 @@ def _log_pool_config(backend: str, pool_size: int, max_overflow: int, pool_timeo
     )
 
 
-def make_engine(settings: Settings | None = None, url: str | None = None) -> AsyncEngine:
+def make_engine(
+    settings: Settings | None = None,
+    url: str | None = None,
+    *,
+    log_pool_config: bool = True,
+) -> AsyncEngine:
     if url is None:
         settings = settings or get_settings()
         resolved_url = settings.db_url
@@ -117,7 +130,8 @@ def make_engine(settings: Settings | None = None, url: str | None = None) -> Asy
             arc = max(1, settings.arc_concurrency)
             peak = arc * (1 + phase)
             pool_size, max_overflow = _pool_dimensions(peak, pool_cap, overflow_cap)
-    _log_pool_config(backend, pool_size, max_overflow, pool_timeout)
+    if log_pool_config:
+        _log_pool_config(backend, pool_size, max_overflow, pool_timeout)
 
     kwargs: dict[str, Any] = {
         "future": True,
