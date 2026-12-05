@@ -27,7 +27,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { useDialogFocus } from "../a11y";
+import { useDialogFocus, FOCUSABLE } from "../a11y";
 import { useI18n } from "../i18n";
 
 export { useSimpleMode } from "../i18n";
@@ -213,6 +213,7 @@ function useHelpPopover() {
   const pinnedRef = useRef(pinned);
   const overPanelRef = useRef(overPanel);
   const hideTimer = useRef<number | null>(null);
+  const focusMoved = useRef(false);
 
   useEffect(() => {
     pinnedRef.current = pinned;
@@ -243,6 +244,27 @@ function useHelpPopover() {
   }, []);
 
   useEffect(() => clearHide, [clearHide]);
+
+  // Une infobulle épinglée (clic ou Entrée) contient des liens et un bouton de
+  // fermeture : le focus doit y entrer, puis revenir au déclencheur à la
+  // fermeture. Une ouverture au survol ne déplace jamais le focus.
+  useEffect(() => {
+    if (open && pinned && panelRef.current) {
+      const panel = panelRef.current;
+      const first = panel.querySelector<HTMLElement>(FOCUSABLE) ?? panel;
+      first.focus();
+      focusMoved.current = true;
+    } else if (!open && focusMoved.current) {
+      focusMoved.current = false;
+      triggerRef.current?.focus();
+    }
+    return () => {
+      if (focusMoved.current) {
+        focusMoved.current = false;
+        triggerRef.current?.focus();
+      }
+    };
+  }, [open, pinned, panelRef, triggerRef]);
 
   useEffect(() => {
     if (!open) return;
@@ -586,6 +608,7 @@ export function ErrorNote({
 }) {
   return (
     <div
+      role="alert"
       className={`rounded-control border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-sm text-danger ${className ?? ""}`}
     >
       <p className="font-semibold">

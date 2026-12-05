@@ -344,7 +344,6 @@ export function LiveHud() {
               ref={listDialogRef}
               role="dialog"
               aria-modal="true"
-              aria-hidden={selectedCall !== null || undefined}
               inert={selectedCall !== null || undefined}
               aria-labelledby={titleId}
               className="my-6 w-full max-w-3xl rounded-card border border-line bg-surface shadow-pop"

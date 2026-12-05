@@ -144,22 +144,22 @@ export function ModelsPage() {
       {error && <HelpNote tone="danger" className="mb-4"><p>{error}</p></HelpNote>}
       <Tabs items={tabs} value={tab} onChange={(key) => setTab(key as TabKey)} className="mb-5" />
       {tab === "backends" && (
-        <div role="tabpanel" id="models-panel-backends" aria-labelledby="models-panel-backends-tab" tabIndex={0}>
+        <div role="tabpanel" id="models-panel-backends" aria-labelledby="models-panel-backends-tab">
           <BackendsTab canWrite={canWrite} onError={setError} />
         </div>
       )}
       {tab === "models" && (
-        <div role="tabpanel" id="models-panel-models" aria-labelledby="models-panel-models-tab" tabIndex={0}>
+        <div role="tabpanel" id="models-panel-models" aria-labelledby="models-panel-models-tab">
           <ModelsTab canWrite={canWrite} onError={setError} />
         </div>
       )}
       {tab === "roles" && (
-        <div role="tabpanel" id="models-panel-roles" aria-labelledby="models-panel-roles-tab" tabIndex={0}>
+        <div role="tabpanel" id="models-panel-roles" aria-labelledby="models-panel-roles-tab">
           <RolesTab canWrite={canWrite} onError={setError} />
         </div>
       )}
       {tab === "settings" && (
-        <div role="tabpanel" id="models-panel-settings" aria-labelledby="models-panel-settings-tab" tabIndex={0}>
+        <div role="tabpanel" id="models-panel-settings" aria-labelledby="models-panel-settings-tab">
           <SettingsTab canWrite={canWrite} onError={setError} />
         </div>
       )}
@@ -580,7 +580,6 @@ export function BackendsTab({
               <TextInput
                 type="number"
                 min={1}
-                aria-label={t("models.backends.form.timeout")}
                 value={form.timeout_s ?? 600}
                 onChange={(e) => {
                   const next = clampNumericInput(e.target.value, 1, false);
@@ -592,7 +591,6 @@ export function BackendsTab({
               <TextInput
                 type="number"
                 min={0}
-                aria-label={t("models.backends.form.concurrency")}
                 value={form.max_concurrency ?? 0}
                 onChange={(e) => {
                   const next = clampNumericInput(e.target.value, 0, true);
@@ -1803,7 +1801,6 @@ export function SettingsTab({
                       min={isNumericKind(setting.kind) ? (setting.minimum ?? undefined) : undefined}
                       max={isNumericKind(setting.kind) ? (setting.maximum ?? undefined) : undefined}
                       step={setting.kind === "float" ? "any" : isNumericKind(setting.kind) ? 1 : undefined}
-                      aria-label={t(setting.label_key)}
                       value={rawValue(setting)}
                       disabled={!canWrite}
                       onChange={(e) =>

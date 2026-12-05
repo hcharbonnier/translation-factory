@@ -542,7 +542,7 @@ export function SegmentRow({
           <div className="space-y-2">
             <TextArea
               rows={3}
-              aria-label={t("review.title")}
+              aria-label="Translated paragraph"
               value={texte}
               onChange={(e) => setTexte(e.target.value)}
               className="font-sans text-sm"

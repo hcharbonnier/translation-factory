@@ -2,12 +2,19 @@
 
 import { useEffect } from "react";
 
-const FOCUSABLE =
+export const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 interface RefLike<T> {
   readonly current: T | null;
 }
+
+/**
+ * Pile des dialogues ouverts : seul le dernier empile garde le piège à focus.
+ * Cela évite que deux dialogues modaux (par ex. une confirmation ouverte
+ * par-dessus un formulaire) se disputent la touche Tab.
+ */
+const dialogStack: symbol[] = [];
 
 /**
  * Gère le focus d'un dialogue modal : focus initial, piège à l'intérieur du
@@ -25,12 +32,17 @@ export function useDialogFocus<T extends HTMLElement>(
     if (!enabled) return;
     const container = containerRef.current;
     if (!container) return;
+    const id = Symbol("dialog");
+    dialogStack.push(id);
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const initial =
       initialRef?.current ?? container.querySelector<HTMLElement>(FOCUSABLE) ?? container;
-    initial.focus();
+    if (dialogStack[dialogStack.length - 1] === id) {
+      initial.focus();
+    }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (dialogStack[dialogStack.length - 1] !== id) return;
       if (event.key !== "Tab") return;
       const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
         (node) => node.offsetParent !== null || node === document.activeElement,
@@ -54,7 +66,10 @@ export function useDialogFocus<T extends HTMLElement>(
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      previous?.focus();
+      const index = dialogStack.indexOf(id);
+      if (index !== -1) dialogStack.splice(index, 1);
+      // Restaure le focus si ce dialogue était le plus haut de la pile.
+      if (index === dialogStack.length) previous?.focus();
     };
   }, [containerRef, initialRef, enabled]);
 }

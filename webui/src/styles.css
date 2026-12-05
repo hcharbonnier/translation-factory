@@ -26,7 +26,7 @@
   --color-line: #e3e7f0;
   /* `line-strong` borde les contrôles (champs, boutons secondaires) : la
      valeur respecte le contraste non textuel 3:1 de WCAG AA. */
-  --color-line-strong: #868fa2;
+  --color-line-strong: #7f889c;
 
   /* Textes */
   --color-ink: #182033;

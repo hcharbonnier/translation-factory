@@ -844,7 +844,7 @@ export function BiblePage() {
       />
 
       {tab === "entites" && (
-        <div role="tabpanel" id="bible-panel-entites" aria-labelledby="bible-panel-entites-tab" tabIndex={0}>
+        <div role="tabpanel" id="bible-panel-entites" aria-labelledby="bible-panel-entites-tab">
           <Toolbar className="mb-4">
             <label className="flex items-center gap-2 text-sm text-ink-soft">
               <span className="flex items-center gap-1">
@@ -1037,7 +1037,7 @@ export function BiblePage() {
       )}
 
       {tab === "matrice" && (
-        <div role="tabpanel" id="bible-panel-matrice" aria-labelledby="bible-panel-matrice-tab" tabIndex={0}>
+        <div role="tabpanel" id="bible-panel-matrice" aria-labelledby="bible-panel-matrice-tab">
         <Panel>
           <AddressMatrixPanel
             workId={workId}
@@ -1049,7 +1049,7 @@ export function BiblePage() {
         </div>
       )}
       {tab === "relations" && (
-        <div role="tabpanel" id="bible-panel-relations" aria-labelledby="bible-panel-relations-tab" tabIndex={0}>
+        <div role="tabpanel" id="bible-panel-relations" aria-labelledby="bible-panel-relations-tab">
         <Panel>
           <RelationsPanel
             workId={workId}
@@ -1061,7 +1061,7 @@ export function BiblePage() {
         </div>
       )}
       {tab === "style" && (
-        <div role="tabpanel" id="bible-panel-style" aria-labelledby="bible-panel-style-tab" tabIndex={0}>
+        <div role="tabpanel" id="bible-panel-style" aria-labelledby="bible-panel-style-tab">
         <Panel>
           <StylePanel
             workId={workId}

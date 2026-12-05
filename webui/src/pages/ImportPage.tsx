@@ -19,7 +19,6 @@ import { etaSampleFromProgress } from "./jobEta";
 import {
   Button,
   Disclosure,
-  Field,
   PageHeader,
   Panel,
   Progress,
@@ -438,10 +437,7 @@ export function ImportPage() {
                 : t("import.button.start")}
             <HelpTip topic="stage.ingest" />
           </Button>
-          <Field
-            label={<span className="sr-only">{t("import.progress.title")}</span>}
-            className="flex-1"
-          >
+          <div className="flex-1">
             {running ? (
               <Progress
                 label={t("import.progress.title")}
@@ -452,7 +448,7 @@ export function ImportPage() {
                 }
               />
             ) : null}
-          </Field>
+          </div>
         </div>
         {current && running && (
           <p className="mt-2 text-xs text-ink-mute">

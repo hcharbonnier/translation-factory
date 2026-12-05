@@ -151,7 +151,7 @@ export function EvaluationPage() {
       />
 
       {tab === "bench" && (
-        <div role="tabpanel" id="eval-panel-bench" aria-labelledby="eval-panel-bench-tab" tabIndex={0}>
+        <div role="tabpanel" id="eval-panel-bench" aria-labelledby="eval-panel-bench-tab">
           <Panel
         className="mb-5"
         title={
@@ -358,7 +358,7 @@ export function EvaluationPage() {
       )}
 
       {tab === "probes" && (
-        <div role="tabpanel" id="eval-panel-probes" aria-labelledby="eval-panel-probes-tab" tabIndex={0}>
+        <div role="tabpanel" id="eval-panel-probes" aria-labelledby="eval-panel-probes-tab">
         <Panel
           title={
             <span className="flex items-center gap-1">
