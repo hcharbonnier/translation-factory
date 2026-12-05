@@ -150,8 +150,7 @@ class ConcurrentGateway:
                 self.live -= 1
         payload = json.loads(messages[-1]["content"])
         items = [
-            TranslatedItem(key=item["key"], text=f"fr:{item.get('text', '')}")
-            for item in payload["items"]
+            TranslatedItem(key=item["key"], text=f"fr:{item.get('text', '')}") for item in payload["items"]
         ]
         call = LlmCall(
             role=role,
