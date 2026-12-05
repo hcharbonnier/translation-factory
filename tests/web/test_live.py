@@ -19,7 +19,7 @@ from factory.db.orm import Job, LlmCall, Work
 from factory.llm import inflight
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
-from factory.web.routers.live import MAX_PAYLOAD_BYTES
+from factory.web.payload_view import MAX_PAYLOAD_BYTES
 from tests.web.conftest import login
 
 
@@ -384,3 +384,42 @@ async def test_live_llm_detail_sanitizes_persisted_payload(harness: Harness) -> 
         "messages": [{"role": "user", "content": "bonjour"}],
         "headers": {},
     }
+
+
+async def test_live_llm_detail_persisted_without_capture_keeps_legacy_reason(
+    harness: Harness,
+) -> None:
+    """A persisted row without a body keeps the historical reason string."""
+    async with harness.session_factory() as session:
+        row = LlmCall(
+            run_id="run-empty",
+            role="judge",
+            model="m/empty",
+            backend_id="backend-empty",
+            prompt_version="v1",
+            input_tokens=1,
+            output_tokens=1,
+            latency_ms=10,
+            cost_usd=0.0,
+            idempotency_key="key-empty",
+            status="ok",
+            request_payload=None,
+            response_payload=None,
+            created_at=datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC),
+        )
+        session.add(row)
+        await session.flush()
+        call_id = row.id
+        await session.commit()
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get(f"/api/live/llm/{call_id}", headers=headers)
+
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert detail["available"] is False
+    assert detail["reason"] == "debug payloads disabled (llm_debug_payloads off)"
+    assert detail["request_payload"] is None
+    assert detail["response_payload"] is None
+    assert detail["truncated"] is False

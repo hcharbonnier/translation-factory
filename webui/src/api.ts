@@ -1025,7 +1025,22 @@ export interface LlmCallDetail {
   idempotency_key: string | null;
   status: string;
   payload_ref: string | null;
+  /** True when a debug body was captured at call time (`llm_debug_payloads`). */
+  has_debug_payload: boolean;
   created_at: string;
+}
+
+/** Capped, sanitized debug bodies persisted for a historical LLM call. */
+export interface LlmCallDebug {
+  available: boolean;
+  reason: string | null;
+  request_payload: unknown;
+  request_bytes: number | null;
+  response_payload: unknown;
+  response_bytes: number | null;
+  /** Persisted reasoning levers (not only an active flag). */
+  thinking: unknown;
+  truncated: boolean;
 }
 
 export interface LlmCallPage {
