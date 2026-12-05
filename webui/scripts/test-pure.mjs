@@ -26,6 +26,7 @@ import { probeMeasure, probeVerdictTone } from "../src/pages/probeReports.ts";
 import {
   computeEta,
   etaSampleFromProgress,
+  etaStartTime,
   formatEtaParts,
 } from "../src/pages/jobEta.ts";
 import { progressView } from "../src/pages/jobProgress.ts";
@@ -262,10 +263,126 @@ assert.equal(
   "duree absurde -> bornee",
 );
 assert.equal(
+  computeEta([etaSample(0, 0), etaSample(1, 2)], 1000, { maxRemainingMs: -500 })
+    .remainingMs,
+  0,
+  "borne negative -> 0, jamais une duree negative",
+);
+assert.equal(
+  computeEta([etaSample(0, 0), etaSample(1, 2)], 1000, { maxRemainingMs: Number.NaN })
+    .remainingMs,
+  4000,
+  "borne NaN -> borne par defaut, pas de NaN propage",
+);
+assert.equal(
+  computeEta([etaSample(0, 0), etaSample(1, 2)], 1000, { windowSize: Number.NaN })
+    .remainingMs,
+  4000,
+  "taille de fenetre NaN -> valeur par defaut",
+);
+assert.equal(
   computeEta([etaSample(0, 0), etaSample(1, 2)], 60_000).remainingMs,
   null,
   "echantillons hors fenetre -> plus d'estimation",
 );
+
+// Cadence longue (un chapitre toutes les minutes) : la fenetre adaptative garde
+// tout l'historique de l'etape au lieu de jeter le point precedent apres 45 s.
+const longCadence = computeEta(
+  [etaSample(0, 0), etaSample(120, 2), etaSample(240, 4)],
+  240_000,
+  { adaptiveWindow: true },
+);
+assert.equal(
+  longCadence.remainingMs,
+  360_000,
+  "cadence > 45 s : 2 unites/120 s, 6 restantes -> 6 min",
+);
+assert.equal(longCadence.msPerUnit, 60_000, "cadence longue : duree par unite");
+
+// Un echantillon trop vieux (job bloque) n'est jamais extrapole indefiniment.
+assert.equal(
+  computeEta(
+    [etaSample(0, 0), etaSample(120, 2)],
+    120_000 + 31 * 60_000,
+    { adaptiveWindow: true },
+  ).remainingMs,
+  null,
+  "echantillon adaptatif trop vieux -> pas d'estimation",
+);
+
+// Une cadence deja longue repousse la limite : une longue fin de chapitre n'est
+// pas declaree perimee alors que le job progresse encore normalement.
+const longChapterAge = computeEta(
+  [etaSample(0, 0), etaSample(1800, 2)],
+  1800_000 + 40 * 60_000,
+  { adaptiveWindow: true },
+);
+assert.ok(
+  longChapterAge.remainingMs !== null && longChapterAge.remainingMs > 0,
+  "cadence de 30 min : l'echantillon n'est pas perime dans le chapitre suivant",
+);
+
+// Ancre de demarrage : un seul echantillon posterieur au debut du job suffit.
+const anchoredStart = computeEta([etaSample(10, 2)], 10_000, {
+  adaptiveWindow: true,
+  anchor: etaSample(0, 0),
+});
+assert.equal(
+  anchoredStart.remainingMs,
+  40_000,
+  "un echantillon + ancre de demarrage : 2 unites/10 s, 8 restantes -> 40 s",
+);
+assert.equal(anchoredStart.msPerUnit, 5_000, "ancre de demarrage : duree par unite");
+
+// Une ancre d'une autre etape est ignoree ; l'estimation repart de l'etape neuve.
+const staleAnchor = computeEta(
+  [etaSample(0, 0, 10, "a"), etaSample(1, 2, 10, "a"), etaSample(2, 3, 10, "b")],
+  2000,
+  { adaptiveWindow: true, anchor: etaSample(0, 0, 10, "a") },
+);
+assert.equal(staleAnchor.remainingMs, null, "ancre d'etape perimee + une seule mesure -> pas d'estimation");
+const newStage = computeEta(
+  [
+    etaSample(0, 0, 10, "a"),
+    etaSample(1, 2, 10, "a"),
+    etaSample(2, 3, 10, "b"),
+    etaSample(3, 5, 10, "b"),
+  ],
+  3000,
+  { adaptiveWindow: true, anchor: etaSample(0, 0, 10, "a") },
+);
+assert.equal(newStage.remainingMs, 2500, "nouvelle etape : 2 unites/s, 5 restantes -> 2.5 s");
+
+// Une ancre dont le total ne correspond pas est ignoree, jamais combinee.
+const mismatchedAnchor = computeEta(
+  [etaSample(0, 2, 10), etaSample(1, 4, 10)],
+  1000,
+  { adaptiveWindow: true, anchor: etaSample(0, 0, 20) },
+);
+assert.equal(mismatchedAnchor.remainingMs, 3000, "ancre de total different ignoree");
+
+// --- ETA : parsing de l'ancre de demarrage ------------------------------------
+// Une valeur ISO sans fuseau est UTC par convention du projet (jamais l'heure
+// locale du navigateur) ; une valeur invalide desactive simplement l'ancre.
+assert.equal(
+  etaStartTime("2026-01-01T00:00:00"),
+  Date.UTC(2026, 0, 1, 0, 0, 0),
+  "ISO sans fuseau -> interprete comme UTC",
+);
+assert.equal(
+  etaStartTime("2026-01-01T00:00:00.250"),
+  Date.UTC(2026, 0, 1, 0, 0, 0, 250),
+  "ISO sans fuseau avec millisecondes -> UTC",
+);
+assert.equal(
+  etaStartTime("2026-01-01T00:00:00+02:00"),
+  Date.UTC(2025, 11, 31, 22, 0, 0),
+  "ISO avec fuseau -> offset respecte",
+);
+assert.equal(etaStartTime("not-a-date"), null, "date invalide -> pas d'ancre");
+assert.equal(etaStartTime(""), null, "date vide -> pas d'ancre");
+assert.equal(etaStartTime(null), null, "date absente -> pas d'ancre");
 
 const structuredSample = etaSampleFromProgress(
   {

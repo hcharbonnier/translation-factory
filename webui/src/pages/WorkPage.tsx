@@ -167,13 +167,15 @@ function fetchConflicts(workId: string, stage: string): Promise<JobConflict[]> {
 export function JobProgressBlock({
   progress,
   status,
+  startedAt,
 }: {
   progress: JobProgress;
   status?: string;
+  startedAt?: string | null;
 }) {
   const { t, label } = useI18n();
   const running = status === "running";
-  const estimate = useJobEta(progress, running);
+  const estimate = useJobEta(progress, running, startedAt);
   const hasEtaTarget = etaSampleFromProgress(progress, 0) !== null;
   const { phase, current, total, message } = progress;
   const view = progressView(progress);
@@ -1245,7 +1247,11 @@ export function WorkPage() {
             </p>
             {(pipelineStatus === "running" || pipelineStatus === "paused") && pipelineJob?.progress && (
               <div className="mt-3 max-w-md">
-                <JobProgressBlock progress={pipelineJob.progress} status={pipelineStatus} />
+                <JobProgressBlock
+                  progress={pipelineJob.progress}
+                  status={pipelineStatus}
+                  startedAt={pipelineJob.started_at}
+                />
               </div>
             )}
             {pipelineJob?.error && (
@@ -1423,7 +1429,11 @@ export function WorkPage() {
                   {simple && <p className="text-xs text-ink-mute">{t(whatKey)}</p>}
 
                   {(status === "running" || status === "paused") && job?.progress && (
-                        <JobProgressBlock progress={job.progress} status={job.status} />
+                        <JobProgressBlock
+                          progress={job.progress}
+                          status={job.status}
+                          startedAt={job.started_at}
+                        />
                   )}
 
                   {job?.error && <p className="text-xs text-danger">{job.error}</p>}
@@ -1591,7 +1601,11 @@ export function WorkPage() {
                   {job.status === "running" || job.status === "paused" ? (
                     job.progress ? (
                       <div className="min-w-44">
-                    <JobProgressBlock progress={job.progress} status={status} />
+                    <JobProgressBlock
+                      progress={job.progress}
+                      status={status}
+                      startedAt={job.started_at}
+                    />
                       </div>
                     ) : (
                       "…"
