@@ -519,7 +519,7 @@ class JobManager:
         job_id = await self._create_job_locked(
             work_id, SEQUENCE_STAGE, coordinator_params, triggered_by
         )
-        task = asyncio.create_task(self._run_sequence(job_id, resume=False))
+        task = asyncio.create_task(self._run_sequence(job_id))
         self._tasks[job_id] = task
         await self._emit(
             work_id, {"kind": "job.created", "job_id": job_id, "stage": SEQUENCE_STAGE}
@@ -787,7 +787,7 @@ class JobManager:
                 # reprise relancera une tâche ; on attend sans consommer de CPU.
                 await asyncio.sleep(self._poll_interval)
 
-    async def _run_sequence(self, coordinator_id: int, *, resume: bool) -> None:
+    async def _run_sequence(self, coordinator_id: int) -> None:
         """Exécute la séquence : un job ordinaire par étape, strictement en série.
 
         Le plan des étapes candidates est figé au départ (l'ingestion n'est
@@ -810,25 +810,8 @@ class JobManager:
             plan = await pipeline_plan(self._session_factory, work_id, params)
             stages = list(plan.stages)
             skipped = list(plan.skipped)
-            if resume:
-                seq = dict((job.progress or {}).get("sequence") or {})
-                saved_stages = seq.get("stages")
-                if isinstance(saved_stages, list) and saved_stages:
-                    stages = [str(stage) for stage in saved_stages]
-                index = int(seq.get("index") or 0)
-                executed = [str(stage) for stage in (seq.get("completed") or [])]
-                skipped = [str(stage) for stage in (seq.get("skipped") or [])]
-                raw_children = seq.get("children") or {}
-                if isinstance(raw_children, dict):
-                    children = {
-                        str(stage): int(child) for stage, child in raw_children.items()
-                    }
-                    results = {
-                        stage: {"job_id": child, "status": "done"}
-                        for stage, child in children.items()
-                    }
             total = len(stages)
-            if not resume and not await self._begin_sequence(coordinator_id):
+            if not await self._begin_sequence(coordinator_id):
                 return
             await self._emit(
                 work_id,
@@ -857,9 +840,6 @@ class JobManager:
                 if status != "running":
                     return
                 stage = stages[index]
-                if stage in children:
-                    index += 1
-                    continue
                 # Plan recalculé **à l'étape** : chapitres, manifeste de gel,
                 # traduction en attente/couture, empreintes audit/export.
                 fresh = await pipeline_plan(self._session_factory, work_id, params)
