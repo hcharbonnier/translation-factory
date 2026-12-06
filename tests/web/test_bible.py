@@ -19,7 +19,7 @@ from factory.bible.synonyms import (
 )
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
-from factory.db.orm import AuditLog, Job, LlmBackend, LlmCall, Translation
+from factory.db.orm import AuditLog, Job, LlmBackend, LlmCall, LlmRole, Translation
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.llm import config_store as cs
@@ -539,6 +539,21 @@ async def test_synonyms_multi_one_call_per_active_model(harness: BibleHarness) -
     assert len(detail["llm_call_ids"]) == 2
     assert detail["ok"] == 2
     assert detail["errors"] == 0
+
+
+async def test_synonyms_multi_does_not_require_translator_role(harness: BibleHarness) -> None:
+    """L'action ne dépend que du rôle analyste, pas du traducteur configuré."""
+    backend_id = await _first_backend_id(harness)
+    await _seed_model(harness, "m/one", backend_id=backend_id)
+    async with harness.session_factory() as session:
+        role = await session.get(LlmRole, "translator")
+        assert role is not None
+        await session.delete(role)
+        await session.commit()
+
+    response = await _post_multi(harness)
+    assert response.status_code == 200, response.text
+    assert [p["model_name"] for p in response.json()["proposals"]] == ["m/one"]
 
 
 async def test_synonyms_multi_explicit_selection_and_cache(harness: BibleHarness) -> None:

@@ -90,6 +90,22 @@ async def bible_inputs(
     return bible, alias_index_of(bible), translator_cfg, settings.prompts_version
 
 
+async def bible_for_proposals(
+    session: AsyncSession, work_id: str, settings: Any
+) -> tuple[Bible, str]:
+    """Bible + version de prompt, **sans** exiger le rôle `translator`.
+
+    L'assistant synonymes multi-modèles interroge des modèles choisis par
+    l'admin, indépendamment de leur affectation à un rôle ; exiger `translator`
+    pour charger l'œuvre bloquerait l'action dans une configuration où seuls
+    l'analyste et les modèles ad hoc sont présents.
+    """
+    bible = await persist.load_bible(session, work_id)
+    if bible is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    return bible, settings.prompts_version
+
+
 def _target_of(
     row: Any, backend: Any
 ) -> synonyms_mod.SynonymModelTarget:
@@ -682,7 +698,7 @@ async def propose_synonyms_multi(
     sont rendus ; l'erreur HTTP n'arrive que si **tous** les modèles échouent.
     """
     settings = _settings_of(request)
-    bible, _, _, prompt_version = await bible_inputs(session, work_id, settings)
+    bible, prompt_version = await bible_for_proposals(session, work_id, settings)
     try:
         entity = await edit_mod.entity_or_404(session, work_id, entity_id)
     except EntityNotFound as exc:
