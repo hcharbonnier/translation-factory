@@ -729,15 +729,26 @@ describe("Model plan tab", () => {
 
   it("does not render a main independence warning in balanced mode", async () => {
     const plan = savedPlan();
-    plan.warnings = [];
+    plan.warnings = [
+      {
+        code: "judge_family_matches_main",
+        severity: "warning",
+        slot_id: "judge",
+        role: null,
+        message: "slot judge: model google/gemini-3 is close to the translator family.",
+        guidance: "Prefer a model from another family.",
+      },
+    ];
     mockApi(defaultState({ plan }));
     setup();
 
     await screen.findByText("Main");
+    // Other warnings still render generically.
+    expect(screen.getByText("Judge family close to the main model")).toBeTruthy();
     expect(
       screen.queryByText("Naming and review share the main model"),
     ).toBeNull();
-    // No warning means Apply stays enabled.
+    // No blocking warning means Apply stays enabled.
     expect(applyButton().disabled).toBe(false);
   });
 
