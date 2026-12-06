@@ -49,6 +49,8 @@ export function reasoningCompatibility(
       hard_bound: false,
       can_disable: false,
       reason: "unknown",
+      bound_kind: "none",
+      can_bound_reasoning: false,
     };
   }
   if (options.type === "budget_tokens") {
@@ -58,6 +60,8 @@ export function reasoningCompatibility(
       hard_bound: true,
       can_disable: !reasoningRefusesDisable(options),
       reason: "budget_tokens",
+      bound_kind: "hard",
+      can_bound_reasoning: true,
     };
   }
   if (options.type === "effort") {
@@ -67,6 +71,8 @@ export function reasoningCompatibility(
       hard_bound: false,
       can_disable: !reasoningRefusesDisable(options),
       reason: "effort_indicative",
+      bound_kind: "indicative",
+      can_bound_reasoning: false,
     };
   }
   if (options.type === "toggle") {
@@ -78,6 +84,8 @@ export function reasoningCompatibility(
         hard_bound: false,
         can_disable: false,
         reason: "reasoning_mandatory",
+        bound_kind: "none",
+        can_bound_reasoning: false,
       };
     }
     return {
@@ -86,6 +94,8 @@ export function reasoningCompatibility(
       hard_bound: false,
       can_disable: true,
       reason: "toggle",
+      bound_kind: "on_off",
+      can_bound_reasoning: false,
     };
   }
   return {
@@ -94,6 +104,8 @@ export function reasoningCompatibility(
     hard_bound: false,
     can_disable: false,
     reason: "unknown",
+    bound_kind: "none",
+    can_bound_reasoning: false,
   };
 }
 

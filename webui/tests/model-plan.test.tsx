@@ -52,6 +52,8 @@ const COMPAT_INCOMPATIBLE = {
   hard_bound: false,
   can_disable: false,
   reason: "unknown",
+  bound_kind: "none",
+  can_bound_reasoning: false,
 };
 
 const MODELS = [
@@ -79,6 +81,8 @@ const MODELS = [
       hard_bound: false,
       can_disable: true,
       reason: "effort_indicative",
+      bound_kind: "indicative",
+      can_bound_reasoning: false,
     },
   },
   {
@@ -95,6 +99,26 @@ const MODELS = [
       hard_bound: true,
       can_disable: true,
       reason: "budget_tokens",
+      bound_kind: "hard",
+      can_bound_reasoning: true,
+    },
+  },
+  {
+    id: 4,
+    model_name: "qwen/qwen3-toggle",
+    source: "manual",
+    backend_id: "b1",
+    known: true,
+    supports_structured_output: true,
+    reasoning_options: { type: "toggle" },
+    reasoning_compatibility: {
+      status: "compatible",
+      profile: "toggle",
+      hard_bound: false,
+      can_disable: true,
+      reason: "toggle",
+      bound_kind: "on_off",
+      can_bound_reasoning: false,
     },
   },
 ];
@@ -228,6 +252,12 @@ interface ApiState {
   saveError?: string;
   /** Roles dont l'endpoint d'impact renvoie 400 (conflit de projection). */
   impactErrorRoles?: string[];
+  /** Reponse de l'apercu live (sinon le plan persiste) ; peut dependre du corps. */
+  previewResponse?:
+    | ModelPlan
+    | ((body: Record<string, unknown>) => ModelPlan);
+  /** Latence simulee de l'apercu, par modele du slot traducteur. */
+  previewDelayByModel?: Record<string, number>;
 }
 
 interface RecordedCall {
@@ -252,6 +282,18 @@ function mockApi(state: ApiState) {
       return json({ models: state.models ?? MODELS });
     }
     if (path === "/api/llm/model-plan" && method === "GET") return json(state.plan);
+    if (path === "/api/llm/model-plan/preview" && method === "POST") {
+      const preview =
+        typeof state.previewResponse === "function"
+          ? state.previewResponse(body ?? {})
+          : state.previewResponse ?? state.plan;
+      const slots = (body?.slots ?? {}) as Record<string, { model?: string } | null>;
+      const delay = slots.translator?.model
+        ? state.previewDelayByModel?.[slots.translator.model] ?? 0
+        : 0;
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      return json(preview);
+    }
     if (path === "/api/llm/model-plan" && method === "PUT") {
       if (state.saveError) return json({ detail: state.saveError }, 400);
       state.plan = state.saveResponse;
@@ -421,6 +463,155 @@ describe("Model plan tab", () => {
     expect(applyButton().disabled).toBe(false);
   });
 
+  it("shows the on/off-only badge and warning on selection, before save", async () => {
+    const { calls } = mockApi(defaultState());
+    setup();
+
+    await screen.findByText("Translation");
+    fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3-toggle" } });
+
+    // Badge + avertissement derives localement : visibles sans Enregistrer.
+    expect(screen.getByText("on/off only")).toBeTruthy();
+    expect(
+      screen.getByText("on/off only: thinking ON is unbounded"),
+    ).toBeTruthy();
+    expect(screen.getByText(/qwen\/qwen3-toggle is on\/off only/i)).toBeTruthy();
+    expect(
+      screen.queryByText("hard bound"),
+    ).toBeNull();
+
+    // L'apercu backend est appele (source de verite), mais aucun PUT.
+    await waitFor(
+      () =>
+        expect(
+          calls.some(
+            (call) => call.method === "POST" && call.path === "/api/llm/model-plan/preview",
+          ),
+        ).toBe(true),
+      { timeout: 2000 },
+    );
+    expect(
+      calls.some((call) => call.method === "PUT" && call.path === "/api/llm/model-plan"),
+    ).toBe(false);
+    const preview = calls.find(
+      (call) => call.method === "POST" && call.path === "/api/llm/model-plan/preview",
+    );
+    expect(preview?.body?.slots).toMatchObject({
+      translator: { backend_id: "b1", model: "qwen/qwen3-toggle" },
+    });
+  });
+
+  it("previews projected role conflicts live without saving", async () => {
+    const preview = basePlan();
+    preview.warnings = [
+      {
+        code: "reasoning_incompatible",
+        severity: "error",
+        slot_id: "judge",
+        role: "reviewer",
+        message: "role reviewer: model toggle refuses stored effort",
+        guidance: null,
+      },
+    ];
+    const { calls } = mockApi(defaultState({ previewResponse: preview }));
+    setup();
+
+    await screen.findByText("Translation");
+    fireEvent.change(selects()[1], { target: { value: "b1:qwen/qwen3-toggle" } });
+
+    // Conflit projete : affiche et bloquant, avant tout Enregistrer.
+    expect(
+      (
+        await screen.findAllByText("Reasoning incompatible with this role", undefined, {
+          timeout: 2000,
+        })
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/reviewer/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Errors blocking apply")).toBeTruthy();
+    expect(
+      calls.some((call) => call.method === "PUT" && call.path === "/api/llm/model-plan"),
+    ).toBe(false);
+  });
+
+  it("debounces previews and ignores a stale response", async () => {
+    const previewFor = (body: Record<string, unknown>): ModelPlan => {
+      const slots = (body.slots ?? {}) as Record<string, { model?: string } | null>;
+      const model = slots.translator?.model;
+      const plan = basePlan();
+      plan.warnings =
+        model === "qwen/qwen3-toggle"
+          ? [
+              {
+                code: "reasoning_toggle_unbounded",
+                severity: "warning",
+                slot_id: "translator",
+                role: null,
+                message: "stale toggle preview",
+                guidance: null,
+              },
+            ]
+          : [
+              {
+                code: "selection_unavailable",
+                severity: "error",
+                slot_id: "translator",
+                role: null,
+                message: "fresh gemini preview",
+                guidance: null,
+              },
+            ];
+      return plan;
+    };
+    const { calls } = mockApi(
+      defaultState({
+        previewResponse: previewFor,
+        previewDelayByModel: {
+          "qwen/qwen3-toggle": 500,
+          "google/gemini-3": 0,
+        },
+      }),
+    );
+    setup();
+
+    await screen.findByText("Translation");
+    fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3-toggle" } });
+
+    // Attendre que le premier apercu soit parti (debounce 400 ms), puis
+    // changer encore : sa reponse tardive ne doit pas ecraser la nouvelle.
+    await waitFor(
+      () =>
+        expect(
+          calls.some(
+            (call) => call.method === "POST" && call.path === "/api/llm/model-plan/preview",
+          ),
+        ).toBe(true),
+      { timeout: 2000 },
+    );
+    fireEvent.change(selects()[0], { target: { value: "b1:google/gemini-3" } });
+
+    expect(
+      (
+        await screen.findAllByText("Selected model unavailable", undefined, {
+          timeout: 3000,
+        })
+      ).length,
+    ).toBeGreaterThan(0);
+    // La reponse obsolete (toggle) est ignoree ; l'avertissement local a
+    // disparu avec le choix budget.
+    expect(
+      screen.queryByText("on/off only: thinking ON is unbounded"),
+    ).toBeNull();
+    expect(screen.queryByText("stale toggle preview")).toBeNull();
+    // Debounce : le premier choix rapide n'a pas produit deux apercus distincts
+    // pour chaque frappe (au plus un par selection stabilisee).
+    expect(
+      calls.filter(
+        (call) => call.method === "POST" && call.path === "/api/llm/model-plan/preview",
+      ).length,
+    ).toBeLessThanOrEqual(2);
+  });
+
   it("shows warning severity, guidance and second-chance guidance", async () => {
     const plan = basePlan();
     plan.slots = plan.slots.map((slot) =>
@@ -473,7 +664,7 @@ describe("Model plan tab", () => {
     mockApi(defaultState({ plan }));
     setup();
 
-    expect(await screen.findByText("Reasoning cannot be bounded")).toBeTruthy();
+    expect(await screen.findByText("on/off only: thinking ON is unbounded")).toBeTruthy();
     expect(screen.getByText(/toggle models expose on\/off only/i)).toBeTruthy();
     // Error-severity warnings are shown both on their slot and next to the
     // Apply button (role + conflict), so there are several matches.

@@ -199,10 +199,16 @@ def test_reasoning_compatibility_classification() -> None:
     budget = reasoning_compatibility({"type": "budget_tokens", "min": 1024})
     assert budget.status == "compatible" and budget.hard_bound is True
     assert budget.can_disable is True
+    assert budget.bound_kind == "hard"
+    assert budget.can_bound_reasoning is True
+    assert budget.as_dict()["bound_kind"] == "hard"
+    assert budget.as_dict()["can_bound_reasoning"] is True
 
     effort = reasoning_compatibility({"type": "effort", "values": ["low", "high"]})
     assert effort.status == "indicative" and effort.hard_bound is False
     assert effort.can_disable is True
+    assert effort.bound_kind == "indicative"
+    assert effort.can_bound_reasoning is False
 
     # Un profil borne mais non desactivable reste borne ; `can_disable` le dit.
     mandatory_budget = reasoning_compatibility(
@@ -211,11 +217,18 @@ def test_reasoning_compatibility_classification() -> None:
     assert mandatory_budget.status == "compatible"
     assert mandatory_budget.hard_bound is True
     assert mandatory_budget.can_disable is False
+    assert mandatory_budget.bound_kind == "hard"
     mandatory_effort = reasoning_compatibility({"type": "effort", "mandatory": True})
     assert mandatory_effort.status == "indicative"
     assert mandatory_effort.can_disable is False
+    assert mandatory_effort.bound_kind == "indicative"
 
-    assert reasoning_compatibility({"type": "toggle"}).status == "compatible"
+    # Un toggle est `on_off` : le kill-switch existe, mais la pensee activee
+    # n'est pas plafonnee — le modele n'est jamais qualifie de « borne ».
+    toggle = reasoning_compatibility({"type": "toggle"})
+    assert toggle.status == "compatible"
+    assert toggle.bound_kind == "on_off"
+    assert toggle.can_bound_reasoning is False
 
     for options in (
         {"type": "toggle", "mandatory": True},
@@ -231,9 +244,11 @@ def test_reasoning_compatibility_classification() -> None:
         assert compat.status == "incompatible", options
         assert compat.reason == "reasoning_mandatory", options
         assert compat.can_disable is False
+        assert compat.bound_kind == "none", options
 
     unknown = reasoning_compatibility(None)
     assert unknown.status == "incompatible" and unknown.reason == "unknown"
+    assert unknown.bound_kind == "none"
     assert reasoning_compatibility({"type": "other"}).reason == "unknown"
 
 

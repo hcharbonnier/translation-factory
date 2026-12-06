@@ -137,7 +137,7 @@ describe("Roles reasoning guardrail", () => {
   it("blocks saving when an unknown model is used with reasoning on", async () => {
     setup();
     await screen.findAllByText("judge");
-    expect(await screen.findByText("non compatible")).toBeTruthy();
+    expect(await screen.findByText("incompatible")).toBeTruthy();
     expect(saveButton().disabled).toBe(false);
 
     fireEvent.change(screen.getAllByRole("combobox")[1], { target: { value: "on" } });
@@ -153,7 +153,7 @@ describe("Roles reasoning guardrail", () => {
     mockFetch("m/effort", { type: "effort", values: ["low", "high"] });
     setup();
     await screen.findAllByText("judge");
-    expect(await screen.findByText("indicative")).toBeTruthy();
+    expect(await screen.findByText("indicative bound")).toBeTruthy();
 
     fireEvent.change(screen.getAllByRole("combobox")[1], { target: { value: "on" } });
 

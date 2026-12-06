@@ -797,6 +797,12 @@ class ReasoningCompatibilityOut(BaseModel):
     `status` : `compatible` (borne dure ou bascule fiable), `indicative`
     (effort seulement, borne douce) ou `incompatible` (profil inconnu ou
     raisonnement impose). `reason` est une cle stable traduite par l'UI.
+
+    `bound_kind` porte le vocabulaire commun backend/UI : `hard` (budget de
+    tokens, borne graduee), `indicative` (effort, borne douce), `on_off`
+    (bascule fiable : pensee activee **non plafonnee**, jamais « bornee ») ou
+    `none`. `can_bound_reasoning` n'est vrai que pour une borne graduee (`hard`) ;
+    `hard_bound` reste expose pour la retro-compatibilite.
     """
 
     status: str
@@ -804,6 +810,8 @@ class ReasoningCompatibilityOut(BaseModel):
     hard_bound: bool = False
     can_disable: bool = False
     reason: str = ""
+    bound_kind: str = "none"
+    can_bound_reasoning: bool = False
 
 
 class ModelOut(BaseModel):
@@ -941,8 +949,9 @@ class ModelPlanSelectionOut(BaseModel):
     available: bool = True
     reasoning_options: dict[str, Any] | None = None
     reasoning_compatibility: ReasoningCompatibilityOut | None = None
-    #: Borne **dure** du raisonnement (budget_tokens) ; faux pour `toggle` et
-    #: `effort` — l'UI affiche « raisonnement non bornable » sur `toggle`.
+    #: Borne **graduee** du raisonnement (budget_tokens uniquement) ; faux pour
+    #: `toggle` (on/off seulement) et `effort` (indicative) — l'UI affiche
+    #: « on/off only » et ne dit jamais « borne » pour un toggle.
     can_bound_reasoning: bool = False
 
 

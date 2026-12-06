@@ -671,15 +671,26 @@ function modelCompatibility(
   return model.reasoning_compatibility ?? reasoningCompatibility(model.reasoning_options);
 }
 
+function boundKind(compat: ReasoningCompatibility): "hard" | "indicative" | "on_off" | "none" {
+  if (compat.bound_kind) return compat.bound_kind;
+  // Repli pour une reponse backend anterieure au vocabulaire `bound_kind`.
+  if (compat.status === "incompatible") return "none";
+  if (compat.hard_bound) return "hard";
+  return compat.reason === "toggle" ? "on_off" : "indicative";
+}
+
 function compatibilityTone(compat: ReasoningCompatibility): "ok" | "warn" | "danger" {
-  if (compat.status === "compatible") return "ok";
-  if (compat.status === "indicative") return "warn";
+  const kind = boundKind(compat);
+  if (kind === "hard") return "ok";
+  if (kind === "indicative" || kind === "on_off") return "warn";
   return "danger";
 }
 
 function compatibilityBadgeKey(compat: ReasoningCompatibility): string {
-  if (compat.status === "compatible") return "models.models.compat.badge_compatible";
-  if (compat.status === "indicative") return "models.models.compat.badge_indicative";
+  const kind = boundKind(compat);
+  if (kind === "hard") return "models.models.compat.badge_hard";
+  if (kind === "indicative") return "models.models.compat.badge_indicative";
+  if (kind === "on_off") return "models.models.compat.badge_on_off";
   return "models.models.compat.badge_incompatible";
 }
 
@@ -699,9 +710,9 @@ function compatibilityReasonKey(compat: ReasoningCompatibility): string {
 }
 
 /**
- * Badge de garde de raisonnement : borne dure (ok), indicative (warn) ou non
- * compatible (danger). L'explication n'est affichee que lorsqu'elle informe
- * vraiment (indicative / incompatible).
+ * Badge de garde de raisonnement : borne dure graduee (ok), indicative ou
+ * on/off seulement (warn), ou non compatible (danger). L'explication est
+ * affichee des que le modele n'offre pas de borne graduee.
  */
 function ReasoningCompatibilityNote({
   t,
@@ -715,7 +726,7 @@ function ReasoningCompatibilityNote({
   return (
     <div className={className}>
       <Chip tone={compatibilityTone(compat)}>{t(compatibilityBadgeKey(compat))}</Chip>
-      {compat.status !== "compatible" && (
+      {boundKind(compat) !== "hard" && (
         <p className="mt-1 text-xs text-ink-mute">{t(compatibilityReasonKey(compat))}</p>
       )}
       {!compat.can_disable && compat.status !== "incompatible" && (

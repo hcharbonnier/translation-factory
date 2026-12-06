@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T01:24:22.630Z",
+  "generated_at": "2026-12-06T01:42:28.433Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -5245,8 +5245,18 @@
       "help": "models.plan"
     },
     "models.plan.warning.reasoning_toggle_unbounded": {
-      "text": "Reasoning cannot be bounded",
-      "context": "Title of the warning for a toggle-reasoning model whose level cannot be bounded.",
+      "text": "on/off only: thinking ON is unbounded",
+      "context": "Title of the warning for a toggle-reasoning model: thinking OFF is a hard bound, thinking ON is unbounded.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.toggle_unbounded_message": {
+      "text": "slot {slot}: model {model} is on/off only; thinking ON is unbounded (thinking OFF is a hard bound).",
+      "context": "Instant local warning for a toggle-reasoning model; {slot} and {model} name the slot and model.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.toggle_unbounded_guidance": {
+      "text": "Choose a budget_tokens model for a graded bound, or an effort model for an indicative bound.",
+      "context": "Guidance shown with the on/off-only toggle warning.",
       "help": "models.plan"
     },
     "models.plan.warning.reasoning_incompatible": {
@@ -5605,17 +5615,27 @@
       "help": "models.thinking"
     },
     "models.models.compat.badge_compatible": {
-      "text": "bounded",
-      "context": "Badge on a model whose reasoning can be bounded (hard budget or a reliable on/off switch).",
+      "text": "hard bound",
+      "context": "Badge on a model whose reasoning accepts a hard token budget.",
+      "help": "models.thinking"
+    },
+    "models.models.compat.badge_hard": {
+      "text": "hard bound",
+      "context": "Badge on a budget_tokens model: the reasoning level is capped by a token budget.",
       "help": "models.thinking"
     },
     "models.models.compat.badge_indicative": {
-      "text": "indicative",
+      "text": "indicative bound",
       "context": "Badge on an effort-only model: reasoning is guided, not hard-capped.",
       "help": "models.thinking"
     },
+    "models.models.compat.badge_on_off": {
+      "text": "on/off only",
+      "context": "Badge on a toggle model: thinking can be disabled, but thinking ON is not bounded.",
+      "help": "models.thinking"
+    },
     "models.models.compat.badge_incompatible": {
-      "text": "non compatible",
+      "text": "incompatible",
       "context": "Badge on a model that cannot bound its reasoning (unknown profile or mandatory reasoning).",
       "help": "models.thinking"
     },
@@ -5630,8 +5650,8 @@
       "help": "models.thinking"
     },
     "models.models.compat.toggle": {
-      "text": "On/off model: reasoning can be disabled, so it is bounded.",
-      "context": "Explanation for a toggle profile that honors the kill-switch.",
+      "text": "On/off only: thinking ON is unbounded; thinking OFF is a hard bound. Choose a budget_tokens model for a graded bound, or an effort model for an indicative bound.",
+      "context": "Explanation for a toggle profile that honors the kill-switch but offers no graded bound.",
       "help": "models.thinking"
     },
     "models.models.compat.mandatory": {

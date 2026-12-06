@@ -1340,6 +1340,19 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       **116 tests webui** verts, build/i18n OK. Ne pas confondre avec l'éditeur par rôle
       existant : le plan ne remplace pas les réglages fins, il ne propage que le couple
       backend/modèle.
+- [x] **Plan de modèles : aperçu live + vocabulaire de borne unique (06/12/2026)** :
+      `POST /api/llm/model-plan/preview` (même corps que le PUT, **non persistant** : aucun
+      `app_settings`, aucun rôle, `config_version` inchangé, aucun audit) renvoie la même vue
+      et les mêmes avertissements, conflits projetés compris. L'UI l'appelle **débouncée**
+      (~400 ms) à chaque sélection/surcharge, affiche immédiatement le badge et l'avertissement
+      `toggle` dérivés localement, et ignore les réponses obsolètes (séquence). Vocabulaire
+      aligné : `bound_kind` (`hard` budget / `indicative` effort / `on_off` toggle / `none`),
+      `can_disable`, `can_bound_reasoning` (borne graduée seulement) ; badges « hard bound »,
+      « indicative bound », « on/off only », « incompatible » — un toggle n'est **jamais**
+      dit « borné » ; texte `reasoning_toggle_unbounded` = « on/off only: thinking ON is
+      unbounded… ». Preuves : `tests/unit/test_roles.py`, `tests/web/test_llm_config.py`,
+      `tests/web/test_model_plan.py` (aperçu non persistant, conflits projetés),
+      `webui/tests/model-plan.test.tsx` (live avant Save, badges, debounce/race).
 - [x] **Déployé (06/12/2026, constat corrigé)** : le plan de modèles est fusionné dans
       `litellm` et le conteneur `tf-web` tourne désormais
       `translation-factory:litellm-98aab1e`, qui l'inclut. Aucune migration : le plan reste

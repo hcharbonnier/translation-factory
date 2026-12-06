@@ -550,8 +550,15 @@ async def test_role_reasoning_guardrail_rejects_unbounded_model(
             "hard_bound": False,
             "can_disable": False,
             "reason": "unknown",
+            "bound_kind": "none",
+            "can_bound_reasoning": False,
         }
         assert catalog["m/budget"]["reasoning_compatibility"]["hard_bound"] is True
+        assert catalog["m/budget"]["reasoning_compatibility"]["bound_kind"] == "hard"
+        assert (
+            catalog["m/budget"]["reasoning_compatibility"]["can_bound_reasoning"]
+            is True
+        )
 
         refused = await client.put(
             "/api/llm/roles/judge",

@@ -80,6 +80,19 @@ async def _save_plan(
     )
 
 
+async def _preview_plan(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    slots: dict[str, dict[str, str] | None],
+    overrides: dict[str, bool] | None = None,
+) -> httpx.Response:
+    return await client.post(
+        "/api/llm/model-plan/preview",
+        headers=headers,
+        json={"slots": slots, "overrides": overrides or {}},
+    )
+
+
 def _selection(backend_id: str, model: str) -> dict[str, str]:
     return {"backend_id": backend_id, "model": model}
 
@@ -260,6 +273,130 @@ async def test_family_second_chance_and_toggle_warnings(client: httpx.AsyncClien
         if warning["code"] == "second_chance_matches_translator"
     )
     assert second["guidance"] == body["second_chance_guidance"]
+
+
+async def test_preview_returns_live_warnings_without_persisting(
+    client: httpx.AsyncClient, app: Any
+) -> None:
+    """L'apercu projette la vue complete sans ecrire plan, role ni version.
+
+    Il porte aussi le vocabulaire de borne : un modele `toggle` est `on_off`,
+    jamais « borne » (`can_bound_reasoning` faux).
+    """
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    toggle = {"type": "toggle"}
+    for model in ("qwen/qwen3-max", "qwen/qwen3-judge"):
+        await _add_model(client, headers, backend_id, model, toggle)
+
+    before_version = (
+        await client.get("/api/llm/versions", headers=headers)
+    ).json()["current_version"]
+    preview = await _preview_plan(
+        client,
+        headers,
+        {
+            "translator": _selection(backend_id, "qwen/qwen3-max"),
+            "judge": _selection(backend_id, "qwen/qwen3-judge"),
+            "second_chance": _selection(backend_id, "qwen/qwen3-max"),
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    codes = [warning["code"] for warning in body["warnings"]]
+    assert codes.count("reasoning_toggle_unbounded") == 3
+    assert "judge_family_matches_translator" in codes
+    assert "second_chance_matches_translator" in codes
+    slots = {slot["id"]: slot for slot in body["slots"]}
+    compat = slots["translator"]["selected"]["reasoning_compatibility"]
+    assert compat["status"] == "compatible"
+    assert compat["bound_kind"] == "on_off"
+    assert compat["hard_bound"] is False
+    assert compat["can_bound_reasoning"] is False
+    assert slots["translator"]["selected"]["can_bound_reasoning"] is False
+
+    # Aucune ecriture : plan toujours vide, aucun role assigne, version stable.
+    assert (await _plan(client, headers))["slots"][0]["selected"] is None
+    roles = await _roles(client, headers)
+    assert not any(role["assigned"] for role in roles.values())
+    after_version = (
+        await client.get("/api/llm/versions", headers=headers)
+    ).json()["current_version"]
+    assert after_version == before_version
+    async with app.state.session_factory() as session:
+        assert await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY) is None
+        rows = list(await session.scalars(select(AuditLog)))
+    assert all(row.action != "llm.model_plan.saved" for row in rows)
+
+
+async def test_preview_surfaces_projected_role_conflicts_before_save(
+    client: httpx.AsyncClient, app: Any
+) -> None:
+    """Un conflit projete (toggle + effort stocke) est visible des l'apercu."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(
+        client,
+        headers,
+        backend_id,
+        "m/effort",
+        {"type": "effort", "values": ["low", "high"]},
+    )
+    await _add_model(client, headers, backend_id, "m/toggle", {"type": "toggle"})
+    assigned = await client.put(
+        "/api/llm/roles/reviewer",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/effort",
+            "thinking": True,
+            "reasoning_effort": "low",
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    preview = await _preview_plan(
+        client, headers, {"judge": _selection(backend_id, "m/toggle")}
+    )
+    assert preview.status_code == 200, preview.text
+    conflicts = [
+        warning
+        for warning in preview.json()["warnings"]
+        if warning["code"] == "reasoning_incompatible"
+    ]
+    reviewer = next(
+        (warning for warning in conflicts if warning["role"] == "reviewer"), None
+    )
+    assert reviewer is not None
+    assert reviewer["severity"] == "error"
+    assert reviewer["slot_id"] == "judge"
+
+    # L'apercu n'a rien persiste ni applique.
+    assert (await _plan(client, headers))["slots"][0]["selected"] is None
+    assert (await _roles(client, headers))["reviewer"]["model"] == "m/effort"
+    async with app.state.session_factory() as session:
+        assert await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY) is None
+
+
+async def test_preview_rejects_unknown_slot_or_override(client: httpx.AsyncClient) -> None:
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(client, headers, backend_id, "m/known")
+
+    unknown_slot = await _preview_plan(
+        client, headers, {"pirate": _selection(backend_id, "m/known")}
+    )
+    assert unknown_slot.status_code == 400
+    unknown_override = await _preview_plan(
+        client,
+        headers,
+        {"translator": _selection(backend_id, "m/known")},
+        overrides={"pirate": True},
+    )
+    assert unknown_override.status_code == 400
 
 
 async def test_reasoning_guardrail_is_surfaced_and_blocks_apply(
@@ -708,6 +845,13 @@ async def test_model_plan_permissions_csrf_and_audit(
         )
     ).status_code == 403
     assert (
+        await client.post(
+            "/api/llm/model-plan/preview",
+            headers=reader,
+            json={"slots": {}, "overrides": {}},
+        )
+    ).status_code == 403
+    assert (
         await client.post("/api/llm/model-plan/apply", headers=reader)
     ).status_code == 403
 
@@ -717,6 +861,13 @@ async def test_model_plan_permissions_csrf_and_audit(
             "/api/llm/model-plan", headers=editor, json={"slots": {}, "overrides": {}}
         )
     ).status_code == 403
+    assert (
+        await client.post(
+            "/api/llm/model-plan/preview",
+            headers=editor,
+            json={"slots": {}, "overrides": {}},
+        )
+    ).status_code == 403
 
     admin = await login(client, "admin", "admin")
     no_csrf = dict(admin)
@@ -724,6 +875,13 @@ async def test_model_plan_permissions_csrf_and_audit(
     assert (
         await client.put(
             "/api/llm/model-plan", headers=no_csrf, json={"slots": {}, "overrides": {}}
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            "/api/llm/model-plan/preview",
+            headers=no_csrf,
+            json={"slots": {}, "overrides": {}},
         )
     ).status_code == 403
     assert (

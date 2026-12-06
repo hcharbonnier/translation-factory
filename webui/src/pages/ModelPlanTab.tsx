@@ -8,7 +8,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   api,
   type LlmBackendInfo,
@@ -26,6 +26,7 @@ import {
 } from "../api";
 import { useConfirm, HelpNote } from "../help";
 import { useI18n } from "../i18n";
+import { reasoningCompatibility } from "./modelReasoning";
 import {
   Button,
   Checkbox,
@@ -55,15 +56,26 @@ function decodeChoice(value: string): ModelPlanSelection | null {
   return { backend_id: value.slice(0, split), model: value.slice(split + 1) };
 }
 
+function boundKind(compat: ReasoningCompatibility): "hard" | "indicative" | "on_off" | "none" {
+  if (compat.bound_kind) return compat.bound_kind;
+  // Repli pour une reponse backend anterieure au vocabulaire `bound_kind`.
+  if (compat.status === "incompatible") return "none";
+  if (compat.hard_bound) return "hard";
+  return compat.reason === "toggle" ? "on_off" : "indicative";
+}
+
 function compatibilityTone(compat: ReasoningCompatibility): "ok" | "warn" | "danger" {
-  if (compat.status === "compatible") return "ok";
-  if (compat.status === "indicative") return "warn";
+  const kind = boundKind(compat);
+  if (kind === "hard") return "ok";
+  if (kind === "indicative" || kind === "on_off") return "warn";
   return "danger";
 }
 
 function compatibilityBadgeKey(compat: ReasoningCompatibility): string {
-  if (compat.status === "compatible") return "models.models.compat.badge_compatible";
-  if (compat.status === "indicative") return "models.models.compat.badge_indicative";
+  const kind = boundKind(compat);
+  if (kind === "hard") return "models.models.compat.badge_hard";
+  if (kind === "indicative") return "models.models.compat.badge_indicative";
+  if (kind === "on_off") return "models.models.compat.badge_on_off";
   return "models.models.compat.badge_incompatible";
 }
 
@@ -99,6 +111,12 @@ export function ModelPlanTab({
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const [applyResult, setApplyResult] = useState<ModelPlanApply | null>(null);
+  // Apercu **non persistant** du plan projete : source de verite des
+  // avertissements « live » (famille, toggle, conflits de role projetes) tant
+  // que les changements ne sont pas enregistres.
+  const [previewView, setPreviewView] = useState<ModelPlan | null>(null);
+  // Sequence de requete : une reponse tardive d'un ancien choix est ignoree.
+  const previewSeq = useRef(0);
   // Erreurs du pre-vol d'impact (une par role refuse), affichees pres du bouton
   // Appliquer : la banniere de page est loin et ne nomme pas toujours le role.
   const [preflightErrors, setPreflightErrors] = useState<string[]>([]);
@@ -120,6 +138,45 @@ export function ModelPlanTab({
     // Un refetch du plan (extern edit, save, apply) invalide un ancien pre-vol.
     setPreflightErrors([]);
   }, [plan.data]);
+
+  // Apercu live, debounce court : toute selection / surcharge modifiee est
+  // projetee par le backend **sans ecriture**. Le backend reste la source de
+  // verite des conflits projetes ; la sequence ignore les reponses obsoletes.
+  useEffect(() => {
+    if (!plan.data) return;
+    if (!dirty) {
+      previewSeq.current += 1;
+      setPreviewView(null);
+      return;
+    }
+    const body: ModelPlanInput = {
+      slots: Object.fromEntries(
+        plan.data.slots.map((slot) => [slot.id, selections[slot.id] ?? null]),
+      ),
+      overrides: Object.fromEntries(
+        Object.entries(overrides).filter(([, value]) => value),
+      ),
+    };
+    const requestId = previewSeq.current + 1;
+    previewSeq.current = requestId;
+    // Pas d'avertissement d'un choix precedent pendant le debounce.
+    setPreviewView(null);
+    const timer = setTimeout(() => {
+      void api<ModelPlan>("/llm/model-plan/preview", {
+        method: "POST",
+        body: JSON.stringify(body),
+      })
+        .then((data) => {
+          if (previewSeq.current === requestId) setPreviewView(data);
+        })
+        .catch((err) => {
+          if (previewSeq.current === requestId) {
+            onError(err instanceof Error ? err.message : t("models.error"));
+          }
+        });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [dirty, selections, overrides, plan.data]);
 
   const invalidateAfterApply = () => {
     void queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
@@ -305,9 +362,59 @@ export function ModelPlanTab({
     apply.mutate();
   }
 
+  // Avertissement `toggle` derive **localement** du profil publie : il s'affiche
+  // des la selection, sans attendre l'apercu backend (400 ms). Le backend reste
+  // la source de verite ; le doublon eventuel est fusionne ci-dessous.
+  function localToggleWarnings(): ModelPlanWarning[] {
+    const warnings: ModelPlanWarning[] = [];
+    for (const slot of plan.data?.slots ?? []) {
+      const selection = selections[slot.id];
+      if (!selection) continue;
+      const entry = catalogEntry(selection);
+      if (!entry) continue;
+      const compat =
+        entry.reasoning_compatibility ??
+        reasoningCompatibility(entry.reasoning_options);
+      if (boundKind(compat) !== "on_off") continue;
+      warnings.push({
+        code: "reasoning_toggle_unbounded",
+        severity: "warning",
+        slot_id: slot.id,
+        role: null,
+        message: t("models.plan.warning.toggle_unbounded_message", {
+          slot: slot.id,
+          model: selection.model,
+        }),
+        guidance: t("models.plan.warning.toggle_unbounded_guidance"),
+      });
+    }
+    return warnings;
+  }
+
+  function mergeWarnings(
+    base: ModelPlanWarning[],
+    extra: ModelPlanWarning[],
+  ): ModelPlanWarning[] {
+    const seen = new Set<string>();
+    const merged: ModelPlanWarning[] = [];
+    for (const warning of [...base, ...extra]) {
+      const key = `${warning.code}|${warning.slot_id ?? ""}|${warning.role ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(warning);
+    }
+    return merged;
+  }
+
+  // Tant que le plan local n'est pas enregistre, l'apercu (ou son repli local
+  // instantane) fait foi ; une fois enregistre, la vue persistee suffit.
+  const activeWarnings: ModelPlanWarning[] = dirty
+    ? mergeWarnings(previewView?.warnings ?? [], localToggleWarnings())
+    : (plan.data?.warnings ?? []);
+  const displayView: ModelPlan | null = dirty && previewView ? previewView : plan.data;
   const warningsBySlot = (slotId: string): ModelPlanWarning[] =>
-    (plan.data?.warnings ?? []).filter((warning) => warning.slot_id === slotId);
-  const globalWarnings: ModelPlanWarning[] = (plan.data?.warnings ?? []).filter(
+    activeWarnings.filter((warning) => warning.slot_id === slotId);
+  const globalWarnings: ModelPlanWarning[] = activeWarnings.filter(
     (warning) => warning.slot_id === null,
   );
 
@@ -336,10 +443,12 @@ export function ModelPlanTab({
   const hasSelection = (plan.data?.slots ?? []).some(
     (slot) => selections[slot.id] !== null && selections[slot.id] !== undefined,
   );
+  const displayRoles: ModelPlanRole[] = displayView?.roles ?? plan.data?.roles ?? [];
   // Les erreurs du plan (selection indisponible, raisonnement incompatible)
   // bloquent l'application, comme le fait le backend ; les avertissements
-  // souples, non.
-  const blockingWarnings = (plan.data?.warnings ?? []).filter(
+  // souples, non. Tant que le plan local n'est pas enregistre, l'apercu live
+  // fait foi : un conflit projete bloque deja avant le Save.
+  const blockingWarnings = activeWarnings.filter(
     (warning) => warning.severity === "error",
   );
   const applyBlocked = blockingWarnings.length > 0;
@@ -373,12 +482,17 @@ export function ModelPlanTab({
         <div className="space-y-4">
           {plan.data.slots.map((slot) => {
             const local = selectionInfo(slot);
+            // Details du slot projete (apercu) tant que le plan local differe.
+            const shown =
+              (dirty && previewView
+                ? previewView.slots.find((candidate) => candidate.id === slot.id)
+                : undefined) ?? slot;
             const info =
               local &&
-              slot.selected &&
-              slot.selected.backend_id === local.backend_id &&
-              slot.selected.model === local.model
-                ? slot.selected
+              shown.selected &&
+              shown.selected.backend_id === local.backend_id &&
+              shown.selected.model === local.model
+                ? shown.selected
                 : null;
             const entry = catalogEntry(local);
             const compat = info?.reasoning_compatibility ?? entry?.reasoning_compatibility ?? null;
@@ -565,10 +679,10 @@ export function ModelPlanTab({
             </tr>
           </thead>
           <tbody>
-            {plan.data.roles.length === 0 ? (
+            {displayRoles.length === 0 ? (
               <TEmpty colSpan={4}>-</TEmpty>
             ) : (
-              plan.data.roles.map((role) => (
+              displayRoles.map((role) => (
                 <RoleRow
                   key={role.role}
                   role={role}
@@ -583,7 +697,7 @@ export function ModelPlanTab({
         <Collapsible className="mt-4" summary={t("models.plan.advanced")}>
           <p className="mb-3 text-xs text-ink-mute">{t("models.plan.advanced_hint")}</p>
           <div className="grid gap-2 sm:grid-cols-2">
-            {plan.data.roles.map((role) => (
+            {displayRoles.map((role) => (
               <Checkbox
                 key={role.role}
                 label={

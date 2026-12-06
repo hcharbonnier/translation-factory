@@ -273,25 +273,10 @@ async def save_plan(
     une surcharge ne peut viser qu'un role couvert par un slot. Aucun bump de
     `config_version` : le plan seul n'invalide rien.
     """
-    unknown = sorted(set(selections) - set(SLOT_BY_ID))
-    if unknown:
-        raise cs.ConfigError(
-            f"slot inconnu : {', '.join(unknown)} "
-            f"(attendu : {', '.join(SLOT_BY_ID)})"
-        )
-    unknown_roles = sorted(set(overrides) - set(PLAN_ROLES))
-    if unknown_roles:
-        raise cs.ConfigError(
-            f"role inconnu pour une surcharge : {', '.join(unknown_roles)} "
-            f"(attendu : {', '.join(PLAN_ROLES)})"
-        )
-    slots: dict[str, PlanSelection] = {}
-    for slot_id, selection in selections.items():
-        if selection is None:
-            continue
+    slots = _validated_slots(selections, overrides)
+    for selection in slots.values():
         await validate_selection(session, selection)
-        slots[slot_id] = selection
-    normalized = {role: True for role, value in overrides.items() if value}
+    normalized = _normalized_overrides(overrides)
     payload: dict[str, Any] = {
         "version": MODEL_PLAN_VERSION,
         "slots": {
@@ -311,6 +296,60 @@ async def save_plan(
         row.updated_at = utcnow()
     await session.flush()
     return ModelPlan(slots=slots, overrides=normalized)
+
+
+def _validated_slots(
+    selections: dict[str, PlanSelection | None],
+    overrides: dict[str, bool],
+) -> dict[str, PlanSelection]:
+    """Valide les noms de slots/roles et rend les selections non nulles.
+
+    Le corps est autoritaire : un slot absent ou `None` est efface. Aucune
+    selection n'est inventee ni normalisee ; l'existence du modele est validee a
+    part (`validate_selection` pour la sauvegarde, `plan_view` pour l'apercu).
+    """
+    unknown = sorted(set(selections) - set(SLOT_BY_ID))
+    if unknown:
+        raise cs.ConfigError(
+            f"slot inconnu : {', '.join(unknown)} "
+            f"(attendu : {', '.join(SLOT_BY_ID)})"
+        )
+    unknown_roles = sorted(set(overrides) - set(PLAN_ROLES))
+    if unknown_roles:
+        raise cs.ConfigError(
+            f"role inconnu pour une surcharge : {', '.join(unknown_roles)} "
+            f"(attendu : {', '.join(PLAN_ROLES)})"
+        )
+    return {
+        slot_id: selection
+        for slot_id, selection in selections.items()
+        if selection is not None
+    }
+
+
+def _normalized_overrides(overrides: dict[str, bool]) -> dict[str, bool]:
+    return {role: True for role, value in overrides.items() if value}
+
+
+async def preview_plan_view(
+    session: AsyncSession,
+    *,
+    selections: dict[str, PlanSelection | None],
+    overrides: dict[str, bool],
+) -> dict[str, Any]:
+    """Apercu **non persistant** du plan projete (meme corps que le PUT).
+
+    Construit le plan en memoire, puis appelle exactement `plan_view` : les
+    avertissements projetes (famille, `toggle`, garde de raisonnement) et les
+    erreurs bloquantes sont donc les memes que ceux d'une sauvegarde, sans
+    ecrire `app_settings`, aucun role, ni bumper `config_version`. Aucun audit
+    n'est journalise (l'apercu n'est pas une action).
+    """
+    plan = ModelPlan(
+        slots=_validated_slots(selections, overrides),
+        overrides=_normalized_overrides(overrides),
+    )
+    return await plan_view(session, plan)
 
 
 async def plan_view(
@@ -369,13 +408,12 @@ async def plan_view(
                         SEVERITY_WARNING,
                         slot_id=slot.id,
                         message=(
-                            f"slot `{slot.id}`: model `{selection.model}` uses a toggle "
-                            "reasoning profile; the reasoning level cannot be bounded."
+                            f"slot `{slot.id}`: model `{selection.model}` is on/off only; "
+                            "thinking ON is unbounded (thinking OFF is a hard bound)."
                         ),
                         guidance=(
-                            "Toggle models expose on/off only. Choose a budget_tokens "
-                            "model for a hard bound or an effort model for an "
-                            "indicative bound."
+                            "Choose a budget_tokens model for a graded bound, or an "
+                            "effort model for an indicative bound."
                         ),
                     )
                 )
@@ -603,7 +641,7 @@ def _selection_details(
         "available": row is not None and row.active,
         "reasoning_options": options,
         "reasoning_compatibility": compat.as_dict(),
-        "can_bound_reasoning": compat.hard_bound,
+        "can_bound_reasoning": compat.can_bound_reasoning,
         "profile_type": profile_type,
     }
 

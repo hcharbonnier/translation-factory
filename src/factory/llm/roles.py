@@ -202,6 +202,21 @@ REASONING_REASON_TOGGLE = "toggle"
 REASONING_REASON_MANDATORY = "reasoning_mandatory"
 REASONING_REASON_UNKNOWN = "unknown"
 
+#: Nature de la borne de raisonnement — vocabulaire unique partage backend/UI.
+#:
+#: - `hard` : budget de tokens (borne **dure**, graduee) ;
+#: - `indicative` : effort seul (borne **douce**, non plafonnante) ;
+#: - `on_off` : bascule on/off fiable (kill-switch disponible, pas de borne
+#:   graduee : la pensee activee n'est **pas** plafonnee) ;
+#: - `none` : aucune borne exploitable (profil inconnu, raisonnement impose).
+#:
+#: `hard_bound` reste expose pour la retro-compatibilite ; `can_bound_reasoning`
+#: est le seul drapeau « borne graduee » (vrai uniquement pour `hard`).
+BOUND_KIND_HARD = "hard"
+BOUND_KIND_INDICATIVE = "indicative"
+BOUND_KIND_ON_OFF = "on_off"
+BOUND_KIND_NONE = "none"
+
 
 @dataclass(frozen=True)
 class ReasoningCompatibility:
@@ -211,6 +226,11 @@ class ReasoningCompatibility:
     (`config_store`) et l'exposition catalogue (webui) : un modele qui ne peut
     pas borner son raisonnement doit etre visible comme tel, et un role qui
     demanderait ce raisonnement doit etre refuse.
+
+    `bound_kind` porte le vocabulaire commun (`hard`, `indicative`, `on_off`,
+    `none`) : un profil `toggle` est `on_off`, **jamais** « borne », meme si le
+    kill-switch le rend compatible. `can_bound_reasoning` n'est vrai que pour une
+    borne **graduee** (`hard`).
     """
 
     status: str
@@ -218,10 +238,15 @@ class ReasoningCompatibility:
     hard_bound: bool
     can_disable: bool
     reason: str
+    bound_kind: str = BOUND_KIND_NONE
 
     @property
     def compatible(self) -> bool:
         return self.status != REASONING_INCOMPATIBLE
+
+    @property
+    def can_bound_reasoning(self) -> bool:
+        return self.bound_kind == BOUND_KIND_HARD
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -230,6 +255,8 @@ class ReasoningCompatibility:
             "hard_bound": self.hard_bound,
             "can_disable": self.can_disable,
             "reason": self.reason,
+            "bound_kind": self.bound_kind,
+            "can_bound_reasoning": self.can_bound_reasoning,
         }
 
 
@@ -276,6 +303,7 @@ def reasoning_compatibility(
             hard_bound=False,
             can_disable=False,
             reason=REASONING_REASON_UNKNOWN,
+            bound_kind=BOUND_KIND_NONE,
         )
     profile = reasoning_options.get("type")
     if profile == "budget_tokens":
@@ -285,6 +313,7 @@ def reasoning_compatibility(
             hard_bound=True,
             can_disable=not _reasoning_refuses_disable(reasoning_options),
             reason=REASONING_REASON_BUDGET,
+            bound_kind=BOUND_KIND_HARD,
         )
     if profile == "effort":
         return ReasoningCompatibility(
@@ -293,6 +322,7 @@ def reasoning_compatibility(
             hard_bound=False,
             can_disable=not _reasoning_refuses_disable(reasoning_options),
             reason=REASONING_REASON_EFFORT,
+            bound_kind=BOUND_KIND_INDICATIVE,
         )
     if profile == "toggle":
         # Tout risque publie gagne : `mandatory` est lu par verite (bool, 1,
@@ -307,6 +337,7 @@ def reasoning_compatibility(
                 hard_bound=False,
                 can_disable=False,
                 reason=REASONING_REASON_MANDATORY,
+                bound_kind=BOUND_KIND_NONE,
             )
         return ReasoningCompatibility(
             status=REASONING_COMPATIBLE,
@@ -314,6 +345,7 @@ def reasoning_compatibility(
             hard_bound=False,
             can_disable=True,
             reason=REASONING_REASON_TOGGLE,
+            bound_kind=BOUND_KIND_ON_OFF,
         )
     return ReasoningCompatibility(
         status=REASONING_INCOMPATIBLE,
@@ -321,6 +353,7 @@ def reasoning_compatibility(
         hard_bound=False,
         can_disable=False,
         reason=REASONING_REASON_UNKNOWN,
+        bound_kind=BOUND_KIND_NONE,
     )
 
 
