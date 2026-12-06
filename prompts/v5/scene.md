@@ -18,12 +18,13 @@
 #      alimentent la découverte de nouvelles entités). Cette forme est
 #      **verbatim** : une sous-chaîne exacte du texte source, dans la langue
 #      source. Jamais une traduction, une translittération, une romanisation,
-#      une description ni une périphrase. Exemple : si la source écrit `李耀`,
-#      répondre `李耀`, jamais `Li Yao` ; si la source écrit `赫连烈`, répondre
-#      `赫连烈`, jamais `He Lianlie`. Une forme absente du texte source est
-#      invalide. Un pronom (`他`, `elle`, `he`…) ou un mot grammatical n'est
-#      jamais une forme : répondre `unknown`. `unknown` seulement si aucune
-#      désignation nommée n'est lisible.
+#      une description ni une périphrase traduite ou inventée. Une périphrase
+#      n'est admise que si elle figure mot pour mot dans la source. Exemple :
+#      si la source écrit `李耀`, répondre `李耀`, jamais `Li Yao` ; si la
+#      source écrit `赫连烈`, répondre `赫连烈`, jamais `He Lianlie`. Une forme
+#      absente du texte source est invalide. Un pronom (`他`, `elle`, `he`…) ou
+#      un mot grammatical n'est jamais une forme : répondre `unknown`.
+#      `unknown` seulement si aucune désignation nommée n'est lisible.
 #    - `politeness` : la politesse du locuteur vers son interlocuteur, dans le
 #      vocabulaire de la matrice d'appel — forme T-V (`tu` = informel,
 #      `vous` = formel) ou niveau de registre (`familier`, `neutre`,

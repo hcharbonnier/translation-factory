@@ -150,6 +150,18 @@ def test_speaker_observations_rejects_foreign_script_even_if_present() -> None:
     assert obs == []
 
 
+def test_speaker_observations_keeps_mixed_script_surface() -> None:
+    """Une forme mixte (han + latin) n'est pas clairement cible : conservee."""
+    scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="Li耀")])
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=2,
+        source_text="Li耀走了进来。",
+        source_language="zh-s",
+    )
+    assert [o.form for o in obs] == ["Li耀"]
+
+
 def test_sweep_observations_strips_segment_ids() -> None:
     extraction = DeltaExtraction(
         entities=[
@@ -317,6 +329,67 @@ async def test_persist_delta_drops_candidate_absent_from_source(
         assert [alias.alias_form for alias in aliases] == ["林黛玉"]
         decisions = (await session.execute(select(DecisionRow))).scalars().all()
         assert decisions == [], "aucune decision pour un candidat rejete"
+
+    # Rejeu : le rejet reste idempotent, aucune entite n'apparait.
+    async with session_factory() as session:
+        again = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert again.new_entity_ids == []
+    assert again.dropped_forms == ["Li Yao"]
+
+
+async def test_persist_delta_keeps_candidate_with_one_source_form(
+    session_factory,
+) -> None:
+    """Un candidat n'est rejete que si TOUTES ses formes sont absentes.
+
+    Deux graphies de la meme cle compacte, une seule presente dans la source :
+    l'entite est creee et la forme presente garde ses dates de texte.
+    """
+    work = Work(
+        id="w1",
+        title="Test EN",
+        source_language="en",
+        chapters=[Chapter(index=1, segments=[_seg("Wang Lin arrives.", 1)])],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=1)],
+    )
+    async with session_factory() as session:
+        await persist.save_work(session, work)
+        await session.commit()
+
+    obs = [
+        delta_mod.DeltaObservation(form="Wang Lin", chapter=1),
+        delta_mod.DeltaObservation(form="wang lin", chapter=1),
+    ]
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert result.dropped_forms == []
+    assert len(result.new_entity_ids) == 1
+
+    async with session_factory() as session:
+        entity = await session.get(EntityRow, result.new_entity_ids[0])
+        assert entity is not None
+        assert entity.canonical_form == "Wang Lin"
+        assert entity.first_chapter == 1
+        aliases = (
+            (await session.execute(select(AliasRow).where(AliasRow.entity_id == entity.id)))
+            .scalars()
+            .all()
+        )
+        dates = {row.alias_form: (row.from_chapter, row.to_chapter) for row in aliases}
+        assert dates == {"Wang Lin": (1, 1), "wang lin": (None, None)}
+
+    # Rejeu : idempotent, pas de doublon d'entite ni d'alias.
+    async with session_factory() as session:
+        again = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert again.new_entity_ids == []
+    async with session_factory() as session:
+        entities = (await session.execute(select(EntityRow))).scalars().all()
+        assert len(entities) == 1
+        aliases = (await session.execute(select(AliasRow))).scalars().all()
+        assert len(aliases) == 2
 
 
 async def test_rederivation_never_deletes_delta_rows(session_factory) -> None:
