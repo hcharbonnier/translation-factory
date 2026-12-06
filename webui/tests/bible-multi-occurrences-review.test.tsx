@@ -357,8 +357,10 @@ describe("source occurrences", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
 
-    expect(await screen.findByText("At last, Lin left.")).toBeTruthy();
-    expect(screen.getByText("Later")).toBeTruthy();
+    expect(await screen.findByText("Later")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelectorAll("mark")).toHaveLength(3),
+    );
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Load more" })).toBeNull(),
     );
@@ -437,19 +439,19 @@ describe("entity and gender filters", () => {
         .checked,
     ).toBe(true);
 
-    expect(screen.getByText("Ghost")).toBeTruthy();
-    expect(screen.queryByText("Place")).toBeNull();
-    expect(screen.queryByText("Group")).toBeNull();
-    expect(screen.queryByText("Lin")).toBeNull();
-    expect(screen.queryByText("Sword")).toBeNull();
+    expect(screen.getByRole("link", { name: "Ghost" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Place" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Group" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Lin" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Sword" })).toBeNull();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Undecided only" }));
     await waitFor(() =>
       expect(screen.getByTestId("url").textContent).toBe("gender=unknown"),
     );
-    expect(screen.getByText("Place")).toBeTruthy();
-    expect(screen.getByText("Group")).toBeTruthy();
-    expect(screen.getByText("Ghost")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Place" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Group" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Ghost" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Undefined gender only" }));
     await waitFor(() => expect(screen.getByTestId("url").textContent).toBe(""));
