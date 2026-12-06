@@ -9,7 +9,7 @@ génériques par famille de scripts du source avec état `default` explicite,
 sinon estimation en ligne au-delà de `RATIO_ONLINE_MIN_SAMPLES` segments
 mesurés — B-9),
 nombres (frontières, séparateurs par profil + groupement arabe universel,
-numéraux chinois, mots — B-9),
+numéraux idéographiques déclarés par le profil, mots — B-9),
 noms de bible, omissions, boucles, ponctuation des dialogues (guillemets du
 profil source élargis à sa typographie, sortie attendue selon la typographie de
 la cible — B-9), vouvoiement (par profil cible).
@@ -44,6 +44,7 @@ from factory.languages import (
     GenderRules,
     LanguageProfile,
     NameQaRules,
+    NumberQaRules,
     ProfileStatus,
     chinese_to_int,
     form_uses_spaces,
@@ -97,22 +98,9 @@ NUMBER_RE = re.compile(r"(?<!\d)\d+(?!\d)")
 DECIMAL_NUMBER_RE = re.compile(r"(?<!\d)(\d+(?:[.,]\d+)?)(?!\d)")
 INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
 
-# Numéraux chinois (source) : ensemble fermé du convertisseur `chinese_to_int`.
-# Seuls les nombres **structurés** (portant une unité 十/百/千/万) sont lus :
-# un chiffre han nu (一, 三, 五…) est grammatical en prose (« 一个人 », « 第一 »)
-# et ne porte pas de signal exploitable sur un contrôle bloquant — les
-# quantités < 10 restent hors périmètre (FN assumé, pré-enregistré 30/10).
-CHINESE_NUMERAL_RE = re.compile(r"[零〇一二三四五六七八九十百千万两]+")
-_CHINESE_UNITS = frozenset("十百千万")
-_CHINESE_DIGITS = frozenset("零〇一二三四五六七八九两")
-# Composés figés où le numéral est lexicalisé (adverbe, idiomatique — jamais
-# une quantité) : « 十分 » (très), « 千万 » (impératif), « 万千 » (myriade —
-# 感慨万千), « 万岁 » (vive). Le mécanisme capture le run entier (千万, 万千)
-# ou le run + le caractère qui suit (十|分, 万|岁). Extension par constat
-# (pipeline du 30/10 : 感慨万千) — la liste reste fermée et datée.
-_CN_NUMERAL_STOPLIST = frozenset(
-    {"十分", "千万", "万分", "万一", "百般", "千金", "万千", "万岁", "千岁"}
-)
+# Les numéraux **idéographiques** (scripts han/kana) sont entièrement décrits
+# par les profils `QaProfile.numbers` (chiffres, unités, lexèmes figés) : le
+# contrôle générique ne connaît aucun caractère de langue, il lit le profil.
 
 # Nombres romains en cible (latine) : canoniques stricts (`roman_to_int`),
 # majuscules multi-caractères seulement (« XII » ; « I » seul = pronom anglais,
@@ -339,7 +327,9 @@ def check_ratio(
             continue
         if seg.char_count < floor:
             continue
-        if calibrated is not None and seg.type in ratio_rules.uncalibrated_types:
+        if calibrated is not None and (
+            seg.type in ratio_rules.uncalibrated_types or seg.type not in calibrated
+        ):
             continue
         if _looks_like_enumeration(
             seg.source_text,
@@ -506,24 +496,44 @@ def _digit_values(
     return values
 
 
-def _chinese_values(text: str, skippable: tuple[str, ...] = ()) -> set[Decimal]:
-    """Numéraux chinois structurés (unité 十/百/千/万) via `chinese_to_int` (B-9)."""
+def _ideographic_pattern(rules: NumberQaRules) -> re.Pattern[str] | None:
+    """Motif des numéraux idéographiques déclarés par le profil (vide = aucun)."""
+    characters = rules.ideographic_digits | rules.ideographic_units
+    if not characters:
+        return None
+    return re.compile("[" + re.escape("".join(sorted(characters))) + "]+")
+
+
+def _ideographic_values(
+    text: str,
+    rules: NumberQaRules,
+    skippable: tuple[str, ...] = (),
+) -> set[Decimal]:
+    """Numéraux idéographiques structurés via `chinese_to_int` (données profil).
+
+    Les chiffres, unités et lexèmes figés viennent de `QaProfile.numbers` ; un
+    profil sans grammaire idéographique ne lit rien. Seuls les nombres portant
+    une unité sont lus (un chiffre nu est grammatical en prose).
+    """
+    pattern = _ideographic_pattern(rules)
+    if pattern is None:
+        return set()
     out: set[Decimal] = set()
-    for match in CHINESE_NUMERAL_RE.finditer(text):
+    for match in pattern.finditer(text):
         token = match.group()
-        if token in _CN_NUMERAL_STOPLIST:
+        if token in rules.ideographic_stoplist:
             continue
         following = text[match.end() : match.end() + 1]
-        if token + following in _CN_NUMERAL_STOPLIST:
+        if token + following in rules.ideographic_stoplist:
             continue
         if _near_marker(text, match.start(), match.end(), skippable):
             continue
-        if not any(unit in token for unit in _CHINESE_UNITS):
+        if not any(unit in token for unit in rules.ideographic_units):
             continue
         # Une unité nue (百姓, 万物, 千里, 十字路口) est lexicalisée, pas une
-        # quantité : un numéral structuré porte au moins un chiffre han
-        # (三百, 十五, 一万). `百万` nu reste un FN assumé.
-        if not any(digit in token for digit in _CHINESE_DIGITS):
+        # quantité : un numéral structuré porte au moins un chiffre
+        # idéographique (三百, 十五, 一万). `百万` nu reste un FN assumé.
+        if not any(digit in token for digit in rules.ideographic_digits):
             continue
         value = chinese_to_int(token)
         if value is not None and value > 0:
@@ -532,22 +542,25 @@ def _chinese_values(text: str, skippable: tuple[str, ...] = ()) -> set[Decimal]:
 
 
 def _unit_alternatives(
-    text: str, factors: dict[str, float], source_cjk: bool
+    text: str,
+    rules: NumberQaRules,
+    source_ideographic: bool,
 ) -> dict[Decimal, set[Decimal]]:
     """Valeurs équivalentes d'un nombre porté par une unité du profil source.
 
     Pour chaque unité (`里` → 0,5 km), un nombre qui la précède accepte sa valeur
     **brute ou convertie** : « 三千里 » satisfait « 1 500 km » **ou** « 3 000 li ».
-    Le dictionnaire rend `valeur brute -> {valeurs converties}` ; les unités
-    viennent du profil (`NumberQaRules.unit_factors`), le contrôle générique
-    n'en connaît aucune.
+    Le dictionnaire rend `valeur brute -> {valeurs converties}` ; les unités et
+    la grammaire idéographique viennent du profil (`NumberQaRules`), le contrôle
+    générique n'en connaît aucune.
     """
     alternatives: dict[Decimal, set[Decimal]] = {}
 
     def add(raw: Decimal, converted: Decimal) -> None:
         alternatives.setdefault(raw, set()).add(converted)
 
-    for unit, factor in factors.items():
+    pattern = _ideographic_pattern(rules) if source_ideographic else None
+    for unit, factor in rules.unit_factors.items():
         factor_dec = Decimal(str(factor))
         for match in re.finditer(
             rf"(?<!\d)(\d+(?:[.,]\d+)?)\s*{re.escape(unit)}", text
@@ -555,21 +568,24 @@ def _unit_alternatives(
             value = _to_decimal(match.group(1), ".")
             if value is not None:
                 add(value, value * factor_dec)
-        if not source_cjk:
+        if pattern is None:
             continue
-        for match in CHINESE_NUMERAL_RE.finditer(text):
+        for match in pattern.finditer(text):
             if text[match.end() : match.end() + len(unit)] != unit:
                 continue
             token = match.group()
-            if token in _CN_NUMERAL_STOPLIST:
+            if token in rules.ideographic_stoplist:
                 continue
-            if not any(u in token for u in _CHINESE_UNITS):
+            if not any(u in token for u in rules.ideographic_units):
                 continue
-            if not any(digit in token for digit in _CHINESE_DIGITS):
+            if not any(digit in token for digit in rules.ideographic_digits):
                 continue
-            chinese_value = chinese_to_int(token)
-            if chinese_value is not None and chinese_value > 0:
-                add(Decimal(chinese_value), Decimal(chinese_value) * factor_dec)
+            ideographic_value = chinese_to_int(token)
+            if ideographic_value is not None and ideographic_value > 0:
+                add(
+                    Decimal(ideographic_value),
+                    Decimal(ideographic_value) * factor_dec,
+                )
     return alternatives
 
 
@@ -646,9 +662,11 @@ def check_numbers(
 
     Extraction à **frontières** des deux côtés (plus de sous-chaîne : « 12 »
     ne satisfait plus « 123 »), comparée en **valeurs numériques** normalisées
-    (chiffres Unicode, groupements du profil, décimaux). Le source chinois
-    porte ses **numéraux structurés** (unité 十/百/千/万, via `chinese_to_int` ;
-    chiffres nus grammaticaux exclus). La cible satisfait aussi par **mots**
+    (chiffres Unicode, groupements du profil, décimaux). Un source dont le
+    profil déclare une grammaire de numéraux **idéographiques** porte ses
+    numéraux structurés (unités 十/百/千/万, via `chinese_to_int` ; chiffres nus
+    grammaticaux exclus) ; un profil sans cette grammaire n'en lit aucun. La
+    cible satisfait aussi par **mots**
     (table du profil + composition générique des chaînes adjacentes : « trois
     cents », « deux cent mille »), par **romains canoniques** (« chapitre XII »)
     dès que la cible est de script latin, et par ses propres numéraux si elle
@@ -701,13 +719,15 @@ def check_numbers(
             source_number_rules.skippable_markers,
         )
         if source_cjk:
-            source_values |= _chinese_values(
-                seg.source_text, source_number_rules.skippable_markers
+            source_values |= _ideographic_values(
+                seg.source_text,
+                source_number_rules,
+                source_number_rules.skippable_markers,
             )
         alternatives = (
             _unit_alternatives(
                 seg.source_text,
-                source_number_rules.unit_factors,
+                source_number_rules,
                 source_cjk,
             )
             if source_number_rules.unit_factors
@@ -719,7 +739,7 @@ def check_numbers(
         if roman_numerals_for_target(target_language):
             target_values |= _roman_values(fr)
         if target_cjk:
-            target_values |= _chinese_values(fr)
+            target_values |= _ideographic_values(fr, number_rules)
         missing = sorted(
             value
             for value in source_values
@@ -875,6 +895,12 @@ def check_names(
     variante d'**alias connue** non retirée) sont signalées au même passage — un
     mot nu inconnu (nom commun) n'est jamais un parasite. Collecte exhaustive
     (B-6) : tous les segments fautifs, premier échec par segment dans `details`.
+
+    **Limite CJK assumée** : un script sans espaces n'a pas de frontière de mot.
+    Un alias court peut donc encore matcher à l'intérieur d'un mot plus long
+    **absent de la bible** (`小黑` dans `小黑点`) ; le matcher supprime seulement
+    les alias **imbriqués dans un alias plus long de la bible**. Cette limite
+    n'est pas aggravée par cette version (même matcher, plus le filtrage daté).
 
     `warning` **depuis la sonde `probe_names` (J2-bis, 30/10)** : FP mesurés à
     **57 %** sur les traductions publiées de wpilot (13 % wwitness), rappel 99/89 %
@@ -1149,16 +1175,24 @@ def _segment_gendered_entities(
     Attribution par détection d'alias dans le texte source (jamais
     devinée) ; un genre neutre, pluriel ou non décidé ne porte aucune
     expectation d'accord et sort du contrôle. La visibilité à date est celle
-    de l'assemblage (`_entity_visible`), les régimes sont résolus une fois
-    par fenêtre (`genders`).
+    de l'assemblage (`_entity_visible` et `_alias_visible`) : un alias futur
+    ne fait pas attribuer un accord au chapitre courant. Les régimes sont
+    résolus une fois par fenêtre (`genders`).
     """
     entities = {entity.id: entity for entity in bible.entities}
+    invisible_aliases = {
+        (alias.entity_id, alias.alias_form)
+        for alias in bible.aliases
+        if not _alias_visible(alias, chapter_index)
+    }
     found: dict[str, str] = {}
     for match in alias_index.detect(segment.source_text):
         entity = entities.get(match.entity_id)
         if entity is None or match.entity_id in found:
             continue
         if not _entity_visible(entity, chapter_index):
+            continue
+        if (match.entity_id, match.form) in invisible_aliases:
             continue
         gender = genders.get(match.entity_id)
         if gender is not None and gender in _OPPOSITE_GENDER:

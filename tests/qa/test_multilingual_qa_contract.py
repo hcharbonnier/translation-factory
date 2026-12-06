@@ -374,6 +374,40 @@ def test_gender_real_contradiction_still_flagged() -> None:
     assert check.severity.value == "warning"
 
 
+def test_gender_alias_outside_chapter_is_ignored() -> None:
+    """Un alias futur n'attribue pas un accord de genre avant sa date."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[_entity(gender="feminine")],
+        person_markers=[
+            PersonMarker(
+                id=1,
+                entity_id="e1",
+                kind="gender",
+                form="她",
+                chapter=1,
+                gender="feminine",
+                evidence="她",
+            )
+        ],
+        aliases=[Alias(entity_id="e1", alias_form="Ariane", from_chapter=5)],
+    )
+    index = AliasIndex([("Ariane", "e1")])
+    early = det.check_gender_agreement(
+        _window(1, _seg("s1", "Ariane")), {"s1": "Il est venu."}, bible, index, "fr"
+    )
+    assert early.passed
+    late = det.check_gender_agreement(
+        _window(5, _seg("s1", "Ariane", chapter=5)),
+        {"s1": "Il est venu."},
+        bible,
+        index,
+        "fr",
+    )
+    assert not late.passed
+
+
 def test_gender_unknown_target_is_inert() -> None:
     """Cible inconnue : aucun marqueur déclaré, aucun contrôle inventé."""
     bible = _female_bible()

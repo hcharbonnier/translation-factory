@@ -351,14 +351,31 @@ _ZH_NUMBER_UNIT_FACTORS: dict[str, float] = {
     "里": 0.5,
 }
 
+#: Grammaire des numéraux **idéographiques** (scripts han/kana) : données de
+#: script portées par les profils `zh-s`, `zh-t` et `ja`, jamais par le contrôle
+#: générique. Seuls les nombres **structurés** (portant une unité 十/百/千/万)
+#: sont lus : un chiffre han nu (一, 三, 五…) est grammatical en prose
+#: (« 一个人 », « 第一 ») et ne porte pas de signal exploitable.
+_IDEOGRAPHIC_NUMERAL_DIGITS: frozenset[str] = frozenset("零〇一二三四五六七八九两")
+_IDEOGRAPHIC_NUMERAL_UNITS: frozenset[str] = frozenset("十百千万")
+#: Composés figés où le numéral est lexicalisé (adverbe, idiomatique — jamais
+#: une quantité) : « 十分 » (très), « 千万 » (impératif), « 万千 » (myriade —
+#: 感慨万千), « 万岁 » (vive). La liste reste fermée et datée.
+_IDEOGRAPHIC_NUMERAL_STOPLIST: frozenset[str] = frozenset(
+    {"十分", "千万", "万分", "万一", "百般", "千金", "万千", "万岁", "千岁"}
+)
+
 #: Bornes de ratio calibrées du couple de référence `zh→fr` (J2-bis, 30/10),
 #: portées par le profil **cible** `fr` (section QA), plus par le code générique.
-#: `poem`/`author_note` ne sont **pas** calibrés : ils sont neutralisés (voir
-#: `QaRatioRules.uncalibrated_types`) au lieu d'utiliser une borne inventée.
+#: Les entrées `poem`/`author_note` sont **conservées pour l'historique du
+#: registre** mais ne sont pas appliquées : `QaRatioRules.uncalibrated_types` les
+#: neutralise (échantillon insuffisant, jamais une borne inventée).
 _ZH_FR_RATIO_BOUNDS: dict[str, tuple[float, float]] = {
     "dialogue": (0.9, 6.2),
     "narration": (1.58, 6.53),
+    "poem": (0.3, 5.0),
     "system": (0.4, 4.0),
+    "author_note": (0.0, 10.0),
 }
 
 # Pseudonymes de substitution (sondes de contamination) : listes stables par
@@ -867,13 +884,20 @@ class NumberQaRules:
     - ``unit_factors`` : unités sources convertibles (facteur vers l'unité
       canonique) — la valeur brute **ou** convertie satisfait le contrôle ;
     - ``blocking`` : défaut **faux** (warning). Un profil n'active le blocage
-      que par choix explicite et mesuré.
+      que par choix explicite et mesuré ;
+    - ``ideographic_digits`` / ``ideographic_units`` / ``ideographic_stoplist`` :
+      grammaire des numéraux idéographiques (scripts han/kana). Vide = pas de
+      lecture de ces numéraux ; aucune donnée de script n'est codée dans le
+      contrôle générique.
     """
 
     blocking: bool = False
     skippable_markers: tuple[str, ...] = ()
     unit_factors: dict[str, float] = field(default_factory=dict)
     words: dict[str, int] = field(default_factory=dict)
+    ideographic_digits: frozenset[str] = frozenset()
+    ideographic_units: frozenset[str] = frozenset()
+    ideographic_stoplist: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -1445,11 +1469,15 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         notes_label="注释",
         description_template="自动翻译：{title}",
         gendered_source=True,
-        # Contrat QA chinois : approximations/idiomes et unités convertibles.
+        # Contrat QA chinois : approximations/idiomes, unités convertibles et
+        # grammaire des numéraux idéographiques (données de script).
         qa=QaProfile(
             numbers=NumberQaRules(
                 skippable_markers=_ZH_NUMBER_SKIPPABLE_MARKERS,
                 unit_factors=_ZH_NUMBER_UNIT_FACTORS,
+                ideographic_digits=_IDEOGRAPHIC_NUMERAL_DIGITS,
+                ideographic_units=_IDEOGRAPHIC_NUMERAL_UNITS,
+                ideographic_stoplist=_IDEOGRAPHIC_NUMERAL_STOPLIST,
             ),
         ),
     )
@@ -1488,6 +1516,14 @@ REGISTRY: dict[str, LanguageProfile] = {
         notes_label="注釈",
         description_template="自動翻訳：{title}",
         gendered_source=True,
+        # Numéraux idéographiques (kanji) : même grammaire de script que zh.
+        qa=QaProfile(
+            numbers=NumberQaRules(
+                ideographic_digits=_IDEOGRAPHIC_NUMERAL_DIGITS,
+                ideographic_units=_IDEOGRAPHIC_NUMERAL_UNITS,
+                ideographic_stoplist=_IDEOGRAPHIC_NUMERAL_STOPLIST,
+            ),
+        ),
     ),
     "fr": LanguageProfile(
         code="fr",
