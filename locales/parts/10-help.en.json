@@ -406,7 +406,7 @@
     },
     "bible.synonyms": {
       "title": "Variant assistant",
-      "plain": "The assistant suggests other ways to translate the term, with a justification for each one. You click \"Use\" to take a suggestion into the \"Target form\" field: nothing is saved without your approval.",
+      "plain": "The assistant suggests other ways to translate the term, with a justification for each one. You click \"Use\" to take a suggestion into the \"Target form\" field: the field is focused and the button confirms with \"Applied\", but nothing is saved without your approval.",
       "steps": [],
       "technical": "",
       "warning": "Each suggestion is a call to the language model (very low cost), and the call is logged like any other operation.",

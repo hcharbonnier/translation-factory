@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T14:20:53.628Z",
+  "generated_at": "2026-12-06T15:31:11.786Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2764,6 +2764,16 @@
     "bible.synonyms.use": {
       "text": "Use",
       "context": "Button next to a suggested variant of the name, copying it into the target form field.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.applied": {
+      "text": "Applied",
+      "context": "Transient label of the button that copied a suggested variant into the target form field, confirming the click was taken into account.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.applied.announce": {
+      "text": "Applied \"{form}\" to the Target form field. Nothing is saved until you click Save.",
+      "context": "Accessible live announcement confirming that a suggested variant was copied into the target form field and that no decision was written.",
       "help": "bible.synonyms"
     },
     "bible.synonyms.empty": {
@@ -8379,7 +8389,7 @@
     },
     "bible.synonyms": {
       "title": "Variant assistant",
-      "plain": "The assistant suggests other ways to translate the term, with a justification for each one. You click \"Use\" to take a suggestion into the \"Target form\" field: nothing is saved without your approval.",
+      "plain": "The assistant suggests other ways to translate the term, with a justification for each one. You click \"Use\" to take a suggestion into the \"Target form\" field: the field is focused and the button confirms with \"Applied\", but nothing is saved without your approval.",
       "steps": [],
       "technical": "",
       "warning": "Each suggestion is a call to the language model (very low cost), and the call is logged like any other operation.",

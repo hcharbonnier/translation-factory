@@ -1,7 +1,7 @@
 /** Éditeur de bible (lexique) : entités, décisions de terminologie, annexes. */
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   api,
@@ -49,9 +49,12 @@ import {
   TR,
   TEmpty,
   Toolbar,
+  cn,
 } from "../ui";
 
 const TYPES = ["character", "place", "faction", "item", "technique", "title"];
+
+const APPLIED_FEEDBACK_MS = 1800;
 
 /** Filtre « décision » (N6) : non décidées, stratégie `keep`, ou auteur. */
 const DECISION_FILTERS = [
@@ -254,6 +257,14 @@ export function EntityEditor({
   const [review, setReview] = useState<TermReview | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [applied, setApplied] = useState<{ key: string; form: string } | null>(null);
+  const targetFieldRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!applied) return;
+    const timer = window.setTimeout(() => setApplied(null), APPLIED_FEEDBACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [applied]);
 
   useEffect(() => {
     setForm((f) => ({
@@ -268,7 +279,26 @@ export function EntityEditor({
     setSynonyms(null);
     setReview(null);
     setReviewError(null);
+    setApplied(null);
   }, [entity.id, entity.current_decision?.version]);
+
+  // "Use" ne fait que pre-remplir le champ : aucun enregistrement, aucun appel API.
+  // Le retour visuel (libelle du bouton, anneau sur le champ, region live) confirme
+  // la prise en compte meme quand le champ est hors ecran.
+  const applyCandidate = (key: string, form: string) => {
+    setForm((f) => ({ ...f, target_form: form }));
+    setApplied({ key, form });
+    const input = targetFieldRef.current?.querySelector("input");
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+      const reduceMotion =
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+      input.scrollIntoView?.({
+        block: "center",
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
+    }
+  };
 
   const expectedVersion = entity.current_decision?.version ?? 0;
 
@@ -440,12 +470,19 @@ export function EntityEditor({
             label={t("bible.entity.target_form.label")}
             hint={t("bible.entity.target_form.hint")}
           >
-            <TextInput
-              className="mt-1"
-              value={form.target_form}
-              onChange={(e) => setForm({ ...form, target_form: e.target.value })}
-            />
+            <div ref={targetFieldRef}>
+              <TextInput
+                className={cn("mt-1", applied && "ring-2 ring-accent")}
+                value={form.target_form}
+                onChange={(e) => setForm({ ...form, target_form: e.target.value })}
+              />
+            </div>
           </HelpField>
+          <p role="status" aria-live="polite" className="mt-1 min-h-4 text-xs text-ok">
+            {applied
+              ? t("bible.synonyms.applied.announce", { form: applied.form })
+              : ""}
+          </p>
           <HelpField
             topic="bible.strategy"
             label={t("bible.entity.strategy.label")}
@@ -697,26 +734,33 @@ export function EntityEditor({
                       </p>
                     ) : (
                       <ul className="mt-1.5 space-y-1.5">
-                        {proposal.candidates.map((c) => (
-                          <li
-                            key={`${proposal.model_id}-${c.form}`}
-                            className="flex items-start gap-2 rounded-control border border-line bg-surface px-3 py-2"
-                          >
-                            <div>
-                              <div className="text-sm font-medium text-ink">{c.form}</div>
-                              <div className="text-xs text-ink-mute">{c.justification}</div>
-                            </div>
-                            {canEdit && (
-                              <Button
-                                size="sm"
-                                className="ms-auto"
-                                onClick={() => setForm({ ...form, target_form: c.form })}
-                              >
-                                {t("bible.synonyms.use")}
-                              </Button>
-                            )}
-                          </li>
-                        ))}
+                        {proposal.candidates.map((c) => {
+                          const candidateKey = `${proposal.model_id}-${c.form}`;
+                          const isApplied = applied?.key === candidateKey;
+                          return (
+                            <li
+                              key={candidateKey}
+                              className="flex items-start gap-2 rounded-control border border-line bg-surface px-3 py-2"
+                            >
+                              <div>
+                                <div className="text-sm font-medium text-ink">{c.form}</div>
+                                <div className="text-xs text-ink-mute">{c.justification}</div>
+                              </div>
+                              {canEdit && (
+                                <Button
+                                  size="sm"
+                                  variant={isApplied ? "primary" : "secondary"}
+                                  className="ms-auto"
+                                  onClick={() => applyCandidate(candidateKey, c.form)}
+                                >
+                                  {isApplied
+                                    ? t("bible.synonyms.applied")
+                                    : t("bible.synonyms.use")}
+                                </Button>
+                              )}
+                            </li>
+                          );
+                        })}
                         {proposal.candidates.length === 0 && (
                           <li className="text-sm text-ink-mute">{t("bible.synonyms.empty")}</li>
                         )}

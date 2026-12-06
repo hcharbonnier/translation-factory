@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -16,7 +16,7 @@ import { AuthProvider } from "../src/auth";
 import { ConfirmProvider } from "../src/help";
 import { I18nProvider, SimpleModeProvider } from "../src/i18n";
 import { BibleEntityPage } from "../src/pages/BibleEntityPage";
-import { BiblePage } from "../src/pages/BiblePage";
+import { BiblePage, EntityEditor } from "../src/pages/BiblePage";
 
 const WORK: Partial<WorkDetail> = {
   id: "w1",
@@ -270,6 +270,15 @@ function UrlProbe() {
   return <div data-testid="url">{params.toString()}</div>;
 }
 
+function decisionWrites(): number {
+  const mocked = globalThis.fetch as unknown as {
+    mock: { calls: Array<[RequestInfo | URL, RequestInit?]> };
+  };
+  return mocked.mock.calls.filter(
+    ([, init]) => (init?.method ?? "GET").toUpperCase() === "PATCH",
+  ).length;
+}
+
 class FakeEventSource {
   onmessage: ((event: MessageEvent) => void) | null = null;
   close() {
@@ -301,6 +310,26 @@ function setup(entry: string, handlers: Handlers = {}) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+function editorTree(current: BibleEntity, client: QueryClient) {
+  return (
+    <QueryClientProvider client={client}>
+      <SimpleModeProvider>
+        <I18nProvider>
+          <EntityEditor workId="w1" entity={current} detail={detail(current)} canEdit />
+        </I18nProvider>
+      </SimpleModeProvider>
+    </QueryClientProvider>
+  );
+}
+
+function renderEditor(current: BibleEntity) {
+  installApi({ synonyms: () => json(MULTI) });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return { view: render(editorTree(current, client)), client };
 }
 
 const MULTI: SynonymsMulti = {
@@ -365,6 +394,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -386,7 +416,15 @@ describe("multi-model synonym proposals", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "Use" })[1]);
     expect(target.value).toBe("Lin the Immortal");
+    // Visible and accessible feedback: the button confirms, the live region names
+    // the form, and the target field receives focus.
+    expect(screen.getByRole("button", { name: "Applied" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain(
+      'Applied "Lin the Immortal" to the Target form field.',
+    );
+    expect(document.activeElement).toBe(target);
     // No save request was issued by "Use": the only decision write is Save.
+    expect(decisionWrites()).toBe(0);
     expect(screen.getByRole("button", { name: /Save and invalidate/ })).toBeTruthy();
   });
 
@@ -412,6 +450,76 @@ describe("multi-model synonym proposals", () => {
       await screen.findByText("assistant synonymes indisponible pour tous les modeles"),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: /Save and invalidate/ })).toBeTruthy();
+  });
+});
+
+describe("variant use feedback lifecycle", () => {
+  it("resets the applied feedback and the target value when the entity changes", async () => {
+    const { view, client } = renderEditor(ENTITIES[0]);
+    await screen.findByText("Target form");
+    fireEvent.click(screen.getByRole("button", { name: /Suggest variants/ }));
+    await screen.findByText("Backend A - model/a");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Use" })[1]);
+    const target = screen.getByLabelText(/Target form/) as HTMLInputElement;
+    expect(target.value).toBe("Lin the Immortal");
+    expect(target.className).toContain("ring-accent");
+    expect(screen.getByRole("status").textContent).toContain("Lin the Immortal");
+
+    view.rerender(editorTree(ENTITIES[1], client));
+
+    await waitFor(() =>
+      expect((screen.getByLabelText(/Target form/) as HTMLInputElement).value).toBe(""),
+    );
+    const resetTarget = screen.getByLabelText(/Target form/) as HTMLInputElement;
+    expect(resetTarget.className).not.toContain("ring-accent");
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(decisionWrites()).toBe(0);
+  });
+
+  it("clears the applied state when the feedback timeout elapses", async () => {
+    renderEditor(ENTITIES[0]);
+    await screen.findByText("Target form");
+    fireEvent.click(screen.getByRole("button", { name: /Suggest variants/ }));
+    await screen.findByText("Backend A - model/a");
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getAllByRole("button", { name: "Use" })[0]);
+      expect(screen.getByRole("button", { name: "Applied" })).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(1800);
+      });
+      expect(screen.queryByRole("button", { name: "Applied" })).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the pending feedback timer on unmount", async () => {
+    const realSetTimeout = window.setTimeout.bind(window);
+    let feedbackTimer: number | undefined;
+    vi.spyOn(window, "setTimeout").mockImplementation(((
+      handler: TimerHandler,
+      timeout?: number,
+      ...args: unknown[]
+    ) => {
+      const id = realSetTimeout(handler, timeout, ...args);
+      if (timeout === 1800) feedbackTimer = id;
+      return id;
+    }) as typeof window.setTimeout);
+    const clearSpy = vi.spyOn(window, "clearTimeout");
+
+    const { view } = renderEditor(ENTITIES[0]);
+    await screen.findByText("Target form");
+    fireEvent.click(screen.getByRole("button", { name: /Suggest variants/ }));
+    await screen.findByText("Backend A - model/a");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Use" })[0]);
+    expect(feedbackTimer).toBeDefined();
+    view.unmount();
+    expect(clearSpy).toHaveBeenCalledWith(feedbackTimer);
   });
 });
 
