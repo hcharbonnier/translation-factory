@@ -120,8 +120,10 @@ function OccurrencesPanel({ workId, entityId }: { workId: string; entityId: stri
       );
     },
     initialPageParam: 0,
-    getNextPageParam: (last) =>
-      last.offset + last.items.length < last.total ? last.offset + last.limit : undefined,
+    getNextPageParam: (last) => {
+      const next = last.offset + last.items.length;
+      return last.items.length > 0 && next < last.total ? next : undefined;
+    },
   });
   const items = occurrences.data?.pages.flatMap((page) => page.items) ?? [];
   const first = occurrences.data?.pages[0];
@@ -168,7 +170,18 @@ function OccurrencesPanel({ workId, entityId }: { workId: string; entityId: stri
                     {t("bible.occurrences.segment", { index: item.segment_index + 1 })}
                   </span>
                   {statusLabel && (
-                    <Chip tone={item.translation_status === "flagged" ? "warn" : "ok"}>
+                    <Chip
+                      tone={
+                        item.translation_status === "flagged" ||
+                        item.translation_status === "rejected"
+                          ? "danger"
+                          : item.translation_status === "draft"
+                            ? "run"
+                            : item.translation_status === "superseded"
+                              ? "neutral"
+                              : "ok"
+                      }
+                    >
                       {statusLabel}
                     </Chip>
                   )}

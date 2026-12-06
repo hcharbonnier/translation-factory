@@ -337,6 +337,30 @@ describe("multi-model synonym proposals", () => {
     // No save request was issued by "Use": the only decision write is Save.
     expect(screen.getByRole("button", { name: /Save and invalidate/ })).toBeTruthy();
   });
+
+  it("shows the empty multi-model result instead of an empty list", async () => {
+    setup("/works/w1/bible/e1", { synonyms: () => json({ proposals: [] }) });
+    await screen.findByText("Target form");
+
+    fireEvent.click(screen.getByRole("button", { name: /Suggest variants/ }));
+
+    expect(await screen.findByText("No model returned a proposal.")).toBeTruthy();
+  });
+
+  it("surfaces an all-models failure and keeps the save flow available", async () => {
+    setup("/works/w1/bible/e1", {
+      synonyms: () =>
+        json({ detail: "assistant synonymes indisponible pour tous les modeles" }, 502),
+    });
+    await screen.findByText("Target form");
+
+    fireEvent.click(screen.getByRole("button", { name: /Suggest variants/ }));
+
+    expect(
+      await screen.findByText("assistant synonymes indisponible pour tous les modeles"),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Save and invalidate/ })).toBeTruthy();
+  });
 });
 
 describe("source occurrences", () => {
