@@ -12,9 +12,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
-from factory.db.orm import AuditLog, Job, LlmCall, Translation
+from factory.db.orm import AuditLog, Job, LlmBackend, LlmCall, Translation
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import TermDecision as TermDecisionRow
+from factory.llm import config_store as cs
+from factory.llm.budget import Budget, BudgetExceeded
+from factory.llm.client import LlmTruncatedError
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
@@ -128,6 +131,75 @@ async def _statuses(harness: BibleHarness) -> list[str]:
     async with harness.session_factory() as session:
         rows = (await session.execute(select(Translation))).scalars().all()
     return sorted(r.status for r in rows)
+
+
+async def _first_backend_id(harness: BibleHarness) -> str:
+    async with harness.session_factory() as session:
+        row = (
+            await session.execute(
+                select(LlmBackend)
+                .where(LlmBackend.enabled.is_(True))
+                .order_by(LlmBackend.name)
+            )
+        ).scalars().first()
+    assert row is not None
+    return row.id
+
+
+async def _seed_model(
+    harness: BibleHarness, name: str, *, backend_id: str | None = None, active: bool = True
+) -> int:
+    async with harness.session_factory() as session:
+        resolved = backend_id
+        if resolved is None:
+            backend = (
+                await session.execute(
+                    select(LlmBackend)
+                    .where(LlmBackend.enabled.is_(True))
+                    .order_by(LlmBackend.name)
+                )
+            ).scalars().first()
+            assert backend is not None
+            resolved = backend.id
+        row = await cs.upsert_model(
+            session, resolved, model_name=name, active=active, bump=False
+        )
+        await session.commit()
+        return row.id
+
+
+async def _seed_backend(harness: BibleHarness, name: str, *, enabled: bool = True) -> str:
+    async with harness.session_factory() as session:
+        row = await cs.create_backend(
+            session,
+            name=name,
+            provider="openai",
+            base_url="https://test.invalid/v1",
+            enabled=enabled,
+            bump=False,
+        )
+        await session.commit()
+        return row.id
+
+
+def _synonym_response(form: str = "Lin Daiyu") -> str:
+    return json.dumps({"candidates": [{"form": form, "justification": "stub"}]})
+
+
+async def _post_multi(
+    harness: BibleHarness, *, context: str = "林黛玉醒來。", model_ids: list[int] | None = None
+) -> Any:
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        payload: dict[str, Any] = {"context": context}
+        if model_ids is not None:
+            payload["model_ids"] = model_ids
+        return await client.post(
+            "/api/works/w1/bible/entities/e1/synonyms/multi",
+            headers=headers,
+            json=payload,
+        )
 
 
 async def test_bible_read_endpoint(harness: BibleHarness) -> None:
@@ -303,6 +375,146 @@ async def test_synonyms_traced_and_cached(harness: BibleHarness) -> None:
         async with harness.session_factory() as session:
             calls = (await session.execute(select(LlmCall))).scalars().all()
         assert len(calls) == 2
+
+
+async def test_synonyms_multi_one_call_per_active_model(harness: BibleHarness) -> None:
+    """Chaque modèle actif d'un backend activé est interrogé, quel que soit son rôle."""
+    backend_id = await _first_backend_id(harness)
+    id_one = await _seed_model(harness, "m/one", backend_id=backend_id)
+    id_two = await _seed_model(harness, "m/two", backend_id=backend_id)
+
+    response = await _post_multi(harness)
+    assert response.status_code == 200, response.text
+    proposals = response.json()["proposals"]
+    assert [p["model_name"] for p in proposals] == ["m/one", "m/two"]
+    assert {p["model_id"] for p in proposals} == {id_one, id_two}
+    assert all(p["error"] is None for p in proposals)
+    assert all(
+        [c["form"] for c in p["candidates"]] == ["Lin Daiyu", "Daiyu"] for p in proposals
+    )
+    assert {p["backend_id"] for p in proposals} == {backend_id}
+
+    async with harness.session_factory() as session:
+        calls = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [c.role for c in calls] == ["analyst", "analyst"]
+    assert sorted(c.model for c in calls) == ["m/one", "m/two"]
+    assert {c.backend_id for c in calls} == {backend_id}
+    assert len({c.idempotency_key for c in calls}) == 2
+    assert all(c.idempotency_key and len(c.idempotency_key) <= 128 for c in calls)
+
+
+async def test_synonyms_multi_explicit_selection_and_cache(harness: BibleHarness) -> None:
+    """Sélection explicite = seuls ces modèles ; un même clic est servi par cache."""
+    backend_id = await _first_backend_id(harness)
+    await _seed_model(harness, "m/one", backend_id=backend_id)
+    id_two = await _seed_model(harness, "m/two", backend_id=backend_id)
+
+    first = await _post_multi(harness, model_ids=[id_two])
+    assert first.status_code == 200, first.text
+    assert [p["model_id"] for p in first.json()["proposals"]] == [id_two]
+    assert all(p["cached"] is False for p in first.json()["proposals"])
+
+    again = await _post_multi(harness, model_ids=[id_two])
+    assert again.status_code == 200, again.text
+    assert all(p["cached"] is True for p in again.json()["proposals"])
+    assert [p["model_id"] for p in again.json()["proposals"]] == [id_two]
+
+    async with harness.session_factory() as session:
+        calls = (await session.execute(select(LlmCall))).scalars().all()
+    assert len(calls) == 1
+
+
+async def test_synonyms_multi_excludes_inactive_and_disabled(harness: BibleHarness) -> None:
+    """Un modèle inactif ou un backend désactivé n'est jamais interrogé."""
+    backend_id = await _first_backend_id(harness)
+    active_id = await _seed_model(harness, "m/active", backend_id=backend_id)
+    inactive_id = await _seed_model(harness, "m/inactive", backend_id=backend_id, active=False)
+    disabled_backend = await _seed_backend(harness, "off-backend", enabled=False)
+    disabled_model = await _seed_model(harness, "m/off", backend_id=disabled_backend)
+
+    response = await _post_multi(harness)
+    assert response.status_code == 200, response.text
+    assert [p["model_id"] for p in response.json()["proposals"]] == [active_id]
+
+    inactive = await _post_multi(harness, model_ids=[inactive_id])
+    assert inactive.status_code == 409
+    disabled = await _post_multi(harness, model_ids=[disabled_model])
+    assert disabled.status_code == 409
+    unknown = await _post_multi(harness, model_ids=[999_999])
+    assert unknown.status_code == 404
+    empty = await _post_multi(harness, model_ids=[])
+    assert empty.status_code == 400
+
+
+async def test_synonyms_multi_partial_failure_is_isolated(harness: BibleHarness, tmp_path: Any) -> None:
+    """Un modèle en panne ne prive pas les autres de leur proposition."""
+    await _seed_model(harness, "m/good")
+    await _seed_model(harness, "m/bad")
+
+    def handler(model: str, body: dict[str, Any]) -> str:
+        if model == "m/bad":
+            raise RuntimeError("boom")
+        return _synonym_response()
+
+    async def factory(run_id: str) -> Any:
+        return build_stub_gateway(None, make_transport(handler), tmp_path, run_id=run_id)
+
+    harness.app.state.orchestrator._gateway_factory = factory
+    response = await _post_multi(harness)
+    assert response.status_code == 200, response.text
+    by_model = {p["model_name"]: p for p in response.json()["proposals"]}
+    assert by_model["m/good"]["error"] is None
+    assert by_model["m/good"]["candidates"][0]["form"] == "Lin Daiyu"
+    assert by_model["m/bad"]["error"] is not None
+    assert by_model["m/bad"]["candidates"] == []
+
+    async with harness.session_factory() as session:
+        calls = (await session.execute(select(LlmCall))).scalars().all()
+    statuses = {c.model: c.status for c in calls}
+    assert statuses == {"m/good": "ok", "m/bad": "error"}
+
+
+async def test_synonyms_multi_truncation_is_isolated(harness: BibleHarness, tmp_path: Any) -> None:
+    """Une troncature déterministe reste localisée à son modèle."""
+    await _seed_model(harness, "m/good")
+    await _seed_model(harness, "m/trunc")
+
+    def handler(model: str, body: dict[str, Any]) -> str:
+        if model == "m/trunc":
+            raise LlmTruncatedError("réponse structurée tronquée")
+        return _synonym_response()
+
+    async def factory(run_id: str) -> Any:
+        return build_stub_gateway(None, make_transport(handler), tmp_path, run_id=run_id)
+
+    harness.app.state.orchestrator._gateway_factory = factory
+    response = await _post_multi(harness)
+    assert response.status_code == 200, response.text
+    by_model = {p["model_name"]: p for p in response.json()["proposals"]}
+    assert by_model["m/good"]["error"] is None
+    assert "tronqu" in by_model["m/trunc"]["error"].lower()
+
+
+async def test_synonyms_multi_all_fail_returns_502(harness: BibleHarness, tmp_path: Any) -> None:
+    """Budget épuisé pour tous : HTTP 502, jamais un 200 vide trompeur."""
+    await _seed_model(harness, "m/one")
+    await _seed_model(harness, "m/two")
+
+    class ExhaustedBudget(Budget):
+        async def check(self, session: Any) -> None:
+            raise BudgetExceeded("budget épuisé")
+
+    async def factory(run_id: str) -> Any:
+        gateway = build_stub_gateway(None, make_transport(lambda m, b: "{}"), tmp_path, run_id=run_id)
+        gateway.budget = ExhaustedBudget(limit_usd=1.0)
+        return gateway
+
+    harness.app.state.orchestrator._gateway_factory = factory
+    response = await _post_multi(harness)
+    assert response.status_code == 502, response.text
+    detail = response.json()["detail"]
+    assert len(detail["errors"]) == 2
+    assert all("budget" in item["error"].lower() for item in detail["errors"])
 
 
 async def test_bible_entity_history_diffs(harness: BibleHarness) -> None:

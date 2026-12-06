@@ -450,6 +450,36 @@ class SynonymsOut(BaseModel):
     model: str | None = None
 
 
+class SynonymMultiRequest(BaseModel):
+    """Demande multi-modèles : contexte + sélection explicite optionnelle.
+
+    Sans `model_ids`, chaque modèle actif sur un backend disponible est
+    interrogé. Une liste vide est une sélection explicite vide (refusée) — elle
+    ne vaut pas « tous ».
+    """
+
+    context: str = Field(default="", max_length=8000)
+    model_ids: list[int] | None = Field(default=None, max_length=100)
+
+
+class SynonymProposalOut(BaseModel):
+    """Résultat d'un modèle : candidats, provenance et coût, ou erreur isolée."""
+
+    model_id: int
+    model_name: str
+    backend_id: str
+    backend_name: str
+    candidates: list[SynonymCandidateOut]
+    cost_usd: float | None = None
+    latency_ms: int = 0
+    cached: bool = False
+    error: str | None = None
+
+
+class SynonymsMultiOut(BaseModel):
+    proposals: list[SynonymProposalOut]
+
+
 class TranslationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

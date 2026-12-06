@@ -37,7 +37,8 @@ from factory.db.orm import (
 from factory.llm.artifacts import artifact_id
 from factory.llm.client import LlmError, LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
-from factory.llm.roles import ModelsConfig, RoleConfig
+from factory.llm.proposals import proposal_reasoning as _proposal_reasoning
+from factory.llm.roles import ModelsConfig
 from factory.models.bible import Bible
 from factory.orchestration.manager import InvalidJobState, JobError, JobManager
 from factory.qa import routing
@@ -94,117 +95,6 @@ def _guard_error(exc: JobError) -> HTTPException:
     if isinstance(exc, InvalidJobState):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
-
-
-def _proposal_reasoning(
-    options: dict[str, Any] | None, base: RoleConfig
-) -> tuple[bool | None, str | None, int | None, bool, str | None, bool]:
-    """Leviers de raisonnement compatibles avec le profil publie du modele choisi.
-
-    Retourne ``(thinking, effort, budget, fallback, note, allow_escalation)``.
-    Le role traducteur stocke garde ses parametres : l'override vit seulement
-    pour l'appel de proposition. Si un levier configure n'est pas supporte par
-    le profil (`toggle`, `effort`, `budget_tokens`), on ne l'envoie jamais : la
-    proposition part **sans raisonnement** et `fallback` le dit dans la reponse.
-    `allow_escalation` reste faux hors profil `effort`/libre, pour ne pas
-    reintroduire un `reasoning_effort` par l'escalade de fenetre (C2.2).
-    """
-    if base.thinking is False:
-        return False, None, None, False, None, False
-    has_levers = (
-        base.thinking is not None
-        or base.reasoning_effort is not None
-        or base.reasoning_budget is not None
-    )
-    if not isinstance(options, dict) or options.get("type") is None:
-        return (
-            False,
-            None,
-            None,
-            has_levers,
-            (
-                "profil de raisonnement non publie, proposition sans raisonnement"
-                if has_levers
-                else None
-            ),
-            False,
-        )
-    profile_type = options.get("type")
-    if profile_type == "toggle":
-        if base.reasoning_effort is not None or base.reasoning_budget is not None:
-            return (
-                False,
-                None,
-                None,
-                True,
-                "profil toggle : effort/budget incompatibles, proposition sans raisonnement",
-                False,
-            )
-        return base.thinking, None, None, False, None, False
-    if profile_type == "effort":
-        if base.reasoning_budget is not None:
-            return (
-                False,
-                None,
-                None,
-                True,
-                "profil effort : budget incompatible, proposition sans raisonnement",
-                False,
-            )
-        values = options.get("values")
-        if (
-            base.reasoning_effort is not None
-            and isinstance(values, list)
-            and values
-            and base.reasoning_effort not in values
-        ):
-            return (
-                False,
-                None,
-                None,
-                True,
-                "palier hors profil publie, proposition sans raisonnement",
-                False,
-            )
-        return base.thinking, base.reasoning_effort, None, False, None, True
-    if profile_type == "budget_tokens":
-        if base.reasoning_effort is not None:
-            return (
-                False,
-                None,
-                None,
-                True,
-                "profil budget_tokens : effort incompatible, proposition sans raisonnement",
-                False,
-            )
-        low = options.get("min")
-        high = options.get("max")
-        budget = base.reasoning_budget
-        if budget is not None and (
-            (isinstance(low, int) and budget < low)
-            or (isinstance(high, int) and budget > high)
-        ):
-            return (
-                False,
-                None,
-                None,
-                True,
-                "budget hors bornes publiees, proposition sans raisonnement",
-                False,
-            )
-        return base.thinking, None, budget, False, None, False
-    return (
-        False,
-        None,
-        None,
-        has_levers,
-        (
-            "profil de raisonnement inconnu, proposition sans raisonnement"
-            if has_levers
-            else None
-        ),
-        False,
-    )
 
 
 async def _ensure_launch_allowed(

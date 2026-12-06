@@ -23,8 +23,9 @@ from factory.db import persist
 from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import EntityRelation as EntityRelationRow
+from factory.llm import config_store as cs
 from factory.llm.config_store import effective_models
-from factory.llm.roles import RoleConfig
+from factory.llm.roles import RoleConfig, RoleConfigError
 from factory.models.bible import Bible
 from factory.orchestration.manager import ACTIVE_STATUSES
 from factory.web import audit
@@ -59,7 +60,10 @@ from factory.web.schemas import (
     Role,
     StyleEditRequest,
     SynonymCandidateOut,
+    SynonymMultiRequest,
+    SynonymProposalOut,
     SynonymRequest,
+    SynonymsMultiOut,
     SynonymsOut,
 )
 
@@ -82,6 +86,72 @@ async def bible_inputs(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
     translator_cfg = (await effective_models(session)).get("translator")
     return bible, alias_index_of(bible), translator_cfg, settings.prompts_version
+
+
+def _target_of(
+    row: Any, backend: Any
+) -> synonyms_mod.SynonymModelTarget:
+    return synonyms_mod.SynonymModelTarget(
+        model_id=row.id,
+        model_name=row.model_name,
+        backend_id=row.backend_id,
+        backend_name=backend.name,
+        reasoning_options=row.reasoning_options,
+    )
+
+
+async def _synonym_targets(
+    session: AsyncSession, model_ids: list[int] | None
+) -> list[synonyms_mod.SynonymModelTarget]:
+    """Modèles interrogés par l'assistant multi-modèles (actifs + backend ouvert).
+
+    Sans sélection explicite, tous les modèles **ajoutés à l'instance**
+    (`active=True`) d'un backend **activé** sont retenus — jamais les candidats
+    de catalogue, jamais un backend désactivé. Une sélection explicite est
+    validée : modèle inconnu (404), inactif ou backend indisponible (409).
+    """
+    backends = {row.id: row for row in await cs.list_backends(session)}
+    if model_ids is None:
+        rows = await cs.list_models(session, active=True)
+        targets = [
+            _target_of(row, backends[row.backend_id])
+            for row in rows
+            if row.backend_id in backends and backends[row.backend_id].enabled
+        ]
+        if not targets:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="aucun modele actif sur un backend disponible",
+            )
+        return targets
+    wanted = list(dict.fromkeys(model_ids))
+    if not wanted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="aucun modele selectionne",
+        )
+    rows_by_id = {row.id: row for row in await cs.list_models(session)}
+    targets = []
+    for model_id in wanted:
+        row = rows_by_id.get(model_id)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"modele introuvable : {model_id}",
+            )
+        if not row.active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"modele inactif : {model_id}",
+            )
+        backend = backends.get(row.backend_id)
+        if backend is None or not backend.enabled:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"backend indisponible pour le modele {model_id}",
+            )
+        targets.append(_target_of(row, backend))
+    return targets
 
 
 def _decision_out(row: Any) -> DecisionVersionOut:
@@ -582,6 +652,135 @@ async def propose_synonyms(
             for c in suggestions.candidates
         ],
         model=call.model,
+    )
+
+
+@router.post(
+    "/works/{work_id}/bible/entities/{entity_id}/synonyms/multi",
+    response_model=SynonymsMultiOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def propose_synonyms_multi(
+    work_id: str,
+    entity_id: str,
+    payload: SynonymMultiRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> SynonymsMultiOut:
+    """Propositions de variantes par **chaque** modèle actif sélectionné.
+
+    Le prompt et le schéma sont ceux de l'assistant `analyst` ; seul le modèle
+    (et son backend) change, en mémoire, par appel. Les propositions restent
+    éphémères (aucune décision de bible). Un échec isolé (budget, schéma,
+    troncature, transport) est rapporté pour son modèle, les autres résultats
+    sont rendus ; l'erreur HTTP n'arrive que si **tous** les modèles échouent.
+    """
+    settings = _settings_of(request)
+    bible, _, _, prompt_version = await bible_inputs(session, work_id, settings)
+    try:
+        entity = await edit_mod.entity_or_404(session, work_id, entity_id)
+    except EntityNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    decision = await edit_mod.latest_decision(session, entity_id)
+    aliases = (
+        (await session.execute(select(AliasRow).where(AliasRow.entity_id == entity_id)))
+        .scalars()
+        .all()
+    )
+    targets = await _synonym_targets(session, payload.model_ids)
+    try:
+        analyst_cfg = (await effective_models(session)).get(synonyms_mod.SYNONYMS_ROLE)
+    except RoleConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"role analyst non configure : {exc}",
+        ) from exc
+    # Valeurs figées avant la frontière de transaction : aucune écriture du
+    # endpoint ne reste ouverte pendant les appels LLM concurrents.
+    canonical_form = entity.canonical_form
+    entity_type = entity.type
+    target_form = decision.target_form if decision else canonical_form
+    strategie = decision.strategie if decision else None
+    decision_version = decision.version if decision else 0
+    alias_forms = [a.alias_form for a in aliases]
+    bible_version = bible.version
+    await session.commit()
+
+    manager = request.app.state.orchestrator
+    proposals = await synonyms_mod.suggest_synonyms_multi(
+        session,
+        gateway_factory=manager.gateway,
+        targets=targets,
+        analyst_cfg=analyst_cfg,
+        entity_id=entity_id,
+        canonical_form=canonical_form,
+        entity_type=entity_type,
+        aliases=alias_forms,
+        target_form=target_form,
+        strategie=strategie,
+        decision_version=decision_version,
+        context=payload.context,
+        prompts_dir=settings.prompts_dir,
+        prompt_version=prompt_version,
+        bible_version=bible_version,
+        concurrency=settings.llm_phase_concurrency,
+        run_id=f"synonyms-multi-{work_id}",
+        session_factory=request.app.state.session_factory,
+    )
+    successes = [p for p in proposals if p.error is None]
+    audit.record(
+        session,
+        action="bible.synonyms_multi",
+        user_id=auth.user.id,
+        entity_type="entity",
+        entity_id=entity_id,
+        detail={
+            "models": [
+                {
+                    "model_id": p.model_id,
+                    "model_name": p.model_name,
+                    "backend_id": p.backend_id,
+                    "backend_name": p.backend_name,
+                }
+                for p in proposals
+            ],
+            "llm_call_ids": [p.llm_call_id for p in proposals if p.llm_call_id is not None],
+            "ok": len(successes),
+            "errors": len(proposals) - len(successes),
+        },
+    )
+    await session.commit()
+    if not successes:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "message": "assistant synonymes indisponible pour tous les modeles",
+                "errors": [
+                    {"model_id": p.model_id, "model_name": p.model_name, "error": p.error}
+                    for p in proposals
+                ],
+            },
+        )
+    return SynonymsMultiOut(
+        proposals=[
+            SynonymProposalOut(
+                model_id=p.model_id,
+                model_name=p.model_name,
+                backend_id=p.backend_id,
+                backend_name=p.backend_name,
+                candidates=[
+                    SynonymCandidateOut(form=c.form, justification=c.justification)
+                    for c in p.candidates
+                ],
+                cost_usd=p.cost_usd,
+                latency_ms=p.latency_ms,
+                cached=p.cached,
+                error=p.error,
+            )
+            for p in proposals
+        ]
     )
 
 
