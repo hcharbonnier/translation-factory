@@ -639,7 +639,8 @@ describe("Model plan tab", () => {
     fireEvent.click(applyButton());
 
     await screen.findByText("Applied roles:");
-    expect(screen.getByText(/skipped roles \(overridden\):\s*translator/i)).toBeTruthy();
+    const skippedLabel = screen.getByText("Skipped roles (overridden):");
+    expect(skippedLabel.parentElement?.textContent).toContain("translator");
     // Overridden roles are neither previewed nor planned for writing.
     expect(
       calls.some(
