@@ -231,6 +231,33 @@ async def test_export_jsonl_alignment(db_setup) -> None:
     assert all(r["target"] for r in titles)
 
 
+async def test_temporal_export_summary_exposes_artifact_ids(db_setup) -> None:
+    """L'activite Temporal expose les memes identifiants d'artefact que la webui."""
+    from factory.llm.artifacts import artifact_id
+    from factory.temporal import deps as deps_mod
+    from factory.temporal.activities.export import ExportSummary, export_activity
+
+    tmp_path, factory = db_setup
+    artifacts_dir = tmp_path / "temporal-art"
+
+    async def gateway_factory(run_id: str) -> Any:
+        raise AssertionError(f"l'export ne doit pas appeler le LLM ({run_id})")
+
+    deps_mod.init_deps(
+        deps_mod.Deps(
+            settings=_settings(artifacts_dir),
+            sessions=factory,
+            gateway_factory=gateway_factory,
+        )
+    )
+    summary = await export_activity("w1")
+    assert isinstance(summary, ExportSummary)
+    assert summary.chapter_count >= 1
+    assert summary.epub_artifact == artifact_id(summary.epub_path, artifacts_dir)
+    assert summary.jsonl_artifact == artifact_id(summary.jsonl_path, artifacts_dir)
+    assert summary.epub_artifact and summary.jsonl_artifact
+
+
 async def test_export_title_segment_heading(db_setup) -> None:
     """E-4 : le segment `title` traduit devient le titre du chapitre (h1)."""
     tmp_path, factory = db_setup

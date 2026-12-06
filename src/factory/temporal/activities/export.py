@@ -17,6 +17,7 @@ from temporalio.common import RetryPolicy
 
 from factory.db.engine import session_scope
 from factory.export.epub import build_epub
+from factory.llm.artifacts import artifact_id
 from factory.llm.config_store import effective_settings
 from factory.temporal.deps import get_deps
 
@@ -36,6 +37,10 @@ class ExportSummary:
     jsonl_path: str
     chapter_count: int
     segment_count: int
+    #: Identifiants d'artefact (chemins relatifs encodes, cf. webui) : sans eux
+    #: le pont Temporal ne peut pas exposer de lien de telechargement.
+    epub_artifact: str
+    jsonl_artifact: str
 
 
 @activity.defn
@@ -54,4 +59,6 @@ async def export_activity(work_id: str) -> ExportSummary:
         jsonl_path=str(result.jsonl_path),
         chapter_count=result.chapter_count,
         segment_count=result.segment_count,
+        epub_artifact=artifact_id(result.epub_path, settings.artifacts_dir),
+        jsonl_artifact=artifact_id(result.jsonl_path, settings.artifacts_dir),
     )

@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T16:27:09.108Z",
+  "generated_at": "2026-12-06T17:22:56.765Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4634,6 +4634,11 @@
     "export.result_counts": {
       "text": "{chapters} chapters · {segments} paragraphs",
       "context": "Summary line of the last export block: how many chapters and paragraphs the exported files contain; {chapters} and {segments} are numbers.",
+      "help": "stage.export"
+    },
+    "export.no_artifacts": {
+      "text": "No downloadable file for this export yet.",
+      "context": "Note shown in the last export block when the job is finished or failed but exposes no artifact identifier, so no download link can be rendered.",
       "help": "stage.export"
     },
     "export.empty": {
