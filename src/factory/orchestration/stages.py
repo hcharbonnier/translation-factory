@@ -1108,13 +1108,14 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
     de repli silencieux.
     """
     runners = ctx.runners if ctx.runners is not None else REGISTRY
-    plan = await pipeline_plan(ctx.session_factory, ctx.work_id, ctx.params)
-    if plan.translate_options.get("temporal"):
+    raw_translate = (ctx.params or {}).get("translate")
+    if isinstance(raw_translate, dict) and raw_translate.get("temporal"):
         raise ValueError(
             "pipeline complet : le mode durable (`temporal`) ne s'applique pas à un "
             "enchaînement en processus — lancer l'étape `translate` seule (ou la "
             "séquence de jobs) pour l'activer"
         )
+    plan = await pipeline_plan(ctx.session_factory, ctx.work_id, ctx.params)
     missing = [stage for stage in plan.stages if stage not in runners]
     if missing:
         raise ValueError(f"étape(s) indisponible(s) dans le pipeline : {', '.join(missing)}")
