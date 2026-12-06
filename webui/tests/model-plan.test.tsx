@@ -1076,7 +1076,7 @@ describe("Model plan tab", () => {
         (call) =>
           call.method === "POST" &&
           call.path === "/api/llm/model-plan/preview" &&
-          ((call.body?.slots as Record<string, { thinking?: boolean | null }>)?.translator
+          ((call.body?.slots as Record<string, { thinking?: boolean | null }>)?.main
             ?.thinking ?? null) === true,
       ),
     ).toBe(true);
