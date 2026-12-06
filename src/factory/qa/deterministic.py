@@ -1203,9 +1203,7 @@ def _opposite_marker_attributed(
         return best_pronoun[1] == opposite
     if best_noun is not None:
         phrase = best_noun[1].casefold()
-        if any(form and form.casefold() in phrase for form in entity_forms):
-            return True
-        return False
+        return any(form and form.casefold() in phrase for form in entity_forms)
     return True
 
 
