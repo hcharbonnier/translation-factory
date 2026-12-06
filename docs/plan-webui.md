@@ -330,11 +330,9 @@ vers le plan. Le plan ne remplace pas cet éditeur : il propage le couple backen
 
 | Slot | Rôles servis | Qualités attendues |
 |---|---|---|
-| `translator` | `translator` | qualité de traduction, fidélité à la source, cohérence longue |
-| `judge` | `judge`, `reviewer`, `council` | famille indépendante du traducteur, notation MQM, relecture/conseil |
-| `naming` | `namer` | nommage éditorial, famille indépendante du juge |
-| `utility` | `extractor`, `summarizer`, `analyst`, `chapter_rule_generator` | extraction structurée, résumés, haut débit |
-| `second_chance` (optionnel) | `second_chance_translator` | strictement plus fort que le traducteur, autre modèle/famille ; repli sur le slot `translator` s'il est vide |
+| `main` | `translator`, `extractor`, `summarizer`, `analyst`, `chapter_rule_generator`, `namer`, `reviewer`, `council` | qualité de traduction en langue cible, sortie structurée fiable, contexte long, coût/volume |
+| `judge` | `judge` | famille différente du modèle principal, raisonnement et sortie structurée, calibrage MQM |
+| `second_chance` (optionnel) | `second_chance_translator` | strictement plus fort que le modèle principal, autre modèle/famille ; repli sur le slot `main` s'il est vide |
 
 - **Deux actions distinctes** : *Enregistrer* persiste le plan sans écrire aucun rôle
   (`PUT /api/llm/model-plan`, inerte, `config_version` inchangé) ; *Appliquer*
@@ -350,12 +348,15 @@ vers le plan. Le plan ne remplace pas cet éditeur : il propage le couple backen
   profil `on_off`, `On` est **non borné** (avertissement `reasoning_toggle_unbounded`), tandis
   que `Off` est une borne dure : l'avertissement on/off est alors **masqué** pour ne pas
   contredire l'état. Changer de modèle conserve le tri-état explicite du slot. Un slot
-  `second_chance` vide hérite du modèle **et** du `thinking` du slot `translator` ; un
+  `second_chance` vide hérite du modèle **et** du `thinking` du slot `main` ; un
   `Inherit` hérité laisse chaque rôle garder son propre thinking stocké.
-- **Persistance v2** : le plan reste une **seule valeur JSON** `app_settings.model_plan`,
-  désormais en version **2** (champ additif `thinking` par slot). La lecture reste
-  **tolérante au format v1** (champ absent → `Inherit`) : aucune migration ni réécriture avant
-  le prochain *Enregistrer* (qui réécrit en v2).
+- **Persistance v3** : le plan reste une **seule valeur JSON** `app_settings.model_plan`,
+  désormais en version **3** (structure équilibrée `main`/`judge`/`second_chance`). La
+  lecture reste **tolérante aux anciens plans** : `main` est lu depuis l'ancien slot
+  `translator` s'il est présent, `judge`/`second_chance` gardent leur identifiant, et les
+  anciens slots `naming`/`utility` sont **ignorés** — les rôles concernés conservent leur
+  modèle courant jusqu'à la prochaine application (aucune surcharge silencieuse). Aucune
+  migration ni réécriture avant le prochain *Enregistrer* (qui réécrit en v3).
 - **Aperçu live non persistant** : `POST /api/llm/model-plan/preview` accepte le **même corps**
   que le PUT (`slots`, `overrides`) et renvoie la **même** vue (slots, rôles projetés,
   avertissements) **sans écrire** `app_settings`, aucun rôle, ni `config_version` — et sans
@@ -377,8 +378,8 @@ vers le plan. Le plan ne remplace pas cet éditeur : il propage le couple backen
   section ; un bouton de retour ramène au plan. L'éditeur conserve **tous** ses réglages fins
   (modèle, thinking tri-état, effort, budget, max_token, température, échelle d'effort,
   output_mode, test, aperçu d'impact). Les sélections devenues indisponibles sont désactivées.
-- **Avertissements** non bloquants (familles juge/traducteur et nommage/juge, seconde chance
-  identique ou de même famille, raisonnement `toggle` on/off seulement) ; bloquent l'application
+- **Avertissements** non bloquants (famille juge/`main`, seconde chance identique ou de même
+  famille que `main`, raisonnement `toggle` on/off seulement) ; bloquent l'application
   les erreurs `reasoning_incompatible` et `selection_unavailable`. `reasoning_incompatible`
   couvre les réglages **projetés** du rôle (profil publié incompatible — ex. `toggle` +
   `reasoning_effort` — et échelle d'effort refusée), exactement ceux que `role_impact` et

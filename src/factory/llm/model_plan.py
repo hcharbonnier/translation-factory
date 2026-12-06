@@ -5,21 +5,21 @@ Le plan est un choix **manuel** : l'operateur designe un modele par *slot*
 n'existe ni preset ni derivation automatique depuis les roles courants : un
 plan neuf est vide (`GET` renvoie les slots sans selection).
 
-Slots (decision operateur) et roles servis :
+Structure **equilibree** (decision operateur) — 2 slots + une seconde chance
+optionnelle :
 
-- `translator`      -> `translator` ;
-- `judge`           -> `judge`, `reviewer`, `council` (relecture et conseil
-  tournent sur le meme modele que le juge) ;
-- `naming`          -> `namer` ;
-- `utility`         -> `extractor`, `summarizer`, `analyst`,
-  `chapter_rule_generator` ;
+- `main`            -> `translator`, `extractor`, `summarizer`, `analyst`,
+  `chapter_rule_generator`, `namer`, `reviewer`, `council` (un seul modele pour
+  la traduction, les utilitaires et le nommage/relecture/conseil) ;
+- `judge`           -> `judge` (famille **different** de `main` attendue ; garde
+  souple, jamais bloquante) ;
 - `second_chance`   -> `second_chance_translator` (optionnel ; non renseigne,
-  le role retombe sur le modele du slot `translator`).
+  le role retombe sur le modele du slot `main`).
 
 Chaque selection de slot porte un reglage **tri-etat** `thinking` :
 `None` = heriter (ne rien changer au role), `True` = forcer la pensee,
 `False` = la couper. Un slot `second_chance` non renseigne herite de la
-selection du slot `translator` **le modele et le tri-etat `thinking`** ; un
+selection du slot `main` **le modele et le tri-etat `thinking`** ; un
 tri-etat herite `None` laisse donc chaque role conserver son thinking stocke
 (ce n'est pas une valeur effective copiee). `apply_plan` ecrit ce thinking ;
 couper la pensee (`False`) efface `reasoning_effort`/`reasoning_budget` dans la
@@ -31,10 +31,14 @@ ne change pas `config_version` (aucune traduction n'est invalidee). Seul
 `apply_plan` ecrit les roles, via `config_store.save_role` (donc avec ses
 validations et son journal de version).
 
-Format JSON : `MODEL_PLAN_VERSION = 2` ajoute `slots[slot].thinking` (absent =
-`None`, herite). Le chargement reste tolerant au format v1 (champ absent) :
-aucune migration ni reecriture n'est necessaire, un plan v1 se lit tel quel et
-est reecrit en v2 au prochain `save_plan`.
+Format JSON : `MODEL_PLAN_VERSION = 3` restructure le plan en slots
+`main`/`judge`/`second_chance`. Le chargement reste tolerant aux anciens plans
+(v1 et v2) : `main` est lu depuis l'ancien slot `translator`, `judge` et
+`second_chance` gardent leur identifiant, et les anciens slots `naming`/`utility`
+sont **ignores** (les roles concernes gardent leur modele courant jusqu'a la
+prochaine application ; aucune surcharge silencieuse). Aucune migration ni
+reecriture n'est faite au chargement : un ancien plan se lit tel quel et est
+reecrit en v3 au prochain `save_plan`.
 
 Garde-fous : les avertissements de famille et de seconde chance ne bloquent
 **jamais** ; ils signalent. Une famille inconnue (identifiant sans prefixe
@@ -70,15 +74,22 @@ from factory.llm.roles import (
 MODEL_PLAN_SETTING_KEY = "model_plan"
 
 #: Version du format JSON persiste (evolution additive).
-#: v2 : `slots[slot].thinking` (tri-etat ; absent = heriter). Le chargement
-#: accepte le format v1 sans migration (champ absent -> `None`).
-MODEL_PLAN_VERSION = 2
+#: v2 : `slots[slot].thinking` (tri-etat ; absent = heriter).
+#: v3 : structure equilibree `main`/`judge`/`second_chance`. Le chargement
+#: accepte les plans v1/v2 sans migration (voir `LEGACY_SLOT_MAP`).
+MODEL_PLAN_VERSION = 3
+
+#: Ancien slot -> nouveau slot equivalent, applique **a la lecture uniquement**.
+#: Un plan v1/v2 sans `main` alimente `main` depuis `translator` ; `judge` et
+#: `second_chance` gardent leur identifiant. `naming`/`utility` ne sont pas
+#: mappes : ils sont ignores, sans ecraser les modeles courants des roles.
+LEGACY_SLOT_MAP: dict[str, str] = {"translator": "main"}
 
 #: Message d'aide statique de la seconde chance : aucune metrique fiable de
 #: « plus fort » n'existe, la recommendation est donc qualitative.
 SECOND_CHANCE_GUIDANCE = (
     "No reliable strength metric exists: prefer a model that is strictly "
-    "stronger than the translator slot and from another family. This is "
+    "stronger than the main slot and from another family. This is "
     "guidance only; the plan never blocks on it."
 )
 
@@ -97,36 +108,42 @@ class SlotDefinition:
 
 SLOT_DEFINITIONS: tuple[SlotDefinition, ...] = (
     SlotDefinition(
-        id="translator",
-        label_key="models.plan.slot.translator",
-        qualities=("translation_quality", "source_fidelity", "long_form_consistency"),
-        roles=("translator",),
+        id="main",
+        label_key="models.plan.slot.main",
+        qualities=(
+            "translation_quality",
+            "structured_output",
+            "long_context",
+            "cost_volume",
+        ),
+        roles=(
+            "translator",
+            "extractor",
+            "summarizer",
+            "analyst",
+            "chapter_rule_generator",
+            "namer",
+            "reviewer",
+            "council",
+        ),
     ),
     SlotDefinition(
         id="judge",
         label_key="models.plan.slot.judge",
-        qualities=("independent_family_from_translator", "mqm_scoring", "review_council"),
-        roles=("judge", "reviewer", "council"),
-    ),
-    SlotDefinition(
-        id="naming",
-        label_key="models.plan.slot.naming",
-        qualities=("editorial_naming", "independent_family_from_judge"),
-        roles=("namer",),
-    ),
-    SlotDefinition(
-        id="utility",
-        label_key="models.plan.slot.utility",
-        qualities=("structured_extraction", "summaries", "high_throughput"),
-        roles=("extractor", "summarizer", "analyst", "chapter_rule_generator"),
+        qualities=(
+            "independent_family_from_main",
+            "reasoning_structured_output",
+            "calibration",
+        ),
+        roles=("judge",),
     ),
     SlotDefinition(
         id="second_chance",
         label_key="models.plan.slot.second_chance",
-        qualities=("stronger_than_translator", "distinct_model_or_family"),
+        qualities=("stronger_than_main", "distinct_model_or_family"),
         roles=("second_chance_translator",),
         optional=True,
-        fallback_slot="translator",
+        fallback_slot="main",
     ),
 )
 
@@ -138,10 +155,9 @@ PLAN_ROLES: tuple[str, ...] = tuple(
 )
 
 #: Codes d'avertissement stables (l'UI les traduit, le backend les utilise).
-WARNING_JUDGE_FAMILY = "judge_family_matches_translator"
-WARNING_NAMING_FAMILY = "naming_family_matches_judge"
-WARNING_SECOND_CHANCE_IDENTICAL = "second_chance_matches_translator"
-WARNING_SECOND_CHANCE_FAMILY = "second_chance_family_matches_translator"
+WARNING_JUDGE_FAMILY = "judge_family_matches_main"
+WARNING_SECOND_CHANCE_IDENTICAL = "second_chance_matches_main"
+WARNING_SECOND_CHANCE_FAMILY = "second_chance_family_matches_main"
 WARNING_TOGGLE_UNBOUNDED = "reasoning_toggle_unbounded"
 WARNING_REASONING_INCOMPATIBLE = "reasoning_incompatible"
 WARNING_SELECTION_UNAVAILABLE = "selection_unavailable"
@@ -201,10 +217,10 @@ def model_family(model_name: str) -> str | None:
 def resolve_targets(plan: ModelPlan) -> list[PlanTarget]:
     """Roles cibles du plan, dans l'ordre des slots.
 
-    La seconde chance non renseignee retombe sur le slot `translator` :
-    `source_slot_id` vaut alors `translator` (le role garde son `slot_id`
+    La seconde chance non renseignee retombe sur le slot `main` :
+    `source_slot_id` vaut alors `main` (le role garde son `slot_id`
     `second_chance`). L'heritage porte sur la **selection entiere**, donc le
-    modele **et** le tri-etat `thinking` du slot `translator` : un tri-etat
+    modele **et** le tri-etat `thinking` du slot `main` : un tri-etat
     herite `None` conserve le thinking stocke de chaque role (le role garde son
     propre reglage). Un role surcharge reste cible mais ne sera ni valide ni
     ecrit par `apply_plan`.
@@ -283,15 +299,24 @@ async def load_plan(session: AsyncSession) -> ModelPlan:
     """Plan persiste ; plan **vide** si la cle est absente ou illisible.
 
     Une valeur corrompue ne casse jamais la lecture : les selections invalides
-    sont ignorees (l'UI repart d'un slot vide).
+    sont ignorees (l'UI repart d'un slot vide). Les anciens plans (v1/v2) sont
+    lus sans migration : `main` vient de l'ancien slot `translator` quand il est
+    present, `judge`/`second_chance` gardent leur identifiant, et
+    `naming`/`utility` sont ignores (les roles concernes conservent leur modele
+    courant jusqu'a la prochaine application).
     """
     row = await session.get(AppSetting, MODEL_PLAN_SETTING_KEY)
     data = row.value if row is not None and isinstance(row.value, dict) else {}
     slots: dict[str, PlanSelection] = {}
     raw_slots = data.get("slots")
     if isinstance(raw_slots, dict):
+        # Tolerance ascendante : un plan sans `main` mais avec `translator`.
+        read_slots = dict(raw_slots)
+        for legacy_id, slot_id in LEGACY_SLOT_MAP.items():
+            if slot_id not in read_slots and legacy_id in read_slots:
+                read_slots[slot_id] = read_slots[legacy_id]
         for slot_id in SLOT_BY_ID:
-            raw = raw_slots.get(slot_id)
+            raw = read_slots.get(slot_id)
             if not isinstance(raw, dict):
                 continue
             backend_id = raw.get("backend_id")
@@ -779,14 +804,13 @@ def _family_warnings(
     reste detectable dans ce cas.
     """
     warnings: list[dict[str, Any]] = []
-    translator = plan.slots.get("translator")
+    main = plan.slots.get("main")
     judge = plan.slots.get("judge")
-    naming = plan.slots.get("naming")
     second = plan.slots.get("second_chance")
 
-    if translator is not None and judge is not None:
-        identical = translator.model == judge.model
-        if identical or _same_family(judge, translator, details, "judge", "translator"):
+    if main is not None and judge is not None:
+        identical = main.model == judge.model
+        if identical or _same_family(judge, main, details, "judge", "main"):
             warnings.append(
                 _warning(
                     WARNING_JUDGE_FAMILY,
@@ -794,30 +818,14 @@ def _family_warnings(
                     slot_id="judge",
                     message=(
                         f"judge slot model `{judge.model}` is in the same family as "
-                        f"translator slot model `{translator.model}` (or identical); "
+                        f"main slot model `{main.model}` (or identical); "
                         "the judge guardrail expects another family."
                     ),
                 )
             )
 
-    if naming is not None and judge is not None:
-        identical = naming.model == judge.model
-        if identical or _same_family(naming, judge, details, "naming", "judge"):
-            warnings.append(
-                _warning(
-                    WARNING_NAMING_FAMILY,
-                    SEVERITY_WARNING,
-                    slot_id="naming",
-                    message=(
-                        f"naming slot model `{naming.model}` is in the same family as "
-                        f"judge slot model `{judge.model}` (or identical); reviewer and "
-                        "council run on the judge slot."
-                    ),
-                )
-            )
-
-    if translator is not None and second is not None:
-        if second.model == translator.model:
+    if main is not None and second is not None:
+        if second.model == main.model:
             warnings.append(
                 _warning(
                     WARNING_SECOND_CHANCE_IDENTICAL,
@@ -825,12 +833,12 @@ def _family_warnings(
                     slot_id="second_chance",
                     message=(
                         f"second-chance model `{second.model}` is identical to the "
-                        f"translator slot model `{translator.model}`."
+                        f"main slot model `{main.model}`."
                     ),
                     guidance=SECOND_CHANCE_GUIDANCE,
                 )
             )
-        elif _same_family(second, translator, details, "second_chance", "translator"):
+        elif _same_family(second, main, details, "second_chance", "main"):
             warnings.append(
                 _warning(
                     WARNING_SECOND_CHANCE_FAMILY,
@@ -838,7 +846,7 @@ def _family_warnings(
                     slot_id="second_chance",
                     message=(
                         f"second-chance model `{second.model}` is in the same family "
-                        f"as the translator slot model `{translator.model}`."
+                        f"as the main slot model `{main.model}`."
                     ),
                     guidance=SECOND_CHANCE_GUIDANCE,
                 )

@@ -108,16 +108,20 @@ async def test_empty_plan_exposes_slots_without_selection(client: httpx.AsyncCli
     body = await _plan(client, headers)
 
     slots = {slot["id"]: slot for slot in body["slots"]}
-    assert set(slots) == {"translator", "judge", "naming", "utility", "second_chance"}
-    assert slots["judge"]["roles"] == ["judge", "reviewer", "council"]
-    assert slots["utility"]["roles"] == [
+    assert set(slots) == {"main", "judge", "second_chance"}
+    assert slots["judge"]["roles"] == ["judge"]
+    assert slots["main"]["roles"] == [
+        "translator",
         "extractor",
         "summarizer",
         "analyst",
         "chapter_rule_generator",
+        "namer",
+        "reviewer",
+        "council",
     ]
     assert slots["second_chance"]["optional"] is True
-    assert slots["second_chance"]["fallback_slot"] == "translator"
+    assert slots["second_chance"]["fallback_slot"] == "main"
     assert all(slot["selected"] is None for slot in body["slots"])
     assert body["overrides"] == {}
     assert body["warnings"] == []
@@ -133,7 +137,7 @@ async def test_save_is_inert_then_apply_maps_the_exact_role_set(
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
-    models = ("qwen/qwen3-max", "deepseek/deepseek-chat", "z-ai/glm-4.6", "xiaomi/mimo")
+    models = ("qwen/qwen3-max", "deepseek/deepseek-chat")
     for model in models:
         await _add_model(client, headers, backend_id, model)
 
@@ -144,10 +148,8 @@ async def test_save_is_inert_then_apply_maps_the_exact_role_set(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "qwen/qwen3-max"),
+            "main": _selection(backend_id, "qwen/qwen3-max"),
             "judge": _selection(backend_id, "deepseek/deepseek-chat"),
-            "naming": _selection(backend_id, "z-ai/glm-4.6"),
-            "utility": _selection(backend_id, "xiaomi/mimo"),
         },
     )
     assert saved.status_code == 200, saved.text
@@ -171,14 +173,14 @@ async def test_save_is_inert_then_apply_maps_the_exact_role_set(
     expected = {
         "translator": "qwen/qwen3-max",
         "second_chance_translator": "qwen/qwen3-max",
+        "extractor": "qwen/qwen3-max",
+        "summarizer": "qwen/qwen3-max",
+        "analyst": "qwen/qwen3-max",
+        "chapter_rule_generator": "qwen/qwen3-max",
+        "namer": "qwen/qwen3-max",
+        "reviewer": "qwen/qwen3-max",
+        "council": "qwen/qwen3-max",
         "judge": "deepseek/deepseek-chat",
-        "reviewer": "deepseek/deepseek-chat",
-        "council": "deepseek/deepseek-chat",
-        "namer": "z-ai/glm-4.6",
-        "extractor": "xiaomi/mimo",
-        "summarizer": "xiaomi/mimo",
-        "analyst": "xiaomi/mimo",
-        "chapter_rule_generator": "xiaomi/mimo",
     }
     assert {role: roles[role]["model"] for role in expected} == expected
     assert all(roles[role]["backend_id"] == backend_id for role in expected)
@@ -212,7 +214,7 @@ async def test_apply_respects_overrides_and_preserves_other_parameters(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "m/translator"),
+            "main": _selection(backend_id, "m/translator"),
             "judge": _selection(backend_id, "m/judge-new"),
         },
         overrides={"judge": True},
@@ -231,7 +233,7 @@ async def test_apply_respects_overrides_and_preserves_other_parameters(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "m/translator"),
+            "main": _selection(backend_id, "m/translator"),
             "judge": _selection(backend_id, "m/judge-new"),
         },
     )
@@ -251,16 +253,15 @@ async def test_family_second_chance_and_toggle_warnings(client: httpx.AsyncClien
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
     toggle = {"type": "toggle"}
-    for model in ("qwen/qwen3-max", "qwen/qwen3-namer"):
+    for model in ("qwen/qwen3-max", "qwen/qwen3-judge"):
         await _add_model(client, headers, backend_id, model, toggle)
 
     saved = await _save_plan(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "qwen/qwen3-max"),
+            "main": _selection(backend_id, "qwen/qwen3-max"),
             "judge": _selection(backend_id, "qwen/qwen3-max"),
-            "naming": _selection(backend_id, "qwen/qwen3-namer"),
             "second_chance": _selection(backend_id, "qwen/qwen3-max"),
         },
     )
@@ -268,15 +269,14 @@ async def test_family_second_chance_and_toggle_warnings(client: httpx.AsyncClien
     body = saved.json()
 
     codes = [warning["code"] for warning in body["warnings"]]
-    assert "judge_family_matches_translator" in codes
-    assert "naming_family_matches_judge" in codes
-    assert "second_chance_matches_translator" in codes
-    assert codes.count("reasoning_toggle_unbounded") == 4
+    assert "judge_family_matches_main" in codes
+    assert "second_chance_matches_main" in codes
+    assert codes.count("reasoning_toggle_unbounded") == 3
     assert all(warning["severity"] == "warning" for warning in body["warnings"])
     second = next(
         warning
         for warning in body["warnings"]
-        if warning["code"] == "second_chance_matches_translator"
+        if warning["code"] == "second_chance_matches_main"
     )
     assert second["guidance"] == body["second_chance_guidance"]
 
@@ -303,7 +303,7 @@ async def test_preview_returns_live_warnings_without_persisting(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "qwen/qwen3-max"),
+            "main": _selection(backend_id, "qwen/qwen3-max"),
             "judge": _selection(backend_id, "qwen/qwen3-judge"),
             "second_chance": _selection(backend_id, "qwen/qwen3-max"),
         },
@@ -312,15 +312,15 @@ async def test_preview_returns_live_warnings_without_persisting(
     body = preview.json()
     codes = [warning["code"] for warning in body["warnings"]]
     assert codes.count("reasoning_toggle_unbounded") == 3
-    assert "judge_family_matches_translator" in codes
-    assert "second_chance_matches_translator" in codes
+    assert "judge_family_matches_main" in codes
+    assert "second_chance_matches_main" in codes
     slots = {slot["id"]: slot for slot in body["slots"]}
-    compat = slots["translator"]["selected"]["reasoning_compatibility"]
+    compat = slots["main"]["selected"]["reasoning_compatibility"]
     assert compat["status"] == "compatible"
     assert compat["bound_kind"] == "on_off"
     assert compat["hard_bound"] is False
     assert compat["can_bound_reasoning"] is False
-    assert slots["translator"]["selected"]["can_bound_reasoning"] is False
+    assert slots["main"]["selected"]["can_bound_reasoning"] is False
 
     # Aucune ecriture : plan toujours vide, aucun role assigne, version stable.
     assert (await _plan(client, headers))["slots"][0]["selected"] is None
@@ -364,7 +364,7 @@ async def test_preview_surfaces_projected_role_conflicts_before_save(
     assert assigned.status_code == 200, assigned.text
 
     preview = await _preview_plan(
-        client, headers, {"judge": _selection(backend_id, "m/toggle")}
+        client, headers, {"main": _selection(backend_id, "m/toggle")}
     )
     assert preview.status_code == 200, preview.text
     conflicts = [
@@ -377,7 +377,7 @@ async def test_preview_surfaces_projected_role_conflicts_before_save(
     )
     assert reviewer is not None
     assert reviewer["severity"] == "error"
-    assert reviewer["slot_id"] == "judge"
+    assert reviewer["slot_id"] == "main"
 
     # L'apercu n'a rien persiste ni applique.
     assert (await _plan(client, headers))["slots"][0]["selected"] is None
@@ -430,7 +430,7 @@ async def test_preview_rejects_unknown_slot_or_override(client: httpx.AsyncClien
     unknown_override = await _preview_plan(
         client,
         headers,
-        {"translator": _selection(backend_id, "m/known")},
+        {"main": _selection(backend_id, "m/known")},
         overrides={"pirate": True},
     )
     assert unknown_override.status_code == 400
@@ -497,7 +497,7 @@ async def test_reasoning_guardrail_is_surfaced_and_blocks_apply(
 async def test_toggle_plan_conflicting_with_a_stored_effort_is_surfaced_and_blocks_apply(
     client: httpx.AsyncClient,
 ) -> None:
-    """Un role du slot juge garde `reasoning_effort` : un modele `toggle` le refuse.
+    """Un role du slot principal garde `reasoning_effort` : un modele `toggle` le refuse.
 
     La vue du plan doit remonter l'erreur (role + slot) exactement comme
     `role_impact`, et l'application doit refuser sans ecrire aucun role.
@@ -514,7 +514,7 @@ async def test_toggle_plan_conflicting_with_a_stored_effort_is_surfaced_and_bloc
     )
     await _add_model(client, headers, backend_id, "m/toggle", {"type": "toggle"})
 
-    # Le reviewer (slot juge) porte un effort stocke, valide sur un modele effort.
+    # Le reviewer (slot principal) porte un effort stocke, valide sur un modele effort.
     assigned = await client.put(
         "/api/llm/roles/reviewer",
         headers=headers,
@@ -528,7 +528,7 @@ async def test_toggle_plan_conflicting_with_a_stored_effort_is_surfaced_and_bloc
     assert assigned.status_code == 200, assigned.text
 
     saved = await _save_plan(
-        client, headers, {"judge": _selection(backend_id, "m/toggle")}
+        client, headers, {"main": _selection(backend_id, "m/toggle")}
     )
     assert saved.status_code == 200, saved.text
     conflicts = [
@@ -541,7 +541,7 @@ async def test_toggle_plan_conflicting_with_a_stored_effort_is_surfaced_and_bloc
     )
     assert reviewer is not None
     assert reviewer["severity"] == "error"
-    assert reviewer["slot_id"] == "judge"
+    assert reviewer["slot_id"] == "main"
 
     before_version = (
         await client.get("/api/llm/versions", headers=headers)
@@ -570,12 +570,12 @@ async def test_selection_validation_never_invents_a_model(
     await _add_model(client, headers, backend_id, "m/known")
 
     unknown_backend = await _save_plan(
-        client, headers, {"translator": _selection("bk_missing", "m/known")}
+        client, headers, {"main": _selection("bk_missing", "m/known")}
     )
     assert unknown_backend.status_code == 404
 
     unknown_model = await _save_plan(
-        client, headers, {"translator": _selection(backend_id, "m/unknown")}
+        client, headers, {"main": _selection(backend_id, "m/unknown")}
     )
     assert unknown_model.status_code == 400
     assert "non enregistre" in unknown_model.json()["detail"]
@@ -591,7 +591,7 @@ async def test_selection_validation_never_invents_a_model(
         )
         await session.commit()
     candidate = await _save_plan(
-        client, headers, {"translator": _selection(backend_id, "m/candidate")}
+        client, headers, {"main": _selection(backend_id, "m/candidate")}
     )
     assert candidate.status_code == 400
     assert "non ajoute" in candidate.json()["detail"]
@@ -603,7 +603,7 @@ async def test_selection_validation_never_invents_a_model(
     unknown_role = await _save_plan(
         client,
         headers,
-        {"translator": _selection(backend_id, "m/known")},
+        {"main": _selection(backend_id, "m/known")},
         overrides={"pirate": True},
     )
     assert unknown_role.status_code == 400
@@ -625,7 +625,7 @@ async def test_apply_returns_invalidation_impact_and_is_idempotent(
     assert assigned.status_code == 200, assigned.text
 
     saved = await _save_plan(
-        client, headers, {"translator": _selection(backend_id, "m/new")}
+        client, headers, {"main": _selection(backend_id, "m/new")}
     )
     assert saved.status_code == 200, saved.text
     version_after_save = (
@@ -676,7 +676,7 @@ async def test_partial_plan_only_touches_selected_slots(
     backend = await _new_backend(client, headers)
     await _add_model(client, headers, backend["id"], "m/t")
     saved = await _save_plan(
-        client, headers, {"translator": _selection(backend["id"], "m/t")}
+        client, headers, {"main": _selection(backend["id"], "m/t")}
     )
     assert saved.status_code == 200, saved.text
 
@@ -684,13 +684,30 @@ async def test_partial_plan_only_touches_selected_slots(
     assert applied.status_code == 200, applied.text
     assert set(applied.json()["applied_roles"]) == {
         "translator",
+        "extractor",
+        "summarizer",
+        "analyst",
+        "chapter_rule_generator",
+        "namer",
+        "reviewer",
+        "council",
         "second_chance_translator",
     }
     roles = await _roles(client, headers)
     assigned = {role for role, row in roles.items() if row["assigned"]}
-    # Les slots non selectionnes ne touchent aucun role. La seconde chance
-    # non renseignee retombe sur le modele du slot traducteur.
-    assert assigned == {"translator", "second_chance_translator"}
+    # Les slots non selectionnes (juge) ne touchent aucun role. La seconde
+    # chance non renseignee retombe sur le modele du slot principal.
+    assert assigned == {
+        "translator",
+        "extractor",
+        "summarizer",
+        "analyst",
+        "chapter_rule_generator",
+        "namer",
+        "reviewer",
+        "council",
+        "second_chance_translator",
+    }
     assert roles["translator"]["model"] == "m/t"
     assert roles["second_chance_translator"]["model"] == "m/t"
     assert roles["judge"]["assigned"] is False
@@ -735,7 +752,7 @@ async def test_apply_refuses_invalid_effort_ladder_before_any_write(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "m/toggle"),
+            "main": _selection(backend_id, "m/toggle"),
             "judge": _selection(backend_id, "m/toggle"),
         },
     )
@@ -785,7 +802,7 @@ async def test_overridden_role_with_unavailable_selection_is_skipped(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "m/t"),
+            "main": _selection(backend_id, "m/t"),
             "judge": _selection(backend_id, "m/j"),
         },
         overrides={"judge": True, "reviewer": True, "council": True},
@@ -825,18 +842,18 @@ async def test_unknown_family_is_reported_but_never_guessed(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "translator-a"),
+            "main": _selection(backend_id, "translator-a"),
             "judge": _selection(backend_id, "judge-b"),
         },
     )
     assert saved.status_code == 200, saved.text
     body = saved.json()
     slots = {slot["id"]: slot for slot in body["slots"]}
-    assert slots["translator"]["selected"]["family"] is None
+    assert slots["main"]["selected"]["family"] is None
     assert slots["judge"]["selected"]["family"] is None
     # Famille inconnue : aucune comparaison possible, donc aucun faux positif.
     assert all(
-        warning["code"] != "judge_family_matches_translator"
+        warning["code"] != "judge_family_matches_main"
         for warning in body["warnings"]
     )
 
@@ -848,7 +865,7 @@ async def test_plan_persistence_is_a_single_app_setting(
     backend = await _new_backend(client, headers)
     await _add_model(client, headers, backend["id"], "qwen/qwen3-max")
     saved = await _save_plan(
-        client, headers, {"translator": _selection(backend["id"], "qwen/qwen3-max")}
+        client, headers, {"main": _selection(backend["id"], "qwen/qwen3-max")}
     )
     assert saved.status_code == 200, saved.text
 
@@ -857,7 +874,7 @@ async def test_plan_persistence_is_a_single_app_setting(
         row = await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY)
         assert row is not None
         assert row.value["version"] == mp.MODEL_PLAN_VERSION
-        assert row.value["slots"]["translator"]["model"] == "qwen/qwen3-max"
+        assert row.value["slots"]["main"]["model"] == "qwen/qwen3-max"
     roles = await _roles(client, headers)
     assert roles["translator"]["assigned"] is False
     # Le registre des reglages reste inchange : `model_plan` n'y figure pas.
@@ -928,7 +945,7 @@ async def test_model_plan_permissions_csrf_and_audit(
     backend = await _new_backend(client, admin)
     await _add_model(client, admin, backend["id"], "m/t")
     saved = await _save_plan(
-        client, admin, {"translator": _selection(backend["id"], "m/t")}
+        client, admin, {"main": _selection(backend["id"], "m/t")}
     )
     assert saved.status_code == 200, saved.text
     applied = await client.post("/api/llm/model-plan/apply", headers=admin)
@@ -979,11 +996,11 @@ async def test_apply_slot_thinking_off_clears_reasoning_levers(
     saved = await _save_plan(
         client,
         headers,
-        {"translator": _selection(backend_id, "m/reasoning", thinking=False)},
+        {"main": _selection(backend_id, "m/reasoning", thinking=False)},
     )
     assert saved.status_code == 200, saved.text
     body = saved.json()
-    translator = next(slot for slot in body["slots"] if slot["id"] == "translator")
+    translator = next(slot for slot in body["slots"] if slot["id"] == "main")
     assert translator["selected"]["thinking"] is False
     role = next(row for row in body["roles"] if row["role"] == "translator")
     assert role["planned_thinking"] is False
@@ -1001,7 +1018,7 @@ async def test_apply_slot_thinking_off_clears_reasoning_levers(
     role = (await _roles(client, headers))["translator"]
     assert role["thinking"] is False
     assert role["reasoning_budget"] is None
-    # La seconde chance vide herite la selection entiere du traducteur.
+    # La seconde chance vide herite la selection entiere du slot principal.
     second = (await _roles(client, headers))["second_chance_translator"]
     assert second["thinking"] is False
 
@@ -1081,7 +1098,7 @@ async def test_apply_slot_thinking_on_sets_explicit_true(client: httpx.AsyncClie
     saved = await _save_plan(
         client,
         headers,
-        {"translator": _selection(backend_id, "m/reasoning", thinking=True)},
+        {"main": _selection(backend_id, "m/reasoning", thinking=True)},
     )
     assert saved.status_code == 200, saved.text
     applied = await client.post("/api/llm/model-plan/apply", headers=headers)
@@ -1144,12 +1161,12 @@ async def test_preview_accepts_and_exposes_slot_thinking(
     preview = await _preview_plan(
         client,
         headers,
-        {"translator": _selection(backend_id, "m/t", thinking=False)},
+        {"main": _selection(backend_id, "m/t", thinking=False)},
     )
     assert preview.status_code == 200, preview.text
     body = preview.json()
     slots = {slot["id"]: slot for slot in body["slots"]}
-    assert slots["translator"]["selected"]["thinking"] is False
+    assert slots["main"]["selected"]["thinking"] is False
     roles = {row["role"]: row for row in body["roles"]}
     assert roles["second_chance_translator"]["planned_thinking"] is False
     # L'apercu ne persiste rien.
@@ -1221,10 +1238,10 @@ async def test_plan_refuses_thinking_on_an_unknown_reasoning_profile(
     assert "plan de modeles refuse" in blocked.json()["detail"]
 
 
-async def test_second_chance_empty_inherits_the_translator_model_and_thinking(
+async def test_second_chance_empty_inherits_the_main_model_and_thinking(
     client: httpx.AsyncClient,
 ) -> None:
-    """Decision : un second-chance vide herite modele **et** tri-etat du traducteur."""
+    """Decision : un second-chance vide herite modele **et** tri-etat du slot principal."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -1247,13 +1264,13 @@ async def test_second_chance_empty_inherits_the_translator_model_and_thinking(
     saved = await _save_plan(
         client,
         headers,
-        {"translator": _selection(backend_id, "m/toggle-a", thinking=False)},
+        {"main": _selection(backend_id, "m/toggle-a", thinking=False)},
     )
     assert saved.status_code == 200, saved.text
     roles = {row["role"]: row for row in saved.json()["roles"]}
     assert roles["second_chance_translator"]["planned_model"] == "m/toggle-a"
     assert roles["second_chance_translator"]["planned_thinking"] is False
-    assert roles["second_chance_translator"]["planned_slot_id"] == "translator"
+    assert roles["second_chance_translator"]["planned_slot_id"] == "main"
 
     applied = await client.post("/api/llm/model-plan/apply", headers=headers)
     assert applied.status_code == 200, applied.text
@@ -1277,7 +1294,7 @@ async def test_second_chance_empty_inherits_the_translator_model_and_thinking(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "m/toggle-a", thinking=False),
+            "main": _selection(backend_id, "m/toggle-a", thinking=False),
             "second_chance": _selection(backend_id, "m/toggle-b"),
         },
     )
@@ -1306,7 +1323,7 @@ async def test_second_chance_empty_inherits_the_translator_model_and_thinking(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "m/toggle-a", thinking=False),
+            "main": _selection(backend_id, "m/toggle-a", thinking=False),
             "second_chance": _selection(backend_id, "m/toggle-b", thinking=True),
         },
     )
@@ -1337,7 +1354,7 @@ async def test_second_chance_inherit_none_leaves_each_role_stored_thinking(
     assert assigned.status_code == 200, assigned.text
 
     saved = await _save_plan(
-        client, headers, {"translator": _selection(backend_id, "m/toggle-a")}
+        client, headers, {"main": _selection(backend_id, "m/toggle-a")}
     )
     assert saved.status_code == 200, saved.text
     roles = {row["role"]: row for row in saved.json()["roles"]}
@@ -1379,7 +1396,7 @@ async def test_v1_plan_loads_with_inherited_thinking_and_is_not_rewritten(
 
     body = await _plan(client, headers)
     slots = {slot["id"]: slot for slot in body["slots"]}
-    assert slots["translator"]["selected"]["thinking"] is None
+    assert slots["main"]["selected"]["thinking"] is None
     assert slots["judge"]["selected"]["thinking"] is None
 
     # Le chargement ne migre ni ne reecrit le plan : la valeur v1 reste intacte.
@@ -1389,16 +1406,69 @@ async def test_v1_plan_loads_with_inherited_thinking_and_is_not_rewritten(
         assert row.value == legacy
         assert "thinking" not in row.value["slots"]["translator"]
 
-    # Le prochain PUT reecrit en v2, avec le champ `thinking` explicite.
+    # Le prochain PUT reecrit en v3, avec le champ `thinking` explicite.
     saved = await _save_plan(
-        client, headers, {"translator": _selection(backend_id, "m/t")}
+        client, headers, {"main": _selection(backend_id, "m/t")}
     )
     assert saved.status_code == 200, saved.text
     async with app.state.session_factory() as session:
         row = await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY)
         assert row is not None
-        assert row.value["version"] == 2
-        assert row.value["slots"]["translator"]["thinking"] is None
+        assert row.value["version"] == 3
+        assert row.value["slots"]["main"]["thinking"] is None
+
+
+async def test_legacy_v2_plan_maps_translator_to_main_and_ignores_naming_utility(
+    client: httpx.AsyncClient, app: Any
+) -> None:
+    """Tolerance v2 : `main` vient de `translator`, `naming`/`utility` sont ignores.
+
+    Aucune reecriture ni surcharge silencieuse au chargement : les roles des
+    anciens slots gardent leur modele courant ; ils ne changent qu'a la
+    prochaine application (qui ecrit `main` sur tous ses roles).
+    """
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    for model in ("m/main", "m/judge", "m/naming", "m/utility", "m/second"):
+        await _add_model(client, headers, backend_id, model)
+    legacy = {
+        "version": 2,
+        "slots": {
+            "translator": {"backend_id": backend_id, "model": "m/main", "thinking": False},
+            "judge": {"backend_id": backend_id, "model": "m/judge", "thinking": None},
+            "naming": {"backend_id": backend_id, "model": "m/naming", "thinking": None},
+            "utility": {"backend_id": backend_id, "model": "m/utility", "thinking": None},
+            "second_chance": {
+                "backend_id": backend_id,
+                "model": "m/second",
+                "thinking": True,
+            },
+        },
+        "overrides": {"namer": True},
+    }
+    async with app.state.session_factory() as session:
+        session.add(AppSetting(key=mp.MODEL_PLAN_SETTING_KEY, value=legacy))
+        await session.commit()
+
+    body = await _plan(client, headers)
+    slots = {slot["id"]: slot for slot in body["slots"]}
+    assert set(slots) == {"main", "judge", "second_chance"}
+    assert slots["main"]["selected"]["model"] == "m/main"
+    assert slots["main"]["selected"]["thinking"] is False
+    assert slots["judge"]["selected"]["model"] == "m/judge"
+    assert slots["second_chance"]["selected"]["model"] == "m/second"
+    # Les anciens slots `naming`/`utility` n'apparaissent pas comme slots.
+    assert body["overrides"] == {"namer": True}
+
+    # Lecture seule : la valeur v2 stockee n'est pas reecrite.
+    async with app.state.session_factory() as session:
+        row = await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY)
+        assert row is not None
+        assert row.value == legacy
+    # Aucun role n'a ete ecrit par la lecture.
+    roles = await _roles(client, headers)
+    assert not any(role["assigned"] for role in roles.values())
 
 
 async def test_thinking_only_change_bumps_config_version_once_and_is_idempotent(
@@ -1423,7 +1493,7 @@ async def test_thinking_only_change_bumps_config_version_once_and_is_idempotent(
     saved = await _save_plan(
         client,
         headers,
-        {"translator": _selection(backend_id, "m/toggle", thinking=False)},
+        {"main": _selection(backend_id, "m/toggle", thinking=False)},
     )
     assert saved.status_code == 200, saved.text
 
@@ -1536,7 +1606,7 @@ async def test_invalid_ladder_with_thinking_off_and_model_change_is_surfaced(
     saved = await _save_plan(
         client,
         headers,
-        {"judge": _selection(backend_id, target_model, thinking=False)},
+        {"main": _selection(backend_id, target_model, thinking=False)},
     )
     assert saved.status_code == 200, saved.text
     errors = [

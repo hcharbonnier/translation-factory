@@ -91,8 +91,8 @@ const ROLE = {
 const PLAN = {
   slots: [
     {
-      id: "translator",
-      label_key: "models.plan.slot.translator",
+      id: "main",
+      label_key: "models.plan.slot.main",
       qualities: ["translation_quality"],
       roles: ["translator"],
       optional: false,

@@ -340,24 +340,14 @@
       "context": "Confirm button of the apply-invalidation dialog.",
       "help": "models.impact"
     },
-    "models.plan.slot.translator": {
-      "text": "Translation",
-      "context": "Label of the translator slot of the model plan.",
+    "models.plan.slot.main": {
+      "text": "Main",
+      "context": "Label of the main slot of the model plan: translation, utilities, naming, review and council.",
       "help": "models.plan"
     },
     "models.plan.slot.judge": {
-      "text": "Judge, review and council",
-      "context": "Label of the judge slot of the model plan.",
-      "help": "models.plan"
-    },
-    "models.plan.slot.naming": {
-      "text": "Naming",
-      "context": "Label of the naming slot of the model plan.",
-      "help": "models.plan"
-    },
-    "models.plan.slot.utility": {
-      "text": "Utility",
-      "context": "Label of the utility slot of the model plan (extraction, summaries, analysis, chapter rules).",
+      "text": "Judge",
+      "context": "Label of the judge slot of the model plan (MQM scoring and confirmation).",
       "help": "models.plan"
     },
     "models.plan.slot.second_chance": {
@@ -367,61 +357,41 @@
     },
     "models.plan.quality.translation_quality": {
       "text": "Translation quality",
-      "context": "Expected quality of the translator slot.",
+      "context": "Expected quality of the main slot, which drives translation.",
       "help": "models.plan"
     },
-    "models.plan.quality.source_fidelity": {
-      "text": "Source fidelity",
-      "context": "Expected quality of the translator slot.",
+    "models.plan.quality.structured_output": {
+      "text": "Reliable structured output",
+      "context": "Expected quality of the main slot, which also drives extraction and analysis.",
       "help": "models.plan"
     },
-    "models.plan.quality.long_form_consistency": {
-      "text": "Long-form consistency",
-      "context": "Expected quality of the translator slot.",
+    "models.plan.quality.long_context": {
+      "text": "Long context",
+      "context": "Expected quality of the main slot for long chapters and summaries.",
       "help": "models.plan"
     },
-    "models.plan.quality.independent_family_from_translator": {
-      "text": "Different family from the translator",
+    "models.plan.quality.cost_volume": {
+      "text": "Cost per volume",
+      "context": "Expected quality of the main slot, the most-called model.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.independent_family_from_main": {
+      "text": "Different family from the main model",
       "context": "Expected quality of the judge slot (avoids self-preference bias).",
       "help": "models.plan"
     },
-    "models.plan.quality.mqm_scoring": {
-      "text": "MQM scoring",
+    "models.plan.quality.reasoning_structured_output": {
+      "text": "Reasoning and structured output",
       "context": "Expected quality of the judge slot.",
       "help": "models.plan"
     },
-    "models.plan.quality.review_council": {
-      "text": "Terminology review and arbitration",
-      "context": "Expected quality of the judge slot, which also serves reviewer and council.",
+    "models.plan.quality.calibration": {
+      "text": "Calibrated scoring",
+      "context": "Expected quality of the judge slot (MQM calibration).",
       "help": "models.plan"
     },
-    "models.plan.quality.editorial_naming": {
-      "text": "Editorial naming",
-      "context": "Expected quality of the naming slot.",
-      "help": "models.plan"
-    },
-    "models.plan.quality.independent_family_from_judge": {
-      "text": "Different family from the judge",
-      "context": "Expected quality of the naming slot.",
-      "help": "models.plan"
-    },
-    "models.plan.quality.structured_extraction": {
-      "text": "Reliable structured extraction",
-      "context": "Expected quality of the utility slot.",
-      "help": "models.plan"
-    },
-    "models.plan.quality.summaries": {
-      "text": "Faithful summaries",
-      "context": "Expected quality of the utility slot.",
-      "help": "models.plan"
-    },
-    "models.plan.quality.high_throughput": {
-      "text": "High throughput",
-      "context": "Expected quality of the utility slot.",
-      "help": "models.plan"
-    },
-    "models.plan.quality.stronger_than_translator": {
-      "text": "Strictly stronger than the translator",
+    "models.plan.quality.stronger_than_main": {
+      "text": "Strictly stronger than the main model",
       "context": "Expected quality of the optional second-chance slot.",
       "help": "models.plan"
     },
@@ -430,24 +400,19 @@
       "context": "Expected quality of the optional second-chance slot.",
       "help": "models.plan"
     },
-    "models.plan.warning.judge_family_matches_translator": {
-      "text": "Judge family close to the translator",
-      "context": "Title of the warning telling that judge and translator share a family.",
+    "models.plan.warning.judge_family_matches_main": {
+      "text": "Judge family close to the main model",
+      "context": "Title of the warning telling that judge and main share a family.",
       "help": "models.plan"
     },
-    "models.plan.warning.naming_family_matches_judge": {
-      "text": "Naming family close to the judge",
-      "context": "Title of the warning telling that naming and judge share a family.",
+    "models.plan.warning.second_chance_matches_main": {
+      "text": "Second chance is identical to the main model",
+      "context": "Title of the warning telling that the second-chance model equals the main model.",
       "help": "models.plan"
     },
-    "models.plan.warning.second_chance_matches_translator": {
-      "text": "Second chance is identical to the translator",
-      "context": "Title of the warning telling that the second-chance model equals the translator.",
-      "help": "models.plan"
-    },
-    "models.plan.warning.second_chance_family_matches_translator": {
-      "text": "Second chance is in the translator family",
-      "context": "Title of the warning telling that the second-chance model shares the translator family.",
+    "models.plan.warning.second_chance_family_matches_main": {
+      "text": "Second chance is in the main model family",
+      "context": "Title of the warning telling that the second-chance model shares the main family.",
       "help": "models.plan"
     },
     "models.plan.warning.reasoning_toggle_unbounded": {

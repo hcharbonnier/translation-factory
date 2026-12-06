@@ -999,7 +999,7 @@ class ModelPlanSlotOut(BaseModel):
     qualities: list[str] = []
     roles: list[str] = []
     optional: bool = False
-    #: Slot de repli (seconde chance non renseignee -> `translator`).
+    #: Slot de repli (seconde chance non renseignee -> `main`).
     fallback_slot: str | None = None
     selected: ModelPlanSelectionOut | None = None
 
