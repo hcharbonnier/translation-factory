@@ -447,6 +447,8 @@ async def test_update_translates_only_missing_keys(harness: LocalesHarness) -> N
         # Les traductions existantes sont conservees telles quelles.
         assert updated.strings["app.title"].text == "ES:translation-factory"
         assert updated.labels["nav.dashboard"].simple == "ES:My books"
+        # Le sujet d'aide inclus comme contexte n'ecrase pas la traduction existante.
+        assert updated.help["app"].title == "ES:What this app does"
 
         state = json.loads(
             (
@@ -464,3 +466,115 @@ async def test_update_translates_only_missing_keys(harness: LocalesHarness) -> N
 
         coverage = (await client.get("/api/locales/coverage")).json()
         assert _coverage_of(coverage, "es")["up_to_date"] is True
+
+async def test_coverage_ignores_malformed_bundle(harness: LocalesHarness) -> None:
+    """Un fichier JSON invalide est ignore, sans faire echouer la couverture."""
+    (harness.locales_dir / "bad.json").write_text("{not json", encoding="utf-8")
+
+    async with harness.client() as client:
+        response = await client.get("/api/locales/coverage")
+        listing = await client.get("/api/locales")
+
+    assert response.status_code == 200, response.text
+    assert listing.status_code == 200, listing.text
+    assert all(item["code"] != "bad" for item in response.json()["locales"])
+    assert all(item["code"] != "bad" for item in listing.json()["locales"])
+
+
+async def test_coverage_missing_locales_dir_is_server_error(harness: LocalesHarness) -> None:
+    """Un repertoire de locales absent est une erreur de configuration explicite."""
+    harness.app.state.orchestrator.settings.locales_dir = harness.locales_dir / "missing"
+
+    async with harness.client() as client:
+        response = await client.get("/api/locales/coverage")
+
+    assert response.status_code == 500
+    assert "source" in response.json()["detail"]
+
+
+async def test_source_changed_update_retranslates_full_bundle(harness: LocalesHarness) -> None:
+    """Une source modifiee declenche une re-traduction complete, pas incrementale."""
+    async with harness.client() as client:
+        headers = await login(client, "alice", "password123")
+        started = await client.post(
+            "/api/locales", json={"code": "es", "label": "Español"}, headers=headers
+        )
+        assert started.status_code == 200, started.text
+        await wait_translation(client, "es")
+
+        # La source gagne une cle apres la premiere traduction : l'empreinte
+        # d'etat ne correspond plus et la couverture signale la peremption.
+        changed_source = source_bundle()
+        changed_source.strings["app.new"] = BundleString(
+            text="New key", context="Added after the first translation."
+        )
+        save_bundle(harness.locales_dir / "en.json", changed_source)
+
+        coverage = (await client.get("/api/locales/coverage")).json()
+        es = _coverage_of(coverage, "es")
+        assert es["source_changed"] is True
+        assert es["missing"] == 1
+
+        started = await client.post(
+            "/api/locales", json={"code": "es", "label": "Español"}, headers=headers
+        )
+        assert started.status_code == 200, started.text
+        payload = await wait_translation(client, "es")
+        assert payload["status"] == "done", payload
+
+        state = json.loads(
+            (
+                Path(harness.app.state.orchestrator.settings.artifacts_dir)
+                / "i18n"
+                / "es.state.json"
+            ).read_text(encoding="utf-8")
+        )
+        assert state["mode"] == "full"
+        assert state["missing"] == 0
+
+        bundle = load_bundle(harness.locales_dir / "es.json")
+        assert bundle.strings["app.new"].text == "ES:New key"
+        assert bundle.strings["app.title"].text == "ES:translation-factory"
+
+        coverage = (await client.get("/api/locales/coverage")).json()
+        assert _coverage_of(coverage, "es")["up_to_date"] is True
+
+
+async def test_concurrent_updates_start_only_once(harness: LocalesHarness) -> None:
+    """Deux demandes simultanees pour le meme code : une seule tache demarre."""
+    async with harness.client() as client:
+        headers = await login(client, "alice", "password123")
+        first, second = await asyncio.gather(
+            client.post(
+                "/api/locales", json={"code": "es", "label": "Español"}, headers=headers
+            ),
+            client.post(
+                "/api/locales", json={"code": "es", "label": "Español"}, headers=headers
+            ),
+        )
+        assert sorted([first.status_code, second.status_code]) == [200, 409], (
+            first.text,
+            second.text,
+        )
+        payload = await wait_translation(client, "es")
+        assert payload["status"] == "done", payload
+
+    bundle = load_bundle(harness.locales_dir / "es.json")
+    assert bundle.strings["app.title"].text == "ES:translation-factory"
+
+async def test_update_up_to_date_locale_is_conflict(harness: LocalesHarness) -> None:
+    """Une langue complete et a jour n'est pas re-traduite par erreur."""
+    async with harness.client() as client:
+        headers = await login(client, "alice", "password123")
+        started = await client.post(
+            "/api/locales", json={"code": "es", "label": "Español"}, headers=headers
+        )
+        assert started.status_code == 200, started.text
+        await wait_translation(client, "es")
+
+        response = await client.post(
+            "/api/locales", json={"code": "es", "label": "Español"}, headers=headers
+        )
+
+    assert response.status_code == 409
+    assert "jour" in response.json()["detail"]

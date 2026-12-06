@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T01:29:35.882Z",
+  "generated_at": "2026-12-06T01:42:53.382Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -928,6 +928,11 @@
     "system.languages_update_note": {
       "text": "Updating a language only translates the missing keys. If the English source changed, the whole bundle is re-translated because the changed keys cannot be identified individually.",
       "context": "Note under the languages table of the System page explaining the cost of an update: incremental for missing keys, full re-translation when the source changed.",
+      "help": null
+    },
+    "system.languages_coverage_error": {
+      "text": "Language coverage is unavailable.",
+      "context": "Error note in the languages block of the System page when the per-language coverage cannot be loaded (for example, the source bundle is missing).",
       "help": null
     },
     "system.languages_model": {

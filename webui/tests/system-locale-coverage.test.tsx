@@ -117,7 +117,7 @@ function pathOf(input: RequestInfo | URL): string {
   return raw.replace(/^https?:\/\/[^/]+/, "");
 }
 
-function setup() {
+function setup(options: { coverage?: unknown; coverageStatus?: number } = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = pathOf(input);
     const method = (init?.method ?? "GET").toUpperCase();
@@ -126,7 +126,12 @@ function setup() {
     if (path === "/api/budget") return json(BUDGET);
     if (path === "/api/llm/config") return json(LLM_CONFIG);
     if (path === "/api/auth/sessions") return json([]);
-    if (path === "/api/locales/coverage") return json(COVERAGE);
+    if (path === "/api/locales/coverage") {
+      return json(
+        options.coverage ?? COVERAGE,
+        options.coverageStatus ?? 200,
+      );
+    }
     if (path === "/api/locales" && method === "POST") {
       return json({
         code: "es",
@@ -245,5 +250,24 @@ describe("SystemPage locale coverage", () => {
       expect(body).toMatchObject({ code: "es", label: "Español" });
     });
     expect(await screen.findByText(/Translation in progress/)).toBeTruthy();
+  });
+
+  it("shows a note when coverage cannot be loaded", async () => {
+    setup({ coverage: { detail: "boom" }, coverageStatus: 500 });
+    render(wrap(<SystemPage />));
+
+    expect(await screen.findByText(/Language coverage is unavailable/)).toBeTruthy();
+    expect(screen.queryByText(/UI translations need update/)).toBeNull();
+  });
+
+  it("falls back to the list counts when coverage is empty", async () => {
+    setup({
+      coverage: { locales: [], default_locale: "en", source_total: 0, needs_update: 0 },
+    });
+    render(wrap(<SystemPage />));
+
+    const es = await rowOf("Español");
+    expect(within(es).getByText("2 strings")).toBeTruthy();
+    expect(screen.queryByText(/UI translations need update/)).toBeNull();
   });
 });

@@ -146,6 +146,10 @@ export function SystemPage() {
   const coverageByCode = new Map<string, LocaleCoverage>(
     (coverage.data?.locales ?? []).map((item) => [item.code, item]),
   );
+  // La langue source est designee par son code, pas par le generateur : un
+  // bundle cible ancien sans generateur reste une traduction modifiable.
+  const sourceCode =
+    coverage.data?.default_locale ?? localeList.data?.default_locale ?? "en";
 
   // La liste du client peut être plus récente que celle connue du front.
   const availableLocales: LocaleInfoOut[] = (localeList.data?.locales ?? locales).map((item) => ({
@@ -503,6 +507,12 @@ export function SystemPage() {
           </HelpNote>
         )}
 
+        {coverage.isError && (
+          <HelpNote tone="danger" className="mb-3">
+            {t("system.languages_coverage_error")}
+          </HelpNote>
+        )}
+
         {progress && progressKey && (
           <p className="mb-3 text-sm text-ink-soft">
             {t(progressKey)}
@@ -532,8 +542,10 @@ export function SystemPage() {
           <tbody>
             {availableLocales.map((item) => {
               const cov = coverageByCode.get(item.code);
-              const isSource = item.origin === "source";
+              const isSource = item.code === sourceCode;
               const upToDate = cov?.up_to_date ?? isSource;
+              const running =
+                progress?.code === item.code && progress.status === "running";
               return (
                 <TR key={item.code}>
                   <TD>
@@ -546,7 +558,7 @@ export function SystemPage() {
                   </TD>
                   <TD className="ui-mono">{item.code}</TD>
                   <TD className="text-xs text-ink-mute">
-                    {item.origin === "source"
+                    {isSource
                       ? t("system.languages_origin_source")
                       : t("system.languages_origin_translated")}
                     {item.model && (
@@ -591,6 +603,7 @@ export function SystemPage() {
                         <Button
                           size="sm"
                           variant="primary"
+                          disabled={running}
                           onClick={() => updateTranslation(item)}
                         >
                           {t("system.languages_update")}

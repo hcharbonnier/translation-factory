@@ -51,6 +51,13 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
 #: Traductions en cours (code → tâche) : évite deux traductions simultanées.
 _TASKS: dict[str, asyncio.Task[None]] = {}
 
+#: Codes dont le démarrage est réservé, entre le contrôle de concurrence et
+#: l'enregistrement de la tâche. Sans cette réservation, deux requêtes
+#: simultanées pouvaient franchir le contrôle pendant l'audit (point d'attente)
+#: et lancer deux tâches pour le même code ; la seconde écrasait la première
+#: dans `_TASKS`.
+_RESERVED: set[str] = set()
+
 
 # ------------------------------------------------------------------ schémas
 
@@ -148,9 +155,12 @@ def running_translation_codes() -> set[str]:
 
     Le registre est process-local : apres un redemarrage, un fichier d'etat
     encore `running` est considere comme interrompu par l'endpoint d'avancement
-    et n'apparait donc plus dans le bandeau temps reel.
+    et n'apparait donc plus dans le bandeau temps reel. Les codes reserves
+    (demarrage en cours) comptent comme actifs : leur fichier d'etat est deja
+    ecrit, et les ignorer les ferait passer pour interrompus.
     """
-    return {code for code, task in _TASKS.items() if not task.done()}
+    active = {code for code, task in _TASKS.items() if not task.done()}
+    return active | _RESERVED
 
 
 def _origin_of(bundle: bundle_mod.Bundle) -> str:
@@ -159,17 +169,23 @@ def _origin_of(bundle: bundle_mod.Bundle) -> str:
 
 
 def _bundles(settings: Any) -> list[tuple[str, bundle_mod.Bundle]]:
-    """Bundles lisibles du repertoire, tries par code (best-effort)."""
+    """Bundles lisibles du repertoire, tries par code (best-effort).
+
+    Le code vient du **nom de fichier** (valide), pas du champ `locale` du
+    bundle : un fichier corrompu ne peut donc pas injecter un chemin dans
+    `state_path`. Un fichier au nom invalide ou au JSON illisible est ignore.
+    """
     directory = Path(settings.locales_dir)
     found: list[tuple[str, bundle_mod.Bundle]] = []
     if not directory.is_dir():
         return found
     for path in sorted(directory.glob("*.json")):
         try:
+            code = bundle_mod.validate_locale_code(path.stem)
             bundle = bundle_mod.load_bundle(path)
         except bundle_mod.BundleError:
             continue
-        found.append((bundle.locale or path.stem, bundle))
+        found.append((code, bundle))
     return found
 
 
@@ -245,7 +261,9 @@ async def locales_coverage(request: Request) -> LocalesCoverageOut:
             source if is_source else bundle,
             code=code,
             label=bundle.label or code,
-            origin="source" if is_source else _origin_of(bundle),
+            # La couverture distingue la langue source (toujours complete) des
+            # cibles traduites, independamment du champ `generator` du fichier.
+            origin="source" if is_source else "llm",
             state=state,
         )
         if not is_source and not coverage.up_to_date:
@@ -293,7 +311,9 @@ async def locale_progress(code: str, request: Request, auth: Viewer) -> LocalePr
     state = read_state(state_path(settings, normalized))
     if not state:
         return LocaleProgressOut(code=normalized, status="idle")
-    if state.get("status") == "running" and normalized not in _TASKS:
+    task = _TASKS.get(normalized)
+    active = normalized in _RESERVED or (task is not None and not task.done())
+    if state.get("status") == "running" and not active:
         # La tâche a disparu (redémarrage du service) : la traduction est
         # interrompue, l'utilisateur peut la relancer.
         state = {**state, "status": "interrupted"}
@@ -340,96 +360,108 @@ async def start_locale_translation(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="la langue source est déjà disponible",
         )
-    if code in _TASKS and not _TASKS[code].done():
+    if (code in _TASKS and not _TASKS[code].done()) or code in _RESERVED:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"traduction de « {code} » déjà en cours",
         )
+    # Réservation synchrone avant le premier point d'attente : deux requêtes
+    # simultanées ne peuvent pas franchir le contrôle puis lancer chacune une
+    # tâche pour le même code (l'audit ci-dessous cède la main).
+    _RESERVED.add(code)
     try:
-        source = bundle_mod.load_bundle(
-            bundle_mod.bundle_path(settings.locales_dir, bundle_mod.SOURCE_LOCALE)
-        )
-    except bundle_mod.BundleError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"bundle source illisible : {exc}",
-        ) from exc
-
-    target = _load_target(settings, code)
-    digest = translate_mod.bundle_digest(source)
-    previous_state = read_state(state_path(settings, code))
-    stored_digest = previous_state.get("source_digest")
-    source_changed = (
-        isinstance(stored_digest, str)
-        and bool(stored_digest)
-        and stored_digest != digest
-    )
-    missing_total = coverage_mod.total_keys(source)
-    if target is None:
-        mode = "full"
-        plan = source
-    elif source_changed:
-        mode = "full"
-        plan = source
-        missing_total = coverage_mod.missing_count(coverage_mod.missing_keys(source, target))
-    else:
-        missing = coverage_mod.missing_keys(source, target)
-        missing_total = coverage_mod.missing_count(missing)
-        if missing_total == 0:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"« {code} » est déjà à jour",
+        try:
+            source = bundle_mod.load_bundle(
+                bundle_mod.bundle_path(settings.locales_dir, bundle_mod.SOURCE_LOCALE)
             )
-        mode = "incremental"
-        plan, _ = coverage_mod.incremental_source(source, target)
+        except bundle_mod.BundleError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"bundle source illisible : {exc}",
+            ) from exc
 
-    total = len(bundle_mod.chunk_items(bundle_mod.bundle_items(plan)))
-    target_language = (
-        payload.label.strip() or (target.label if target is not None else "") or code
-    )
-    path = state_path(settings, code)
-    state = {
-        "code": code,
-        "label": target_language,
-        "status": "running",
-        "done": 0,
-        "total": total,
-        "error": "",
-        "model": "",
-        "cost_usd": 0.0,
-        "strings": len(source.strings),
-        "source_digest": digest,
-        "mode": mode,
-        "missing": missing_total if mode == "incremental" else 0,
-        "started_at": utcnow().isoformat(),
-        "finished_at": "",
-    }
-    _write_state(path, state)
-    audit.record(
-        session,
-        action="locales.translate",
-        user_id=auth.user.id,
-        entity_type="locale",
-        entity_id=code,
-        detail={
+        target = _load_target(settings, code)
+        digest = translate_mod.bundle_digest(source)
+        previous_state = read_state(state_path(settings, code))
+        stored_digest = previous_state.get("source_digest")
+        source_changed = (
+            isinstance(stored_digest, str)
+            and bool(stored_digest)
+            and stored_digest != digest
+        )
+        missing_total = coverage_mod.total_keys(source)
+        if target is None:
+            mode = "full"
+            plan = source
+        elif source_changed:
+            mode = "full"
+            plan = source
+            missing_total = coverage_mod.missing_count(
+                coverage_mod.missing_keys(source, target)
+            )
+        else:
+            missing = coverage_mod.missing_keys(source, target)
+            missing_total = coverage_mod.missing_count(missing)
+            if missing_total == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"« {code} » est déjà à jour",
+                )
+            mode = "incremental"
+            plan, _ = coverage_mod.incremental_source(source, target)
+
+        total = len(bundle_mod.chunk_items(bundle_mod.bundle_items(plan)))
+        target_language = (
+            payload.label.strip() or (target.label if target is not None else "") or code
+        )
+        path = state_path(settings, code)
+        state = {
+            "code": code,
+            "label": target_language,
+            "status": "running",
+            "done": 0,
+            "total": total,
+            "error": "",
+            "model": "",
+            "cost_usd": 0.0,
             "strings": len(source.strings),
-            "chunks": total,
+            "source_digest": digest,
             "mode": mode,
-            "missing": state["missing"],
-        },
-    )
-    await session.flush()
+            "missing": missing_total if mode == "incremental" else 0,
+            "started_at": utcnow().isoformat(),
+            "finished_at": "",
+        }
+        _write_state(path, state)
+        audit.record(
+            session,
+            action="locales.translate",
+            user_id=auth.user.id,
+            entity_type="locale",
+            entity_id=code,
+            detail={
+                "strings": len(source.strings),
+                "chunks": total,
+                "mode": mode,
+                "missing": state["missing"],
+            },
+        )
+        await session.flush()
 
-    task = asyncio.create_task(
-        _run_translation(request.app, code, target_language, path, mode),
-        name=f"i18n-{code}",
-    )
-    _TASKS[code] = task
+        task = asyncio.create_task(
+            _run_translation(request.app, code, target_language, path, mode),
+            name=f"i18n-{code}",
+        )
+        _TASKS[code] = task
 
-    def _forget(_done: asyncio.Task[None]) -> None:
-        _TASKS.pop(code, None)
+        def _forget(done: asyncio.Task[None]) -> None:
+            # Ne retirer que la tâche enregistrée : une tâche plus récente pour
+            # le même code ne doit pas être oubliée par l'ancien callback.
+            if _TASKS.get(code) is done:
+                _TASKS.pop(code, None)
 
-    task.add_done_callback(_forget)
+        task.add_done_callback(_forget)
+    finally:
+        _RESERVED.discard(code)
     return LocaleProgressOut(
         code=code,
         status="running",

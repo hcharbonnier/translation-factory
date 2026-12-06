@@ -931,6 +931,11 @@
       "context": "Note under the languages table of the System page explaining the cost of an update: incremental for missing keys, full re-translation when the source changed.",
       "help": null
     },
+    "system.languages_coverage_error": {
+      "text": "Language coverage is unavailable.",
+      "context": "Error note in the languages block of the System page when the per-language coverage cannot be loaded (for example, the source bundle is missing).",
+      "help": null
+    },
     "system.languages_model": {
       "text": "translated by {model}",
       "context": "Name of the model that produced a translated language, in the languages table of the System page.",
