@@ -1318,7 +1318,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `reviewer`, `council` ; `naming` → `namer` ; `utility` → `extractor`, `summarizer`,
       `analyst`, `chapter_rule_generator` ; `second_chance` → `second_chance_translator`
       (repli sur le slot `translator` s'il est vide). Persistance : **une valeur JSON** dans
-      `app_settings` (clé `model_plan`, version 1), **aucune migration**. API :
+      `app_settings` (clé `model_plan`, version 2 additive : `thinking` tri-état par slot,
+      tolerance v1 au chargement sans réécriture), **aucune migration**. API :
       `GET/PUT /api/llm/model-plan` (le PUT est **inerte** : aucun rôle écrit,
       `config_version` inchangé), `POST /api/llm/model-plan/preview` (**aperçu non
       persistant**, même corps que le PUT) et `POST /api/llm/model-plan/apply` (**atomique** :
@@ -1339,8 +1340,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `tests/unit/test_model_plan.py`, `tests/web/test_model_plan.py` (40 tests ciblés),
       `webui/tests/model-plan.test.tsx` ; suite complète **2728 tests backend** et
       **116 tests webui** verts, build/i18n OK. Ne pas confondre avec l'éditeur par rôle
-      existant : le plan ne remplace pas les réglages fins, il ne propage que le couple
-      backend/modèle.
+      existant : le plan ne remplace pas les réglages fins, il propage le couple
+      backend/modèle et le `thinking` tri-état du slot (inherited/on/off) aux rôles du
+      slot.
 - [x] **Plan de modèles : aperçu live + vocabulaire de borne unique (06/12/2026)** :
       `POST /api/llm/model-plan/preview` (même corps que le PUT, **non persistant** : aucun
       `app_settings`, aucun rôle, `config_version` inchangé, aucun audit) renvoie la même vue

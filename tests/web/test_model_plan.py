@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy import select
 
 from factory.db.orm import AppSetting, AuditLog
@@ -1054,6 +1055,7 @@ async def test_apply_slot_thinking_inherit_leaves_stored_thinking_unchanged(
 
 
 async def test_apply_slot_thinking_on_sets_explicit_true(client: httpx.AsyncClient) -> None:
+    """`True` active la pensee sans toucher au budget stocke du role."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -1067,7 +1069,12 @@ async def test_apply_slot_thinking_on_sets_explicit_true(client: httpx.AsyncClie
     assigned = await client.put(
         "/api/llm/roles/translator",
         headers=headers,
-        json={"backend_id": backend_id, "model": "m/reasoning", "thinking": False},
+        json={
+            "backend_id": backend_id,
+            "model": "m/reasoning",
+            # Aucun thinking explicite (herite du provider) mais un budget pose.
+            "reasoning_budget": 4096,
+        },
     )
     assert assigned.status_code == 200, assigned.text
 
@@ -1081,6 +1088,8 @@ async def test_apply_slot_thinking_on_sets_explicit_true(client: httpx.AsyncClie
     assert applied.status_code == 200, applied.text
     role = (await _roles(client, headers))["translator"]
     assert role["thinking"] is True
+    # Un thinking `True` ne doit pas effacer les leviers deja poses.
+    assert role["reasoning_budget"] == 4096
 
 
 async def test_matches_plan_accounts_for_the_slot_thinking(
@@ -1212,44 +1221,338 @@ async def test_plan_refuses_thinking_on_an_unknown_reasoning_profile(
     assert "plan de modeles refuse" in blocked.json()["detail"]
 
 
-async def test_second_chance_empty_inherits_the_translator_thinking(
+async def test_second_chance_empty_inherits_the_translator_model_and_thinking(
     client: httpx.AsyncClient,
 ) -> None:
-    """Decision : un second-chance vide herite modele **et** thinking du traducteur."""
+    """Decision : un second-chance vide herite modele **et** tri-etat du traducteur."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
-    for model in ("m/plain", "m/second"):
-        await _add_model(client, headers, backend_id, model)
+    for model in ("m/toggle-a", "m/toggle-b"):
+        await _add_model(client, headers, backend_id, model, {"type": "toggle"})
+
+    # Une affectation existante, avec un autre modele et un autre thinking, est
+    # bien remplacee par la selection heritee du slot traducteur.
+    assigned = await client.put(
+        "/api/llm/roles/second_chance_translator",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/toggle-b",
+            "thinking": True,
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
 
     saved = await _save_plan(
         client,
         headers,
-        {"translator": _selection(backend_id, "m/plain", thinking=False)},
+        {"translator": _selection(backend_id, "m/toggle-a", thinking=False)},
     )
     assert saved.status_code == 200, saved.text
     roles = {row["role"]: row for row in saved.json()["roles"]}
-    assert roles["second_chance_translator"]["planned_model"] == "m/plain"
+    assert roles["second_chance_translator"]["planned_model"] == "m/toggle-a"
     assert roles["second_chance_translator"]["planned_thinking"] is False
     assert roles["second_chance_translator"]["planned_slot_id"] == "translator"
 
     applied = await client.post("/api/llm/model-plan/apply", headers=headers)
     assert applied.status_code == 200, applied.text
     second = (await _roles(client, headers))["second_chance_translator"]
-    assert second["model"] == "m/plain"
+    assert second["model"] == "m/toggle-a"
     assert second["thinking"] is False
 
-    # Un slot second_chance explicite garde son propre thinking (null = heriter
-    # du stocke, pas du traducteur).
+    # Un slot second_chance explicite garde son propre tri-etat : `None` laisse
+    # le thinking stocke (True), il n'herite pas du traducteur (False).
+    assigned = await client.put(
+        "/api/llm/roles/second_chance_translator",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/toggle-b",
+            "thinking": True,
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
     saved = await _save_plan(
         client,
         headers,
         {
-            "translator": _selection(backend_id, "m/plain", thinking=False),
-            "second_chance": _selection(backend_id, "m/second"),
+            "translator": _selection(backend_id, "m/toggle-a", thinking=False),
+            "second_chance": _selection(backend_id, "m/toggle-b"),
         },
     )
     assert saved.status_code == 200, saved.text
     roles = {row["role"]: row for row in saved.json()["roles"]}
-    assert roles["second_chance_translator"]["planned_model"] == "m/second"
+    assert roles["second_chance_translator"]["planned_model"] == "m/toggle-b"
     assert roles["second_chance_translator"]["planned_thinking"] is None
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    second = (await _roles(client, headers))["second_chance_translator"]
+    assert second["model"] == "m/toggle-b"
+    assert second["thinking"] is True
+
+    # `True` explicite force la pensee, meme si le stocke est coupe.
+    assigned = await client.put(
+        "/api/llm/roles/second_chance_translator",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/toggle-b",
+            "thinking": False,
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+    saved = await _save_plan(
+        client,
+        headers,
+        {
+            "translator": _selection(backend_id, "m/toggle-a", thinking=False),
+            "second_chance": _selection(backend_id, "m/toggle-b", thinking=True),
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    assert (await _roles(client, headers))["second_chance_translator"]["thinking"] is True
+
+
+async def test_second_chance_inherit_none_leaves_each_role_stored_thinking(
+    client: httpx.AsyncClient,
+) -> None:
+    """Translator `thinking: null` : le repli herite `None` (conserve le stocke)."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    for model in ("m/toggle-a", "m/toggle-b"):
+        await _add_model(client, headers, backend_id, model, {"type": "toggle"})
+    assigned = await client.put(
+        "/api/llm/roles/second_chance_translator",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/toggle-b",
+            "thinking": False,
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    saved = await _save_plan(
+        client, headers, {"translator": _selection(backend_id, "m/toggle-a")}
+    )
+    assert saved.status_code == 200, saved.text
+    roles = {row["role"]: row for row in saved.json()["roles"]}
+    assert roles["second_chance_translator"]["planned_model"] == "m/toggle-a"
+    assert roles["second_chance_translator"]["planned_thinking"] is None
+
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    second = (await _roles(client, headers))["second_chance_translator"]
+    assert second["model"] == "m/toggle-a"
+    # Le tri-etat herite est `None` : le thinking stocke du role est conserve.
+    assert second["thinking"] is False
+
+
+async def test_v1_plan_loads_with_inherited_thinking_and_is_not_rewritten(
+    client: httpx.AsyncClient, app: Any
+) -> None:
+    """Tolerance v1 : un plan sans `thinking` se lit tel quel, sans reecriture."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(client, headers, backend_id, "m/t")
+    legacy = {
+        "version": 1,
+        "slots": {
+            "translator": {"backend_id": backend_id, "model": "m/t"},
+            # Valeur non booleenne : tolerance -> `None` (heriter), pas d'echec.
+            "judge": {
+                "backend_id": backend_id,
+                "model": "m/t",
+                "thinking": "yes",
+            },
+        },
+        "overrides": {},
+    }
+    async with app.state.session_factory() as session:
+        session.add(AppSetting(key=mp.MODEL_PLAN_SETTING_KEY, value=legacy))
+        await session.commit()
+
+    body = await _plan(client, headers)
+    slots = {slot["id"]: slot for slot in body["slots"]}
+    assert slots["translator"]["selected"]["thinking"] is None
+    assert slots["judge"]["selected"]["thinking"] is None
+
+    # Le chargement ne migre ni ne reecrit le plan : la valeur v1 reste intacte.
+    async with app.state.session_factory() as session:
+        row = await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY)
+        assert row is not None
+        assert row.value == legacy
+        assert "thinking" not in row.value["slots"]["translator"]
+
+    # Le prochain PUT reecrit en v2, avec le champ `thinking` explicite.
+    saved = await _save_plan(
+        client, headers, {"translator": _selection(backend_id, "m/t")}
+    )
+    assert saved.status_code == 200, saved.text
+    async with app.state.session_factory() as session:
+        row = await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY)
+        assert row is not None
+        assert row.value["version"] == 2
+        assert row.value["slots"]["translator"]["thinking"] is None
+
+
+async def test_thinking_only_change_bumps_config_version_once_and_is_idempotent(
+    client: httpx.AsyncClient,
+) -> None:
+    """Un changement de thinking seul change le spec : un bump, puis idempotence."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(client, headers, backend_id, "m/toggle", {"type": "toggle"})
+    assigned = await client.put(
+        "/api/llm/roles/translator",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/toggle",
+            "thinking": True,
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    saved = await _save_plan(
+        client,
+        headers,
+        {"translator": _selection(backend_id, "m/toggle", thinking=False)},
+    )
+    assert saved.status_code == 200, saved.text
+
+    before_apply = await _version(client, headers)
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    impacts = {impact["role"]: impact for impact in applied.json()["impacts"]}
+    assert impacts["translator"]["changed"] is True
+    # Le spec ne differe que par le thinking : un seul bump pour l'application.
+    assert await _version(client, headers) == before_apply + 1
+    assert (await _roles(client, headers))["translator"]["thinking"] is False
+
+    version_after = await _version(client, headers)
+    again = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert again.status_code == 200, again.text
+    assert all(impact["changed"] is False for impact in again.json()["impacts"])
+    assert await _version(client, headers) == version_after
+
+
+async def test_thinking_off_keeps_an_inert_effort_ladder_on_an_effort_model(
+    client: httpx.AsyncClient,
+) -> None:
+    """Une echelle sur modele `effort` reste stockee mais inerte sous thinking off."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(
+        client,
+        headers,
+        backend_id,
+        "m/effort",
+        {"type": "effort", "values": ["low", "high"]},
+    )
+    assigned = await client.put(
+        "/api/llm/roles/judge",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/effort",
+            "thinking": True,
+            "reasoning_effort": "low",
+            "effort_ladder": ["low", "high"],
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    saved = await _save_plan(
+        client,
+        headers,
+        {"judge": _selection(backend_id, "m/effort", thinking=False)},
+    )
+    assert saved.status_code == 200, saved.text
+    assert not [
+        warning
+        for warning in saved.json()["warnings"]
+        if warning["code"] == "reasoning_incompatible"
+    ]
+
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    judge = (await _roles(client, headers))["judge"]
+    assert judge["thinking"] is False
+    assert judge["reasoning_effort"] is None
+    # L'echelle n'est pas effacee : elle reste stockee (inerte) pour un
+    # rallumage ulterieur de la pensee.
+    assert judge["effort_ladder"] == ["low", "high"]
+
+
+@pytest.mark.parametrize(
+    "target_model, target_profile",
+    [
+        ("m/toggle", {"type": "toggle"}),
+        ("m/budget", {"type": "budget_tokens", "min": 1024, "max": 16384}),
+    ],
+)
+async def test_invalid_ladder_with_thinking_off_and_model_change_is_surfaced(
+    client: httpx.AsyncClient,
+    target_model: str,
+    target_profile: dict[str, Any],
+) -> None:
+    """Thinking off n'efface pas une echelle invalide pour le nouveau modele.
+
+    Comportement choisi : la vue signale l'erreur et l'application refuse sans
+    ecriture partielle (jamais un effacement silencieux de l'echelle). Couvre
+    les deux profils qui refusent l'escalade (`toggle` et `budget_tokens`).
+    """
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(
+        client,
+        headers,
+        backend_id,
+        "m/effort",
+        {"type": "effort", "values": ["low", "high"]},
+    )
+    await _add_model(client, headers, backend_id, target_model, target_profile)
+    assigned = await client.put(
+        "/api/llm/roles/reviewer",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/effort",
+            "thinking": True,
+            "effort_ladder": ["low", "high"],
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    saved = await _save_plan(
+        client,
+        headers,
+        {"judge": _selection(backend_id, target_model, thinking=False)},
+    )
+    assert saved.status_code == 200, saved.text
+    errors = [
+        warning
+        for warning in saved.json()["warnings"]
+        if warning["code"] == "reasoning_incompatible"
+        and warning["role"] == "reviewer"
+    ]
+    assert errors
+    assert errors[0]["severity"] == "error"
+
+    before_version = await _version(client, headers)
+    blocked = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert blocked.status_code == 400
+    assert "plan de modeles refuse" in blocked.json()["detail"]
+    reviewer = (await _roles(client, headers))["reviewer"]
+    assert reviewer["model"] == "m/effort"
+    assert reviewer["effort_ladder"] == ["low", "high"]
+    assert await _version(client, headers) == before_version

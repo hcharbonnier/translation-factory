@@ -18,11 +18,12 @@ Slots (decision operateur) et roles servis :
 
 Chaque selection de slot porte un reglage **tri-etat** `thinking` :
 `None` = heriter (ne rien changer au role), `True` = forcer la pensee,
-`False` = la couper. Un slot `second_chance` non renseigne herite du slot
-`translator` **le modele et le thinking** (selection entiere), pour rester
-coherent avec le modele herite. `apply_plan` ecrit ce thinking ; couper la
-pensee (`False`) efface `reasoning_effort`/`reasoning_budget` dans la meme
-ecriture (combinaison refusee par `config_store`).
+`False` = la couper. Un slot `second_chance` non renseigne herite de la
+selection du slot `translator` **le modele et le tri-etat `thinking`** ; un
+tri-etat herite `None` laisse donc chaque role conserver son thinking stocke
+(ce n'est pas une valeur effective copiee). `apply_plan` ecrit ce thinking ;
+couper la pensee (`False`) efface `reasoning_effort`/`reasoning_budget` dans la
+meme ecriture (combinaison refusee par `config_store`).
 
 Persistance : une **seule valeur JSON** dans `app_settings` (cle `model_plan`),
 sans migration de schema. `save_plan` est **inerte** : il n'ecrit aucun role et
@@ -203,9 +204,10 @@ def resolve_targets(plan: ModelPlan) -> list[PlanTarget]:
     La seconde chance non renseignee retombe sur le slot `translator` :
     `source_slot_id` vaut alors `translator` (le role garde son `slot_id`
     `second_chance`). L'heritage porte sur la **selection entiere**, donc le
-    modele **et** le thinking du slot `translator` : un second-chance vide
-    pense comme le traducteur. Un role surcharge reste cible mais ne sera ni
-    valide ni ecrit par `apply_plan`.
+    modele **et** le tri-etat `thinking` du slot `translator` : un tri-etat
+    herite `None` conserve le thinking stocke de chaque role (le role garde son
+    propre reglage). Un role surcharge reste cible mais ne sera ni valide ni
+    ecrit par `apply_plan`.
     """
     targets: list[PlanTarget] = []
     for slot in SLOT_DEFINITIONS:
@@ -237,6 +239,15 @@ def projected_reasoning(
     slot = conserver le thinking stocke ; `False` = couper la pensee **et**
     effacer `reasoning_effort`/`reasoning_budget` (combinaison refusee par
     `config_store`). Retourne `(thinking, effort, budget)`.
+
+    `effort_ladder` est volontairement **hors** de cette projection :
+    - une pensee coupee sur un modele a efforts conserve l'echelle stockee,
+      mais celle-ci est **inerte** (`escalate_effort` ne s'execute jamais sous
+      `thinking: false`) : elle sert si l'operateur rallume la pensee plus tard ;
+    - un changement de modele vers `toggle`/`budget_tokens` rend une echelle
+      stockee **invalide** (D-M20). Ce cas n'est pas efface silencieusement :
+      `plan_view` le signale en erreur bloquante et `apply_plan` refuse sans
+      ecriture partielle. L'operateur retire l'echelle (ou surcharge le role).
     """
     stored_thinking = row.thinking if row is not None else None
     thinking = selection.thinking if selection.thinking is not None else stored_thinking
@@ -584,8 +595,12 @@ async def apply_plan(
     thinking stocke) ; le couper (`False`) efface `reasoning_effort` et
     `reasoning_budget` dans la meme ecriture. Les autres parametres du role
     (max_token, temperature, output_mode, echelle) sont conserves : seul le
-    couple backend/modele et le thinking changent. Un seul bump de
-    `config_version` cloture l'application quand au moins un `spec` change
+    couple backend/modele et le thinking changent. L'echelle d'effort n'est
+    jamais effacee par un thinking off : elle reste stockee mais inerte. En
+    revanche, si le changement de modele rend l'echelle stockee invalide
+    (`toggle`/`budget_tokens`, D-M20), la vue le signale et l'application est
+    refusee avant toute ecriture — jamais un effacement silencieux. Un seul bump
+    de `config_version` cloture l'application quand au moins un `spec` change
     (une application idempotente n'invalide rien).
 
     Les ecritures sont enveloppees dans un point de sauvegarde : meme une erreur
