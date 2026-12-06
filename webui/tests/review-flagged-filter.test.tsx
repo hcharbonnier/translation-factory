@@ -135,12 +135,18 @@ function flaggedOnlyCheckbox() {
   return screen.getByRole("checkbox", { name: /Flagged only/i });
 }
 
+class FakeEventSource {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  close() {}
+}
+
 const FLAGGED = segment(1, "Traduction signalee", "flagged");
 const ACCEPTED_ONE = segment(0, "Traduction acceptee", "accepted");
 const ACCEPTED_TWO = segment(2, "Autre traduction", "accepted");
 
 beforeEach(() => {
   localStorage.setItem("ui_locale", "en");
+  vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
 });
 
 afterEach(() => {
