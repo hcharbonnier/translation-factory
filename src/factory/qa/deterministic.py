@@ -312,12 +312,12 @@ def check_ratio(
     registry = RATIO_BOUNDS if ratio_bounds is None else ratio_bounds
     calibrated = registry.get((source_language, target_language))
     if calibrated is None:
-        normalized_key = (
-            normalize_language_code(source_language),
-            normalize_language_code(target_language),
-        )
-        if normalized_key != (source_language, target_language):
-            calibrated = registry.get(normalized_key)
+        normalized_source = normalize_language_code(source_language)
+        normalized_target = normalize_language_code(target_language)
+        if normalized_source is not None and normalized_target is not None:
+            normalized_key = (normalized_source, normalized_target)
+            if normalized_key != (source_language, target_language):
+                calibrated = registry.get(normalized_key)
     source_profile = get_profile(source_language)
     target_profile = get_profile(target_language)
     ratio_rules = target_profile.qa.ratio
