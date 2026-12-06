@@ -544,20 +544,71 @@ def test_policy_applies_to_entity_category_only() -> None:
     )
 
 
-def test_policy_auto_and_meaningful_add_no_reason() -> None:
-    """`auto` et `meaningful` ne contraignent pas le routage (D-N10)."""
+def test_policy_auto_adds_no_reason() -> None:
+    """`auto` ne contraint pas le routage (D-N10)."""
     from factory.prepass.review import _council_reasons, needs_council
 
     agree = ReviewVerdict(entity_id="w1.e1", agree=True)
-    for value in ("auto", "meaningful"):
-        policy = _policy(characters=value)
-        for strategie in ("keep", "translate", "transliterate", "hybrid"):
-            decision = _dec("甲", "Jia", strategie=strategie)
-            assert not needs_council(agree, decision, policy=policy), (value, strategie)
-            reasons = _council_reasons(
+    policy = _policy(characters="auto")
+    for strategie in ("keep", "translate", "transliterate", "hybrid"):
+        decision = _dec("甲", "Jia", strategie=strategie)
+        assert not needs_council(agree, decision, policy=policy), strategie
+        reasons = _council_reasons(
+            agree, decision, in_collision=False, threshold=0.6, policy=policy
+        )
+        assert not any(reason.startswith("politique de noms") for reason in reasons)
+
+
+def test_policy_meaningful_routes_ambiguous_strategies_to_council() -> None:
+    """`meaningful` : « le nom porte-t-il un sens ? » est un jugement (D-N10).
+
+    Une translittération, un hybride ou une conservation sur une catégorie
+    contraignable laisse la question ouverte : le conseil tranche. Une décision
+    déjà traduite n'a rien à arbitrer.
+    """
+    from factory.prepass.review import _council_reasons, needs_council
+
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    policy = _policy(characters="meaningful")
+    for strategie in ("transliterate", "hybrid", "keep"):
+        decision = _dec("甲", "Jia", strategie=f"namer : {strategie}")
+        assert needs_council(agree, decision, policy=policy), strategie
+        assert (
+            _council_reasons(
                 agree, decision, in_collision=False, threshold=0.6, policy=policy
             )
-            assert not any(reason.startswith("politique de noms") for reason in reasons)
+            == ["politique de noms : sens du nom à arbitrer"]
+        ), strategie
+    # Stratégie nue (hors préfixe namer) : même règle.
+    assert needs_council(
+        agree, _dec("甲", "Jia", strategie="transliterate"), policy=policy
+    )
+    # Une traduction tranche déjà la question du sens : aucun arbitrage.
+    assert not needs_council(
+        agree,
+        _dec("甲", "Jia", strategie="namer : translate"),
+        policy=policy,
+    )
+
+
+def test_policy_meaningful_ignores_unmapped_types() -> None:
+    """Les types hors personnages/organisations/lieux restent sans politique.
+
+    `value_for_entity` rend `auto` pour un objet, une technique ou un titre :
+    `meaningful` ne les route pas (seule la conservation à risque historique
+    peut les concerner, motif (`ii`) indépendant de la politique).
+    """
+    from factory.prepass.review import needs_council
+
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    policy = _policy(characters="meaningful")
+    for type_ in (EntityType.ITEM, EntityType.TECHNIQUE, EntityType.TITLE):
+        for strategie in ("transliterate", "hybrid"):
+            assert not needs_council(
+                agree,
+                _dec("甲", "Jia", type_=type_, strategie=f"namer : {strategie}"),
+                policy=policy,
+            ), (type_, strategie)
 
 
 def test_policy_reasons_are_additive_and_after_existing_ones() -> None:
@@ -1259,6 +1310,176 @@ async def test_review_composite_left_unresolved_remains(session, tmp_path) -> No
     assert issue.entity_long == tavern_eid
     assert issue.entity_short == lake_eid
     assert issue.target_short == "Lac Rouillé"
+
+
+async def test_review_decision_report_only_agrees_without_writing(session, tmp_path) -> None:
+    """Aperçu de relecture : verdict borné, aucune décision écrite (D-N8)."""
+    from sqlalchemy import select
+
+    from factory.db.orm import TermDecision
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    eid = entity_id("w1", "甲")
+    await _seed(session, work, [eid])
+    await session.commit()
+    decision = _dec("甲", "Jia")
+
+    review = await review_mod.review_decision(
+        gateway,
+        session,
+        work,
+        decision,
+        all_decisions=[decision],
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert review.agree is True
+    assert review.reviewer_model == "m"
+    assert review.llm_call_id is not None
+    assert review.council_target_form is None
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert rows == [], "aucune décision écrite par l'aperçu"
+
+
+async def test_review_decision_returns_council_but_never_persists(session, tmp_path) -> None:
+    """Le conseil peut trancher, mais l'aperçu ne persiste jamais sa correction."""
+    from sqlalchemy import select
+
+    from factory.db.orm import TermDecision
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": item["entity_id"],
+                            "target_form": "Jia corrige",
+                            "justification": "sens retenu",
+                        }
+                        for item in payload
+                    ]
+                }
+            )
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {
+                "verdicts": [
+                    {
+                        "entity_id": item["entity_id"],
+                        "agree": False,
+                        "proposed_target_form": "Jia bis",
+                        "reason": "ambigu",
+                    }
+                    for item in payload
+                ]
+            }
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    eid = entity_id("w1", "甲")
+    await _seed(session, work, [eid])
+    await session.commit()
+    decision = _dec("甲", "Jia")
+
+    review = await review_mod.review_decision(
+        gateway,
+        session,
+        work,
+        decision,
+        all_decisions=[decision],
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert review.agree is False
+    assert review.council_target_form == "Jia corrige"
+    assert review.council_justification == "sens retenu"
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert rows == [], "la correction du conseil reste un avis (D-N8)"
+
+
+async def test_review_decision_collision_uses_full_bible_table(session, tmp_path) -> None:
+    """La collision est détectée contre la table complète, pas le seul point relu.
+
+    La décision modifiée reprend la forme cible d'une autre entité : même si le
+    relecteur approuve, le conseil est saisi (motif collision) et sa correction
+    reste un avis, jamais persistée.
+    """
+    from sqlalchemy import select
+
+    from factory.db.orm import TermDecision
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": item["entity_id"],
+                            "target_form": "Yi distinct",
+                            "justification": "collision résolue",
+                        }
+                        for item in payload
+                    ]
+                }
+            )
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    eid_jia = entity_id("w1", "甲")
+    eid_yi = entity_id("w1", "乙")
+    await _seed(session, work, [eid_jia, eid_yi])
+    await session.commit()
+    other = _dec("甲", "Jia", frequency=2)
+    modified = NomenclatureDecision(
+        entity=_dec("乙", "Yi", frequency=1).entity,
+        target_form="Jia",
+        strategie="namer : translate",
+        justification="forme reprise",
+        confidence=0.9,
+    )
+
+    review = await review_mod.review_decision(
+        gateway,
+        session,
+        work,
+        modified,
+        all_decisions=[other, modified],
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert review.agree is True
+    assert review.council_target_form == "Yi distinct"
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert rows == []
 
 
 async def test_review_composite_consistent_not_routed(session, tmp_path) -> None:

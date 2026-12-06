@@ -1,0 +1,445 @@
+"""Aperçu de relecture (rapport seul) et occurrences source d'une entité (W3/W6).
+
+Les deux fonctions sont en lecture seule : la relecture ne persiste aucune
+décision (D-N8), les occurrences ne font que lire les segments source. Les
+tests couvrent les bornes, l'ancrage des extraits, la pagination par chapitre,
+la provenance de traduction et les erreurs HTTP.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from typing import Any
+
+import httpx
+import pytest_asyncio
+from sqlalchemy import func, select
+
+from factory.db import persist
+from factory.db.orm import Alias as AliasRow
+from factory.db.orm import AuditLog, Entity as EntityRow
+from factory.db.orm import TermDecision as TermDecisionRow
+from factory.db.orm import Translation
+from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
+from factory.orchestration.manager import JobManager
+from factory.prepass.reduce import entity_id
+from factory.web.app import create_app
+from tests.helpers import build_stub_gateway, make_transport
+from tests.web.conftest import login, seed_llm_config
+
+LIN = "林黛玉"
+LIN_ID = entity_id("w1", LIN)
+LUO = "洛阳城"
+LUO_ID = entity_id("w1", LUO)
+GHOST = "孤影"
+GHOST_ID = entity_id("w1", GHOST)
+
+
+def _make_work() -> Work:
+    def seg(chapter: int, index: int, text: str) -> Segment:
+        return Segment(
+            id=f"w1.c{chapter:04d}.p{index:05d}",
+            chapter_index=chapter,
+            index=index,
+            source_text=text,
+            source_hash=source_hash(text),
+            char_count=len(text),
+            type=SegmentType.NARRATION,
+        )
+
+    return Work(
+        id="w1",
+        title="Test",
+        chapters=[
+            Chapter(
+                index=1,
+                title="Chapitre 1",
+                segments=[
+                    seg(1, 0, "林黛玉走在路上，黛玉想起林妹妹。"),
+                    seg(1, 1, "他看见林黛玉。"),
+                    seg(1, 2, "黛玉笑了。"),
+                ],
+            ),
+            Chapter(
+                index=2,
+                title="Chapitre 2",
+                segments=[
+                    seg(2, 0, "林黛玉来到洛阳城。"),
+                    seg(2, 1, "林妹妹离开。"),
+                    seg(2, 2, "黛玉离开。"),
+                ],
+            ),
+            Chapter(
+                index=3,
+                title="Chapitre 3",
+                segments=[seg(3, 0, "林黛玉归来。")],
+            ),
+        ],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=3)],
+    )
+
+
+async def _seed_corpus(factory: Any) -> None:
+    async with factory() as session:
+        await persist.save_work(session, _make_work())
+        session.add_all(
+            [
+                EntityRow(
+                    id=LIN_ID, work_id="w1", type="character",
+                    canonical_form=LIN, first_chapter=1,
+                ),
+                EntityRow(
+                    id=LUO_ID, work_id="w1", type="place",
+                    canonical_form=LUO, first_chapter=2,
+                ),
+                EntityRow(
+                    id=GHOST_ID, work_id="w1", type="character",
+                    canonical_form=GHOST, first_chapter=1,
+                ),
+                AliasRow(entity_id=LIN_ID, alias_form=LIN, frequency=10),
+                AliasRow(entity_id=LIN_ID, alias_form="黛玉", frequency=6),
+                # Alias daté : seule la forme « 林妹妹 » du chapitre 1 est valable.
+                AliasRow(
+                    entity_id=LIN_ID, alias_form="林妹妹", frequency=3,
+                    from_chapter=1, to_chapter=1,
+                ),
+                AliasRow(entity_id=LUO_ID, alias_form=LUO, frequency=2),
+                TermDecisionRow(
+                    entity_id=LIN_ID,
+                    target_form="Lin Daiyu",
+                    strategie="namer : transliterate",
+                    justification="décision humaine existante",
+                    version=1,
+                    auteur="human",
+                ),
+                Translation(
+                    segment_id="w1.c0001.p00001",
+                    attempt=1,
+                    texte="Traduction acceptée",
+                    context_hash="h1",
+                    idempotency_key="tr-1",
+                    model="m",
+                    prompt_version="v3",
+                    bible_version=1,
+                    status="accepted",
+                ),
+                Translation(
+                    segment_id="w1.c0001.p00002",
+                    attempt=1,
+                    texte="Traduction signalée",
+                    context_hash="h2",
+                    idempotency_key="tr-2",
+                    model="m",
+                    prompt_version="v3",
+                    bible_version=1,
+                    status="flagged",
+                ),
+                Translation(
+                    segment_id="w1.c0002.p00001",
+                    attempt=1,
+                    texte="Brouillon non publié",
+                    context_hash="h3",
+                    idempotency_key="tr-3",
+                    model="m",
+                    prompt_version="v3",
+                    bible_version=1,
+                    status="draft",
+                ),
+            ]
+        )
+        await session.commit()
+
+
+class Harness:
+    def __init__(self, app: Any, session_factory: Any) -> None:
+        self.app = app
+        self.session_factory = session_factory
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app), base_url="http://testserver"
+        )
+
+
+@asynccontextmanager
+async def harness(
+    engine: Any, tmp_path: Any, handler: Callable[[str, dict], Any]
+) -> AsyncIterator[Harness]:
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    transport = make_transport(handler)
+
+    async def gateway_factory(run_id: str) -> Any:
+        return build_stub_gateway(
+            None,
+            transport,
+            tmp_path,
+            run_id=run_id,
+            max_attempts=1,
+            retry_base_delay_s=0.0,
+        )
+
+    manager = JobManager(
+        session_factory, gateway_factory=gateway_factory, poll_interval=0.05
+    )
+    app = create_app(session_factory, cookie_secure=False, orchestrator=manager)
+    await seed_llm_config(session_factory)
+    async with app.router.lifespan_context(app):
+        await _seed_corpus(session_factory)
+        yield Harness(app, session_factory)
+
+
+def _never_called(model: str, body: dict) -> Any:
+    raise AssertionError(f"appel LLM inattendu ({model})")
+
+
+async def _occurrences(
+    harness: Harness, entity: str, **params: Any
+) -> dict[str, Any]:
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        response = await client.get(
+            f"/api/works/w1/bible/entities/{entity}/occurrences", params=params
+        )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest_asyncio.fixture
+async def occurrence_harness(engine, tmp_path) -> AsyncIterator[Harness]:
+    async with harness(engine, tmp_path, _never_called) as h:
+        yield h
+
+
+async def test_occurrences_order_anchors_and_titles(occurrence_harness: Harness) -> None:
+    """Ordre chapitre/segment, ancres relatives à l'extrait, titres de chapitre."""
+    payload = await _occurrences(occurrence_harness, LIN_ID)
+    assert payload["entity_id"] == LIN_ID
+    assert payload["canonical_form"] == LIN
+    assert payload["total"] == 6
+    assert payload["truncated"] is False
+    # « 林妹妹 » daté au chapitre 1 seulement : l'occurrence du chapitre 2 est exclue.
+    assert [(item["chapter_index"], item["segment_index"]) for item in payload["items"]] == [
+        (1, 0),
+        (1, 1),
+        (1, 2),
+        (2, 0),
+        (2, 2),
+        (3, 0),
+    ]
+    for item in payload["items"]:
+        assert item["excerpt"][item["match_start"] : item["match_end"]] == item["form"]
+    assert payload["items"][0]["chapter_title"] == "Chapitre 1"
+    assert payload["items"][3]["chapter_title"] == "Chapitre 2"
+
+
+async def test_occurrences_per_chapter_limit(occurrence_harness: Harness) -> None:
+    """`per_chapter` borne les exemples par chapitre avant pagination."""
+    payload = await _occurrences(occurrence_harness, LIN_ID, per_chapter=1)
+    assert payload["total"] == 3
+    assert [item["chapter_index"] for item in payload["items"]] == [1, 2, 3]
+
+
+async def test_occurrences_pagination_and_max_chars(occurrence_harness: Harness) -> None:
+    """Pagination stable et extrait borné, ancres toujours valides."""
+    first = await _occurrences(occurrence_harness, LIN_ID, limit=2)
+    second = await _occurrences(occurrence_harness, LIN_ID, limit=2, offset=2)
+    assert [item["segment_id"] for item in first["items"]] == [
+        "w1.c0001.p00001",
+        "w1.c0001.p00002",
+    ]
+    assert [item["segment_id"] for item in second["items"]] == [
+        "w1.c0001.p00003",
+        "w1.c0002.p00001",
+    ]
+    narrowed = await _occurrences(occurrence_harness, LIN_ID, max_chars=10)
+    for item in narrowed["items"]:
+        assert len(item["excerpt"]) <= 10
+        assert item["excerpt"][item["match_start"] : item["match_end"]] == item["form"]
+
+
+async def test_occurrences_translation_and_untranslated(
+    occurrence_harness: Harness,
+) -> None:
+    """Traduction finale (accepted/flagged) jointe, jamais le brouillon."""
+    payload = await _occurrences(occurrence_harness, LIN_ID)
+    by_segment = {item["segment_id"]: item for item in payload["items"]}
+    assert by_segment["w1.c0001.p00001"]["translation_status"] == "accepted"
+    assert by_segment["w1.c0001.p00001"]["translation_text"] == "Traduction acceptée"
+    assert by_segment["w1.c0001.p00002"]["translation_status"] == "flagged"
+    assert by_segment["w1.c0002.p00001"]["translation_text"] is None, "brouillon ignoré"
+    assert by_segment["w1.c0003.p00001"]["translation_status"] is None
+
+
+async def test_occurrences_entity_filter_and_empty(occurrence_harness: Harness) -> None:
+    """Le matching est filtré sur l'entité ; une entité sans alias ni surface est vide."""
+    place = await _occurrences(occurrence_harness, LUO_ID)
+    assert place["total"] == 1
+    assert [item["form"] for item in place["items"]] == [LUO]
+    ghost = await _occurrences(occurrence_harness, GHOST_ID)
+    assert ghost["total"] == 0
+    assert ghost["items"] == []
+
+
+async def test_occurrences_unknown_entity_404(occurrence_harness: Harness) -> None:
+    client = occurrence_harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        response = await client.get(
+            "/api/works/w1/bible/entities/inconnu/occurrences"
+        )
+    assert response.status_code == 404
+
+
+async def _review(
+    harness: Harness, body: dict[str, Any] | None = None
+) -> httpx.Response:
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        return await client.post(
+            f"/api/works/w1/bible/entities/{LIN_ID}/review",
+            headers=headers,
+            json=body or {},
+        )
+
+
+def _reviewer_agree(model: str, body: dict) -> str:
+    payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+    return json.dumps(
+        {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+    )
+
+
+def _reviewer_disagree(model: str, body: dict) -> str:
+    payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+    return json.dumps(
+        {
+            "verdicts": [
+                {
+                    "entity_id": item["entity_id"],
+                    "agree": False,
+                    "proposed_target_form": "Lin Daiyu corrigé",
+                    "reason": "translittération discutable",
+                }
+                for item in payload
+            ]
+        }
+    )
+
+
+def _council_correction(model: str, body: dict) -> str:
+    payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
+    return json.dumps(
+        {
+            "decisions": [
+                {
+                    "entity_id": item["entity_id"],
+                    "target_form": "Lin Daiyu, la Perle",
+                    "justification": "le nom porte un sens",
+                }
+                for item in payload
+            ]
+        }
+    )
+
+
+async def test_review_agrees_and_does_not_write(engine, tmp_path) -> None:
+    """Le relecteur approuve : verdict rendu, décision humaine intacte, aucun écrit."""
+    async with harness(engine, tmp_path, _reviewer_agree) as h:
+        before = await _decision_count(h)
+        response = await _review(h, {"target_form": "Lin Daiyu", "strategie": "namer : translate"})
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["entity_id"] == LIN_ID
+        assert payload["agree"] is True
+        assert payload["council_target_form"] is None
+        assert "m/reviewer" in payload["reviewer_model"]
+        assert payload["llm_call_id"] is not None
+        assert await _decision_count(h) == before, "aucune décision écrite (D-N8)"
+        async with h.session_factory() as session:
+            row = (
+                await session.execute(
+                    select(TermDecisionRow).where(TermDecisionRow.entity_id == LIN_ID)
+                )
+            ).scalar_one()
+            assert row.auteur == "human"
+            assert row.target_form == "Lin Daiyu"
+            audit = (
+                await session.execute(
+                    select(AuditLog).where(AuditLog.action == "bible.term_review")
+                )
+            ).scalar_one()
+            assert audit.entity_id == LIN_ID
+            assert audit.detail["llm_call_id"] == payload["llm_call_id"]
+
+
+async def test_review_council_correction_is_advisory_only(engine, tmp_path) -> None:
+    """Le conseil tranche : sa forme est rendue, jamais persistée."""
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            return _council_correction(model, body)
+        return _reviewer_disagree(model, body)
+
+    async with harness(engine, tmp_path, handler) as h:
+        before = await _decision_count(h)
+        response = await _review(h, {"target_form": "Lin", "strategie": "namer : transliterate"})
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["agree"] is False
+        assert payload["proposed_target_form"] == "Lin Daiyu corrigé"
+        assert payload["council_target_form"] == "Lin Daiyu, la Perle"
+        assert payload["council_justification"] == "le nom porte un sens"
+        assert await _decision_count(h) == before
+        async with h.session_factory() as session:
+            forms = (
+                await session.execute(select(TermDecisionRow.target_form))
+            ).scalars().all()
+        assert forms == ["Lin Daiyu"], "la correction reste un avis (D-N8)"
+
+
+async def test_review_without_current_decision_400(engine, tmp_path) -> None:
+    async with harness(engine, tmp_path, _never_called) as h:
+        client = h.client()
+        async with client:
+            headers = await login(client, "admin", "admin")
+            response = await client.post(
+                f"/api/works/w1/bible/entities/{GHOST_ID}/review",
+                headers=headers,
+                json={},
+            )
+        assert response.status_code == 400
+
+
+async def test_review_unknown_entity_404(engine, tmp_path) -> None:
+    async with harness(engine, tmp_path, _never_called) as h:
+        client = h.client()
+        async with client:
+            headers = await login(client, "admin", "admin")
+            response = await client.post(
+                "/api/works/w1/bible/entities/inconnu/review",
+                headers=headers,
+                json={},
+            )
+        assert response.status_code == 404
+
+
+async def test_review_llm_failure_502(engine, tmp_path) -> None:
+    def handler(model: str, body: dict) -> str:
+        raise RuntimeError("backend indisponible")
+
+    async with harness(engine, tmp_path, handler) as h:
+        response = await _review(h, {})
+        assert response.status_code == 502
+
+
+async def _decision_count(h: Harness) -> int:
+    async with h.session_factory() as session:
+        total = await session.scalar(select(func.count(TermDecisionRow.id)))
+    return int(total or 0)

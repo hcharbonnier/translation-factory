@@ -11,11 +11,12 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.bible import edit as edit_mod
+from factory.bible import occurrences as occurrences_mod
 from factory.bible import rename as rename_mod
 from factory.bible import synonyms as synonyms_mod
 from factory.bible.edit import EntityNotFound, InvalidEdit, RowNotFound, VersionConflict, alias_index_of
@@ -24,12 +25,17 @@ from factory.db import persist
 from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import EntityRelation as EntityRelationRow
+from factory.db.orm import Work as WorkRow
 from factory.llm import config_store as cs
 from factory.llm.config_store import effective_models
 from factory.llm.roles import RoleConfig, RoleConfigError
 from factory.models.bible import Bible
+from factory.models.ir import Work
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.manager import ACTIVE_STATUSES
+from factory.prepass import review as review_mod
+from factory.prepass.nomenclature import NomenclatureDecision
+from factory.prepass.reduce import ResolvedEntity
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
@@ -46,6 +52,8 @@ from factory.web.schemas import (
     DecisionEditRequest,
     DecisionVersionOut,
     EntityDetailOut,
+    EntityOccurrenceOut,
+    EntityOccurrencesOut,
     EntityOut,
     FactCreateRequest,
     FactEditRequest,
@@ -67,6 +75,8 @@ from factory.web.schemas import (
     SynonymRequest,
     SynonymsMultiOut,
     SynonymsOut,
+    TermReviewOut,
+    TermReviewRequest,
 )
 
 router = APIRouter(prefix="/api", tags=["bible"])
@@ -246,6 +256,90 @@ def _evidence_dicts(bible: Bible, row: EntityRelationRow) -> list[dict[str, Any]
     return []
 
 
+def _resolved_for_review(bible: Bible, entity: Any) -> ResolvedEntity:
+    """`ResolvedEntity` de l'aperçu de relecture, reconstruite depuis la bible.
+
+    La fréquence (proxy d'ordonnancement), les chapitres et la table d'alias
+    viennent de la base : le relecteur reçoit la même matière que la pré-passe
+    (invariant 3), sans relancer le reduce.
+    """
+    aliases = [a for a in bible.aliases if a.entity_id == entity.id]
+    first = entity.first_chapter or 1
+    frequency = max((a.frequency for a in aliases), default=0)
+    by_form: dict[str, list[int]] = {}
+    for alias in aliases:
+        by_form.setdefault(alias.alias_form, []).append(alias.from_chapter or first)
+    return ResolvedEntity(
+        canonical_form=entity.canonical_form,
+        type=entity.type,
+        first_chapter=first,
+        revealed_at_chapter=entity.revealed_at_chapter or first,
+        frequency=frequency,
+        chapters=[first],
+        aliases={form: sorted(set(chapters)) for form, chapters in by_form.items()},
+    )
+
+
+def _review_table(
+    bible: Bible,
+    entity_id: str,
+    target_form: str,
+    strategie: str,
+    justification: str,
+    confidence: float | None,
+) -> tuple[NomenclatureDecision, list[NomenclatureDecision]]:
+    """Décision modifiée + table complète des décisions courantes.
+
+    La table entière alimente la détection de collision (une forme cible peut
+    déjà appartenir à une autre entité, hors du périmètre transmis à la revue
+    ciblée du re-nommage). Les entités sans décision courante sont ignorées :
+    il n'y a pas encore de forme cible à comparer.
+    """
+    current = {d.entity_id: d for d in bible.decisions}
+    target: NomenclatureDecision | None = None
+    table: list[NomenclatureDecision] = []
+    for entity in bible.entities:
+        decision = current.get(entity.id)
+        if decision is None:
+            continue
+        resolved = _resolved_for_review(bible, entity)
+        if entity.id == entity_id:
+            target = NomenclatureDecision(
+                entity=resolved,
+                target_form=target_form,
+                strategie=strategie,
+                justification=justification,
+                confidence=confidence,
+                mechanical_form=None,
+            )
+            table.append(target)
+        else:
+            table.append(
+                NomenclatureDecision(
+                    entity=resolved,
+                    target_form=decision.target_form,
+                    strategie=decision.strategie or "",
+                    justification=decision.justification or "",
+                    confidence=decision.confidence,
+                    mechanical_form=None,
+                )
+            )
+    if target is None:
+        raise EntityNotFound(f"entité introuvable dans la bible : {entity_id}")
+    return target, table
+
+
+def _work_for_review(row: WorkRow) -> Work:
+    """Projection IR de l'œuvre (langues + politique) pour la relecture."""
+    return Work(
+        id=row.id,
+        title=row.title,
+        source_language=row.source_language,
+        target_language=row.target_language,
+        translation_policy=row.translation_policy,
+    )
+
+
 @router.get("/works/{work_id}/bible", response_model=BibleOut)
 async def get_bible(
     work_id: str, request: Request, auth: Viewer, session: DbSession
@@ -346,6 +440,75 @@ async def get_entity(
         diffs=diffs,
         facts=facts,
         address_rules=address_rules,
+    )
+
+
+@router.get(
+    "/works/{work_id}/bible/entities/{entity_id}/occurrences",
+    response_model=EntityOccurrencesOut,
+)
+async def get_entity_occurrences(
+    work_id: str,
+    entity_id: str,
+    request: Request,
+    auth: Viewer,
+    session: DbSession,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    per_chapter: int = Query(default=3, ge=1, le=10),
+    max_chars: int = Query(default=240, ge=1, le=500),
+) -> EntityOccurrencesOut:
+    """Exemples d'usage **source** d'une entité (lecture seule, borné, W3/W6).
+
+    Le balayage porte sur `segments.source_text` de l'œuvre (jamais sur
+    `segment_terms`, qui ne couvre que les fenêtres déjà traduites) ; le
+    préfiltre SQL est borné aux formes les plus fréquentes, la confirmation est
+    l'automate d'alias de l'invariant 3. Les plages d'alias datées s'appliquent
+    (un exemple ne peut pas précéder la forme dans le récit). L'extrait est
+    ancré : `excerpt[match_start:match_end] == form`.
+    """
+    del auth
+    bible, _ = await bible_for_proposals(session, work_id, _settings_of(request))
+    try:
+        await edit_mod.entity_or_404(session, work_id, entity_id)
+    except EntityNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    work_row = await session.get(WorkRow, work_id)
+    if work_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    page = await occurrences_mod.find_occurrences(
+        session,
+        work_id,
+        work_row.source_language,
+        bible,
+        entity_id,
+        limit=limit,
+        offset=offset,
+        per_chapter=per_chapter,
+        max_chars=max_chars,
+    )
+    return EntityOccurrencesOut(
+        entity_id=page.entity_id,
+        canonical_form=page.canonical_form,
+        total=page.total,
+        truncated=page.truncated,
+        limit=page.limit,
+        offset=page.offset,
+        items=[
+            EntityOccurrenceOut(
+                segment_id=item.segment_id,
+                chapter_index=item.chapter_index,
+                chapter_title=item.chapter_title,
+                segment_index=item.segment_index,
+                form=item.form,
+                excerpt=item.excerpt,
+                match_start=item.match_start,
+                match_end=item.match_end,
+                translation_text=item.translation_text,
+                translation_status=item.translation_status,
+            )
+            for item in page.items
+        ],
     )
 
 
@@ -673,6 +836,122 @@ async def propose_synonyms(
             for c in suggestions.candidates
         ],
         model=call.model,
+    )
+
+
+@router.post(
+    "/works/{work_id}/bible/entities/{entity_id}/review",
+    response_model=TermReviewOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def review_term(
+    work_id: str,
+    entity_id: str,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+    payload: TermReviewRequest | None = None,
+) -> TermReviewOut:
+    """Aperçu **rapport seul** du relecteur sur une décision modifiée (D-N8).
+
+    Même relecteur (`reviewer`, repli `judge`) et même routage par risque que la
+    pré-passe ; le conseil peut trancher, mais **aucune décision n'est écrite** :
+    une édition humaine n'est pas re-décidée par la machine. La décision
+    courante sert de base, les champs fournis la remplacent. La table complète
+    des formes cibles de la bible entre dans la détection de collision.
+
+    Erreurs : 404 (entité/œuvre inconnue), 400 (aucune décision courante),
+    409 (rôle de relecture non configuré), 502 (échec LLM).
+    """
+    settings = _settings_of(request)
+    bible, prompt_version = await bible_for_proposals(session, work_id, settings)
+    try:
+        await edit_mod.entity_or_404(session, work_id, entity_id)
+    except EntityNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    current = next((d for d in bible.decisions if d.entity_id == entity_id), None)
+    if current is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="aucune décision courante à relire pour cette entité",
+        )
+    work_row = await session.get(WorkRow, work_id)
+    if work_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+
+    overrides = payload or TermReviewRequest()
+    target_form = overrides.target_form if overrides.target_form is not None else current.target_form
+    strategie = (
+        overrides.strategie if overrides.strategie is not None else (current.strategie or "")
+    )
+    justification = (
+        overrides.justification
+        if overrides.justification is not None
+        else (current.justification or "")
+    )
+    try:
+        decision, table = _review_table(
+            bible, entity_id, target_form, strategie, justification, current.confidence
+        )
+    except EntityNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    try:
+        models = await effective_models(session)
+        reviewer_role = "reviewer" if "reviewer" in models.roles else "judge"
+        reviewer_model = models.get(reviewer_role).spec
+        council_model = models.get("council").spec
+    except RoleConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"relecture indisponible : {exc}",
+        ) from exc
+
+    gateway = await request.app.state.orchestrator.gateway(f"bible-review-{work_id}")
+    try:
+        review = await review_mod.review_decision(
+            gateway,
+            session,
+            _work_for_review(work_row),
+            decision,
+            all_decisions=table,
+            prompt_version=prompt_version,
+            reviewer_model=reviewer_model,
+            reviewer_role=reviewer_role,
+            council_model=council_model,
+            confidence_threshold=settings.naming_confidence_threshold,
+        )
+    except JobCanceled:
+        raise
+    except Exception as exc:  # noqa: BLE001 — toute erreur LLM est visible, jamais muette
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"relecture indisponible : {exc}",
+        ) from exc
+
+    audit.record(
+        session,
+        action="bible.term_review",
+        user_id=auth.user.id,
+        entity_type="entity",
+        entity_id=entity_id,
+        detail={
+            "work_id": work_id,
+            "reviewer_model": review.reviewer_model,
+            "llm_call_id": review.llm_call_id,
+            "council": review.council_target_form is not None,
+        },
+    )
+    return TermReviewOut(
+        entity_id=entity_id,
+        agree=review.agree,
+        proposed_target_form=review.proposed_target_form,
+        reason=review.reason,
+        confirm_keep=review.confirm_keep,
+        council_target_form=review.council_target_form,
+        council_justification=review.council_justification,
+        reviewer_model=review.reviewer_model,
+        llm_call_id=review.llm_call_id,
     )
 
 
