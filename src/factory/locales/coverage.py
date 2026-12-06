@@ -174,21 +174,21 @@ def merge_missing(
     for key in source.strings:
         if key not in missing["strings"]:
             continue
-        entry = translated.strings.get(key)
-        if entry is not None:
-            merged.strings[key] = entry
+        string_entry = translated.strings.get(key)
+        if string_entry is not None:
+            merged.strings[key] = string_entry
     for key in source.labels:
         if key not in missing["labels"]:
             continue
-        entry = translated.labels.get(key)
-        if entry is not None:
-            merged.labels[key] = entry
+        label_entry = translated.labels.get(key)
+        if label_entry is not None:
+            merged.labels[key] = label_entry
     for key in source.help:
         if key not in missing["help"]:
             continue
-        entry = translated.help.get(key)
-        if entry is not None:
-            merged.help[key] = entry
+        help_entry = translated.help.get(key)
+        if help_entry is not None:
+            merged.help[key] = help_entry
     merged.locale = target.locale
     merged.label = target.label or translated.label
     merged.source_locale = source.locale
