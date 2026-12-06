@@ -763,6 +763,35 @@ def check_numbers(
     return _check("numbers", True, severity=severity)
 
 
+def _outermost_match_forms(matches: Sequence[AliasMatch]) -> list[AliasMatch]:
+    """Matchs les plus externes, en conservant la **forme** de chaque occurrence.
+
+    Même sémantique d'inclusion que `_outermost_matches` : seuls les matchs
+    **strictement inclus** dans un match de portée plus grande sont supprimés ;
+    les occurrences autonomes restent contrôlées, deux entités de portée **égale**
+    sur le même span ne se suppriment pas l'une l'autre, un chevauchement partiel
+    n'est pas une inclusion et est conservé. Déduplication par couple
+    (entité, forme) dans l'ordre d'apparition : une même entité peut donc porter
+    plusieurs formes dans un segment (forme canonique **et** alias court).
+    """
+    kept: list[AliasMatch] = []
+    seen: set[tuple[str, str]] = set()
+    for match in matches:
+        match_len = match.end - match.start
+        if any(
+            other.end - other.start > match_len
+            and other.start <= match.start
+            and other.end >= match.end
+            for other in matches
+        ):
+            continue
+        key = (match.entity_id, match.form)
+        if key not in seen:
+            seen.add(key)
+            kept.append(match)
+    return kept
+
+
 def _outermost_matches(matches: Sequence[AliasMatch]) -> list[str]:
     """Entités des matchs, en ignorant les alias **inclus** dans un plus long.
 
@@ -774,15 +803,7 @@ def _outermost_matches(matches: Sequence[AliasMatch]) -> list[str]:
     """
     kept: list[str] = []
     seen: set[str] = set()
-    for match in matches:
-        match_len = match.end - match.start
-        if any(
-            other.end - other.start > match_len
-            and other.start <= match.start
-            and other.end >= match.end
-            for other in matches
-        ):
-            continue
+    for match in _outermost_match_forms(matches):
         if match.entity_id not in seen:
             seen.add(match.entity_id)
             kept.append(match.entity_id)
@@ -828,12 +849,94 @@ def _distinctive_tokens(form: str, rules: NameQaRules) -> list[str]:
     return [token for token in tokens if len(token) >= 2]
 
 
+def _is_strict_short_form(source_form: str, canonical_form: str) -> bool:
+    """`source_form` est un alias **strictement plus court** que la forme canonique.
+
+    Comparaison sur la normalisation de `term_check` (casse, espaces,
+    apostrophes). Une mention de la forme canonique complète, ou d'un alias de
+    longueur égale ou supérieure, n'ouvre **pas** la tolérance de forme courte :
+    le rappel sur les mentions explicites du nom complet reste inchangé.
+    """
+    short = term_check.normalize(source_form)
+    canonical = term_check.normalize(canonical_form)
+    return 0 < len(short) < len(canonical)
+
+
+def _short_target_runs(target_form: str, rules: NameQaRules) -> list[str]:
+    """Bords contigus (préfixe/suffixe) de la forme cible, au moins deux mots pleins.
+
+    Un run est un **bord littéral** de la forme décidée : une suite contiguë de
+    ses jetons, préfixe ou suffixe, jamais un assemblage de jetons disjoints ni
+    une forme inventée. Il doit porter au moins deux jetons hors ``stopwords`` :
+    un bord fait uniquement de mots-outils ne suffit pas. Scripts sans espaces
+    (CJK) : aucun run n'est produit, le repli des jetons distinctifs couvre déjà
+    la forme.
+    """
+    normalized = term_check.normalize(target_form)
+    if not form_uses_spaces(target_form):
+        return []
+    tokens = [
+        (m.start(), m.end(), m.group(0))
+        for m in _NAME_TOKEN_RE.finditer(normalized)
+    ]
+    count = len(tokens)
+    if count < 2:
+        return []
+    runs: list[str] = []
+    seen: set[str] = set()
+    for length in range(2, count):
+        for start_index in (0, count - length):
+            window = tokens[start_index : start_index + length]
+            if (
+                sum(1 for _, _, token in window if token not in rules.stopwords)
+                < 2
+            ):
+                continue
+            run = normalized[window[0][0] : window[-1][1]]
+            if run not in seen:
+                seen.add(run)
+                runs.append(run)
+    return runs
+
+
+def _short_alias_present(
+    decision: TermDecision,
+    entity: Entity | None,
+    text: str,
+    target_language: str,
+    mode: term_check.MatchMode,
+    rules: NameQaRules,
+    source_forms: Sequence[str],
+) -> bool:
+    """Un bord court de la forme cible est admis si le source a raccourci le nom.
+
+    Condition **source** : au moins une occurrence externe du segment emploie un
+    alias strictement plus court que la forme canonique de l'entité. Condition
+    **cible** : un bord contigu de la forme décidée (préfixe/suffixe, au moins
+    deux mots pleins) est présent selon le mode de l'entité. Aucune autre
+    tolérance : une mention complète du source garde le comportement strict.
+    """
+    if entity is None or not source_forms:
+        return False
+    if not any(
+        _is_strict_short_form(form, entity.canonical_form) for form in source_forms
+    ):
+        return False
+    for run in _short_target_runs(decision.target_form, rules):
+        if term_check.term_present(
+            run, text, mode, target_language=target_language
+        ):
+            return True
+    return False
+
+
 def _name_present(
     decision: TermDecision,
     entity: Entity | None,
     text: str,
     target_language: str,
     rules: NameQaRules,
+    source_forms: Sequence[str] = (),
 ) -> bool:
     """La forme décidée, un synonyme déclaré ou un jeton distinctif est présent.
 
@@ -843,6 +946,15 @@ def _name_present(
     (`INFLECTABLE`/`PREFERRED`), les flexions déclarées par le profil
     (`TermRules.inflections`). Les synonymes ne sont admis que s'ils sont
     déclarés par le profil — jamais devinés.
+
+    **Tolérance alias court** (FP mesuré, `w001.c0001`) : si le source a employé
+    un alias **strictement plus court** que la forme canonique de l'entité, un
+    bord contigu de la forme cible portant au moins deux mots pleins est admis
+    (« Li Yao » pour « Li Yao le Vautour »). Elle ne s'applique jamais à une
+    mention du nom canonique complet ni à un alias de longueur égale ou
+    supérieure ; le bord doit être littéral (aucune forme inventée) et jamais
+    composé de seuls mots-outils. La forme complète, les synonymes et les jetons
+    distinctifs restent essayés **d'abord**.
     """
     mode = term_check.mode_for(entity.type if entity is not None else None)
     if term_check.term_present(
@@ -873,7 +985,9 @@ def _name_present(
             target_language=target_language,
         ):
             return True
-    return False
+    return _short_alias_present(
+        decision, entity, text, target_language, mode, rules, source_forms
+    )
 
 
 def check_names(
@@ -889,8 +1003,8 @@ def check_names(
     chapitre de la fenêtre comptent (`_decision_by_entity`, `_aliases_by_entity`,
     `_alias_visible`) — un alias futur ne déclenche pas de contrôle, une entité
     non révélée non plus. Le matcher applique la règle du **plus long/plus
-    externe** (`_outermost_matches`) : un alias imbriqué dans un nom plus long
-    n'est pas une mention autonome.
+    externe** (`_outermost_match_forms`) : un alias imbriqué dans un nom plus
+    long n'est pas une mention autonome.
 
     Correspondance par `qa.term_check` (frontières de mots + flexions selon le
     profil de langue cible, jamais de sous-chaîne aveugle) : « Secte » ne matche
@@ -907,6 +1021,19 @@ def check_names(
     **absent de la bible** (`小黑` dans `小黑点`) ; le matcher supprime seulement
     les alias **imbriqués dans un alias plus long de la bible**. Cette limite
     n'est pas aggravée par cette version (même matcher, plus le filtrage daté).
+
+    **Tolérance alias court** (FP mesuré sur `w001.c0001`) : le matcher conserve
+    désormais la **forme** de chaque occurrence externe (`_outermost_match_forms`)
+    et non seulement l'entité. Lorsque le source emploie un alias **strictement
+    plus court** que la forme canonique de l'entité (« 李耀 » pour « 秃鹫李耀 »),
+    un bord contigu de la forme cible portant au moins deux mots pleins est admis
+    (« Li Yao » pour « Li Yao le Vautour ») : préfixe ou suffixe littéral, jamais
+    une forme inventée, jamais un run de seuls mots-outils, et uniquement selon
+    le mode de l'entité et les frontières/flexions du profil cible. Une mention
+    de la forme canonique **complète** ou d'un alias non strictement plus court
+    garde le comportement strict (forme complète ou jeton distinctif >= au seuil).
+    Cette tolérance reste `warning` : elle réduit un faux positif sans durcir le
+    contrôle.
 
     `warning` **depuis la sonde `probe_names` (J2-bis, 30/10)** : FP mesurés à
     **57 %** sur les traductions publiées de wpilot (13 % wwitness), rappel 99/89 %
@@ -947,14 +1074,17 @@ def check_names(
             if entity_visible.get(match.entity_id, True)
             and visible_forms.get((match.entity_id, match.form), True)
         ]
-        for entity_id in _outermost_matches(matches):
+        forms_by_entity: dict[str, list[str]] = {}
+        for match in _outermost_match_forms(matches):
+            forms_by_entity.setdefault(match.entity_id, []).append(match.form)
+        for entity_id, source_forms in forms_by_entity.items():
             decision = decision_by_entity.get(entity_id)
             if decision is None:
                 continue
             entity = entity_by_id.get(entity_id)
             mode = term_check.mode_for(entity.type if entity is not None else None)
             if not _name_present(
-                decision, entity, fr, target_language, name_rules
+                decision, entity, fr, target_language, name_rules, source_forms
             ):
                 seg_failure = seg_failure or (
                     f"{seg.id} : terme de bible « {decision.target_form} » absent"

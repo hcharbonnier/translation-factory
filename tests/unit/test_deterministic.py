@@ -312,6 +312,127 @@ def test_names_partial_overlap_not_suppressed() -> None:
     assert check.segment_ids == ["s1"]
 
 
+def _bible_liyao() -> Bible:
+    return Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.e1",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="秃鹫李耀",
+            )
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.e1",
+                target_form="Li Yao le Vautour",
+                version=1,
+            )
+        ],
+    )
+
+
+def _index_liyao() -> AliasIndex:
+    return AliasIndex([("秃鹫李耀", "w1.e1"), ("李耀", "w1.e1")])
+
+
+def test_names_short_source_alias_accepts_short_target() -> None:
+    """FP mesuré : source « 李耀 » (alias court), cible « Li Yao » (bord court).
+
+    La forme décidée « Li Yao le Vautour » n'est pas présente, mais « Li Yao »
+    est un préfixe contigu portant deux mots pleins : admis parce que le source
+    a employé un alias strictement plus court que « 秃鹫李耀 ».
+    """
+    w = _window(_seg("s1", "李耀蛰伏在一座垃圾山后面。"))
+    check = det.check_names(
+        w, {"s1": "Li Yao se tenait tapi derrière une montagne d'ordures."},
+        _bible_liyao(), _index_liyao(),
+    )
+    assert check.passed, check.details
+
+
+def test_names_full_source_form_still_requires_full_target() -> None:
+    """Contre-exemple : source « 秃鹫李耀 » (forme canonique) + cible « Li Yao ».
+
+    La tolérance de forme courte ne s'applique pas quand le source emploie la
+    forme complète : le comportement strict est conservé.
+    """
+    w = _window(_seg("s1", "秃鹫李耀蛰伏在一座垃圾山后面。"))
+    check = det.check_names(
+        w, {"s1": "Li Yao se tenait tapi derrière une montagne d'ordures."},
+        _bible_liyao(), _index_liyao(),
+    )
+    assert not check.passed
+    assert "Li Yao le Vautour" in (check.details or "")
+    assert check.segment_ids == ["s1"]
+
+
+def test_names_short_source_alias_unrelated_target_still_fails() -> None:
+    """Alias court source + nom étranger en cible : toujours un défaut."""
+    w = _window(_seg("s1", "李耀蛰伏在一座垃圾山后面。"))
+    check = det.check_names(
+        w, {"s1": "Wang Wu se tenait tapi derrière une montagne d'ordures."},
+        _bible_liyao(), _index_liyao(),
+    )
+    assert not check.passed
+    assert "Li Yao le Vautour" in (check.details or "")
+    assert check.segment_ids == ["s1"]
+
+
+def test_names_short_target_run_of_stopwords_only_rejected() -> None:
+    """Un bord fait de seuls mots-outils ne suffit pas à la tolérance.
+
+    « de la Secte » est un suffixe contigu de « Li Yao de la Secte », mais
+    « de », « la » et « Secte » sont des stopwords du profil français : aucun
+    mot plein, donc aucune trace du nom. Le contrôle doit échouer.
+    """
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.e1",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="秃鹫李耀",
+            )
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.e1",
+                target_form="Li Yao de la Secte",
+                version=1,
+            )
+        ],
+    )
+    w = _window(_seg("s1", "李耀蛰伏在一座垃圾山后面。"))
+    check = det.check_names(
+        w, {"s1": "de la Secte se tenait tapi derrière une montagne."},
+        bible, _index_liyao(),
+    )
+    assert not check.passed
+    assert "Li Yao de la Secte" in (check.details or "")
+
+
+def test_names_short_target_single_distinctive_token_still_passes() -> None:
+    """Un seul mot distinctif long (« Vautour ») suffit par le repli existant.
+
+    « le Vautour » ne porte qu'un mot plein, donc pas de tolérance de forme
+    courte ; mais « Vautour » est un jeton distinctif >= 4 et satisfait le
+    chemin préexistant, inchangé.
+    """
+    w = _window(_seg("s1", "李耀蛰伏在一座垃圾山后面。"))
+    check = det.check_names(
+        w, {"s1": "le Vautour se tenait tapi derrière une montagne."},
+        _bible_liyao(), _index_liyao(),
+    )
+    assert check.passed, check.details
+
+
 def test_loops_fail() -> None:
     w = _window(_seg("s1", "文本甲。"), _seg("s2", "文本乙。"))
     check = det.check_loops(w, {"s1": "Traduction identique.", "s2": "Traduction identique."})
