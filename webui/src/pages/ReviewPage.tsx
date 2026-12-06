@@ -1,7 +1,7 @@
 /** Relecture bilingue : source / traduction / QA, par chapitre et par segment. */
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import {
   api,
@@ -135,6 +135,18 @@ function flagReasonLabel(reason: FlagReason, t: Translate): string {
       return t("review.flag_reason.judge_unavailable", {
         reason: reason.detail ?? "unavailable",
       });
+    case "bible_name_missing":
+      return reason.expected
+        ? `${t("review.flag_reason.bible_missing")} - ${t("review.flag_reason.expected", {
+            form: reason.expected,
+          })}`
+        : t("review.flag_reason.bible_missing");
+    case "bible_name_stray":
+      return reason.expected
+        ? `${t("review.flag_reason.bible_stray")} - ${t("review.flag_reason.expected", {
+            form: reason.expected,
+          })}`
+        : t("review.flag_reason.bible_stray");
     default:
       return reason.detail ?? reason.code;
   }
@@ -146,13 +158,178 @@ function flagReasonTone(severity: string | null | undefined): "danger" | "warn" 
   return "neutral";
 }
 
+/** Nombre maximal d'occurrences surlignees (borne anti-boucle pathologique). */
+const MAX_QUOTE_HIGHLIGHTS = 20;
+
+/** Occurrences exactes de `quote` dans `text`, par `indexOf` (aucune regex). */
+function exactQuoteRanges(text: string, quote: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  if (!quote) return ranges;
+  let from = 0;
+  while (ranges.length < MAX_QUOTE_HIGHLIGHTS && from <= text.length - quote.length) {
+    const at = text.indexOf(quote, from);
+    if (at === -1) break;
+    ranges.push({ start: at, end: at + quote.length });
+    from = at + quote.length;
+  }
+  return ranges;
+}
+
+/** Repli : espaces normalises et casse ignoree, avec table de correspondance. */
+function normalizedQuoteRanges(text: string, quote: string): Array<{ start: number; end: number }> {
+  const needle = quote.trim().split(/\s+/).join(" ").toLowerCase();
+  if (!needle) return [];
+  const chars: string[] = [];
+  const origin: number[] = [];
+  let pendingSpace = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (/\s/.test(char)) {
+      pendingSpace = chars.length > 0;
+      continue;
+    }
+    if (pendingSpace) {
+      chars.push(" ");
+      origin.push(i);
+      pendingSpace = false;
+    }
+    chars.push(char.toLowerCase());
+    origin.push(i);
+  }
+  const haystack = chars.join("");
+  const ranges: Array<{ start: number; end: number }> = [];
+  let from = 0;
+  while (ranges.length < MAX_QUOTE_HIGHLIGHTS && from <= haystack.length - needle.length) {
+    const at = haystack.indexOf(needle, from);
+    if (at === -1) break;
+    ranges.push({ start: origin[at], end: origin[at + needle.length - 1] + 1 });
+    from = at + needle.length;
+  }
+  return ranges;
+}
+
+/** Exact d'abord, puis repli insensible a la casse et aux espaces. */
+function quoteRanges(text: string, quote: string): Array<{ start: number; end: number }> {
+  const exact = exactQuoteRanges(text, quote);
+  return exact.length > 0 ? exact : normalizedQuoteRanges(text, quote);
+}
+
+/** Traduction avec chaque occurrence de `quote` enveloppee dans `<mark>`. */
+function HighlightedQuote({ text, quote }: { text: string; quote: string | null }) {
+  const ranges = quote ? quoteRanges(text, quote) : [];
+  if (ranges.length === 0) return <>{text}</>;
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  ranges.forEach((range, index) => {
+    if (range.start > cursor) nodes.push(text.slice(cursor, range.start));
+    nodes.push(
+      <mark
+        key={`quote-mark-${index}`}
+        className="rounded-sm bg-warn-soft px-0.5 text-ink"
+      >
+        {text.slice(range.start, range.end)}
+      </mark>,
+    );
+    cursor = range.end;
+  });
+  if (cursor < text.length) nodes.push(text.slice(cursor));
+  return <>{nodes}</>;
+}
+
+/** Note compacte sous la traduction : citation surlignee ou forme attendue. */
+function FlagEvidenceNote({ reason, text }: { reason: FlagReason | null; text: string }) {
+  const { t } = useI18n();
+  const quote = reason?.quote?.trim() || null;
+  const expected = reason?.expected?.trim() || null;
+  const found = quote !== null && quoteRanges(text, quote).length > 0;
+  return (
+    <div
+      aria-live="polite"
+      className={quote || expected ? "mt-1.5 text-xs leading-snug text-warn" : undefined}
+    >
+      {quote || expected ? (
+        <p>
+          <strong>{t("review.flag_reason.evidence_hint")}</strong>
+          {quote && <span className="ui-mono">: "{quote}"</span>}
+          {quote && !found && <> - {t("review.flag_reason.evidence_not_found")}</>}
+          {expected && (
+            <>
+              {quote ? " - " : ": "}
+              {t("review.flag_reason.expected", { form: expected })}
+            </>
+          )}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const REASON_CHIP_TONE: Record<"danger" | "warn" | "neutral", string> = {
+  neutral: "bg-surface-3 text-ink-soft",
+  warn: "bg-warn-soft text-warn",
+  danger: "bg-danger-soft text-danger",
+};
+
+/** Puce-raison interactive : survol, focus clavier ou clic active la preuve. */
+function ReasonChip({
+  reason,
+  active,
+  onActivate,
+  onClear,
+}: {
+  reason: FlagReason;
+  active: boolean;
+  onActivate: () => void;
+  onClear: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      title={reason.detail ?? undefined}
+      onClick={(event) => {
+        // Un tap doit activer, pas basculer : le focus precede le clic et
+        // pourrait deja avoir active la preuve.
+        event.currentTarget.focus();
+        onActivate();
+      }}
+      onMouseEnter={onActivate}
+      onMouseLeave={(event) => {
+        if (document.activeElement !== event.currentTarget) onClear();
+      }}
+      onFocus={onActivate}
+      onBlur={onClear}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onClear();
+        }
+      }}
+      className={cn(
+        "inline-flex max-w-full items-center gap-1 whitespace-normal break-words rounded-pill px-2 py-0.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        REASON_CHIP_TONE[flagReasonTone(reason.severity)],
+        active ? "ring-2 ring-accent" : "hover:ring-2 hover:ring-accent/40",
+      )}
+    >
+      {flagReasonLabel(reason, t)}
+    </button>
+  );
+}
+
 /** Raison du flag : puces compactes + details depliables (segment, confiance, compte). */
 export function FlagReasons({
   reasons,
   level,
+  activeIndex = null,
+  onActivate,
+  onClear,
 }: {
   reasons: FlagReason[];
   level?: "blocking" | "warning" | null;
+  activeIndex?: number | null;
+  onActivate?: (index: number) => void;
+  onClear?: () => void;
 }) {
   const { t } = useI18n();
   if (reasons.length === 0) {
@@ -173,14 +350,13 @@ export function FlagReasons({
       </p>
       <div className="mt-1 flex flex-wrap gap-1">
         {reasons.map((reason, index) => (
-          <Chip
+          <ReasonChip
             key={`${reason.code}:${index}`}
-            tone={flagReasonTone(reason.severity)}
-            className="max-w-full whitespace-normal break-words"
-            title={reason.detail ?? undefined}
-          >
-            {flagReasonLabel(reason, t)}
-          </Chip>
+            reason={reason}
+            active={activeIndex === index}
+            onActivate={() => onActivate?.(index)}
+            onClear={() => onClear?.()}
+          />
         ))}
       </div>
       <details className="mt-1">
@@ -197,6 +373,16 @@ export function FlagReasons({
               {reason.segment_id && (
                 <span className="ui-mono break-all">
                   {t("review.flag_reason.detail.segment", { id: reason.segment_id })}
+                </span>
+              )}
+              {reason.expected && (
+                <span className="text-warn">
+                  {t("review.flag_reason.expected", { form: reason.expected })}
+                </span>
+              )}
+              {reason.quote && (
+                <span className="ui-mono break-all">
+                  {t("review.flag_reason.detail.quote", { quote: reason.quote })}
                 </span>
               )}
               {reason.confidence !== null && (
@@ -385,6 +571,9 @@ export function SegmentRow({
   // l'editeur ; l'utilisateur clique ensuite sur Propose pour soumettre au juge.
   const [proposalModel, setProposalModel] = useState<number | null>(null);
   const [proposalNote, setProposalNote] = useState<string | null>(null);
+  // Preuve active (surlignage/forme attendue) : une puce de raison a le focus,
+  // est survolee ou a ete activee au clic. Index dans la liste filtree.
+  const [activeReasonIndex, setActiveReasonIndex] = useState<number | null>(null);
 
   // Synchronisation (BF-12) : après une re-traduction ou une édition
   // concurrente, l'éditeur fermé montre la ligne courante — jamais l'ancien
@@ -556,6 +745,13 @@ export function SegmentRow({
   const tr = segment.translation;
   const flagged = tr?.status === "flagged";
   const pending = tr?.status === "draft";
+  // Raison ciblee par l'autre segment : ignoree, meme si le serveur l'a laissee.
+  const flagReasons = (segment.flag_reasons ?? []).filter(
+    (candidate) => !candidate.segment_id || candidate.segment_id === segment.id,
+  );
+  const activeReason =
+    activeReasonIndex === null ? null : (flagReasons[activeReasonIndex] ?? null);
+  const activeQuote = activeReason?.quote?.trim() || null;
   // QA de fenêtre : une paire de résultats par fenêtre, ancrée sur la première
   // ligne publiée et partagée par tous ses segments. Les brouillons et les
   // retouches humaines gardent, eux, une QA propre au segment.
@@ -644,7 +840,11 @@ export function SegmentRow({
         ) : (
           <div>
             <p className="leading-relaxed">
-              {tr?.texte ?? <span className="text-ink-mute">{t("review.translation.not_translated")}</span>}
+              {tr ? (
+                <HighlightedQuote text={tr.texte} quote={activeQuote} />
+              ) : (
+                <span className="text-ink-mute">{t("review.translation.not_translated")}</span>
+              )}
             </p>
             {tr && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-mute">
@@ -664,6 +864,7 @@ export function SegmentRow({
                 )}
               </div>
             )}
+            {tr && <FlagEvidenceNote reason={activeReason} text={tr.texte} />}
             {pending && <ProposalEvaluation qa={segment.qa} originalQa={segment.original_qa ?? []} />}
           </div>
         )}
@@ -685,8 +886,11 @@ export function SegmentRow({
             </div>
             {flagged && (
               <FlagReasons
-                reasons={segment.flag_reasons ?? []}
+                reasons={flagReasons}
                 level={segment.flag_severity ?? null}
+                activeIndex={activeReasonIndex}
+                onActivate={setActiveReasonIndex}
+                onClear={() => setActiveReasonIndex(null)}
               />
             )}
             {segment.qa.map((q, i) => {

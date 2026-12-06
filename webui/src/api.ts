@@ -480,6 +480,16 @@ export interface FlagReason {
   count: number | null;
   /** Texte court et sur : nom de controle, categorie MQM ou seuil. */
   detail: string | null;
+  /**
+   * Forme cible qui aurait du etre utilisee (bible_name_missing, bible_name_stray).
+   * Champ optionnel : absent des charges utiles plus anciennes.
+   */
+  expected?: string | null;
+  /**
+   * Extrait exact de la traduction concernee par la raison
+   * (bible_name_stray, judge_issue). Sert a surligner les mots.
+   */
+  quote?: string | null;
 }
 
 export interface SegmentInfo {
