@@ -278,7 +278,7 @@ async def _relations_out(session: AsyncSession, work_id: str) -> list[WorkRelati
 async def _translation_policy_out(
     session: AsyncSession, work: WorkRow
 ) -> TranslationPolicyOut:
-    """Politique effective (noms ``auto`` et mesures ``original`` si NULL)."""
+    """Politique effective (noms ``auto``, mesures ``original``, heures ``auto`` si NULL)."""
     origin_title: str | None = None
     if work.translation_policy_origin:
         origin_work = await session.get(WorkRow, work.translation_policy_origin)
