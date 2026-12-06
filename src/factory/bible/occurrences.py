@@ -293,9 +293,6 @@ async def find_occurrences(
             )
         if truncated or len(rows) < batch:
             break
-        if scanned >= OCCURRENCE_SCAN_CAP:
-            truncated = True
-            break
 
     return OccurrencePage(
         entity_id=entity_id,
