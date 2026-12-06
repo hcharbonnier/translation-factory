@@ -23,21 +23,31 @@ from __future__ import annotations
 
 import re
 import statistics
+import unicodedata
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
     Window,
     _address_rules_a_date,
+    _alias_visible,
+    _aliases_by_entity,
+    _decision_by_entity,
     _entity_visible,
     _genders_a_date,
 )
 from factory.languages import (
     TYPOGRAPHY_REGISTRY,
+    GenderRules,
+    NameQaRules,
+    ProfileStatus,
     chinese_to_int,
+    form_uses_spaces,
     get_profile,
+    ratio_bounds_registry,
     roman_to_int,
 )
 from factory.models.bible import GENDER_LABELS, AddressRule, Bible
@@ -58,32 +68,23 @@ from factory.qa.scripts import (
 # Types de segments traduits (author_note est conservé tel quel, non traduit).
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
 
-# Bornes du ratio longueur par paire (source, cible) et par type.
-# Le français est plus verbeux que le chinois ; les segments courts ont un ratio élevé.
-# Les paires non calibrées utilisent `_DEFAULT_RATIO`.
-# **Re-calibré le 30/10 (J2-bis)** par la sonde `probes.propose_ratio_bounds` sur
-# 1133 traductions publiées du pilote : l'ancien couple (0.4–0.5, 4.0) signalait
-# **55,4 %** de vraies traductions (dilatation réelle observée jusqu'à ~6,8×) ;
-# proposition retenue = quantiles q01/q99 élargis de 10 %, FP restant 0,7 %.
-# `poem`/`system` : n insuffisant (1 et 6 segments) — bornes inchangées, à
-# re-mesurer sur plus de données (jamais de calibration sur n < 30).
-_ZH_FR_RATIOS: dict[str, tuple[float, float]] = {
-    "dialogue": (0.9, 6.2),
-    "narration": (1.58, 6.53),
-    "poem": (0.3, 5.0),
-    "system": (0.4, 4.0),
-    "author_note": (0.0, 10.0),
-}
-RATIO_BOUNDS: dict[tuple[str, str], dict[str, tuple[float, float]]] = {
-    ("zh-s", "fr"): _ZH_FR_RATIOS,
-    ("zh-t", "fr"): _ZH_FR_RATIOS,
-}
-_DEFAULT_RATIO: tuple[float, float] = (0.5, 3.0)
+# Bornes du ratio longueur par paire (source, cible) et par type. Le registre
+# est **construit depuis les profils cibles** (`QaProfile.ratio.bounds_by_source`,
+# `languages.ratio_bounds_registry`) : le couple de référence `zh→fr` est calibré
+# dans le profil `fr`, aucune borne de paire n'est codée ici. Les paires non
+# calibrées utilisent les bornes de famille du script source (`ratio_bounds`).
+RATIO_BOUNDS: dict[tuple[str, str], dict[str, tuple[float, float]]] = (
+    ratio_bounds_registry()
+)
 
 # Chiffres à **frontières** (B-9) : `\d` couvre l'ASCII et la pleine largeur
 # (catégorie Nd) ; les bornes excluent la sous-chaîne (« 12 » satisfait
 # désormais « 123 » — le défaut A8 disparaît).
 NUMBER_RE = re.compile(r"(?<!\d)\d+(?!\d)")
+# Nombres décimaux (point ou virgule), à frontières : la normalisation décimale
+# compare les valeurs (« 3,5 » ≡ « 3.5 ») sans confondre avec un groupement
+# (retiré avant, selon le profil).
+DECIMAL_NUMBER_RE = re.compile(r"(?<!\d)(\d+(?:[.,]\d+)?)(?!\d)")
 INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
 
 # Numéraux chinois (source) : ensemble fermé du convertisseur `chinese_to_int`.
@@ -243,6 +244,19 @@ def check_cjk_residual(
     return _check("cjk_residual", True)
 
 
+def _looks_like_enumeration(text: str, separators: Sequence[str], minimum: int) -> bool:
+    """Énumération compacte (liste) : pas de la prose, aucun signal de ratio.
+
+    Les séparateurs viennent du profil cible (`QaRatioRules`) ; le contrôle
+    générique ne connaît aucune ponctuation de langue. Trois séparateurs ou plus
+    dans un segment court suffisent à le neutraliser (une liste de courses n'a
+    pas la dilatation d'une phrase).
+    """
+    if not separators or minimum <= 0:
+        return False
+    return sum(text.count(sep) for sep in separators) >= minimum
+
+
 def check_ratio(
     window: Window,
     translations: dict[str, str],
@@ -255,9 +269,12 @@ def check_ratio(
 
     B-9, politique à trois niveaux (revue 03/12) :
 
-    - **paire calibrée** (`RATIO_BOUNDS`, ou le registre injecté via
-      `ratio_bounds`) : bornes mesurées **par type** de segment, comportement
-      historique (non-régression du couple de référence), état ``pair`` ;
+    - **paire calibrée** (registre construit depuis les profils cibles, ou
+      injecté via `ratio_bounds`) : bornes mesurées **par type** de segment,
+      comportement historique (non-régression du couple de référence), état
+      ``pair``. Les types non calibrés du profil (`poem`, `author_note`) sont
+      **neutralisés** : jamais comparés à une borne inventée (un poème mal typé
+      ou une liste compacte ne déclenche plus de faux positif) ;
     - **paire non calibrée, sous `RATIO_ONLINE_MIN_SAMPLES` segments mesurés** :
       bornes **génériques** de la famille de scripts du source
       (`LanguageProfile.ratio_bounds`), état ``default`` explicitement non
@@ -285,6 +302,8 @@ def check_ratio(
     registry = RATIO_BOUNDS if ratio_bounds is None else ratio_bounds
     calibrated = registry.get((source_language, target_language))
     source_profile = get_profile(source_language)
+    target_profile = get_profile(target_language)
+    ratio_rules = target_profile.qa.ratio
     floor = source_profile.ratio_min_source_chars
     family_lo, family_hi = source_profile.ratio_bounds
     #: Famille de scripts du **source** : provenance portée par le check.
@@ -293,7 +312,7 @@ def check_ratio(
     # CJK à partir d'un source alphabétique est bien plus courte en caractères
     # (en→zh ~0,25–0,45) : plancher élargi, la médiane de fenêtre fait le fin.
     if (
-        get_profile(target_language).script in ("han", "japanese")
+        target_profile.script in ("han", "japanese")
         and source_profile.script not in ("han", "japanese")
     ):
         family_lo = min(family_lo, ALPHABETIC_TO_CJK_RATIO_FLOOR)
@@ -302,6 +321,14 @@ def check_ratio(
         if seg.type not in TRANSLATED_TYPES:
             continue
         if seg.char_count < floor:
+            continue
+        if calibrated is not None and seg.type in ratio_rules.uncalibrated_types:
+            continue
+        if _looks_like_enumeration(
+            seg.source_text,
+            ratio_rules.enumeration_separators,
+            ratio_rules.enumeration_min_separators,
+        ):
             continue
         fr = translations.get(seg.id, "")
         measured.append((seg, len(fr) / seg.char_count))
@@ -338,13 +365,21 @@ def check_ratio(
         )
     parts: list[str] = []
     suspects: list[str] = []
+    checked = 0
     for seg, ratio in measured:
         if calibrated is not None:
-            lo, hi = calibrated.get(seg.type, _DEFAULT_RATIO)
+            bounds = calibrated.get(seg.type)
+            if bounds is None:
+                # Type absent du profil calibré : neutralisé (jamais la borne
+                # d'un autre type — c'est le défaut « poème typé narration »).
+                continue
+            checked += 1
+            lo, hi = bounds
             bounds_hint = f" hors bornes [{lo}, {hi}]"
             out = ratio < lo or ratio > hi
         elif state == "online":
             assert low is not None and high is not None
+            checked += 1
             out = ratio < low or ratio > high
             bounds_hint = (
                 f" hors bornes (en ligne [{low:.2f}, {high:.2f}], "
@@ -352,6 +387,7 @@ def check_ratio(
             )
         else:
             assert low is not None and high is not None
+            checked += 1
             out = ratio < low or ratio > high
             bounds_hint = (
                 f" hors bornes (famille {source_family} [{low}, {high}], "
@@ -362,7 +398,7 @@ def check_ratio(
             parts.append(f"{seg.id} : ratio {ratio:.2f}{bounds_hint}")
     calibration = RatioCalibration(
         state=state,
-        samples=len(measured),
+        samples=checked,
         median=round(median, 4) if median is not None else None,
         bounds=bounds_meta,
         source_family=source_family,
@@ -386,22 +422,84 @@ def _separator_pat(separators: tuple[str, ...]) -> re.Pattern[str] | None:
     return re.compile(rf"(?<=\d)(?:{joined})(?=\d)")
 
 
-def _digit_ints(text: str, separators: tuple[str, ...]) -> set[int]:
-    """Nombres arabes/pleine largeur à frontières, groupements reforment un nombre."""
-    pattern = _separator_pat(separators)
+def _decimal_sep(profile) -> str:
+    """Séparateur décimal déclaré par la typographie du profil (défaut ``.``)."""
+    typography = TYPOGRAPHY_REGISTRY.get(profile.typography)
+    return typography.number_decimal_sep if typography is not None else "."
+
+
+def _normalize_numeric_token(token: str) -> str:
+    """Chiffres Unicode (pleine largeur, arabo-indiens…) → chiffres ASCII."""
+    out: list[str] = []
+    for char in token:
+        if char.isdigit():
+            try:
+                out.append(str(unicodedata.digit(char)))
+            except (TypeError, ValueError):
+                out.append(char)
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _to_decimal(token: str, decimal_sep: str) -> Decimal | None:
+    normalized = _normalize_numeric_token(token)
+    if decimal_sep != ".":
+        normalized = normalized.replace(decimal_sep, ".")
+    normalized = normalized.replace(",", ".")
+    if normalized.count(".") > 1:
+        return None
+    try:
+        return Decimal(normalized)
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _near_marker(text: str, start: int, end: int, markers: tuple[str, ...]) -> bool:
+    """Un marqueur d'approximation jouxte-t-il le nombre (fenêtre courte) ?"""
+    if not markers:
+        return False
+    head = text[max(0, start - 4) : start]
+    tail = text[end : end + 4]
+    return any(marker in head or marker in tail for marker in markers)
+
+
+def _digit_values(
+    text: str,
+    separators: tuple[str, ...],
+    decimal_sep: str = ".",
+    skippable: tuple[str, ...] = (),
+) -> set[Decimal]:
+    """Valeurs numériques arabes/full-width, normalisées et à frontières.
+
+    Les séparateurs de **groupement** du profil (hors séparateur décimal) sont
+    retirés avant lecture ; les décimaux (point/virgule) sont normalisés en
+    `Decimal` (« 3,5 » ≡ « 3.5 »). Les chiffres Unicode sont convertis en ASCII.
+    """
+    group_seps = tuple(sep for sep in separators if sep != decimal_sep)
+    pattern = _separator_pat(group_seps)
     cleaned = pattern.sub("", text) if pattern is not None else text
-    return {int(match) for match in NUMBER_RE.findall(cleaned)}
+    values: set[Decimal] = set()
+    for match in DECIMAL_NUMBER_RE.finditer(cleaned):
+        if _near_marker(cleaned, match.start(), match.end(), skippable):
+            continue
+        value = _to_decimal(match.group(1), decimal_sep)
+        if value is not None:
+            values.add(value)
+    return values
 
 
-def _chinese_ints(text: str) -> set[int]:
+def _chinese_values(text: str, skippable: tuple[str, ...] = ()) -> set[Decimal]:
     """Numéraux chinois structurés (unité 十/百/千/万) via `chinese_to_int` (B-9)."""
-    out: set[int] = set()
+    out: set[Decimal] = set()
     for match in CHINESE_NUMERAL_RE.finditer(text):
         token = match.group()
         if token in _CN_NUMERAL_STOPLIST:
             continue
         following = text[match.end() : match.end() + 1]
         if token + following in _CN_NUMERAL_STOPLIST:
+            continue
+        if _near_marker(text, match.start(), match.end(), skippable):
             continue
         if not any(unit in token for unit in _CHINESE_UNITS):
             continue
@@ -412,8 +510,50 @@ def _chinese_ints(text: str) -> set[int]:
             continue
         value = chinese_to_int(token)
         if value is not None and value > 0:
-            out.add(value)
+            out.add(Decimal(value))
     return out
+
+
+def _unit_alternatives(
+    text: str, factors: dict[str, float], source_cjk: bool
+) -> dict[Decimal, set[Decimal]]:
+    """Valeurs équivalentes d'un nombre porté par une unité du profil source.
+
+    Pour chaque unité (`里` → 0,5 km), un nombre qui la précède accepte sa valeur
+    **brute ou convertie** : « 三千里 » satisfait « 1 500 km » **ou** « 3 000 li ».
+    Le dictionnaire rend `valeur brute -> {valeurs converties}` ; les unités
+    viennent du profil (`NumberQaRules.unit_factors`), le contrôle générique
+    n'en connaît aucune.
+    """
+    alternatives: dict[Decimal, set[Decimal]] = {}
+
+    def add(raw: Decimal, converted: Decimal) -> None:
+        alternatives.setdefault(raw, set()).add(converted)
+
+    for unit, factor in factors.items():
+        factor_dec = Decimal(str(factor))
+        for match in re.finditer(
+            rf"(?<!\d)(\d+(?:[.,]\d+)?)\s*{re.escape(unit)}", text
+        ):
+            value = _to_decimal(match.group(1), ".")
+            if value is not None:
+                add(value, value * factor_dec)
+        if not source_cjk:
+            continue
+        for match in CHINESE_NUMERAL_RE.finditer(text):
+            if text[match.end() : match.end() + len(unit)] != unit:
+                continue
+            token = match.group()
+            if token in _CN_NUMERAL_STOPLIST:
+                continue
+            if not any(u in token for u in _CHINESE_UNITS):
+                continue
+            if not any(digit in token for digit in _CHINESE_DIGITS):
+                continue
+            value = chinese_to_int(token)
+            if value is not None and value > 0:
+                add(Decimal(value), Decimal(value) * factor_dec)
+    return alternatives
 
 
 def _word_number_runs(text: str, words: dict[str, int]) -> list[list[int]]:
@@ -441,42 +581,41 @@ def _word_number_runs(text: str, words: dict[str, int]) -> list[list[int]]:
     return runs
 
 
-def _composed_ints(runs: list[list[int]]) -> set[int]:
-    """Compose les chaînes de mots-nombres : « trois cents » (3×100), « quatre
-    cent vingt » (4×100+20), « vingt-trois » (20+3), « cent un » (100+1).
+def _composed_values(runs: list[list[int]]) -> set[Decimal]:
+    """Compose les chaînes de mots-nombres (multiplicateurs et additifs).
 
-    Périmètre borné (pré-enregistré 30/10) : un multiplicateur (valeur ≥ 100,
-    portée par la table : `cent`, `mille`, `hundred`, `thousand`) et des
-    quantités additives (≤ 2 mots) autour — les valeurs composées
-    n'alimentent que la **présence** (jamais le signalement côté source), une
-    composition parasite reste sans effet.
+    Algorithme générique sur la **table du profil** : un mot de valeur ≥ 1000
+    multiplie l'accumulé (« deux cent mille » = 200 000), une valeur 100–999
+    multiplie le préfixe (« trois cents » = 300, « mille neuf cent » = 1 900),
+    les valeurs < 100 s'additionnent. Sans table, aucun nombre en lettres n'est
+    produit (repli : skip, jamais de faux positif).
     """
-    out: set[int] = set()
+    out: set[Decimal] = set()
     for values in runs:
-        out.update(values)
+        out.update(Decimal(value) for value in values)
         if len(values) < 2:
             continue
-        if values[1] >= 100 and values[0] < 100:
-            head = values[0] * values[1]
-            out.add(head)
-            tails = values[2:]
-            if tails and len(tails) <= 2 and all(0 < v < 100 for v in tails):
-                out.add(head + sum(tails))
-        elif values[0] >= 100:
-            smalls = values[1:]
-            if len(smalls) <= 2 and all(0 < v < 100 for v in smalls):
-                out.add(values[0] + sum(smalls))
-        if len(values) == 2 and all(v < 100 for v in values):
-            out.add(values[0] + values[1])
+        total = 0
+        current = 0
+        for value in values:
+            if value >= 1000:
+                current = (current or 1) * value
+                total += current
+                current = 0
+            elif value >= 100:
+                current = (current or 1) * value
+            else:
+                current += value
+        out.add(Decimal(total + current))
     return out
 
 
-def _roman_ints(text: str) -> set[int]:
-    out: set[int] = set()
+def _roman_values(text: str) -> set[Decimal]:
+    out: set[Decimal] = set()
     for match in ROMAN_RE.finditer(text):
         value = roman_to_int(match.group(1))
         if value is not None:
-            out.add(value)
+            out.add(Decimal(value))
     return out
 
 
@@ -489,65 +628,102 @@ def check_numbers(
     """Tous les nombres du source apparaissent dans la traduction (B-9).
 
     Extraction à **frontières** des deux côtés (plus de sous-chaîne : « 12 »
-    ne satisfait plus « 123 ») ; les **séparateurs de groupement** par profil
-    (`number_separators`) reforment « 10 000 » / « 10,000 », complétés du
-    séparateur de milliers arabe U+066C (`qa.scripts`) — les décimaux ne sont
-    jamais reformés (ambiguïté « 1,234 » documentée E-2). Le source
-    chinois porte ses **numéraux structurés** (unité 十/百/千/万, via
-    `chinese_to_int` ; chiffres nus grammaticaux exclus). La cible satisfait
-    aussi par **mots** (table optionnelle `number_words` + composition des
-    chaînes adjacentes : « trois cents ») et par **romains canoniques**
-    (« chapitre XII ») dès que la cible est de script latin. Cible CJK : ses
-    propres numéraux comptent symétriquement.
+    ne satisfait plus « 123 »), comparée en **valeurs numériques** normalisées
+    (chiffres Unicode, groupements du profil, décimaux). Le source chinois
+    porte ses **numéraux structurés** (unité 十/百/千/万, via `chinese_to_int` ;
+    chiffres nus grammaticaux exclus). La cible satisfait aussi par **mots**
+    (table du profil + composition générique des chaînes adjacentes : « trois
+    cents », « deux cent mille »), par **romains canoniques** (« chapitre XII »)
+    dès que la cible est de script latin, et par ses propres numéraux si elle
+    est CJK.
+
+    Repli sûr (contrat QA, pas de règle de langue dans ce module) :
+
+    - marqueurs d'**approximation/idiome** du profil source (十几, 约三百,
+      九十年代) : le numéral n'est pas une quantité exacte — ignoré ;
+    - **unités** convertibles du profil source (三千里 → 3 000 ou 1 500) : la
+      valeur brute **ou** convertie satisfait ;
+    - cible sans profil (`other`) : contrôle **inerte** (aucun lexique de
+      nombres, aucun faux positif) ;
+    - défaut **`warning`** : un profil n'active le blocage que par
+      `QaProfile.numbers.blocking`.
 
     Collecte exhaustive (B-6) : tous les segments avec nombre absent.
     """
     source_profile = get_profile(source_language)
     target_profile = get_profile(target_language)
+    # Cible sans profil : « other » (identité) n'offre aucun lexique de nombres
+    # ni de mots ; exiger des chiffres produirait des faux positifs sur une
+    # langue non outillée. Le contrôle est inerte, jamais bloquant.
+    if target_profile.status is ProfileStatus.IDENTITY:
+        return _check("numbers", True, severity=CheckSeverity.WARNING)
+    number_rules = target_profile.qa.numbers
+    severity = (
+        CheckSeverity.BLOCKING if number_rules.blocking else CheckSeverity.WARNING
+    )
+    source_cjk = source_profile.script in ("han", "japanese")
     target_cjk = target_profile.script in ("han", "japanese")
     source_separators = augment_number_separators(source_profile)
     target_separators = augment_number_separators(target_profile)
+    source_decimal = _decimal_sep(source_profile)
+    target_decimal = _decimal_sep(target_profile)
+    word_table = number_rules.words or target_profile.number_words
     parts: list[str] = []
     suspects: list[str] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
         fr = translations.get(seg.id, "")
-        source_ints = _digit_ints(seg.source_text, source_separators)
-        if source_profile.script in ("han", "japanese"):
-            source_ints |= _chinese_ints(seg.source_text)
-        target_ints = _digit_ints(fr, target_separators)
-        target_ints |= _composed_ints(_word_number_runs(fr, target_profile.number_words))
+        source_values = _digit_values(
+            seg.source_text,
+            source_separators,
+            source_decimal,
+            number_rules.skippable_markers,
+        )
+        if source_cjk:
+            source_values |= _chinese_values(
+                seg.source_text, number_rules.skippable_markers
+            )
+        alternatives = (
+            _unit_alternatives(
+                seg.source_text, number_rules.unit_factors, source_cjk
+            )
+            if number_rules.unit_factors
+            else {}
+        )
+        target_values = _digit_values(fr, target_separators, target_decimal)
+        if word_table:
+            target_values |= _composed_values(_word_number_runs(fr, word_table))
         if roman_numerals_for_target(target_language):
-            target_ints |= _roman_ints(fr)
+            target_values |= _roman_values(fr)
         if target_cjk:
-            target_ints |= _chinese_ints(fr)
-        missing = sorted(source_ints - target_ints)
+            target_values |= _chinese_values(fr)
+        missing = sorted(
+            value
+            for value in source_values
+            if value not in target_values
+            and not (alternatives.get(value, set()) & target_values)
+        )
         if missing:
             suspects.append(seg.id)
-            parts.append(f"{seg.id} : nombre(s) {missing[:_DETAILS_LIMIT]} absent(s)")
+            shown = [str(value) for value in missing[:_DETAILS_LIMIT]]
+            parts.append(f"{seg.id} : nombre(s) {shown} absent(s)")
     if suspects:
-        return _check("numbers", False, _fragments(parts), suspects)
-    return _check("numbers", True)
+        return _check(
+            "numbers", False, _fragments(parts), suspects, severity=severity
+        )
+    return _check("numbers", True, severity=severity)
 
 
-def _outermost_entities(alias_index: AliasIndex, text: str) -> list[str]:
-    """Entités présentes dans `text`, en ignorant les alias **inclus** dans un plus long.
-
-    Un alias court peut être imbriqué dans le nom plus long d'une autre entité
-    (« 垃圾 » dans « 联邦第二十三号特种垃圾处理场 ») : l'occurrence intérieure
-    n'est pas une mention autonome et ne doit pas être contrôlée séparément, sinon
-    la forme décidée du terme court (souvent un nom commun traduit au singulier)
-    ferait échouer le contrôle sur une traduction légitime du nom long.
+def _outermost_matches(matches: Sequence) -> list[str]:
+    """Entités des matchs, en ignorant les alias **inclus** dans un plus long.
 
     Seuls les matchs **strictement inclus** dans un match de portée plus grande
-    sont supprimés. Les occurrences autonomes du même alias restent donc
-    contrôlées ; deux entités de portée **égale** sur le même span ne se
-    suppriment pas l'une l'autre ; un chevauchement partiel n'est pas une
-    inclusion et est conservé. La suppression est faite occurrence par occurrence,
-    puis les entités restantes sont dédupliquées dans l'ordre d'apparition.
+    sont supprimés. Les occurrences autonomes du même alias restent contrôlées ;
+    deux entités de portée **égale** sur le même span ne se suppriment pas l'une
+    l'autre ; un chevauchement partiel n'est pas une inclusion et est conservé.
+    Déduplication dans l'ordre d'apparition.
     """
-    matches = alias_index.detect(text)
     kept: list[str] = []
     seen: set[str] = set()
     for match in matches:
@@ -565,6 +741,84 @@ def _outermost_entities(alias_index: AliasIndex, text: str) -> list[str]:
     return kept
 
 
+def _outermost_entities(alias_index: AliasIndex, text: str) -> list[str]:
+    """Entités présentes dans `text`, en ignorant les alias **inclus** dans un plus long.
+
+    Un alias court peut être imbriqué dans le nom plus long d'une autre entité
+    (« 垃圾 » dans « 联邦第二十三号特种垃圾处理场 ») : l'occurrence intérieure
+    n'est pas une mention autonome et ne doit pas être contrôlée séparément, sinon
+    la forme décidée du terme court (souvent un nom commun traduit au singulier)
+    ferait échouer le contrôle sur une traduction légitime du nom long.
+    """
+    return _outermost_matches(alias_index.detect(text))
+
+
+#: Jetons alphabétiques Unicode (lettres seules) d'une forme cible.
+_NAME_TOKEN_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+
+
+def _distinctive_tokens(form: str, rules: NameQaRules) -> list[str]:
+    """Jetons distinctifs d'une forme cible (repli générique, profil-driven).
+
+    Script à espaces : mots pleins hors ``stopwords`` et au-delà de
+    ``min_distinctive_len`` ; à défaut, mots de deux lettres au moins. Script
+    sans espaces (CJK) : la forme entière est le jeton (la correspondance y est
+    déjà une sous-chaîne normalisée). Un profil inconnu n'a ni stopwords ni
+    seuil surchargé : les jetons longs restent un repli sûr.
+    """
+    normalized = term_check.normalize(form)
+    if not form_uses_spaces(form):
+        return [normalized] if normalized else []
+    tokens = [
+        token
+        for token in _NAME_TOKEN_RE.findall(normalized)
+        if token not in rules.stopwords
+    ]
+    distinctive = [token for token in tokens if len(token) >= rules.min_distinctive_len]
+    if distinctive:
+        return distinctive
+    return [token for token in tokens if len(token) >= 2]
+
+
+def _name_present(
+    decision,
+    entity,
+    text: str,
+    target_language: str,
+    rules: NameQaRules,
+) -> bool:
+    """La forme décidée, un synonyme déclaré ou un jeton distinctif est présent.
+
+    La forme complète respecte le mode de l'entité (noms propres stricts,
+    concepts tolérants) ; le repli des jetons accepte les **formes courtes**
+    (« Daiyu » pour « Lin Daiyu ») et les flexions déclarées par le profil
+    (`TermRules.inflections`). Les synonymes ne sont admis que s'ils sont
+    déclarés par le profil — jamais devinés.
+    """
+    mode = term_check.mode_for(entity.type if entity is not None else None)
+    if term_check.term_present(
+        decision.target_form, text, mode, target_language=target_language
+    ):
+        return True
+    for synonym in rules.synonyms.get(decision.target_form, ()):
+        if term_check.term_present(
+            synonym,
+            text,
+            term_check.MatchMode.INFLECTABLE,
+            target_language=target_language,
+        ):
+            return True
+    for token in _distinctive_tokens(decision.target_form, rules):
+        if term_check.term_present(
+            token,
+            text,
+            term_check.MatchMode.INFLECTABLE,
+            target_language=target_language,
+        ):
+            return True
+    return False
+
+
 def check_names(
     window: Window,
     translations: dict[str, str],
@@ -574,13 +828,22 @@ def check_names(
 ) -> DeterministicCheck:
     """Les termes de bible présents dans le source apparaissent dans la traduction.
 
+    **Vue datée** (invariant 3) : seules les décisions et les alias visibles au
+    chapitre de la fenêtre comptent (`_decision_by_entity`, `_aliases_by_entity`,
+    `_alias_visible`) — un alias futur ne déclenche pas de contrôle, une entité
+    non révélée non plus. Le matcher applique la règle du **plus long/plus
+    externe** (`_outermost_matches`) : un alias imbriqué dans un nom plus long
+    n'est pas une mention autonome.
+
     Correspondance par `qa.term_check` (frontières de mots + flexions selon le
-    profil de langue cible, jamais de sous-chaîne) : « Secte » ne matche pas
-    « respect » ; « Lin Daiyu » matche « de Lin Daiyu ». Les insertions parasites
-    (bon terme ajouté + variante d'**alias connue** non retirée) sont signalées
-    au même passage — un mot nu inconnu (nom commun) n'est jamais un parasite.
-    Collecte exhaustive (B-6) : tous les segments fautifs, premier échec par
-    segment dans `details`.
+    profil de langue cible, jamais de sous-chaîne aveugle) : « Secte » ne matche
+    pas « respect » ; « Lin Daiyu » matche « de Lin Daiyu ». Repli **générique**
+    sur les jetons distinctifs de la forme cible (formes courtes, pluriels
+    déclarés) et synonymes déclarés par le profil (`QaProfile.names`) — aucune
+    règle de langue dans ce module. Les insertions parasites (bon terme ajouté +
+    variante d'**alias connue** non retirée) sont signalées au même passage — un
+    mot nu inconnu (nom commun) n'est jamais un parasite. Collecte exhaustive
+    (B-6) : tous les segments fautifs, premier échec par segment dans `details`.
 
     `warning` **depuis la sonde `probe_names` (J2-bis, 30/10)** : FP mesurés à
     **57 %** sur les traductions publiées de wpilot (13 % wwitness), rappel 99/89 %
@@ -588,12 +851,26 @@ def check_names(
     contrôle ne mérite pas la réécriture automatique : il signale, l'humain
     arbitre. La promotion en `blocking` exige un verdict de sonde `ok`.
     """
-    decision_by_entity = {d.entity_id: d for d in bible.decisions}
+    chapter_index = window.chapter_index
+    decision_by_entity = _decision_by_entity(bible, chapter_index)
     entity_by_id = {e.id: e for e in bible.entities}
-    decided_forms = tuple(d.target_form for d in bible.decisions)
-    alias_forms_by_entity: dict[str, list[str]] = {}
+    decided_forms = tuple(d.target_form for d in decision_by_entity.values())
+    alias_forms_by_entity = _aliases_by_entity(bible, chapter_index)
+    name_rules = get_profile(target_language).qa.names
+    # Visibilité datée : forme canonique + alias, entité révélée au chapitre.
+    entity_visible = {
+        entity_id: _entity_visible(entity, chapter_index)
+        for entity_id, entity in entity_by_id.items()
+    }
+    visible_forms: dict[tuple[str, str], bool] = {
+        (entity.id, entity.canonical_form): entity_visible[entity.id]
+        for entity in bible.entities
+    }
     for alias in bible.aliases:
-        alias_forms_by_entity.setdefault(alias.entity_id, []).append(alias.alias_form)
+        visible_forms[(alias.entity_id, alias.alias_form)] = (
+            entity_visible.get(alias.entity_id, True)
+            and _alias_visible(alias, chapter_index)
+        )
     parts: list[str] = []
     suspects: list[str] = []
     for seg in window.segments:
@@ -601,14 +878,20 @@ def check_names(
             continue
         fr = translations.get(seg.id, "")
         seg_failure: str | None = None
-        for entity_id in _outermost_entities(alias_index, seg.source_text):
+        matches = [
+            match
+            for match in alias_index.detect(seg.source_text)
+            if entity_visible.get(match.entity_id, True)
+            and visible_forms.get((match.entity_id, match.form), True)
+        ]
+        for entity_id in _outermost_matches(matches):
             decision = decision_by_entity.get(entity_id)
             if decision is None:
                 continue
             entity = entity_by_id.get(entity_id)
             mode = term_check.mode_for(entity.type if entity is not None else None)
-            if not term_check.term_present(
-                decision.target_form, fr, mode, target_language=target_language
+            if not _name_present(
+                decision, entity, fr, target_language, name_rules
             ):
                 seg_failure = seg_failure or (
                     f"{seg.id} : terme de bible « {decision.target_form} » absent"
@@ -852,6 +1135,69 @@ def _segment_gendered_entities(
     return sorted(found.items())
 
 
+def _marker_matches(
+    text: str, pattern: re.Pattern[str], exclusions: tuple[re.Pattern[str], ...]
+):
+    """Occurrences d'un marqueur hors tournures impersonnelles déclarées."""
+    exclusion_spans = [
+        (match.start(), match.end())
+        for exclusion in exclusions
+        for match in exclusion.finditer(text)
+    ]
+    for match in pattern.finditer(text):
+        if any(
+            start <= match.start() and end >= match.end()
+            for start, end in exclusion_spans
+        ):
+            continue
+        yield match
+
+
+def _opposite_marker_attributed(
+    text: str,
+    match: re.Match[str],
+    opposite: str,
+    rules: GenderRules,
+    entity_forms: tuple[str, ...],
+) -> bool:
+    """Un marqueur du genre opposé se rattache-t-il à l'entité du segment ?
+
+    Attribution par **sujet le plus proche** (contrat QA du profil) : pronom
+    sujet déclaré, sinon groupe nominal (déterminant + nom). Un groupe nominal
+    qui n'est pas l'entité désigne un **autre référent** : le marqueur est exclu
+    (accord avec un autre nom). Sans candidat, repli conservateur : le marqueur
+    est attribué à l'entité (cas « Est tombé. » d'un segment à une seule
+    entité). Aucun motif de langue ici : pronoms et groupe nominal viennent du
+    profil `GenderRules`.
+    """
+    prefix = text[: match.start()]
+    cutoff = max((prefix.rfind(char) for char in ".!?;"), default=-1)
+    window = prefix[cutoff + 1 :]
+    best_pronoun: tuple[int, str] | None = None
+    for gender, pronouns in rules.subject_pronouns.items():
+        for pronoun in pronouns:
+            for pronoun_match in re.finditer(
+                rf"(?<!\w){re.escape(pronoun)}(?!\w)", window, re.IGNORECASE
+            ):
+                if best_pronoun is None or pronoun_match.start() > best_pronoun[0]:
+                    best_pronoun = (pronoun_match.start(), gender)
+    best_noun: tuple[int, str] | None = None
+    if rules.noun_phrase is not None:
+        for noun_match in rules.noun_phrase.finditer(window):
+            if best_noun is None or noun_match.start() > best_noun[0]:
+                best_noun = (noun_match.start(), noun_match.group(0))
+    if best_pronoun is not None and (
+        best_noun is None or best_pronoun[0] >= best_noun[0]
+    ):
+        return best_pronoun[1] == opposite
+    if best_noun is not None:
+        phrase = best_noun[1].casefold()
+        if any(form and form.casefold() in phrase for form in entity_forms):
+            return True
+        return False
+    return True
+
+
 def check_gender_agreement(
     window: Window,
     translations: dict[str, str],
@@ -863,19 +1209,29 @@ def check_gender_agreement(
 
     Heuristique volontairement étroite : un segment attribué à une **seule**
     entité de genre décidé ne doit porter **aucun** marqueur du genre opposé
-    sans **aucun** marqueur du genre attendu (pronoms sujet, participes —
-    `GenderRules.markers`). Seule la contradiction franche signale : cas mixte,
-    entité neutre/plurielle, plusieurs entités genrées ou genre non décidé
-    restent inertes. Inerte si la cible n'a pas de genre grammatical ou si le
-    profil n'a pas de marqueurs (autres cibles : calibrage V-15 en attente —
-    jamais un marqueur approximatif). Démarre `warning` : la promotion en
-    `blocking` suppose la mesure V-15/H13 (§2.2 du plan).
+    **attribué à l'entité** sans **aucun** marqueur du genre attendu (pronoms
+    sujet, participes — `GenderRules.markers`). Seule la contradiction franche
+    signale : cas mixte, entité neutre/plurielle, plusieurs entités genrées ou
+    genre non décidé restent inertes.
+
+    **Attribution** (contrat QA du profil) : un marqueur du genre opposé qui se
+    rattache à un autre groupe nominal (« La salle était éclairée » pour une
+    entité masculine) est exclu ; les tournures impersonnelles déclarées
+    (« il était une fois », « il y a ») ne comptent pas. Les pronoms sujets et
+    le motif de groupe nominal vivent dans le profil de la cible — le contrôle
+    générique n'encode aucune règle de langue.
+
+    Inerte si la cible n'a pas de genre grammatical ou si le profil n'a pas de
+    marqueurs (cible inconnue : aucun contrôle, jamais un marqueur approximatif).
+    Démarre `warning` : la promotion en `blocking` suppose la mesure V-15/H13
+    (§2.2 du plan).
     """
     rules = get_profile(target_language).gender_rules
     if rules is None or not rules.markers:
         return _check("gender_agreement", True, severity=CheckSeverity.WARNING)
     entities = {entity.id: entity for entity in bible.entities}
     genders = _genders_a_date(bible, window.chapter_index)
+    decisions = _decision_by_entity(bible, window.chapter_index)
     failures: list[tuple[str, str, str]] = []
     for segment in window.segments:
         text = translations.get(segment.id)
@@ -892,7 +1248,22 @@ def check_gender_agreement(
         opposite_re = rules.markers.get(opposite)
         if expected_re is None or opposite_re is None:
             continue
-        if not opposite_re.search(text) or expected_re.search(text):
+        expected_matches = list(_marker_matches(text, expected_re, rules.exclusions))
+        if expected_matches:
+            continue
+        decision = decisions.get(entity_id)
+        entity_forms = (decision.target_form,) if decision is not None else ()
+        if decision is None:
+            entity = entities.get(entity_id)
+            entity_forms = (entity.canonical_form,) if entity is not None else ()
+        attributed = [
+            match
+            for match in _marker_matches(text, opposite_re, rules.exclusions)
+            if _opposite_marker_attributed(
+                text, match, opposite, rules, entity_forms
+            )
+        ]
+        if not attributed:
             continue
         entity = entities.get(entity_id)
         label = entity.canonical_form if entity is not None else entity_id
