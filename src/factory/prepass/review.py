@@ -1089,7 +1089,7 @@ async def review_decision(
         council_target_form=council_target,
         council_justification=council_justification,
         reviewer_model=reviewer_model,
-        llm_call_id=call.id if call is not None else None,
+        llm_call_id=call.id,
     )
 
 

@@ -390,14 +390,14 @@ class TermReviewRequest(BaseModel):
 
     Chaque champ absent garde la valeur de la décision courante. Le relecteur
     (et le conseil) ne produisent qu'un avis : aucune décision n'est écrite
-    (D-N8, une édition humaine n'est pas re-décidée par la machine).
+    (D-N8, une édition humaine n'est pas re-décidée par la machine). Les dates
+    de validité ne sont pas relues : le verdict porte sur la forme, la stratégie
+    et la justification.
     """
 
     target_form: str | None = Field(default=None, min_length=1, max_length=512)
     strategie: str | None = Field(default=None, max_length=256)
     justification: str | None = Field(default=None, max_length=4000)
-    valid_from_chapter: int | None = Field(default=None, ge=1)
-    valid_to_chapter: int | None = Field(default=None, ge=1)
 
 
 class TermReviewOut(BaseModel):
