@@ -143,12 +143,31 @@ class RatioCalibration(BaseModel):
     source_family: str
 
 
+class CheckEvidence(BaseModel):
+    """Preuve courte et localisée d'un échec déterministe (relecture).
+
+    `segment_id` localise la preuve, `kind` distingue une forme cible manquante
+    (`missing`) d'une variante parasite (`stray`). `expected` porte la forme
+    décidée par la bible, `found` le jeton parasite réellement trouvé. Les textes
+    sont **courts** (forme cible ou jeton), jamais le segment entier ; les
+    charges historiques sans `evidence` restent valides.
+    """
+
+    segment_id: str
+    kind: Literal["missing", "stray"]
+    expected: str | None = None
+    found: str | None = None
+
+
 class DeterministicCheck(BaseModel):
     name: str
     passed: bool
     details: str | None = None
     # Segments suspects (IDs stables, invariant 1) — alimente la réparation ciblée.
     segment_ids: list[str] = Field(default_factory=list)
+    # Preuves par segment (relecture) : formes courtes uniquement, jamais le
+    # texte narratif. Vide pour les charges historiques.
+    evidence: list[CheckEvidence] = Field(default_factory=list)
     # Gradation (lot B-6) : défaut `blocking` = comportement historique
     # (tout échec déterministe réparé) ; les contrôles non calibrés passent
     # en `warning` au fil du lot B.

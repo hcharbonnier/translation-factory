@@ -62,7 +62,12 @@ from factory.models.bible import (
     TermDecision,
 )
 from factory.models.ir import Segment
-from factory.models.qa import CheckSeverity, DeterministicCheck, RatioCalibration
+from factory.models.qa import (
+    CheckEvidence,
+    CheckSeverity,
+    DeterministicCheck,
+    RatioCalibration,
+)
 from factory.models.translation import SceneAnalysis
 from factory.qa import term_check
 from factory.qa.generic import GenericThresholds, run_generic_checks
@@ -117,6 +122,7 @@ def _check(
     segment_ids: list[str] | None = None,
     severity: CheckSeverity = CheckSeverity.BLOCKING,
     calibration: RatioCalibration | None = None,
+    evidence: list[CheckEvidence] | None = None,
 ) -> DeterministicCheck:
     return DeterministicCheck(
         name=name,
@@ -125,6 +131,7 @@ def _check(
         segment_ids=segment_ids or [],
         severity=severity,
         calibration=calibration,
+        evidence=evidence or [],
     )
 
 
@@ -1065,6 +1072,9 @@ def check_names(
     variante d'**alias connue** non retirée) sont signalées au même passage — un
     mot nu inconnu (nom commun) n'est jamais un parasite. Collecte exhaustive
     (B-6) : tous les segments fautifs, premier échec par segment dans `details`.
+    Chaque échec localisé porte une **preuve courte** (`evidence`) : forme cible
+    décidée (`expected`) et, pour un parasite, jeton réellement trouvé (`found`) ;
+    jamais le segment entier.
 
     **Limite CJK assumée** : un script sans espaces n'a pas de frontière de mot.
     Un alias court peut donc encore matcher à l'intérieur d'un mot plus long
@@ -1119,6 +1129,15 @@ def check_names(
         )
     parts: list[str] = []
     suspects: list[str] = []
+    evidence: list[CheckEvidence] = []
+    seen_evidence: set[tuple[str, str, str, str | None]] = set()
+
+    def add_evidence(item: CheckEvidence) -> None:
+        key = (item.segment_id, item.kind, item.expected or "", item.found)
+        if key not in seen_evidence:
+            seen_evidence.add(key)
+            evidence.append(item)
+
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
@@ -1145,6 +1164,13 @@ def check_names(
                 seg_failure = seg_failure or (
                     f"{seg.id} : terme de bible « {decision.target_form} » absent"
                 )
+                add_evidence(
+                    CheckEvidence(
+                        segment_id=seg.id,
+                        kind="missing",
+                        expected=decision.target_form,
+                    )
+                )
                 continue
             others = tuple(f for f in decided_forms if f != decision.target_form)
             # Un run court légitime couvre aussi les variantes d'alias qu'il
@@ -1167,6 +1193,15 @@ def check_names(
                 seg_failure = seg_failure or (
                     f"{seg.id} : insertion parasite « {sample} » à côté de « {decision.target_form} »"
                 )
+                for stray in strays:
+                    add_evidence(
+                        CheckEvidence(
+                            segment_id=seg.id,
+                            kind="stray",
+                            expected=decision.target_form,
+                            found=stray.core,
+                        )
+                    )
         if seg_failure is not None:
             suspects.append(seg.id)
             parts.append(seg_failure)
@@ -1174,6 +1209,7 @@ def check_names(
         return _check(
             "names", False, _fragments(parts), suspects,
             severity=CheckSeverity.WARNING,
+            evidence=evidence,
         )
     return _check("names", True, severity=CheckSeverity.WARNING)
 

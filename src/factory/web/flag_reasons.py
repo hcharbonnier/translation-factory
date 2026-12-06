@@ -2,8 +2,10 @@
 
 Le helper est **pur** : il ne lit que le statut courant et les lignes QA deja
 chargees. Il ne change ni le routage ni les verdicts, et n'expose jamais de
-prompt, de texte source/cible ni de secret : seuls des noms de controles, des
-categories MQM et des valeurs de seuil sont repris.
+prompt, de secret ni le texte source/cible complet : seuls des noms de
+controles, des categories MQM, des valeurs de seuil et de **courts extraits**
+de relecture sont repris (forme de bible attendue, jeton parasite, citation du
+juge). Les preuves par segment sont bornees et repliees (Unicode conserve).
 """
 
 from __future__ import annotations
@@ -48,6 +50,20 @@ def _safe_detail(value: object, *, limit: int = 120) -> str:
     return ascii_text[:limit]
 
 
+def _safe_text(value: object, limit: int = 200) -> str:
+    """Extrait court d'evidence : Unicode conserve, espaces/controles replies.
+
+    Reserve aux champs `expected`/`quote` (forme de bible, jeton parasite,
+    citation du juge) : les accents et les scripts non latins restent lisibles,
+    les caracteres de controle et les sauts de ligne deviennent des espaces,
+    puis la longueur est bornee. Aucun texte narratif complet n'est expose.
+    """
+    if not isinstance(value, str):
+        return ""
+    cleaned = "".join(" " if not char.isprintable() else char for char in value)
+    return " ".join(cleaned.split())[:limit]
+
+
 def _safe_severity(value: object, default: str) -> str:
     cleaned = _safe_detail(value).lower()
     return cleaned if cleaned in _KNOWN_SEVERITIES else default
@@ -81,6 +97,17 @@ def _judge_payload(payload: object) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _iter_evidence(value: object) -> Iterable[dict[str, Any]]:
+    """Elements d'evidence structures, en tolerant les formes historiques."""
+    if isinstance(value, dict):
+        yield value
+        return
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                yield item
+
+
 def _is_non_defect(issue: dict[str, Any]) -> bool:
     """Entrée explicitement marquée non-défaut (`is_defect: false`).
 
@@ -103,21 +130,28 @@ def _flag_level(reasons: list[FlagReasonOut]) -> str:
     return "warning"
 
 
-def derive_flag_severity(status: str | None, qa: Sequence[QaOut]) -> str | None:
+def derive_flag_severity(
+    status: str | None,
+    qa: Sequence[QaOut],
+    *,
+    segment_id: str | None = None,
+) -> str | None:
     """`blocking` / `warning` d'un statut `flagged`, ou `None` hors flag.
 
     Lecture pure : seuls les contrôles déterministes **bloquants** en échec
     produisent `blocking` ; tout le reste (contrôles `warning`, issues du juge,
     confiance basse, compte de mineurs, juge indisponible) est `warning`. Le
     statut binaire `translations.status` reste inchangé (compatibilité) : la
-    distinction est derivée pour la relecture, jamais persistée.
+    distinction est derivée pour la relecture, jamais persistée. `segment_id`
+    restreint les preuves déterministes au segment affiché, pour que le niveau
+    corresponde aux raisons de cette ligne.
     """
     if status != "flagged":
         return None
-    return _flag_level(build_flag_reasons(status, qa))
+    return _flag_level(build_flag_reasons(status, qa, segment_id=segment_id))
 
 
-def _reason_order(reason: FlagReasonOut) -> tuple[int, int, str, str, str]:
+def _reason_order(reason: FlagReasonOut) -> tuple[int, int, str, str, str, str, str]:
     source_rank = (
         _VERDICT_SOURCE_RANK
         if reason.code == "judge_verdict"
@@ -129,6 +163,8 @@ def _reason_order(reason: FlagReasonOut) -> tuple[int, int, str, str, str]:
         reason.segment_id or "",
         reason.code,
         reason.detail or "",
+        reason.expected or "",
+        reason.quote or "",
     )
 
 
@@ -144,6 +180,8 @@ def _dedupe_sort_cap(reasons: list[FlagReasonOut]) -> list[FlagReasonOut]:
             reason.confidence,
             reason.count,
             reason.detail,
+            reason.expected,
+            reason.quote,
         )
         if key in seen:
             continue
@@ -159,12 +197,18 @@ def build_flag_reasons(
     *,
     confidence_threshold: float = routing.CONFIDENCE_THRESHOLD,
     minor_issue_threshold: int = routing.MINOR_ISSUE_THRESHOLD,
+    segment_id: str | None = None,
 ) -> list[FlagReasonOut]:
     """Raisons deterministes d'un statut `flagged`, dans un ordre stable.
 
     Retourne une liste vide pour tout statut autre que `flagged` (accepted,
     draft, stale, superseded...). Les lignes QA malformees sont ignorees :
     l'appelant n'a jamais a craindre un 500 sur une charge historique.
+
+    `segment_id` localise les **preuves** deterministes du controle de noms : la
+    ligne n'affiche que ses propres preuves. Une charge historique sans preuve
+    garde la raison generique (`deterministic_check_failed`), car sa
+    localisation est alors inconnue.
     """
     if status != "flagged":
         return []
@@ -180,6 +224,36 @@ def build_flag_reasons(
                     continue
                 name = _safe_detail(check.get("name")) or "check"
                 severity = _safe_severity(check.get("severity"), "blocking")
+                parsed_evidence: list[tuple[str, str, dict[str, Any]]] = []
+                for item in _iter_evidence(check.get("evidence")):
+                    kind = item.get("kind")
+                    raw_segment = item.get("segment_id")
+                    if kind in {"missing", "stray"} and isinstance(raw_segment, str):
+                        parsed_evidence.append((kind, raw_segment, item))
+                if parsed_evidence:
+                    for kind, item_segment, item in parsed_evidence:
+                        if segment_id is not None and item_segment != segment_id:
+                            continue
+                        expected = _safe_text(item.get("expected")) or None
+                        found = _safe_text(item.get("found")) or None
+                        if kind != "stray":
+                            found = None
+                        reasons.append(
+                            FlagReasonOut(
+                                source="deterministic",
+                                code=(
+                                    "bible_name_missing"
+                                    if kind == "missing"
+                                    else "bible_name_stray"
+                                ),
+                                severity=severity,
+                                segment_id=_safe_segment_id(item_segment),
+                                detail=name,
+                                expected=expected,
+                                quote=found,
+                            )
+                        )
+                    continue
                 reasons.append(
                     FlagReasonOut(
                         source="deterministic",
@@ -247,6 +321,7 @@ def build_flag_reasons(
                     severity=severity,
                     segment_id=_safe_segment_id(issue.get("segment_id")),
                     detail=_safe_detail(issue.get("category")) or "issue",
+                    quote=_safe_text(issue.get("quote")) or None,
                 )
             )
         if (

@@ -1378,6 +1378,131 @@ async def test_window_qa_shared_with_every_segment(harness: ReviewHarness) -> No
             assert {q["verdict"] for q in seg["qa"]} == {"accepted"}
 
 
+async def test_segment_flag_reasons_are_localized_per_segment(harness: ReviewHarness) -> None:
+    """Deux segments partageant un controle deterministe exposent leurs propres preuves.
+
+    La QA de fenetre est partagee, mais chaque ligne ne montre que l'evidence
+    localisee sur son segment (plus de raison generique quand la preuve existe) ;
+    la citation du juge et la forme attendue sont presentes dans le JSON.
+    """
+    ids = await _seed_two_segment_chapter(harness.session_factory)
+    async with harness.session_factory() as session:
+        translations = (
+            (
+                await session.execute(
+                    select(Translation).where(Translation.segment_id.in_(ids))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for translation in translations:
+            translation.status = "flagged"
+        anchor = next(item for item in translations if item.segment_id == ids[0])
+        deterministic = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == anchor.id,
+                    QaResult.kind == "deterministic",
+                )
+            )
+        ).scalar_one()
+        deterministic.checks = json.dumps(
+            [
+                {
+                    "name": "names",
+                    "passed": False,
+                    "severity": "warning",
+                    "segment_ids": list(ids),
+                    "evidence": [
+                        {"segment_id": ids[0], "kind": "missing", "expected": "Lin Daiyu"},
+                        {
+                            "segment_id": ids[1],
+                            "kind": "stray",
+                            "expected": "Bao Yu",
+                            "found": "Daiyu",
+                        },
+                    ],
+                }
+            ]
+        )
+        deterministic.verdict = "flagged"
+        judge = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == anchor.id,
+                    QaResult.kind == "judge",
+                )
+            )
+        ).scalar_one()
+        judge.checks = json.dumps(
+            {
+                "issues": [
+                    {
+                        "segment_id": ids[0],
+                        "category": "accuracy",
+                        "severity": "major",
+                        "description": "raw story text",
+                        "quote": "\u00c9lise \u9edb",
+                    },
+                    {
+                        "segment_id": ids[1],
+                        "category": "style",
+                        "severity": "major",
+                        "description": "raw story text",
+                        "quote": "Bao Yu",
+                    },
+                ],
+                "confidence": 0.9,
+                "notes": None,
+            }
+        )
+        judge.verdict = "flagged"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segments = (await client.get("/api/works/w1/chapters/3/segments")).json()
+
+    first, second = segments
+    assert [reason["code"] for reason in first["flag_reasons"]] == [
+        "status_flagged",
+        "bible_name_missing",
+        "judge_issue",
+    ]
+    missing = next(
+        reason for reason in first["flag_reasons"] if reason["code"] == "bible_name_missing"
+    )
+    assert missing["segment_id"] == ids[0]
+    assert missing["expected"] == "Lin Daiyu"
+    assert missing["quote"] is None
+    first_judge = next(
+        reason for reason in first["flag_reasons"] if reason["code"] == "judge_issue"
+    )
+    assert first_judge["quote"] == "\u00c9lise \u9edb"
+
+    assert [reason["code"] for reason in second["flag_reasons"]] == [
+        "status_flagged",
+        "bible_name_stray",
+        "judge_issue",
+    ]
+    stray = next(
+        reason for reason in second["flag_reasons"] if reason["code"] == "bible_name_stray"
+    )
+    assert stray["segment_id"] == ids[1]
+    assert stray["expected"] == "Bao Yu"
+    assert stray["quote"] == "Daiyu"
+    second_judge = next(
+        reason for reason in second["flag_reasons"] if reason["code"] == "judge_issue"
+    )
+    assert second_judge["quote"] == "Bao Yu"
+    assert all(
+        "deterministic_check_failed" not in {reason["code"] for reason in segment["flag_reasons"]}
+        for segment in segments
+    )
+
+
 async def test_targeted_retranslation_replaces_window_qa_for_every_segment(
     harness: ReviewHarness,
 ) -> None:
