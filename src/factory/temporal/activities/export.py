@@ -38,7 +38,9 @@ class ExportSummary:
     chapter_count: int
     segment_count: int
     #: Identifiants d'artefact (chemins relatifs encodes, cf. webui) : sans eux
-    #: le pont Temporal ne peut pas exposer de lien de telechargement.
+    #: le pont Temporal ne peut pas exposer de lien de telechargement. La sortie
+    #: est toujours `artifacts_dir/export` (depot effectif), donc `artifact_id`
+    #: ne peut pas lever pour un chemin hors racine.
     epub_artifact: str
     jsonl_artifact: str
 

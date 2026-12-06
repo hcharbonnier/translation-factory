@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Job, WorkDetail } from "../src/api";
@@ -204,22 +204,40 @@ describe("ExportPage download safeguards", () => {
     expect(screen.getByText(/No downloadable file for this export yet/i)).toBeTruthy();
   });
 
-  it("polls a running export and shows the links once the job is terminal", async () => {
-    const state: State = {
-      work: makeWork({ jobs: [makeExportJob({ status: "running", result: null })] }),
-    };
-    setup(state);
+  it("polls a running export, then stops once the job is terminal", async () => {
+    vi.useFakeTimers();
+    try {
+      const state: State = {
+        work: makeWork({ jobs: [makeExportJob({ status: "running", result: null })] }),
+      };
+      const calls = setup(state);
 
-    // Le repli au polling (4 s) rafraichit l'oeuvre meme sans evenement SSE.
-    expect(await screen.findByText(/Job #7/)).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Download the EPUB/i })).toBeNull();
+      // Laisse les requetes initiales (auth, locales, oeuvre) se resoudre : les
+      // microtaches sont reelles, seuls les minuteurs sont simules.
+      await act(async () => {
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
+      expect(screen.getByText(/Job #7/)).toBeTruthy();
+      expect(screen.queryByRole("link", { name: /Download the EPUB/i })).toBeNull();
 
-    state.work = makeWork({ jobs: [makeExportJob()] });
+      state.work = makeWork({ jobs: [makeExportJob()] });
+      const workCalls = () => calls.filter((call) => call.path === "/api/works/w1").length;
 
-    const epub = await waitFor(
-      () => screen.getByRole("link", { name: /Download the EPUB/i }),
-      { timeout: 6000 },
-    );
-    expect(epub.getAttribute("href")).toBe("/api/artifacts/ZXhwb3J0L3cxLmVwdWI");
+      // Un seul intervalle de 4 s suffit : le repli au polling rafraichit
+      // l'oeuvre meme sans evenement SSE, puis s'arrete au statut terminal.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      const epub = screen.getByRole("link", { name: /Download the EPUB/i });
+      expect(epub.getAttribute("href")).toBe("/api/artifacts/ZXhwb3J0L3cxLmVwdWI");
+      const settled = workCalls();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8000);
+      });
+      expect(workCalls()).toBe(settled);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

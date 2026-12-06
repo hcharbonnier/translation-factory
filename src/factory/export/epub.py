@@ -313,9 +313,12 @@ async def build_epub(
     `notes` (E-5) ajoute l'annexe « Notes » (paratexte retiré à l'ingestion,
     non traduit) — absente de l'EPUB si aucune note n'a été enregistrée.
 
-    Précondition : une œuvre sans aucun chapitre final (`accepted`/`flagged`)
-    n'est **jamais** exportée. L'échec se produit avant toute écriture : les
-    fichiers d'une exportation précédente restent intacts (une exportation
+    Précondition : une œuvre sans aucun chapitre rendu dans l'EPUB n'est
+    **jamais** exportée. Un chapitre ne compte que s'il porte au moins un
+    segment de corps final (`accepted`/`flagged`) hors titre : un chapitre dont
+    seul le titre est traduit reste vide (l'EPUB n'a pas de contenu, le JSONL
+    n'aurait que des lignes de titre). L'échec se produit avant toute écriture :
+    les fichiers d'une exportation précédente restent intacts (une exportation
     vide ne détruit pas un résultat valide). Le message nomme l'action à
     relancer et, le cas échéant, la cause (`stale`).
     """

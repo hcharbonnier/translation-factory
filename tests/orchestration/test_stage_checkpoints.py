@@ -207,6 +207,7 @@ async def test_export_stage_refuses_empty_export(
     message = str(raised.value)
     assert "Translate" in message
     assert "stale" in message
+    assert not out.exists(), "l'echec ne cree meme pas le repertoire de sortie"
     assert not (out / "w-cp.epub").exists()
     assert not (out / "w-cp.jsonl").exists()
 
