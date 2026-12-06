@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -110,9 +111,79 @@ def test_speaker_observations_collects_non_trivial_forms() -> None:
             Speaker(segment_id="s4", entity="  "),
         ]
     )
-    obs = delta_mod.speaker_observations(scene, chapter_index=7)
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=7,
+        source_text="王林说道。",
+        source_language="zh-s",
+    )
     assert [(o.form, o.chapter, o.source) for o in obs] == [("王林", 7, "scene")]
     assert obs[0].type == EntityType.CHARACTER.value
+
+
+def test_speaker_observations_rejects_surface_absent_from_source() -> None:
+    """Defense en profondeur : une surface cible n'est pas une sous-chaine source."""
+    scene = SceneAnalysis(
+        speakers=[
+            Speaker(segment_id="s1", entity="Li Yao"),
+            Speaker(segment_id="s2", entity="李耀"),
+        ]
+    )
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=2,
+        source_text="李耀走了进来。",
+        source_language="zh-s",
+    )
+    assert [o.form for o in obs] == ["李耀"]
+
+
+def test_speaker_observations_rejects_foreign_script_even_if_present() -> None:
+    """Une surface latine dans une source han reste une reponse cible."""
+    scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="Li Yao")])
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=2,
+        source_text="Li Yao 走了进来。",
+        source_language="zh-s",
+    )
+    assert obs == []
+
+
+def test_speaker_observations_keeps_mixed_script_surface() -> None:
+    """Une forme mixte (han + latin) n'est pas clairement cible : conservee."""
+    scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="Li耀")])
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=2,
+        source_text="Li耀走了进来。",
+        source_language="zh-s",
+    )
+    assert [o.form for o in obs] == ["Li耀"]
+
+
+def test_speaker_observations_empty_source_drops_all() -> None:
+    """Une source vide ne produit aucune observation (garde conservatrice)."""
+    scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="王林")])
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=1,
+        source_text="",
+        source_language="zh-s",
+    )
+    assert obs == []
+
+
+def test_speaker_observations_unknown_profile_is_inert() -> None:
+    """Un profil source sans script declare ne rejette rien d'office."""
+    scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="Li Yao")])
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=1,
+        source_text="Li Yao speaks.",
+        source_language="xx",
+    )
+    assert [o.form for o in obs] == ["Li Yao"]
 
 
 def test_sweep_observations_strips_segment_ids() -> None:
@@ -247,25 +318,102 @@ async def test_persist_delta_dating_prefers_text_over_observation(session_factor
         assert alias.frequency == 1
 
 
-async def test_persist_delta_form_absent_from_text_keeps_observation_date(
+async def test_persist_delta_drops_candidate_absent_from_source(
+    session_factory, caplog
+) -> None:
+    """Une surface cible absente de la source n'ecrit ni entite ni alias.
+
+    Garde source : la corruption mesuree venait de candidats dont toutes les
+    formes avaient `from_chapter=None`. Le rejet est journalise et compte.
+    """
+    work = await _setup(session_factory)
+    obs = [delta_mod.DeltaObservation(form="Li Yao", chapter=3)]
+    with caplog.at_level(logging.WARNING, logger="factory.prepass.delta"):
+        async with session_factory() as session:
+            result = await delta_mod.persist_delta_entities(session, work, obs)
+            await session.commit()
+    assert result.new_entity_ids == []
+    assert result.dropped_forms == ["Li Yao"]
+    assert result.dropped_count == 1
+    assert any(
+        getattr(record, "work_id", None) == "w1"
+        and getattr(record, "chapter", None) == 3
+        and getattr(record, "forms", None) == ["Li Yao"]
+        for record in caplog.records
+    ), "le rejet est journalise avec work/chapitre/formes"
+
+    async with session_factory() as session:
+        entities = (
+            (await session.execute(select(EntityRow).where(EntityRow.work_id == "w1")))
+            .scalars()
+            .all()
+        )
+        assert [entity.canonical_form for entity in entities] == ["林黛玉"]
+        aliases = (await session.execute(select(AliasRow))).scalars().all()
+        assert [alias.alias_form for alias in aliases] == ["林黛玉"]
+        decisions = (await session.execute(select(DecisionRow))).scalars().all()
+        assert decisions == [], "aucune decision pour un candidat rejete"
+
+    # Rejeu : le rejet reste idempotent, aucune entite n'apparait.
+    async with session_factory() as session:
+        again = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert again.new_entity_ids == []
+    assert again.dropped_forms == ["Li Yao"]
+
+
+async def test_persist_delta_keeps_candidate_with_one_source_form(
     session_factory,
 ) -> None:
-    """Locuteur jamais nommé dans le texte (pronoms seuls) : daté de l'observation."""
-    work = await _setup(session_factory)
-    obs = [delta_mod.DeltaObservation(form="王林", chapter=3)]
+    """Un candidat n'est rejete que si TOUTES ses formes sont absentes.
+
+    Deux graphies de la meme cle compacte, une seule presente dans la source :
+    l'entite est creee et la forme presente garde ses dates de texte.
+    """
+    work = Work(
+        id="w1",
+        title="Test EN",
+        source_language="en",
+        chapters=[Chapter(index=1, segments=[_seg("Wang Lin arrives.", 1)])],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=1)],
+    )
+    async with session_factory() as session:
+        await persist.save_work(session, work)
+        await session.commit()
+
+    obs = [
+        delta_mod.DeltaObservation(form="Wang Lin", chapter=1),
+        delta_mod.DeltaObservation(form="wang lin", chapter=1),
+    ]
     async with session_factory() as session:
         result = await delta_mod.persist_delta_entities(session, work, obs)
         await session.commit()
+    assert result.dropped_forms == []
+    assert len(result.new_entity_ids) == 1
+
     async with session_factory() as session:
         entity = await session.get(EntityRow, result.new_entity_ids[0])
         assert entity is not None
-        assert entity.first_chapter == 3
-        alias = (
+        assert entity.canonical_form == "Wang Lin"
+        assert entity.first_chapter == 1
+        aliases = (
             (await session.execute(select(AliasRow).where(AliasRow.entity_id == entity.id)))
             .scalars()
-            .one()
+            .all()
         )
-        assert (alias.from_chapter, alias.to_chapter) == (None, None)
+        dates = {row.alias_form: (row.from_chapter, row.to_chapter) for row in aliases}
+        assert dates == {"Wang Lin": (1, 1), "wang lin": (None, None)}
+
+    # Rejeu : idempotent, pas de doublon d'entite ni d'alias.
+    async with session_factory() as session:
+        again = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert again.new_entity_ids == []
+    async with session_factory() as session:
+        entities = (await session.execute(select(EntityRow))).scalars().all()
+        assert len(entities) == 1
+        aliases = (await session.execute(select(AliasRow))).scalars().all()
+        assert len(aliases) == 2
 
 
 async def test_rederivation_never_deletes_delta_rows(session_factory) -> None:
@@ -442,6 +590,7 @@ async def test_run_delta_phase_discovers_persists_and_reports(
     from factory.config import Settings
 
     work = await _setup(session_factory)
+    work.chapters[2].segments.append(_seg("王林离开。", 3, part=2))
     settings = Settings(
         prompts_dir=REPO_ROOT / "prompts", artifacts_dir=tmp_path / "artifacts"
     )
@@ -477,6 +626,7 @@ async def test_run_delta_phase_sweep_failure_is_announced_not_blocking(
         return "{}"
 
     work = await _setup(session_factory)
+    work.chapters[2].segments.append(_seg("王林离开。", 3, part=2))
     settings = Settings(
         prompts_dir=REPO_ROOT / "prompts", artifacts_dir=tmp_path / "artifacts"
     )
