@@ -142,6 +142,10 @@ def foreign_script_chars(target_form: str, expected_scripts: Iterable[str]) -> l
     Les chiffres, espaces, ponctuations et symboles ne sont jamais des
     « lettres » : ils ne déclenchent pas le contrôle. Un profil sans script
     déclaré rend une liste vide (aucune attente inventée).
+
+    Limite assumée : le contrôle porte sur le **script**, pas sur la langue. Une
+    forme latine anglaise dans une œuvre française reste latine, donc n'est pas
+    signalée ; l'audit ne prétend pas détecter un emprunt lexical.
     """
     pattern = _expected_script_pattern(expected_scripts)
     if pattern is None:
