@@ -521,7 +521,11 @@ async def test_apply_refuses_invalid_effort_ladder_before_any_write(
 async def test_overridden_role_with_unavailable_selection_is_skipped(
     client: httpx.AsyncClient,
 ) -> None:
-    """Un role surcharge n'est ni valide ni ecrit, meme si sa selection meurt."""
+    """Les roles surcharges d'un slot invalide sont ignores, pas ecrits.
+
+    Les surcharges sont **par role** (pas par slot) : pour ignorer un modele de
+    slot devenu indisponible, tous les roles du slot doivent etre surcharges.
+    """
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -534,7 +538,7 @@ async def test_overridden_role_with_unavailable_selection_is_skipped(
             "translator": _selection(backend_id, "m/t"),
             "judge": _selection(backend_id, "m/j"),
         },
-        overrides={"judge": True},
+        overrides={"judge": True, "reviewer": True, "council": True},
     )
     assert saved.status_code == 200, saved.text
 
@@ -546,14 +550,16 @@ async def test_overridden_role_with_unavailable_selection_is_skipped(
     applied = await client.post("/api/llm/model-plan/apply", headers=headers)
     assert applied.status_code == 200, applied.text
     body = applied.json()
-    assert body["skipped_roles"] == ["judge"]
+    assert set(body["skipped_roles"]) == {"judge", "reviewer", "council"}
     assert "translator" in body["applied_roles"]
     assert any(
         warning["code"] == "selection_unavailable" and warning["slot_id"] == "judge"
         for warning in body["warnings"]
     )
     roles = await _roles(client, headers)
-    assert roles["judge"]["assigned"] is False
+    assert all(
+        roles[role]["assigned"] is False for role in ("judge", "reviewer", "council")
+    )
     assert roles["translator"]["model"] == "m/t"
 
 
