@@ -21,6 +21,7 @@ from factory.context.assembler import (
 )
 from factory.db.orm import LlmCall
 from factory.llm.client import CallContext, LlmSchemaError, LlmTruncatedError
+from factory.llm.structured import strict_json_schema
 from factory.models.bible import Bible, Summary
 from factory.models.ir import Arc, Segment
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
@@ -191,6 +192,19 @@ def test_judge_result_drops_explicit_non_defects() -> None:
         }
     )
     assert [i.description for i in dropped.issues] == ["omission réelle"]
+
+
+def test_judge_strict_schema_exposes_is_defect_with_default() -> None:
+    """Le schéma strict du juge porte `is_defect` avec défaut `True`.
+
+    Les schémas de ce dépôt forcent toutes les propriétés en `required` (contrat
+    des décodeurs guidés) : une passe v5 émet donc toujours le champ. La
+    compatibilité des **charges historiques** qui l'omet est assurée au parsing
+    par le défaut (`missing -> True`, testé ci-dessus), pas par le schéma.
+    """
+    issue_schema = strict_json_schema(JudgeResult)["properties"]["issues"]["items"]
+    assert issue_schema["properties"]["is_defect"]["default"] is True
+    assert "is_defect" in issue_schema["required"]
 
 
 async def test_judge_window_empty_pass_is_unavailable_not_clean(
@@ -1118,6 +1132,7 @@ def _pass(
     keys: tuple[tuple[str, str, str], ...] | None,
     *,
     batch_index: int = 0,
+    unavailable: str | None = None,
 ) -> judge_mod.JudgePass:
     return judge_mod.JudgePass(
         index=index,
@@ -1127,6 +1142,7 @@ def _pass(
         issue_count=len(keys or ()),
         batch_index=batch_index,
         issue_keys=keys,
+        unavailable=unavailable,
     )
 
 
@@ -1187,6 +1203,17 @@ def test_interpass_disagreement_single_pass_batch() -> None:
     assert (
         judge_mod.interpass_disagreement([_pass(0, (("s1", "accuracy", "major"),))]) == 0.0
     )
+
+
+def test_interpass_disagreement_ignores_unavailable_pass() -> None:
+    """Une passe vide (`unavailable`) ne vote ni pour ni contre un défaut."""
+    key = ("s1", "accuracy", "major")
+    passes = [
+        _pass(0, (key,)),
+        _pass(1, (key,)),
+        _pass(2, (), unavailable="empty"),
+    ]
+    assert judge_mod.interpass_disagreement(passes) == 0.0
 
 
 # --- B-7 : contexte étendu (arc, continuité, scène compacte) ------------------

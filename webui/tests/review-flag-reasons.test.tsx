@@ -34,6 +34,7 @@ const BASE_SEGMENT: SegmentInfo = {
 const FLAGGED_SEGMENT: SegmentInfo = {
   ...BASE_SEGMENT,
   translation: { ...BASE_SEGMENT.translation!, status: "flagged" },
+  flag_severity: "blocking",
   flag_reasons: [
     {
       source: "status",
@@ -160,6 +161,17 @@ describe("ReviewPage flag reasons", () => {
     renderRow(FLAGGED_SEGMENT);
     expect(screen.getByText("Flag reason")).toBeTruthy();
     expect(screen.getAllByText("Check failed: numbers").length).toBeGreaterThan(0);
+    expect(screen.getByText("blocking flag")).toBeTruthy();
+  });
+
+  it("renders a warning-only flag as warning, never blocking", () => {
+    renderRow({
+      ...FLAGGED_SEGMENT,
+      flag_severity: "warning",
+      flag_reasons: FLAGGED_SEGMENT.flag_reasons!.slice(0, 1),
+    });
+    expect(screen.getByText("warning flag")).toBeTruthy();
+    expect(screen.queryByText("blocking flag")).toBeNull();
   });
 
   it("does not render the reason block on an accepted row", () => {

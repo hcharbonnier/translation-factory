@@ -435,6 +435,82 @@ async def test_superseded_flagged_attempt_is_not_current(harness: ReviewHarness)
     assert len(segment["history"]) == 1, "l'historique est conservé"
 
 
+async def test_stale_text_is_visible_but_carries_no_current_flag(harness: ReviewHarness) -> None:
+    """Une ligne `stale` garde son texte et son statut, jamais un flag courant."""
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(select(Translation).where(Translation.segment_id == SEGMENTS[0]))
+        ).scalar_one()
+        translation.status = "stale"
+        judge = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "judge",
+                )
+            )
+        ).scalar_one()
+        judge.checks = json.dumps(
+            {
+                "issues": [
+                    {
+                        "segment_id": SEGMENTS[0],
+                        "category": "accuracy",
+                        "severity": "major",
+                        "description": "défaut avant invalidation",
+                    }
+                ],
+                "confidence": 0.3,
+                "notes": None,
+            }
+        )
+        judge.verdict = "flagged"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+
+    assert segment["translation"] is not None
+    assert segment["translation"]["status"] == "stale", "texte invalidé toujours visible"
+    assert segment["flag_reasons"] == []
+    assert segment["flag_severity"] is None
+    assert len(segment["history"]) == 1
+
+
+async def test_historical_empty_judge_pass_reads_as_unavailable(harness: ReviewHarness) -> None:
+    """Charge 0.0 / aucune issue : normalisée `unavailable=empty` au read model.
+
+    Une passe persistée avant la règle d'indisponibilité ne doit pas être lue
+    comme un verdict propre (ni affichée avec une confiance 0.00).
+    """
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(select(Translation).where(Translation.segment_id == SEGMENTS[0]))
+        ).scalar_one()
+        judge = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "judge",
+                )
+            )
+        ).scalar_one()
+        judge.checks = json.dumps({"issues": [], "confidence": 0.0, "notes": None})
+        judge.verdict = "accepted"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+
+    judge_qa = next(q for q in segment["qa"] if q["kind"] == "judge")
+    assert judge_qa["checks"]["unavailable"] == "empty"
+    assert segment["flag_severity"] is None
+
+
 async def test_judge_unavailable_is_distinct_from_clean(harness: ReviewHarness) -> None:
     """Le lecteur web distingue un juge indisponible d'un verdict propre."""
     async with harness.session_factory() as session:

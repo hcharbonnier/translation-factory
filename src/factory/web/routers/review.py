@@ -216,11 +216,48 @@ async def _qa_outs(
     localisées sur ce segment — « ses propres issues », **en plus** de la QA
     partagée (contrôles déterministes, score, verdict de fenêtre) qui reste
     entière.
+
+    Une charge juge historique à `confidence <= 0.0` sans issue (passe vide
+    persistée avant la règle d'indisponibilité) est normalisée en
+    `unavailable="empty"` : l'interface et les raisons de flag la lisent comme
+    une évaluation absente, jamais comme un verdict propre avec un score 0.
     """
-    outs = [QaOut.model_validate(q) for q in await _qa_rows_for_translation(session, row)]
+    outs = [
+        _normalize_judge_unavailable(QaOut.model_validate(q))
+        for q in await _qa_rows_for_translation(session, row)
+    ]
     if segment_id is None:
         return outs
     return [_segment_issues(out, segment_id) for out in outs]
+
+
+def _normalize_judge_unavailable(out: QaOut) -> QaOut:
+    """Marque une passe juge vide historique comme indisponible (`empty`)."""
+    if out.kind != "judge" or not isinstance(out.checks, dict):
+        return out
+    if out.checks.get("unavailable"):
+        return out
+    issues = out.checks.get("issues")
+    confidence = out.checks.get("confidence")
+    real_issues = (
+        [
+            issue
+            for issue in issues
+            if isinstance(issue, dict) and issue.get("is_defect") is not False
+        ]
+        if isinstance(issues, list)
+        else []
+    )
+    if (
+        not real_issues
+        and isinstance(confidence, (int, float))
+        and not isinstance(confidence, bool)
+        and float(confidence) <= 0.0
+    ):
+        return out.model_copy(
+            update={"checks": {**out.checks, "unavailable": "empty"}}
+        )
+    return out
 
 
 def _segment_issues(out: QaOut, segment_id: str) -> QaOut:
@@ -269,27 +306,17 @@ async def _original_qa_out(
 async def _judge_qa_state(session: AsyncSession, row: Translation) -> str:
     """État de l'évaluation juge : `clean`, `unavailable` ou `absent`.
 
-    Un juge **indisponible** (marque bornée `unavailable` dans la charge QA) est
-    distinct d'un verdict propre : il compte comme évaluation effectuée (le
-    brouillon reste promouvable) mais l'interface doit l'afficher comme tel —
-    jamais comme un score `1.0` ou une absence d'issue.
+    Un juge **indisponible** (marque bornée `unavailable` dans la charge QA,
+    y compris la passe vide historique normalisée en `empty`) est distinct d'un
+    verdict propre : il compte comme évaluation effectuée (le brouillon reste
+    promouvable) mais l'interface doit l'afficher comme tel — jamais comme un
+    score `1.0` ou une absence d'issue.
     """
     for out in await _qa_outs(session, row):
         if out.kind != "judge":
             continue
         if isinstance(out.checks, dict) and out.checks.get("unavailable"):
             return "unavailable"
-        if isinstance(out.checks, dict):
-            issues = out.checks.get("issues")
-            confidence = out.checks.get("confidence")
-            if (
-                not (isinstance(issues, list) and issues)
-                and isinstance(confidence, (int, float))
-                and not isinstance(confidence, bool)
-                and float(confidence) <= 0.0
-            ):
-                # Charge historique d'une passe vide : indisponible, pas propre.
-                return "unavailable"
         if out.verdict is not None:
             return "clean"
     return "absent"
