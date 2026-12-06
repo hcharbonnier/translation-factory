@@ -27,8 +27,10 @@ from factory.locales.bundle import (
     BundleHelp,
     BundleLabel,
     BundleString,
+    load_bundle,
     save_bundle,
 )
+from factory.locales.translate import bundle_digest
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
 from tests.helpers import build_stub_gateway, make_transport
@@ -289,3 +291,176 @@ async def test_locale_codes_are_normalised(harness: LocalesHarness, code: str) -
         assert started.status_code == 200, started.text
         assert started.json()["code"] == code.lower().replace("_", "-")
         await wait_translation(client, code.lower().replace("_", "-"))
+
+
+# ------------------------------------------------------------- couverture
+
+
+def _translated_target() -> Bundle:
+    """Cible complete (meme contenu que la source) pour tester la couverture."""
+    return Bundle(
+        locale="es",
+        label="Español",
+        source_locale="en",
+        generator="llm:stub",
+        strings={
+            "app.title": BundleString(text="ES:translation-factory", context="App title."),
+            "app.logout": BundleString(
+                text="ES:Sign out", context="Header button.", help="app"
+            ),
+        },
+        labels={"nav.dashboard": BundleLabel(simple="ES:My books", tech="ES:Dashboard")},
+        help={
+            "app": BundleHelp(
+                title="ES:What this app does",
+                plain="ES:Translates books.",
+                steps=["ES:Import", "ES:Translate"],
+            )
+        },
+    )
+
+
+def _write_state(harness: LocalesHarness, code: str, state: dict[str, Any]) -> None:
+    path = (
+        Path(harness.app.state.orchestrator.settings.artifacts_dir)
+        / "i18n"
+        / f"{code}.state.json"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def _coverage_of(payload: dict[str, Any], code: str) -> dict[str, Any]:
+    return next(item for item in payload["locales"] if item["code"] == code)
+
+
+async def test_coverage_reports_complete_language(harness: LocalesHarness) -> None:
+    """Langue complete et baseline a jour : couverture pleine, rien a mettre a jour."""
+    save_bundle(harness.locales_dir / "es.json", _translated_target())
+    _write_state(harness, "es", {"status": "done", "source_digest": bundle_digest(source_bundle())})
+
+    async with harness.client() as client:
+        response = await client.get("/api/locales/coverage")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+
+    es = _coverage_of(payload, "es")
+    assert es["total"] == 4
+    assert es["translated"] == 4
+    assert es["missing"] == 0
+    assert es["missing_keys"] == []
+    assert es["source_changed"] is False
+    assert es["up_to_date"] is True
+    assert payload["needs_update"] == 0
+    assert payload["source_total"] == 4
+    # La langue source est toujours complete.
+    en = _coverage_of(payload, "en")
+    assert en["origin"] == "source"
+    assert en["missing"] == 0
+    assert en["up_to_date"] is True
+
+
+async def test_coverage_reports_missing_keys(harness: LocalesHarness) -> None:
+    """Une cible partielle expose le nombre et un echantillon borne des cles manquantes."""
+    target = _translated_target()
+    del target.strings["app.logout"]
+    del target.labels["nav.dashboard"]
+    save_bundle(harness.locales_dir / "es.json", target)
+    _write_state(harness, "es", {"status": "done", "source_digest": bundle_digest(source_bundle())})
+
+    async with harness.client() as client:
+        payload = (await client.get("/api/locales/coverage")).json()
+
+    es = _coverage_of(payload, "es")
+    assert es["missing"] == 2
+    assert es["translated"] == 2
+    assert es["up_to_date"] is False
+    assert len(es["missing_keys"]) == 2
+    assert all(key.startswith(("strings:", "labels:", "help:")) for key in es["missing_keys"])
+    assert payload["needs_update"] == 1
+
+
+async def test_coverage_reports_source_changed(harness: LocalesHarness) -> None:
+    """Une empreinte d'etat differente signale une source perimee."""
+    save_bundle(harness.locales_dir / "es.json", _translated_target())
+    _write_state(harness, "es", {"status": "done", "source_digest": "deadbeefdeadbeef"})
+
+    async with harness.client() as client:
+        payload = (await client.get("/api/locales/coverage")).json()
+
+    es = _coverage_of(payload, "es")
+    assert es["missing"] == 0
+    assert es["source_changed"] is True
+    assert es["up_to_date"] is False
+    assert payload["needs_update"] == 1
+
+
+async def test_coverage_reports_empty_target(harness: LocalesHarness) -> None:
+    """Une cible vide (aucune cle) est entierement manquante."""
+    save_bundle(
+        harness.locales_dir / "es.json",
+        Bundle(locale="es", label="Español", source_locale="en", generator="llm:stub"),
+    )
+
+    async with harness.client() as client:
+        payload = (await client.get("/api/locales/coverage")).json()
+
+    es = _coverage_of(payload, "es")
+    assert es["total"] == 4
+    assert es["translated"] == 0
+    assert es["missing"] == 4
+    assert es["up_to_date"] is False
+    assert len(es["missing_keys"]) == 4
+
+
+async def test_update_translates_only_missing_keys(harness: LocalesHarness) -> None:
+    """Une cible incomplete (source inchangee) est completee sans re-traduire le reste."""
+    async with harness.client() as client:
+        headers = await login(client, "alice", "password123")
+        started = await client.post(
+            "/api/locales", json={"code": "es", "label": "Español"}, headers=headers
+        )
+        assert started.status_code == 200, started.text
+        await wait_translation(client, "es")
+
+        # Simule une traduction interrompue : une cle manque dans la cible.
+        target = load_bundle(harness.locales_dir / "es.json")
+        del target.strings["app.logout"]
+        save_bundle(harness.locales_dir / "es.json", target)
+
+        coverage = (await client.get("/api/locales/coverage")).json()
+        assert _coverage_of(coverage, "es")["missing"] == 1
+
+        async with harness.session_factory() as session:
+            before = len(list((await session.execute(select(LlmCall))).scalars()))
+
+        started = await client.post(
+            "/api/locales", json={"code": "es", "label": "Español"}, headers=headers
+        )
+        assert started.status_code == 200, started.text
+        assert started.json()["total"] == 1
+        payload = await wait_translation(client, "es")
+        assert payload["status"] == "done", payload
+
+        updated = load_bundle(harness.locales_dir / "es.json")
+        assert updated.strings["app.logout"].text == "ES:Sign out"
+        # Les traductions existantes sont conservees telles quelles.
+        assert updated.strings["app.title"].text == "ES:translation-factory"
+        assert updated.labels["nav.dashboard"].simple == "ES:My books"
+
+        state = json.loads(
+            (
+                Path(harness.app.state.orchestrator.settings.artifacts_dir)
+                / "i18n"
+                / "es.state.json"
+            ).read_text(encoding="utf-8")
+        )
+        assert state["mode"] == "incremental"
+        assert state["source_digest"] == bundle_digest(source_bundle())
+
+        async with harness.session_factory() as session:
+            after = len(list((await session.execute(select(LlmCall))).scalars()))
+        assert after == before + 1
+
+        coverage = (await client.get("/api/locales/coverage")).json()
+        assert _coverage_of(coverage, "es")["up_to_date"] is True

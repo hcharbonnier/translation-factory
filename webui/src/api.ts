@@ -1063,6 +1063,29 @@ export interface LocaleJob {
   cost_usd: number;
 }
 
+/** Couverture d'une langue d'interface par rapport au bundle source anglais. */
+export interface LocaleCoverage {
+  code: string;
+  label: string;
+  origin: string;
+  total: number;
+  translated: number;
+  missing: number;
+  /** Echantillon borne de cles manquantes (`section:cle`), jamais de texte. */
+  missing_keys: string[];
+  /** La source a change depuis la derniere traduction (empreinte d'etat). */
+  source_changed: boolean;
+  up_to_date: boolean;
+}
+
+export interface LocalesCoverage {
+  locales: LocaleCoverage[];
+  default_locale: string;
+  source_total: number;
+  /** Nombre de langues incompletes ou perimees (jamais la langue source). */
+  needs_update: number;
+}
+
 export interface LiveSnapshot {
   llm: LiveLlm;
   jobs: LiveJobs;
