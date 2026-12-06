@@ -457,6 +457,7 @@ async def apply_plan(
     skipped = [target.role for target in selected if target.overridden]
     to_apply = [target for target in selected if not target.overridden]
 
+    print("DEBUG plan", plan, "to_apply", [(t.role, t.selection) for t in to_apply], flush=True)
     checked: set[tuple[str, str]] = set()
     for target in to_apply:
         selection = target.selection
