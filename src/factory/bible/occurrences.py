@@ -109,11 +109,10 @@ def _valid_at(
     if window is None:
         return True
     from_chapter, to_chapter = window
-    if from_chapter is not None and chapter < from_chapter:
-        return False
-    if to_chapter is not None and chapter > to_chapter:
-        return False
-    return True
+    return not (
+        (from_chapter is not None and chapter < from_chapter)
+        or (to_chapter is not None and chapter > to_chapter)
+    )
 
 
 def _centered_excerpt(

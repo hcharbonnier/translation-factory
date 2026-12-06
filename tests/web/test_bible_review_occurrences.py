@@ -19,10 +19,10 @@ from sqlalchemy import func, select
 
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
-from factory.db.orm import AuditLog, Entity as EntityRow
+from factory.db.orm import AuditLog, Translation
+from factory.db.orm import Entity as EntityRow
 from factory.db.orm import TermDecision as TermDecisionRow
-from factory.db.orm import Translation
-from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
+from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, segment_id, source_hash
 from factory.orchestration.manager import JobManager
 from factory.prepass.reduce import entity_id
 from factory.web.app import create_app
@@ -40,7 +40,7 @@ GHOST_ID = entity_id("w1", GHOST)
 def _make_work() -> Work:
     def seg(chapter: int, index: int, text: str) -> Segment:
         return Segment(
-            id=f"w1.c{chapter:04d}.p{index:05d}",
+            id=segment_id("w1", chapter, index),
             chapter_index=chapter,
             index=index,
             source_text=text,
@@ -115,7 +115,7 @@ async def _seed_corpus(factory: Any) -> None:
                     auteur="human",
                 ),
                 Translation(
-                    segment_id="w1.c0001.p00001",
+                    segment_id=segment_id("w1", 1, 0),
                     attempt=1,
                     texte="Traduction acceptée",
                     context_hash="h1",
@@ -126,7 +126,7 @@ async def _seed_corpus(factory: Any) -> None:
                     status="accepted",
                 ),
                 Translation(
-                    segment_id="w1.c0001.p00002",
+                    segment_id=segment_id("w1", 1, 1),
                     attempt=1,
                     texte="Traduction signalée",
                     context_hash="h2",
@@ -137,7 +137,7 @@ async def _seed_corpus(factory: Any) -> None:
                     status="flagged",
                 ),
                 Translation(
-                    segment_id="w1.c0002.p00001",
+                    segment_id=segment_id("w1", 2, 0),
                     attempt=1,
                     texte="Brouillon non publié",
                     context_hash="h3",
@@ -249,12 +249,12 @@ async def test_occurrences_pagination_and_max_chars(occurrence_harness: Harness)
     first = await _occurrences(occurrence_harness, LIN_ID, limit=2)
     second = await _occurrences(occurrence_harness, LIN_ID, limit=2, offset=2)
     assert [item["segment_id"] for item in first["items"]] == [
-        "w1.c0001.p00001",
-        "w1.c0001.p00002",
+        segment_id("w1", 1, 0),
+        segment_id("w1", 1, 1),
     ]
     assert [item["segment_id"] for item in second["items"]] == [
-        "w1.c0001.p00003",
-        "w1.c0002.p00001",
+        segment_id("w1", 1, 2),
+        segment_id("w1", 2, 0),
     ]
     narrowed = await _occurrences(occurrence_harness, LIN_ID, max_chars=10)
     for item in narrowed["items"]:
@@ -268,11 +268,14 @@ async def test_occurrences_translation_and_untranslated(
     """Traduction finale (accepted/flagged) jointe, jamais le brouillon."""
     payload = await _occurrences(occurrence_harness, LIN_ID)
     by_segment = {item["segment_id"]: item for item in payload["items"]}
-    assert by_segment["w1.c0001.p00001"]["translation_status"] == "accepted"
-    assert by_segment["w1.c0001.p00001"]["translation_text"] == "Traduction acceptée"
-    assert by_segment["w1.c0001.p00002"]["translation_status"] == "flagged"
-    assert by_segment["w1.c0002.p00001"]["translation_text"] is None, "brouillon ignoré"
-    assert by_segment["w1.c0003.p00001"]["translation_status"] is None
+    accepted = by_segment[segment_id("w1", 1, 0)]
+    assert accepted["translation_status"] == "accepted"
+    assert accepted["translation_text"] == "Traduction acceptée"
+    assert by_segment[segment_id("w1", 1, 1)]["translation_status"] == "flagged"
+    assert (
+        by_segment[segment_id("w1", 2, 0)]["translation_text"] is None
+    ), "brouillon ignoré"
+    assert by_segment[segment_id("w1", 3, 0)]["translation_status"] is None
 
 
 async def test_occurrences_entity_filter_and_empty(occurrence_harness: Harness) -> None:
