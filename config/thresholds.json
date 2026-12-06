@@ -140,8 +140,8 @@
       "id": "qa.deterministic.zh_fr_ratios",
       "group": "zh_fr_ratios",
       "kind": "warning",
-      "source": "src/factory/qa/deterministic.py",
-      "symbol": "_ZH_FR_RATIOS",
+      "source": "src/factory/languages.py",
+      "symbol": "_ZH_FR_RATIO_BOUNDS",
       "value": {
         "dialogue": [
           0.9,

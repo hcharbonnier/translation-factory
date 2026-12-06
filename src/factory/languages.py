@@ -199,6 +199,186 @@ _FR_GENDER_PRONOUNS: dict[str, tuple[str, ...]] = {
     "plural": ("ils", "elles", "les"),
     "neuter": (),
 }
+#: Pronoms **sujets** français, par genre : seuls ceux-là attribuent un accord au
+#: sujet de la phrase. « le/la/lui » (objets) sont volontairement exclus — ils
+#: n'attribuent pas le participe au sujet et produiraient des faux positifs.
+_FR_GENDER_SUBJECT_PRONOUNS: dict[str, tuple[str, ...]] = {
+    "masculine": ("il", "ils"),
+    "feminine": ("elle", "elles"),
+}
+#: Groupe nominal « déterminant + nom » : détecte un **autre** référent auquel un
+#: marqueur d'accord peut se rattacher (« La salle était éclairée »). Le contrôle
+#: n'exclut que ce qu'il peut attribuer à un nom distinct de l'entité ; sans
+#: candidat, il reste conservateur (attribue à l'entité du segment).
+_FR_GENDER_NOUN_PHRASE_RE = re.compile(
+    r"\b(?:"
+    r"(?:le|la|les|un|une|des|du|de la|ce|cet|cette|ces|"
+    r"mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|leur|leurs)\s+"
+    r"|(?:l|d)['’]"
+    r")[A-Za-zÀ-ÖØ-öø-ÿ'’\-]+\b",
+    re.IGNORECASE,
+)
+#: Tournures impersonnelles où « il » ne désigne aucune personne : jamais un
+#: marqueur de genre attribué à l'entité du segment.
+_FR_GENDER_EXCLUSIONS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bil\s+était\s+une\s+fois\b", re.IGNORECASE),
+    re.compile(r"\bil\s+y\s+a\b", re.IGNORECASE),
+    re.compile(r"\bil\s+faut\b", re.IGNORECASE),
+    re.compile(r"\bil\s+s['’]agit\b", re.IGNORECASE),
+    re.compile(r"\bil\s+est\s+(?:vrai|possible|necessaire|nécessaire|important)\b", re.IGNORECASE),
+    re.compile(
+        r"\bil\s+(?:pleut|neige|vente|grêle|tonne|fait\s+(?:beau|mauvais|chaud|froid|nuit|jour))\b",
+        re.IGNORECASE,
+    ),
+)
+
+#: Mots-outils / noms de classe non distinctifs pour le contrôle `names` : un
+#: nom composé « Secte Qingyun » reste vérifié sur « Qingyun », pas sur le nom
+#: commun. Un profil sans liste garde le repli générique (jetons longs).
+_FR_NAME_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "de",
+        "des",
+        "du",
+        "la",
+        "le",
+        "les",
+        "l",
+        "d",
+        "un",
+        "une",
+        "et",
+        "à",
+        "au",
+        "aux",
+        "en",
+        "sur",
+        "sous",
+        "dans",
+        "par",
+        "pour",
+        "avec",
+        "sans",
+        "chez",
+        "vers",
+        "entre",
+        "n",
+        "n°",
+        "secte",
+        "clan",
+        "ordre",
+        "maison",
+        "famille",
+        "royaume",
+        "empire",
+        "ville",
+        "mont",
+        "fleuve",
+        "pavillon",
+        "palais",
+        "école",
+        "tour",
+        "dieu",
+        "déesse",
+        "seigneur",
+        "maître",
+        "maitresse",
+    }
+)
+_EN_NAME_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "of",
+        "and",
+        "in",
+        "on",
+        "at",
+        "to",
+        "for",
+        "with",
+        "from",
+        "by",
+        "sect",
+        "clan",
+        "order",
+        "house",
+        "family",
+        "kingdom",
+        "empire",
+        "city",
+        "mount",
+        "river",
+        "palace",
+        "school",
+        "tower",
+        "god",
+        "goddess",
+        "lord",
+        "master",
+        "lady",
+    }
+)
+
+#: Marqueurs d'approximation/idiome **sources** : un numéral qui les jouxte ne
+#: porte pas une quantité exacte (十几 ≈ « une dizaine », 三百多 ≈ « plus de
+#: trois cents », 约三百 ≈ « environ trois cents », 九十年代 ≈ « les années 90 »).
+#: Les ordinaux (第…) ne sont **pas** ignorés : la cible les rend par des mots
+#: ordinaux déclarés dans son lexique (`_FR_NUMBER_WORDS`), ce qui évite le faux
+#: positif « la vingtième année » sans perdre les numéros de chapitre.
+#: Data du profil `zh` ; jamais une liste dans le contrôle générique.
+_ZH_NUMBER_SKIPPABLE_MARKERS: tuple[str, ...] = (
+    "几",
+    "余",
+    "餘",
+    "多",
+    "约",
+    "約",
+    "近",
+    "左右",
+    "上下",
+    "前后",
+    "前後",
+    "来",
+    "來",
+    "年代",
+    "世纪",
+    "世紀",
+)
+#: Unités de mesure chinoises convertibles : facteur vers l'unité canonique
+#: (ici le kilomètre pour 里). Le contrôle accepte la valeur **brute** ou la
+#: valeur **convertie** — une traduction « 1 500 km » satisfait « 三千里 ».
+_ZH_NUMBER_UNIT_FACTORS: dict[str, float] = {
+    "里": 0.5,
+}
+
+#: Grammaire des numéraux **idéographiques** (scripts han/kana) : données de
+#: script portées par les profils `zh-s`, `zh-t` et `ja`, jamais par le contrôle
+#: générique. Seuls les nombres **structurés** (portant une unité 十/百/千/万)
+#: sont lus : un chiffre han nu (一, 三, 五…) est grammatical en prose
+#: (« 一个人 », « 第一 ») et ne porte pas de signal exploitable.
+_IDEOGRAPHIC_NUMERAL_DIGITS: frozenset[str] = frozenset("零〇一二三四五六七八九两")
+_IDEOGRAPHIC_NUMERAL_UNITS: frozenset[str] = frozenset("十百千万")
+#: Composés figés où le numéral est lexicalisé (adverbe, idiomatique — jamais
+#: une quantité) : « 十分 » (très), « 千万 » (impératif), « 万千 » (myriade —
+#: 感慨万千), « 万岁 » (vive). La liste reste fermée et datée.
+_IDEOGRAPHIC_NUMERAL_STOPLIST: frozenset[str] = frozenset(
+    {"十分", "千万", "万分", "万一", "百般", "千金", "万千", "万岁", "千岁"}
+)
+
+#: Bornes de ratio calibrées du couple de référence `zh→fr` (J2-bis, 30/10),
+#: portées par le profil **cible** `fr` (section QA), plus par le code générique.
+#: Les entrées `poem`/`author_note` sont **conservées pour l'historique du
+#: registre** mais ne sont pas appliquées : `QaRatioRules.uncalibrated_types` les
+#: neutralise (échantillon insuffisant, jamais une borne inventée).
+_ZH_FR_RATIO_BOUNDS: dict[str, tuple[float, float]] = {
+    "dialogue": (0.9, 6.2),
+    "narration": (1.58, 6.53),
+    "poem": (0.3, 5.0),
+    "system": (0.4, 4.0),
+    "author_note": (0.0, 10.0),
+}
 
 # Pseudonymes de substitution (sondes de contamination) : listes stables par
 # langue, indexées par ordre d'entité trié (déterminisme, invariant 1).
@@ -376,6 +556,17 @@ _FR_NUMBER_WORDS: dict[str, int] = {
     "soixante": 60, "soixante-dix": 70, "quatre-vingts": 80,
     "quatre-vingt": 80, "quatre-vingt-dix": 90,
     "cent": 100, "cents": 100, "mille": 1000,
+    # Ordinaux (années, rangs) : une cible peut rendre « 第20年 » par « la
+    # vingtième année » — même valeur, pas de faux positif.
+    "premier": 1, "première": 1, "second": 2, "seconde": 2,
+    "deuxième": 2, "troisième": 3, "quatrième": 4, "cinquième": 5,
+    "sixième": 6, "septième": 7, "huitième": 8, "neuvième": 9, "dixième": 10,
+    "onzième": 11, "douzième": 12, "treizième": 13, "quatorzième": 14,
+    "quinzième": 15, "seizième": 16, "dix-septième": 17, "dix-huitième": 18,
+    "dix-neuvième": 19, "vingtième": 20, "trentième": 30, "quarantième": 40,
+    "cinquantième": 50, "soixantième": 60, "soixante-dixième": 70,
+    "quatre-vingtième": 80, "quatre-vingt-dixième": 90,
+    "centième": 100, "millième": 1000,
 }
 _EN_NUMBER_WORDS: dict[str, int] = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
@@ -385,6 +576,14 @@ _EN_NUMBER_WORDS: dict[str, int] = {
     "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
     "seventy": 70, "eighty": 80, "ninety": 90,
     "hundred": 100, "thousand": 1000,
+    # Ordinaux (années, rangs) : « the twentieth year » satisfait 20.
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+    "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+    "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14,
+    "fifteenth": 15, "sixteenth": 16, "seventeenth": 17, "eighteenth": 18,
+    "nineteenth": 19, "twentieth": 20, "thirtieth": 30, "fortieth": 40,
+    "fiftieth": 50, "sixtieth": 60, "seventieth": 70, "eightieth": 80,
+    "ninetieth": 90, "hundredth": 100, "thousandth": 1000,
 }
 
 
@@ -633,10 +832,118 @@ class GenderRules:
     franche (marqueurs du genre opposé présents **et** aucun marqueur du genre
     attendu). Un dictionnaire ``markers`` vide rend le contrôle inerte : les
     autres cibles attendent leur calibrage (V-15), pas une approximation.
+
+    Attribution (contrat QA, C-4) : ``subject_pronouns`` et ``noun_phrase``
+    permettent au contrôle générique de rattacher un marqueur à son sujet. Un
+    marqueur du genre opposé qui se rattache à **un autre nom** (groupe nominal
+    distinct de l'entité) est exclu ; ``exclusions`` couvre les tournures
+    impersonnelles (« il était une fois »). Ces données sont propres au profil
+    (le français les porte) — aucun motif de langue n'est codé dans le contrôle.
     """
 
     pronouns: dict[str, tuple[str, ...]] = field(default_factory=dict)
     markers: dict[str, re.Pattern[str]] = field(default_factory=dict)
+    #: Pronoms **sujets** par genre, pour attribuer un accord au sujet.
+    subject_pronouns: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Groupe nominal (déterminant + nom) : candidat « autre référent ».
+    noun_phrase: re.Pattern[str] | None = None
+    #: Tournures où le marqueur n'est jamais attribué à l'entité (impersonnel).
+    exclusions: tuple[re.Pattern[str], ...] = ()
+
+
+@dataclass(frozen=True)
+class NameQaRules:
+    """Contrat du contrôle `names` (profil de langue **cible**).
+
+    Le contrôle vérifie qu'une entité détectée dans le source laisse une trace
+    dans la traduction. La correspondance reste générique : forme décidée
+    complète, puis **jetons distinctifs** (mots pleins de la forme cible, hors
+    ``stopwords`` et au-delà de ``min_distinctive_len``) — une forme courte
+    (« Daiyu ») ou un pluriel déclaré par `TermRules.inflections` suffit alors.
+    ``synonyms`` déclare les variantes lexicales admises par la langue cible
+    (clé = forme décidée, valeur = variantes). Un profil sans liste (langue
+    inconnue) garde le repli générique : jetons alphabétiques longs, sans
+    synonymes — jamais de règle de langue inventée.
+    """
+
+    stopwords: frozenset[str] = frozenset()
+    min_distinctive_len: int = 4
+    synonyms: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class NumberQaRules:
+    """Contrat du contrôle `numbers` (profil source **et** cible).
+
+    L'extraction générique compare des **valeurs numériques** (décimales,
+    chiffres Unicode, groupements du profil). Les règles d'extraction
+    (approximations, unités, grammaire idéographique) sont lues sur le profil
+    **source** ; le lexique des mots et la sévérité sur le profil **cible**. Les
+    nombres en toutes lettres ne sont lus que si le profil cible fournit un
+    lexique (``words`` ou ``LanguageProfile.number_words``) ; sans lexique, ils
+    sont **ignorés** (jamais de faux positif sur une langue non outillée).
+
+    - ``skippable_markers`` : marqueurs d'approximation/idiome du **source**
+      (十几, 约三百, 九十年代) — le numéral n'est pas une quantité exacte ;
+    - ``unit_factors`` : unités sources convertibles (facteur vers l'unité
+      canonique) — la valeur brute **ou** convertie satisfait le contrôle ;
+    - ``blocking`` : défaut **faux** (warning). Un profil n'active le blocage
+      que par choix explicite et mesuré ;
+    - ``ideographic_digits`` / ``ideographic_units`` / ``ideographic_stoplist`` :
+      grammaire des numéraux idéographiques (scripts han/kana). Vide = pas de
+      lecture de ces numéraux ; aucune donnée de script n'est codée dans le
+      contrôle générique.
+    """
+
+    blocking: bool = False
+    skippable_markers: tuple[str, ...] = ()
+    unit_factors: dict[str, float] = field(default_factory=dict)
+    words: dict[str, int] = field(default_factory=dict)
+    ideographic_digits: frozenset[str] = frozenset()
+    ideographic_units: frozenset[str] = frozenset()
+    ideographic_stoplist: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class RatioQaRules:
+    """Contrat du contrôle `ratio` (profil de langue **cible**).
+
+    ``bounds_by_source`` : bornes mesurées par code source normalisé et par type
+    de segment (le couple de référence vit donc dans le profil, pas dans le
+    contrôle générique). ``uncalibrated_types`` : types dont les bornes ne sont
+    pas mesurées (poésie, note d'auteur) — **neutralisés**, jamais comparés à
+    une borne inventée. ``enumeration_separators`` : une énumération compacte
+    (liste) n'est pas de la prose et ne porte pas de signal de ratio.
+    """
+
+    bounds_by_source: dict[str, dict[str, tuple[float, float]]] = field(
+        default_factory=dict
+    )
+    uncalibrated_types: frozenset[str] = frozenset({"poem", "author_note"})
+    enumeration_separators: tuple[str, ...] = ()
+    enumeration_min_separators: int = 3
+
+
+@dataclass(frozen=True)
+class QaProfile:
+    """Section QA d'un profil de langue (contrat minimal, repli sûr).
+
+    Regroupe les règles **linguistiques** des contrôles déterministes :
+
+    - ``names`` : morphologie/lexique des noms (jetons distinctifs, synonymes) ;
+    - ``numbers`` : lexique de nombres, approximations, unités, sévérité ;
+    - ``ratio`` : bornes par paire/type, types non calibrés, listes.
+
+    Le genre d'accord reste porté par `LanguageProfile.gender_rules` (même
+    section logique). Défaut vide = **repli sûr** : jetons génériques pour les
+    noms, nombres en warning et nombres en lettres ignorés, aucune borne de
+    paire (famille de scripts seulement), aucun contrôle de genre. Une langue
+    sans profil (`other`) ne produit donc jamais de faux positif inventé.
+    """
+
+    names: NameQaRules = field(default_factory=NameQaRules)
+    numbers: NumberQaRules = field(default_factory=NumberQaRules)
+    ratio: RatioQaRules = field(default_factory=RatioQaRules)
 
 
 @dataclass(frozen=True)
@@ -1034,6 +1341,11 @@ class LanguageProfile:
     has_grammatical_gender: bool = False
     # C-3/C-4 : pronoms attendus et marqueurs d'accord de la **cible**.
     gender_rules: GenderRules | None = None
+    # --- Contrat QA déterministe (contrôles names/numbers/ratio) --------------
+    # Section linguistique des contrôles : morphologie/lexique de noms,
+    # nombres (mots/unités/approximations), bornes de ratio par paire/type.
+    # Défaut vide = repli sûr (aucune règle de langue inventée), voir `QaProfile`.
+    qa: QaProfile = field(default_factory=QaProfile)
     # --- F-1 : consignes de traduction par sujet (blocs de prompt) -----------
     # Règles **écrites** du prompt traducteur/réparation, par sujet (arbitrage
     # fidélité/naturalité, voix et temps, idiomes, onomatopées, humour, poésie,
@@ -1161,6 +1473,17 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         notes_label="注释",
         description_template="自动翻译：{title}",
         gendered_source=True,
+        # Contrat QA chinois : approximations/idiomes, unités convertibles et
+        # grammaire des numéraux idéographiques (données de script).
+        qa=QaProfile(
+            numbers=NumberQaRules(
+                skippable_markers=_ZH_NUMBER_SKIPPABLE_MARKERS,
+                unit_factors=_ZH_NUMBER_UNIT_FACTORS,
+                ideographic_digits=_IDEOGRAPHIC_NUMERAL_DIGITS,
+                ideographic_units=_IDEOGRAPHIC_NUMERAL_UNITS,
+                ideographic_stoplist=_IDEOGRAPHIC_NUMERAL_STOPLIST,
+            ),
+        ),
     )
 
 
@@ -1197,6 +1520,14 @@ REGISTRY: dict[str, LanguageProfile] = {
         notes_label="注釈",
         description_template="自動翻訳：{title}",
         gendered_source=True,
+        # Numéraux idéographiques (kanji) : même grammaire de script que zh.
+        qa=QaProfile(
+            numbers=NumberQaRules(
+                ideographic_digits=_IDEOGRAPHIC_NUMERAL_DIGITS,
+                ideographic_units=_IDEOGRAPHIC_NUMERAL_UNITS,
+                ideographic_stoplist=_IDEOGRAPHIC_NUMERAL_STOPLIST,
+            ),
+        ),
     ),
     "fr": LanguageProfile(
         code="fr",
@@ -1230,7 +1561,25 @@ REGISTRY: dict[str, LanguageProfile] = {
         gendered_source=True,
         has_grammatical_gender=True,
         gender_rules=GenderRules(
-            pronouns=_FR_GENDER_PRONOUNS, markers=_FR_GENDER_MARKERS
+            pronouns=_FR_GENDER_PRONOUNS,
+            markers=_FR_GENDER_MARKERS,
+            subject_pronouns=_FR_GENDER_SUBJECT_PRONOUNS,
+            noun_phrase=_FR_GENDER_NOUN_PHRASE_RE,
+            exclusions=_FR_GENDER_EXCLUSIONS,
+        ),
+        # Contrat QA français : jetons de noms (stopwords + morphologie cible),
+        # bornes de ratio mesurées du couple de référence, listes neutralisées.
+        qa=QaProfile(
+            names=NameQaRules(stopwords=_FR_NAME_STOPWORDS, min_distinctive_len=4),
+            ratio=RatioQaRules(
+                bounds_by_source={
+                    "zh-s": _ZH_FR_RATIO_BOUNDS,
+                    "zh-t": _ZH_FR_RATIO_BOUNDS,
+                },
+                uncalibrated_types=frozenset({"poem", "author_note"}),
+                enumeration_separators=(",", "，", "、", ";", "；"),
+                enumeration_min_separators=3,
+            ),
         ),
         # F-1 : le français littéraire se cale sur les temps du passé (le
         # chinois ne marque pas le temps : la cible fixe le temps du récit).
@@ -1273,6 +1622,10 @@ REGISTRY: dict[str, LanguageProfile] = {
         notes_label="Notes",
         description_template="Automatic translation: {title}",
         gendered_source=True,
+        # Contrat QA anglais : jetons de noms ; nombres en warning par défaut.
+        qa=QaProfile(
+            names=NameQaRules(stopwords=_EN_NAME_STOPWORDS, min_distinctive_len=4),
+        ),
     ),
     # --- E-6 : profils déclaratifs (chapitrage latin partagé, T-V, flexions) ---
     # `cleaner` et `segment_rules` restent vides : pas de mot-clé sans mesure
@@ -1775,6 +2128,24 @@ def get_profile(code: str | None) -> LanguageProfile:
     if not normalized:
         return REGISTRY[_FALLBACK_CODE]
     return REGISTRY.get(normalized, REGISTRY[_FALLBACK_CODE])
+
+
+def ratio_bounds_registry() -> dict[
+    tuple[str, str], dict[str, tuple[float, float]]
+]:
+    """Bornes de ratio calibrées, construites depuis les profils **cibles**.
+
+    Chaque profil cible porte ses bornes par code source normalisé
+    (`QaProfile.ratio.bounds_by_source`) ; cette fonction expose le registre
+    `(source, cible) -> {type: bornes}` consommé par `check_ratio`, sans
+    constante de paire dans le code générique. Un profil sans bornes ne
+    contribue rien (repli famille de scripts).
+    """
+    registry: dict[tuple[str, str], dict[str, tuple[float, float]]] = {}
+    for target in REGISTRY.values():
+        for source, bounds in target.qa.ratio.bounds_by_source.items():
+            registry[(source, target.code)] = bounds
+    return registry
 
 
 def fallback_language_codes(**languages: str | None) -> dict[str, str]:
