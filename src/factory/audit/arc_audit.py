@@ -21,7 +21,6 @@ from factory.audit.findings import AuditFinding, AuditResult
 from factory.bible.short_forms import (
     outermost_match_forms,
     present_short_runs,
-    single_distinctive_edge_runs,
 )
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
@@ -125,12 +124,16 @@ def check_term_variants(
     sont des alias **strictement plus courts** que la forme canonique de
     l'entité, un bord contigu de la forme cible portant au moins deux mots
     pleins est admis (`Li Yao` pour `Li Yao le Vautour`, `Peng Hai` pour
-    `Peng Hai, la Lame démoniaque`). Le cas d'un nom cible à deux mots pleins
-    rendu par un seul bord (`Fédération` pour `Fédération de Xingyao`) est admis
-    par `single_distinctive_edge_runs`, sous la même garde stricte et seulement
-    si la forme cible porte au moins trois jetons. Une mention de la forme
-    canonique complète, ou d'un alias de longueur égale ou supérieure, garde le
-    comportement strict : l'inversion et l'omission restent `blocking`.
+    `Peng Hai, la Lame démoniaque`). Une mention de la forme canonique complète,
+    ou d'un alias de longueur égale ou supérieure, garde le comportement strict :
+    l'inversion et l'omission restent `blocking`.
+
+    **Limite conservatrice assumée** : un bord d'un seul mot n'est **pas**
+    toléré. Un nom cible à deux mots pleins rendu par un seul mot
+    (`Fédération` pour `Fédération de Xingyao`) reste donc signalé. Ce choix
+    évite d'accepter une omission partielle (`cerveau` pour
+    `cerveau de cristal`) ou un jeton générique partagé par une autre entité ;
+    ces faux positifs résiduels sont documentés et restent consultables.
     """
     decision_by_entity = (
         dict(decisions)
@@ -167,10 +170,7 @@ def check_term_variants(
             short_runs = present_short_runs(
                 decision, entity, fr, target_language, mode, name_rules, source_forms
             )
-            single_runs = single_distinctive_edge_runs(
-                decision, entity, fr, target_language, mode, name_rules, source_forms
-            )
-            if not full_present and not short_runs and not single_runs:
+            if not full_present and not short_runs:
                 findings.append(
                     AuditFinding(
                         kind="term_variant",
@@ -181,11 +181,10 @@ def check_term_variants(
                 )
                 continue
             others = tuple(f for f in decided_forms if f != decision.target_form)
-            covered_short = (*short_runs, *single_runs)
             strays = term_check.find_stray_forms(
                 decision.target_form,
                 fr,
-                (*others, *covered_short),
+                (*others, *short_runs),
                 target_language=target_language,
                 mode=mode,
                 alias_forms=tuple(aliases_by_entity.get(entity_id, ())),
