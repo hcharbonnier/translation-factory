@@ -109,6 +109,17 @@ describe("ReviewPage flag evidence", () => {
     expect(screen.queryByText(/Quote not found in the translation/)).toBeNull();
   });
 
+  it("highlights every occurrence of the quote", () => {
+    renderRow(segmentWith([reason({ quote: "master" })], "master and master and master"));
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    expect(marks().map((mark) => mark.textContent)).toEqual([
+      "master",
+      "master",
+      "master",
+    ]);
+  });
+
   it("falls back to a case-insensitive match", () => {
     renderRow(segmentWith([reason({ quote: "OLD MASTER" })]));
     fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
