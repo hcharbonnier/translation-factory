@@ -191,6 +191,26 @@ def test_names_synonym_accepted_only_when_profile_declares_it(monkeypatch) -> No
     assert check.passed
 
 
+def test_names_unknown_target_uses_generic_tokens() -> None:
+    """Cible inconnue : repli générique (jeton distinctif), aucun faux positif."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[_entity()],
+        decisions=[_decision()],
+        aliases=[Alias(entity_id="e1", alias_form="Lin Daiyu")],
+    )
+    index = AliasIndex([("Lin Daiyu", "e1")])
+    check = det.check_names(
+        _window(1, _seg("s1", "Lin Daiyu")),
+        {"s1": "Daiyu parla."},
+        bible,
+        index,
+        "xx",
+    )
+    assert check.passed
+
+
 # --- Nombres : composition, décimaux, unités, approximations, sévérité -------
 
 

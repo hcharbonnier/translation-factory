@@ -656,9 +656,10 @@ def check_numbers(
 
     Repli sûr (contrat QA, pas de règle de langue dans ce module) :
 
-    - marqueurs d'**approximation/idiome/ordinal** du profil source (十几,
-      约三百, 九十年代, 第三十年) : le numéral n'est pas une quantité exacte
-      (ou la cible peut l'écrire en lettres) — ignoré ;
+    - marqueurs d'**approximation/idiome/époque** du profil source (十几,
+      约三百, 九十年代, 二十世纪) : le numéral n'est pas une quantité exacte —
+      ignoré ; les **ordinaux** (第三十年) restent lus et la cible les satisfait
+      par sa table de mots ordinaux (« la trentième année ») ou par chiffres ;
     - **unités** convertibles du profil source (三千里 → 3 000 ou 1 500) : la
       valeur brute **ou** convertie satisfait ;
     - cible sans profil (`other`) : contrôle **inerte** (aucun lexique de
@@ -812,7 +813,8 @@ def _name_present(
 
     La forme complète respecte le mode de l'entité (noms propres stricts,
     concepts tolérants) ; le repli des jetons accepte les **formes courtes**
-    (« Daiyu » pour « Lin Daiyu ») et les flexions déclarées par le profil
+    (« Daiyu » pour « Lin Daiyu ») et, lorsque le mode de l'entité le permet
+    (`INFLECTABLE`/`PREFERRED`), les flexions déclarées par le profil
     (`TermRules.inflections`). Les synonymes ne sont admis que s'ils sont
     déclarés par le profil — jamais devinés.
     """
