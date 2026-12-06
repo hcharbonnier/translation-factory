@@ -754,3 +754,66 @@ async def _decision_count(h: Harness) -> int:
     async with h.session_factory() as session:
         total = await session.scalar(select(func.count(TermDecisionRow.id)))
     return int(total or 0)
+
+
+async def _alias_count(h: Harness) -> int:
+    async with h.session_factory() as session:
+        total = await session.scalar(select(func.count(AliasRow.id)))
+    return int(total or 0)
+
+
+async def _quality(harness: Harness, work_id: str = "w1") -> httpx.Response:
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        return await client.get(f"/api/works/{work_id}/bible/quality")
+
+
+async def test_quality_reports_alias_unused_read_only(
+    occurrence_harness: Harness,
+) -> None:
+    """L'audit signale un alias sans occurrence, avec compteurs, sans écrire."""
+    async with occurrence_harness.session_factory() as session:
+        session.add(AliasRow(entity_id=LIN_ID, alias_form="不存在", frequency=0))
+        await session.commit()
+    before = await _alias_count(occurrence_harness)
+
+    response = await _quality(occurrence_harness)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["work_id"] == "w1"
+    assert payload["counts_by_code"]["alias_unused"] == 1
+    assert payload["counts_by_severity"]["warning"] == 1
+    issue = payload["issues"][0]
+    assert issue["code"] == "alias_unused"
+    assert issue["entity_id"] == LIN_ID
+    assert issue["canonical_form"] == LIN
+    assert issue["alias_form"] == "不存在"
+    assert issue["occurrence_count"] == 0
+    assert issue["sample_chapters"] == []
+    assert await _alias_count(occurrence_harness) == before, "aucune écriture"
+
+
+async def test_quality_is_empty_for_clean_corpus(occurrence_harness: Harness) -> None:
+    response = await _quality(occurrence_harness)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["issues"] == []
+    assert payload["counts_by_code"] == {}
+    assert payload["counts_by_severity"] == {}
+    assert payload["truncated"] is False
+
+
+async def test_quality_readable_by_reader(engine, tmp_path) -> None:
+    async with harness(engine, tmp_path, _never_called) as h:
+        await make_user(h.app, "reader1", "readerpass1", "reader")
+        client = h.client()
+        async with client:
+            await login(client, "reader1", "readerpass1")
+            response = await client.get("/api/works/w1/bible/quality")
+        assert response.status_code == 200
+
+
+async def test_quality_unknown_work_404(occurrence_harness: Harness) -> None:
+    response = await _quality(occurrence_harness, work_id="inconnu")
+    assert response.status_code == 404

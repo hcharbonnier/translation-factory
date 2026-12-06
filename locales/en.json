@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T13:54:34.778Z",
+  "generated_at": "2026-12-06T14:20:53.628Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3530,6 +3530,136 @@
       "text": "The reviewer preview failed.",
       "context": "Fallback error of the reviewer preview when the response carries no readable message.",
       "help": "bible.entity"
+    },
+    "bible.tab.quality": {
+      "text": "Data quality",
+      "context": "Tab of the vocabulary page showing read-only warnings about inconsistent bible data (alias ranges, decision validity, target script, nested aliases).",
+      "help": "bible"
+    },
+    "bible.quality.intro": {
+      "text": "Read-only checks for data problems that cause false QA alerts: aliases never used in their chapter range, decisions that start after the first appearance, target forms in an unexpected script, and aliases that only occur inside a longer word. Nothing is fixed automatically.",
+      "context": "Explanatory paragraph at the top of the data quality tab.",
+      "help": "bible"
+    },
+    "bible.quality.loading": {
+      "text": "Running the data quality checks…",
+      "context": "Loading state of the data quality tab while the audit is computed.",
+      "help": "bible"
+    },
+    "bible.quality.error": {
+      "text": "Could not load the data quality report.",
+      "context": "Error state of the data quality tab when the audit request fails.",
+      "help": "bible"
+    },
+    "bible.quality.empty": {
+      "text": "No data quality issue detected.",
+      "context": "Empty state of the data quality tab when the audit found nothing to report.",
+      "help": "bible"
+    },
+    "bible.quality.truncated": {
+      "text": "Some results were capped; the report shows a bounded sample.",
+      "context": "Note shown when the data quality audit hit a scan, sample or issue limit.",
+      "help": "bible"
+    },
+    "bible.quality.severity": {
+      "text": "{count} {severity}",
+      "context": "Counter chip of the data quality tab: number of issues for one severity.",
+      "help": "bible"
+    },
+    "bible.quality.severity.warning": {
+      "text": "warning(s)",
+      "context": "Severity label used by the data quality counters and chips.",
+      "help": "bible"
+    },
+    "bible.quality.severity.error": {
+      "text": "error(s)",
+      "context": "Severity label used by the data quality counters and chips.",
+      "help": "bible"
+    },
+    "bible.quality.code_count": {
+      "text": "{code}: {count}",
+      "context": "Counter chip of the data quality tab: number of issues for one code.",
+      "help": "bible"
+    },
+    "bible.quality.entity_count": {
+      "text": "{count} issue(s)",
+      "context": "Heading of one entity group in the data quality tab, giving its number of issues.",
+      "help": "bible"
+    },
+    "bible.quality.open_entity": {
+      "text": "Open the entity",
+      "context": "Link of the data quality tab opening the entity editor to fix the data manually.",
+      "help": "bible"
+    },
+    "bible.quality.alias": {
+      "text": "alias: {alias}",
+      "context": "Chip of a data quality issue naming the alias concerned.",
+      "help": "bible.alias"
+    },
+    "bible.quality.target": {
+      "text": "target: {target}",
+      "context": "Chip of a data quality issue naming the current target form concerned.",
+      "help": "bible.targetForm"
+    },
+    "bible.quality.detail.unused": {
+      "text": "This alias never appears in its declared chapter range.",
+      "context": "Detail of the alias_unused data quality issue.",
+      "help": "bible.alias"
+    },
+    "bible.quality.detail.outside": {
+      "text": "Only {count} occurrence(s) outside the range; sample chapters: {chapters}.",
+      "context": "Detail of the occurrence_outside_alias_range data quality issue.",
+      "help": "bible.alias"
+    },
+    "bible.quality.detail.nested": {
+      "text": "{count} occurrence(s), always inside a longer word.",
+      "context": "Detail of the alias_nested_in_longer_word data quality issue.",
+      "help": "bible.alias"
+    },
+    "bible.quality.detail.decision": {
+      "text": "First appearance at chapter {first}; decision valid from chapter {valid_from}.",
+      "context": "Detail of the decision_starts_after_first_use data quality issue.",
+      "help": "bible.bounds"
+    },
+    "bible.quality.detail.foreign": {
+      "text": "Target form “{target}” contains {count} letter(s) outside the expected script.",
+      "context": "Detail of the target_form_foreign_script data quality issue.",
+      "help": "bible.targetForm"
+    },
+    "bible.quality.detail.empty": {
+      "text": "The target form is empty.",
+      "context": "Detail of the target_form_empty data quality issue.",
+      "help": "bible.targetForm"
+    },
+    "bible.quality.code.alias_unused": {
+      "text": "Unused alias",
+      "context": "Label of the alias_unused data quality issue code.",
+      "help": "bible.alias"
+    },
+    "bible.quality.code.occurrence_outside_alias_range": {
+      "text": "Alias outside its range",
+      "context": "Label of the occurrence_outside_alias_range data quality issue code.",
+      "help": "bible.alias"
+    },
+    "bible.quality.code.decision_starts_after_first_use": {
+      "text": "Decision starts late",
+      "context": "Label of the decision_starts_after_first_use data quality issue code.",
+      "help": "bible.bounds"
+    },
+    "bible.quality.code.target_form_foreign_script": {
+      "text": "Foreign target script",
+      "context": "Label of the target_form_foreign_script data quality issue code.",
+      "help": "bible.targetForm"
+    },
+    "bible.quality.code.alias_nested_in_longer_word": {
+      "text": "Nested alias",
+      "context": "Label of the alias_nested_in_longer_word data quality issue code.",
+      "help": "bible.alias"
+    },
+    "bible.quality.code.target_form_empty": {
+      "text": "Empty target form",
+      "context": "Label of the target_form_empty data quality issue code.",
+      "help": "bible.targetForm"
     },
     "review.title": {
       "text": "Review",

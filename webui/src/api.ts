@@ -269,6 +269,39 @@ export interface BibleData {
   unknown_gender_count: number;
 }
 
+/** Code stable d'un défaut de donnée de bible (l'interface porte le libellé). */
+export type BibleQualityCode =
+  | "alias_unused"
+  | "occurrence_outside_alias_range"
+  | "decision_starts_after_first_use"
+  | "target_form_foreign_script"
+  | "alias_nested_in_longer_word"
+  | "target_form_empty";
+
+/** Un défaut de donnée de bible, borné et sans texte source (lecture seule). */
+export interface BibleQualityIssue {
+  code: string;
+  severity: string;
+  entity_id: string;
+  canonical_form: string;
+  target_form: string | null;
+  alias_form: string | null;
+  chapter_from: number | null;
+  chapter_to: number | null;
+  occurrence_count: number;
+  sample_chapters: number[];
+  message: string;
+}
+
+/** Rapport borné de qualité des données de bible (aucune écriture). */
+export interface BibleQuality {
+  work_id: string;
+  issues: BibleQualityIssue[];
+  counts_by_code: Record<string, number>;
+  counts_by_severity: Record<string, number>;
+  truncated: boolean;
+}
+
 export interface Impact {
   stale_chapters: number[];
   chapter_count: number;

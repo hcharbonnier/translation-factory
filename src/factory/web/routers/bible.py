@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.bible import edit as edit_mod
 from factory.bible import occurrences as occurrences_mod
+from factory.bible import quality as quality_mod
 from factory.bible import rename as rename_mod
 from factory.bible import synonyms as synonyms_mod
 from factory.bible.edit import EntityNotFound, InvalidEdit, RowNotFound, VersionConflict, alias_index_of
@@ -48,6 +49,8 @@ from factory.web.schemas import (
     AliasOut,
     BibleEditOut,
     BibleOut,
+    BibleQualityIssueOut,
+    BibleQualityOut,
     DecisionDiffOut,
     DecisionEditOut,
     DecisionEditRequest,
@@ -407,6 +410,55 @@ async def get_bible(
         unknown_gender_count=sum(
             1 for e in bible.entities if e.gender in (None, "unknown")
         ),
+    )
+
+
+@router.get("/works/{work_id}/bible/quality", response_model=BibleQualityOut)
+async def get_bible_quality(
+    work_id: str, request: Request, auth: Viewer, session: DbSession
+) -> BibleQualityOut:
+    """Audit de qualité des données de bible (lecture seule, borné).
+
+    Signale les alias inutilisés ou hors plage, les décisions qui commencent
+    après la première occurrence, les formes cibles d'un script étranger au
+    profil cible et les alias toujours imbriqués dans un mot plus long. Aucune
+    écriture, aucune correction automatique : le rapport est une donnée de
+    comparaison. Un profil de langue inconnu rend les contrôles correspondants
+    inertes.
+    """
+    del auth
+    bible, _ = await bible_for_proposals(session, work_id, _settings_of(request))
+    work_row = await session.get(WorkRow, work_id)
+    if work_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    report = await quality_mod.audit_bible_quality(
+        session,
+        work_id,
+        work_row.source_language,
+        work_row.target_language,
+        bible,
+    )
+    return BibleQualityOut(
+        work_id=report.work_id,
+        issues=[
+            BibleQualityIssueOut(
+                code=issue.code,
+                severity=issue.severity,
+                entity_id=issue.entity_id,
+                canonical_form=issue.canonical_form,
+                target_form=issue.target_form,
+                alias_form=issue.alias_form,
+                chapter_from=issue.chapter_from,
+                chapter_to=issue.chapter_to,
+                occurrence_count=issue.occurrence_count,
+                sample_chapters=list(issue.sample_chapters),
+                message=issue.message,
+            )
+            for issue in report.issues
+        ],
+        counts_by_code=report.counts_by_code,
+        counts_by_severity=report.counts_by_severity,
+        truncated=report.truncated,
     )
 
 

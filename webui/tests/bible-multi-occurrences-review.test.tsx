@@ -6,6 +6,7 @@ import type {
   BibleData,
   BibleEntity,
   BibleEntityDetail,
+  BibleQuality,
   EntityOccurrences,
   SynonymsMulti,
   TermReview,
@@ -104,6 +105,53 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+function emptyQuality(): BibleQuality {
+  return {
+    work_id: "w1",
+    issues: [],
+    counts_by_code: {},
+    counts_by_severity: {},
+    truncated: false,
+  };
+}
+
+function qualityFixture(): BibleQuality {
+  return {
+    work_id: "w1",
+    issues: [
+      {
+        code: "alias_unused",
+        severity: "warning",
+        entity_id: "e1",
+        canonical_form: "Lin",
+        target_form: "Lin Xuan",
+        alias_form: "Ghost alias",
+        chapter_from: 1,
+        chapter_to: 2,
+        occurrence_count: 0,
+        sample_chapters: [],
+        message: "Alias 'Ghost alias' has no occurrence.",
+      },
+      {
+        code: "occurrence_outside_alias_range",
+        severity: "warning",
+        entity_id: "e2",
+        canonical_form: "Ghost",
+        target_form: null,
+        alias_form: "Old name",
+        chapter_from: 1,
+        chapter_to: 1,
+        occurrence_count: 3,
+        sample_chapters: [4, 5],
+        message: "Alias 'Old name' only occurs outside chapters 1-1.",
+      },
+    ],
+    counts_by_code: { alias_unused: 1, occurrence_outside_alias_range: 1 },
+    counts_by_severity: { warning: 2 },
+    truncated: false,
+  };
+}
+
 function occurrencesPage(offset: number): EntityOccurrences {
   if (offset === 0) {
     return {
@@ -169,6 +217,7 @@ interface Handlers {
   synonyms?: () => Response;
   occurrences?: (offset: number) => Response;
   review?: () => Response;
+  quality?: () => Response;
 }
 
 function installApi(handlers: Handlers = {}) {
@@ -194,6 +243,9 @@ function installApi(handlers: Handlers = {}) {
     if (path === "/api/locales") return json({ locales: [] });
     if (path === "/api/works/w1" && method === "GET") return json(WORK);
     if (path === "/api/works/w1/bible" && method === "GET") return json(bible());
+    if (path === "/api/works/w1/bible/quality" && method === "GET") {
+      return (handlers.quality ?? (() => json(emptyQuality())))();
+    }
     if (path === "/api/works/w1/bible/entities/e1" && method === "GET") return json(detail());
     if (
       path === "/api/works/w1/bible/entities/e1/synonyms/multi" &&
@@ -487,5 +539,46 @@ describe("entity and gender filters", () => {
     expect(await screen.findByText("No entity matches the current filters.")).toBeTruthy();
     // Server says 1, but null/empty/unknown is 3.
     expect(screen.getByText("3 entities have an unknown gender.")).toBeTruthy();
+  });
+});
+
+describe("data quality panel", () => {
+  it("renders issues grouped by entity with counts, code labels and entity links", async () => {
+    setup("/works/w1/bible", { quality: () => json(qualityFixture()) });
+
+    fireEvent.click(await screen.findByRole("tab", { name: /Data quality/ }));
+
+    expect(await screen.findByText("Unused alias: 1")).toBeTruthy();
+    expect(screen.getByText("Alias outside its range: 1")).toBeTruthy();
+    expect(screen.getByText("2 warning(s)")).toBeTruthy();
+    expect(screen.getAllByText("Unused alias").length).toBeGreaterThan(1);
+    expect(screen.getAllByText("Alias outside its range").length).toBeGreaterThan(1);
+    expect(screen.getByText("Lin")).toBeTruthy();
+    expect(screen.getByText("Ghost")).toBeTruthy();
+    expect(screen.getByText("This alias never appears in its declared chapter range.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Only 3 occurrence(s) outside the range; sample chapters: 4, 5.",
+      ),
+    ).toBeTruthy();
+
+    const links = screen.getAllByRole("link", { name: "Open the entity" });
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/works/w1/bible/e1",
+      "/works/w1/bible/e2",
+    ]);
+
+    // No auto-fix: the panel only links to the editor.
+    expect(screen.queryByRole("button", { name: /fix/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /apply/i })).toBeNull();
+  });
+
+  it("shows the empty state when the audit is clean", async () => {
+    setup("/works/w1/bible", { quality: () => json(emptyQuality()) });
+
+    fireEvent.click(await screen.findByRole("tab", { name: /Data quality/ }));
+
+    expect(await screen.findByText("No data quality issue detected.")).toBeTruthy();
+    expect(screen.queryByText(/warning/)).toBeNull();
   });
 });

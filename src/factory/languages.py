@@ -1266,6 +1266,11 @@ class LanguageProfile:
     # kana), « cyrillic », … ; `None` = script inconnu (profil « other »), le
     # contrôle `target_script` est alors inerte. Vocabulaire : qa.generic.
     script: str | None = None
+    # Scripts attendus dans une **forme cible** (données de profil, jamais une
+    # règle de langue codée dans l'audit de bible). Vide = contrôle inerte
+    # (profil inconnu, aucune attente inventée). Les familles sont les clés de
+    # `SCRIPT_CHAR_CLASSES` ; un profil bilingue peut en déclarer plusieurs.
+    expected_scripts: tuple[str, ...] = ()
     # Sens d'écriture : ``ltr`` par défaut, ``rtl`` pour l'arabe (et l'hébreu
     # si un profil est ajouté). Métadonnée déclarative : la typographie ne
     # réordonne jamais le texte — le rendu RTL relève du format de sortie.
@@ -1446,6 +1451,7 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         code=code,
         name=name,
         script="han",
+        expected_scripts=("han",),
         is_cjk=True,
         space_aware=False,
         chapter_rules=(ChapterRule(_ZH_CHAPTER_RE, chinese_to_int),),
@@ -1497,6 +1503,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="ja",
         name="japonais",
         script="japanese",
+        expected_scripts=("han", "kana"),
         is_cjk=True,
         space_aware=False,
         chapter_rules=(ChapterRule(_JA_CHAPTER_RE, chinese_to_int),),
@@ -1533,6 +1540,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="fr",
         name="français",
         script="latin",
+        expected_scripts=("latin",),
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(
@@ -1597,6 +1605,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="en",
         name="anglais",
         script="latin",
+        expected_scripts=("latin",),
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(
@@ -1635,6 +1644,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="de",
         name="allemand",
         script="latin",
+        expected_scripts=("latin",),
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(
@@ -1681,6 +1691,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="es",
         name="espagnol",
         script="latin",
+        expected_scripts=("latin",),
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(
@@ -1722,6 +1733,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="it",
         name="italien",
         script="latin",
+        expected_scripts=("latin",),
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(
@@ -1763,6 +1775,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="pt",
         name="portugais",
         script="latin",
+        expected_scripts=("latin",),
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(
@@ -1804,6 +1817,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="ru",
         name="russe",
         script="cyrillic",
+        expected_scripts=("cyrillic",),
         is_cjk=False,
         space_aware=True,
         chapter_rules=(ChapterRule(_RU_CHAPTER_RE, _latin_to_int),),
@@ -1845,6 +1859,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="ko",
         name="coréen",
         script="korean",
+        expected_scripts=("hangul",),
         is_cjk=False,
         space_aware=True,
         chapter_rules=(ChapterRule(_KO_CHAPTER_RE, _latin_to_int),),
@@ -1880,6 +1895,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="ar",
         name="arabe",
         script="arabic",
+        expected_scripts=("arabic",),
         direction=DIRECTION_RTL,
         is_cjk=False,
         space_aware=True,
@@ -1918,6 +1934,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         code="hi",
         name="hindi",
         script="devanagari",
+        expected_scripts=("devanagari",),
         is_cjk=False,
         space_aware=True,
         dialog_quotes=("\u201c", "\u201d", "\u2018", "\u2019", '"'),
@@ -2176,6 +2193,21 @@ def pseudonyms_for(code: str | None) -> tuple[str, ...]:
 # ---------------------------------------------------------------------------
 # Variantes orthographiques et index d'alias (D-2 : règles par script).
 # ---------------------------------------------------------------------------
+
+# Données de script (pas une règle de langue) : classe de caractères Unicode
+# par famille déclarée. L'audit de qualité de bible s'en sert pour vérifier
+# qu'une forme cible n'emprunte pas un autre script que ceux attendus par le
+# profil de langue cible (voir `LanguageProfile.expected_scripts`). Une famille
+# inconnue n'est jamais inventée : le profil la déclare ou le contrôle s'abstient.
+SCRIPT_CHAR_CLASSES: dict[str, str] = {
+    "latin": "A-Za-z\u00c0-\u024f\u1e00-\u1eff",
+    "han": "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff",
+    "kana": "\u3040-\u30ff",
+    "hangul": "\u1100-\u11ff\u3130-\u318f\uac00-\ud7af",
+    "cyrillic": "\u0400-\u04ff",
+    "arabic": "\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff",
+    "devanagari": "\u0900-\u097f",
+}
 
 # Scripts **sans espaces** (han + kana) : les mots s'y collent, la correspondance
 # y reste une sous-chaîne et la clé de compaction y efface les espaces

@@ -385,6 +385,41 @@ class EntityOccurrencesOut(BaseModel):
     items: list[EntityOccurrenceOut] = []
 
 
+class BibleQualityIssueOut(BaseModel):
+    """Un défaut de donnée de bible (lecture seule, avertissement).
+
+    `sample_chapters` est un échantillon borné de chapitres (jamais une liste
+    complète), `occurrence_count` une mesure de la surface concernée. Aucun texte
+    source n'est transmis : seul le libellé court `message` l'est.
+    """
+
+    code: str
+    severity: str
+    entity_id: str
+    canonical_form: str
+    target_form: str | None = None
+    alias_form: str | None = None
+    chapter_from: int | None = None
+    chapter_to: int | None = None
+    occurrence_count: int = 0
+    sample_chapters: list[int] = []
+    message: str
+
+
+class BibleQualityOut(BaseModel):
+    """Rapport borné de qualité des données de bible (lecture seule).
+
+    `counts_by_code`/`counts_by_severity` portent sur les `issues` rendues (la
+    liste est plafonnée) ; `truncated` signale qu'une borne a été atteinte.
+    """
+
+    work_id: str
+    issues: list[BibleQualityIssueOut] = []
+    counts_by_code: dict[str, int] = {}
+    counts_by_severity: dict[str, int] = {}
+    truncated: bool = False
+
+
 class TermReviewRequest(BaseModel):
     """Décision modifiée à soumettre au relecteur (aperçu, **sans écriture**).
 

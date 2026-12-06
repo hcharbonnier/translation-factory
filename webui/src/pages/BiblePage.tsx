@@ -10,6 +10,8 @@ import {
   type BibleData,
   type BibleEntity,
   type BibleEntityDetail,
+  type BibleQuality,
+  type BibleQualityIssue,
   type EntityOccurrences,
   type Impact,
   type Job,
@@ -802,13 +804,168 @@ export function EntityEditor({
   );
 }
 
-type BibleTab = "entites" | "matrice" | "relations" | "style";
+type BibleTab = "entites" | "matrice" | "relations" | "style" | "quality";
+
+const QUALITY_CODE_LABEL: Record<string, string> = {
+  alias_unused: "bible.quality.code.alias_unused",
+  occurrence_outside_alias_range: "bible.quality.code.occurrence_outside_alias_range",
+  decision_starts_after_first_use: "bible.quality.code.decision_starts_after_first_use",
+  target_form_foreign_script: "bible.quality.code.target_form_foreign_script",
+  alias_nested_in_longer_word: "bible.quality.code.alias_nested_in_longer_word",
+  target_form_empty: "bible.quality.code.target_form_empty",
+};
+
+function QualityPanel({
+  workId,
+  data,
+  loading,
+  error,
+}: {
+  workId: string;
+  data: BibleQuality | undefined;
+  loading: boolean;
+  error: boolean;
+}) {
+  const { t } = useI18n();
+  const codeLabel = (code: string) => {
+    const key = QUALITY_CODE_LABEL[code] ?? `bible.quality.code.${code}`;
+    const text = t(key);
+    return text === key ? code : text;
+  };
+  const severityTone = (severity: string) =>
+    severity === "error" ? "danger" : severity === "warning" ? "warn" : "neutral";
+
+  const groups = new Map<string, BibleQualityIssue[]>();
+  for (const issue of data?.issues ?? []) {
+    const current = groups.get(issue.entity_id) ?? [];
+    current.push(issue);
+    groups.set(issue.entity_id, current);
+  }
+
+  const details = (issue: BibleQualityIssue) => {
+    switch (issue.code) {
+      case "alias_unused":
+        return t("bible.quality.detail.unused");
+      case "occurrence_outside_alias_range":
+        return t("bible.quality.detail.outside", {
+          count: issue.occurrence_count,
+          chapters: issue.sample_chapters.join(", ") || "—",
+        });
+      case "alias_nested_in_longer_word":
+        return t("bible.quality.detail.nested", { count: issue.occurrence_count });
+      case "decision_starts_after_first_use":
+        return t("bible.quality.detail.decision", {
+          first: issue.chapter_from ?? "—",
+          valid_from: issue.chapter_to ?? "—",
+        });
+      case "target_form_foreign_script":
+        return t("bible.quality.detail.foreign", {
+          target: issue.target_form ?? "—",
+          count: issue.occurrence_count,
+        });
+      case "target_form_empty":
+        return t("bible.quality.detail.empty");
+      default:
+        return issue.message;
+    }
+  };
+
+  return (
+    <div>
+      <p className="mb-3 flex items-center gap-1 text-sm text-ink-soft">
+        {t("bible.quality.intro")}
+        <HelpTip topic="bible" />
+      </p>
+      {loading && <p className="text-sm text-ink-mute">{t("bible.quality.loading")}</p>}
+      {error && (
+        <ErrorNote hint={t("bible.error.check_field")}>{t("bible.quality.error")}</ErrorNote>
+      )}
+      {data && data.issues.length === 0 && (
+        <HelpNote tone="success" topic="bible">
+          {t("bible.quality.empty")}
+        </HelpNote>
+      )}
+      {data && data.issues.length > 0 && (
+        <>
+          <div className="mb-4 flex flex-wrap gap-2">
+            {Object.entries(data.counts_by_severity)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([severity, count]) => (
+                <Chip key={`severity-${severity}`} tone={severityTone(severity)}>
+                  {t("bible.quality.severity", {
+                    severity: t(`bible.quality.severity.${severity}`),
+                    count,
+                  })}
+                </Chip>
+              ))}
+            {Object.entries(data.counts_by_code)
+              .sort(([a], [b]) => codeLabel(a).localeCompare(codeLabel(b)))
+              .map(([code, count]) => (
+                <Chip key={`code-${code}`} tone="neutral">
+                  {t("bible.quality.code_count", { code: codeLabel(code), count })}
+                </Chip>
+              ))}
+          </div>
+          <ul className="space-y-3">
+            {Array.from(groups.entries()).map(([entityId, issues]) => {
+              const canonical = issues[0]?.canonical_form ?? entityId;
+              return (
+                <li
+                  key={entityId}
+                  className="rounded-control border border-line bg-surface-2 px-3 py-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-ink">{canonical}</span>
+                    <Chip tone="neutral">
+                      {t("bible.quality.entity_count", { count: issues.length })}
+                    </Chip>
+                    <Link
+                      className="ms-auto text-xs underline"
+                      to={`/works/${workId}/bible/${entityId}`}
+                    >
+                      {t("bible.quality.open_entity")}
+                    </Link>
+                  </div>
+                  <ul className="mt-1.5 space-y-1.5">
+                    {issues.map((issue, index) => (
+                      <li
+                        key={`${issue.code}-${issue.alias_form ?? ""}-${index}`}
+                        className="flex flex-wrap items-start gap-2 text-sm"
+                      >
+                        <Chip tone={severityTone(issue.severity)}>{codeLabel(issue.code)}</Chip>
+                        {issue.alias_form && (
+                          <Chip tone="accent">
+                            {t("bible.quality.alias", { alias: issue.alias_form })}
+                          </Chip>
+                        )}
+                        {issue.target_form && (
+                          <Chip tone="neutral">
+                            {t("bible.quality.target", { target: issue.target_form })}
+                          </Chip>
+                        )}
+                        <span className="text-xs text-ink-soft">{details(issue)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              );
+            })}
+          </ul>
+          {data.truncated && (
+            <p className="mt-3 text-xs text-ink-mute">{t("bible.quality.truncated")}</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 const TABS: { key: BibleTab; labelKey: string; topic: string; panelId: string }[] = [
   { key: "entites", labelKey: "bible.tab.entities", topic: "bible.entity", panelId: "bible-panel-entites" },
   { key: "matrice", labelKey: "bible.tab.address", topic: "bible.address", panelId: "bible-panel-matrice" },
   { key: "relations", labelKey: "bible.tab.relations", topic: "bible.relations", panelId: "bible-panel-relations" },
   { key: "style", labelKey: "bible.tab.style", topic: "bible.style", panelId: "bible-panel-style" },
+  { key: "quality", labelKey: "bible.tab.quality", topic: "bible", panelId: "bible-panel-quality" },
 ];
 
 export function BiblePage() {
@@ -843,6 +1000,12 @@ export function BiblePage() {
   const bible = useQuery({
     queryKey: ["bible", workId],
     queryFn: () => api<BibleData>(`/works/${workId}/bible`),
+  });
+
+  const quality = useQuery({
+    queryKey: ["bible-quality", workId],
+    queryFn: () => api<BibleQuality>(`/works/${workId}/bible/quality`),
+    enabled: tab === "quality",
   });
 
   if (bible.isLoading) {
@@ -1396,6 +1559,22 @@ export function BiblePage() {
             canEdit={canEdit}
           />
         </Panel>
+        </div>
+      )}
+      {tab === "quality" && (
+        <div
+          role="tabpanel"
+          id="bible-panel-quality"
+          aria-labelledby="bible-panel-quality-tab"
+        >
+          <Panel>
+            <QualityPanel
+              workId={workId}
+              data={quality.data}
+              loading={quality.isLoading}
+              error={quality.isError}
+            />
+          </Panel>
         </div>
       )}
     </WorkLayout>
