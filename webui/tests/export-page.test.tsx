@@ -154,6 +154,13 @@ function setup(state: State): RecordedCall[] {
   return calls;
 }
 
+/** Laisse les requetes initiales se resoudre sous minuteurs simules. */
+async function flushInitialQueries(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  });
+}
+
 beforeEach(() => {
   vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
 });
@@ -204,6 +211,29 @@ describe("ExportPage download safeguards", () => {
     expect(screen.getByText(/No downloadable file for this export yet/i)).toBeTruthy();
   });
 
+  it("stops polling when a terminal export arrives without any result", async () => {
+    vi.useFakeTimers();
+    try {
+      const state = {
+        work: makeWork({
+          jobs: [makeExportJob({ status: "done", result: null })],
+        }),
+      };
+      const calls = setup(state);
+      await flushInitialQueries();
+      expect(screen.getByText(/No downloadable file for this export yet/i)).toBeTruthy();
+
+      const workCalls = () => calls.filter((call) => call.path === "/api/works/w1").length;
+      const settled = workCalls();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12000);
+      });
+      expect(workCalls()).toBe(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("polls a running export, then stops once the job is terminal", async () => {
     vi.useFakeTimers();
     try {
@@ -214,9 +244,7 @@ describe("ExportPage download safeguards", () => {
 
       // Laisse les requetes initiales (auth, locales, oeuvre) se resoudre : les
       // microtaches sont reelles, seuls les minuteurs sont simules.
-      await act(async () => {
-        for (let i = 0; i < 10; i += 1) await Promise.resolve();
-      });
+      await flushInitialQueries();
       expect(screen.getByText(/Job #7/)).toBeTruthy();
       expect(screen.queryByRole("link", { name: /Download the EPUB/i })).toBeNull();
 
@@ -228,7 +256,10 @@ describe("ExportPage download safeguards", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(4000);
         // Le fetch declenche par l'intervalle est asynchrone : laisser ses
-        // microtaches se resoudre avant d'observer le DOM.
+        // microtaches se resoudre, puis purger le minuteur du scheduler React
+        // avant d'observer le DOM.
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(1);
         for (let i = 0; i < 10; i += 1) await Promise.resolve();
       });
       const epub = screen.getByRole("link", { name: /Download the EPUB/i });
