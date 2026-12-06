@@ -227,8 +227,8 @@ def test_numbers_approximation_is_skipped() -> None:
     assert check.passed
 
 
-def test_numbers_ordinal_year_is_skipped() -> None:
-    """Un ordinal (第三十年) peut être rendu en lettres : pas de faux positif."""
+def test_numbers_ordinal_year_is_accepted() -> None:
+    """Un ordinal (第三十年 → « la trentième année ») satisfait la valeur."""
     check = det.check_numbers(
         _window(1, _seg("s1", "他第三十年回来了。")),
         {"s1": "Il revint la trentième année."},

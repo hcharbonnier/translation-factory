@@ -322,8 +322,9 @@ _EN_NAME_STOPWORDS: frozenset[str] = frozenset(
 #: Marqueurs d'approximation/idiome **sources** : un numéral qui les jouxte ne
 #: porte pas une quantité exacte (十几 ≈ « une dizaine », 三百多 ≈ « plus de
 #: trois cents », 约三百 ≈ « environ trois cents », 九十年代 ≈ « les années 90 »).
-#: Les ordinaux (第…) relèvent du même repli : une cible peut les rendre en
-#: toutes lettres (« la vingtième année ») sans chiffre — jamais de faux positif.
+#: Les ordinaux (第…) ne sont **pas** ignorés : la cible les rend par des mots
+#: ordinaux déclarés dans son lexique (`_FR_NUMBER_WORDS`), ce qui évite le faux
+#: positif « la vingtième année » sans perdre les numéros de chapitre.
 #: Data du profil `zh` ; jamais une liste dans le contrôle générique.
 _ZH_NUMBER_SKIPPABLE_MARKERS: tuple[str, ...] = (
     "几",
@@ -339,7 +340,6 @@ _ZH_NUMBER_SKIPPABLE_MARKERS: tuple[str, ...] = (
     "前後",
     "来",
     "來",
-    "第",
     "年代",
     "世纪",
     "世紀",
@@ -537,6 +537,17 @@ _FR_NUMBER_WORDS: dict[str, int] = {
     "soixante": 60, "soixante-dix": 70, "quatre-vingts": 80,
     "quatre-vingt": 80, "quatre-vingt-dix": 90,
     "cent": 100, "cents": 100, "mille": 1000,
+    # Ordinaux (années, rangs) : une cible peut rendre « 第20年 » par « la
+    # vingtième année » — même valeur, pas de faux positif.
+    "premier": 1, "première": 1, "second": 2, "seconde": 2,
+    "deuxième": 2, "troisième": 3, "quatrième": 4, "cinquième": 5,
+    "sixième": 6, "septième": 7, "huitième": 8, "neuvième": 9, "dixième": 10,
+    "onzième": 11, "douzième": 12, "treizième": 13, "quatorzième": 14,
+    "quinzième": 15, "seizième": 16, "dix-septième": 17, "dix-huitième": 18,
+    "dix-neuvième": 19, "vingtième": 20, "trentième": 30, "quarantième": 40,
+    "cinquantième": 50, "soixantième": 60, "soixante-dixième": 70,
+    "quatre-vingtième": 80, "quatre-vingt-dixième": 90,
+    "centième": 100, "millième": 1000,
 }
 _EN_NUMBER_WORDS: dict[str, int] = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
@@ -546,6 +557,14 @@ _EN_NUMBER_WORDS: dict[str, int] = {
     "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
     "seventy": 70, "eighty": 80, "ninety": 90,
     "hundred": 100, "thousand": 1000,
+    # Ordinaux (années, rangs) : « the twentieth year » satisfait 20.
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+    "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+    "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14,
+    "fifteenth": 15, "sixteenth": 16, "seventeenth": 17, "eighteenth": 18,
+    "nineteenth": 19, "twentieth": 20, "thirtieth": 30, "fortieth": 40,
+    "fiftieth": 50, "sixtieth": 60, "seventieth": 70, "eightieth": 80,
+    "ninetieth": 90, "hundredth": 100, "thousandth": 1000,
 }
 
 
