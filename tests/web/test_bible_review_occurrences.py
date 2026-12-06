@@ -15,19 +15,21 @@ from typing import Any
 
 import httpx
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import AuditLog, Translation
 from factory.db.orm import Entity as EntityRow
+from factory.db.orm import LlmRole as LlmRoleRow
 from factory.db.orm import TermDecision as TermDecisionRow
+from factory.db.orm import Work as WorkRow
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, segment_id, source_hash
 from factory.orchestration.manager import JobManager
 from factory.prepass.reduce import entity_id
 from factory.web.app import create_app
 from tests.helpers import build_stub_gateway, make_transport
-from tests.web.conftest import login, seed_llm_config
+from tests.web.conftest import login, make_user, seed_llm_config
 
 LIN = "林黛玉"
 LIN_ID = entity_id("w1", LIN)
@@ -165,7 +167,11 @@ class Harness:
 
 @asynccontextmanager
 async def harness(
-    engine: Any, tmp_path: Any, handler: Callable[[str, dict], Any]
+    engine: Any,
+    tmp_path: Any,
+    handler: Callable[[str, dict], Any],
+    *,
+    seed_roles: bool = True,
 ) -> AsyncIterator[Harness]:
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -186,7 +192,8 @@ async def harness(
         session_factory, gateway_factory=gateway_factory, poll_interval=0.05
     )
     app = create_app(session_factory, cookie_secure=False, orchestrator=manager)
-    await seed_llm_config(session_factory)
+    if seed_roles:
+        await seed_llm_config(session_factory)
     async with app.router.lifespan_context(app):
         await _seed_corpus(session_factory)
         yield Harness(app, session_factory)
@@ -235,6 +242,28 @@ async def test_occurrences_order_anchors_and_titles(occurrence_harness: Harness)
         assert item["excerpt"][item["match_start"] : item["match_end"]] == item["form"]
     assert payload["items"][0]["chapter_title"] == "Chapitre 1"
     assert payload["items"][3]["chapter_title"] == "Chapitre 2"
+    assert {item["form"] for item in payload["items"]} == {LIN, "黛玉"}
+
+
+async def test_occurrences_total_cap_sets_truncated(
+    occurrence_harness: Harness, monkeypatch
+) -> None:
+    """Le comptage s'arrête au plafond et `truncated` le signale."""
+    import factory.bible.occurrences as occurrences_mod
+
+    monkeypatch.setattr(occurrences_mod, "OCCURRENCE_TOTAL_CAP", 2)
+    payload = await _occurrences(occurrence_harness, LIN_ID)
+    assert payload["total"] == 2
+    assert payload["truncated"] is True
+    assert len(payload["items"]) == 2
+
+
+async def test_occurrences_does_not_require_translator_role(engine, tmp_path) -> None:
+    """La lecture source ne dépend d'aucun rôle LLM (pas de `translator` requis)."""
+    async with harness(engine, tmp_path, _never_called, seed_roles=False) as h:
+        payload = await _occurrences(h, LIN_ID)
+    assert payload["total"] == 6
+    assert payload["items"][0]["form"] == LIN
 
 
 async def test_occurrences_per_chapter_limit(occurrence_harness: Harness) -> None:
@@ -407,6 +436,42 @@ async def test_review_council_correction_is_advisory_only(engine, tmp_path) -> N
         assert forms == ["Lin Daiyu"], "la correction reste un avis (D-N8)"
 
 
+async def test_review_meaningful_policy_routes_to_council(engine, tmp_path) -> None:
+    """La politique `meaningful` du projet entre dans le routage de l'aperçu.
+
+    Une translittération sur un personnage laisse ouverte la question du sens :
+    même si le relecteur approuve, le conseil est saisi. Sa correction reste un
+    avis, et la décision humaine n'est pas réécrite.
+    """
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            return _council_correction(model, body)
+        return _reviewer_agree(model, body)
+
+    async with harness(engine, tmp_path, handler) as h:
+        async with h.session_factory() as session:
+            work = await session.get(WorkRow, "w1")
+            assert work is not None
+            work.translation_policy = {"characters": "meaningful"}
+            await session.commit()
+        response = await _review(h, {"strategie": "namer : transliterate"})
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["agree"] is True
+        assert payload["council_target_form"] == "Lin Daiyu, la Perle"
+        async with h.session_factory() as session:
+            row = (
+                await session.execute(
+                    select(TermDecisionRow).where(TermDecisionRow.entity_id == LIN_ID)
+                )
+            ).scalar_one()
+        assert row.auteur == "human"
+        assert row.target_form == "Lin Daiyu"
+        assert row.strategie == "namer : transliterate"
+
+
 async def test_review_without_current_decision_400(engine, tmp_path) -> None:
     async with harness(engine, tmp_path, _never_called) as h:
         client = h.client()
@@ -433,6 +498,37 @@ async def test_review_unknown_entity_404(engine, tmp_path) -> None:
         assert response.status_code == 404
 
 
+async def test_review_requires_csrf(engine, tmp_path) -> None:
+    """L'aperçu est une action d'écriture d'audit : CSRF exigé."""
+    async with harness(engine, tmp_path, _reviewer_agree) as h:
+        client = h.client()
+        async with client:
+            await login(client, "admin", "admin")
+            response = await client.post(
+                f"/api/works/w1/bible/entities/{LIN_ID}/review", json={}
+            )
+        assert response.status_code == 403
+
+
+async def test_occurrences_viewer_review_editor_only(engine, tmp_path) -> None:
+    """Occurrences lisibles par un `reader`, aperçu réservé à `editor`."""
+    async with harness(engine, tmp_path, _never_called) as h:
+        await make_user(h.app, "reader1", "readerpass1", "reader")
+        client = h.client()
+        async with client:
+            headers = await login(client, "reader1", "readerpass1")
+            occurrences = await client.get(
+                f"/api/works/w1/bible/entities/{LIN_ID}/occurrences"
+            )
+            assert occurrences.status_code == 200
+            review = await client.post(
+                f"/api/works/w1/bible/entities/{LIN_ID}/review",
+                headers=headers,
+                json={},
+            )
+            assert review.status_code == 403
+
+
 async def test_review_llm_failure_502(engine, tmp_path) -> None:
     def handler(model: str, body: dict) -> str:
         raise RuntimeError("backend indisponible")
@@ -440,6 +536,31 @@ async def test_review_llm_failure_502(engine, tmp_path) -> None:
     async with harness(engine, tmp_path, handler) as h:
         response = await _review(h, {})
         assert response.status_code == 502
+
+
+async def test_review_falls_back_to_judge_when_reviewer_missing(engine, tmp_path) -> None:
+    """Sans rôle `reviewer`, la relecture utilise `judge` (configuration cible)."""
+    async with harness(engine, tmp_path, _reviewer_agree) as h:
+        await _delete_role(h, "reviewer")
+        response = await _review(h, {"target_form": "Lin Daiyu"})
+        assert response.status_code == 200, response.text
+        model_name = response.json()["reviewer_model"]
+        assert "m/judge" in model_name
+        assert "m/reviewer" not in model_name
+
+
+async def test_review_missing_council_role_409(engine, tmp_path) -> None:
+    """Le conseil est requis par l'aperçu : son absence est un 409 explicite."""
+    async with harness(engine, tmp_path, _reviewer_agree) as h:
+        await _delete_role(h, "council")
+        response = await _review(h, {})
+        assert response.status_code == 409
+
+
+async def _delete_role(h: Harness, role: str) -> None:
+    async with h.session_factory() as session:
+        await session.execute(delete(LlmRoleRow).where(LlmRoleRow.role == role))
+        await session.commit()
 
 
 async def _decision_count(h: Harness) -> int:

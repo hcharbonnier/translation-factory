@@ -889,9 +889,14 @@ async def review_term(
         if overrides.justification is not None
         else (current.justification or "")
     )
+    # Une forme/stratégie remplacée par l'éditeur invalide la confiance déclarée
+    # par le namer sur l'ancienne décision : ne pas router l'aperçu sur une
+    # confiance qui ne porte plus sur la décision soumise (D-N8).
+    overridden = overrides.target_form is not None or overrides.strategie is not None
+    confidence = None if overridden else current.confidence
     try:
         decision, table = _review_table(
-            bible, entity_id, target_form, strategie, justification, current.confidence
+            bible, entity_id, target_form, strategie, justification, confidence
         )
     except EntityNotFound as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
