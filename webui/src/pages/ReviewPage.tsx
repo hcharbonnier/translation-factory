@@ -1126,6 +1126,7 @@ export function ReviewPage() {
   }, [proposals.data, queryClient, workId, activeChapter]);
 
   const allSegments = segments.data ?? [];
+  const segmentsLoaded = segments.data !== undefined;
   const flaggedCount = allSegments.filter((s) => s.translation?.status === "flagged").length;
   const visibleSegments = flaggedOnly
     ? allSegments.filter((s) => s.translation?.status === "flagged")
@@ -1164,14 +1165,16 @@ export function ReviewPage() {
                 ))}
               </Select>
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Checkbox
                 label={t("review.filter.flagged_only")}
                 checked={flaggedOnly}
                 onChange={(e) => setFlaggedOnly(e.target.checked)}
               />
-              {flaggedOnly && (
-                <Chip tone="warn">{t("review.filter.flagged_count", { count: flaggedCount })}</Chip>
+              {flaggedOnly && segmentsLoaded && (
+                <span aria-live="polite">
+                  <Chip tone="warn">{t("review.filter.flagged_count", { count: flaggedCount })}</Chip>
+                </span>
               )}
             </div>
           </>
@@ -1218,8 +1221,10 @@ export function ReviewPage() {
                 canEdit={canEdit}
               />
             ))}
-            {allSegments.length === 0 && <TEmpty colSpan={5}>{t("review.empty")}</TEmpty>}
-            {flaggedOnly && allSegments.length > 0 && flaggedCount === 0 && (
+            {segmentsLoaded && allSegments.length === 0 && (
+              <TEmpty colSpan={5}>{t("review.empty")}</TEmpty>
+            )}
+            {flaggedOnly && segmentsLoaded && allSegments.length > 0 && flaggedCount === 0 && (
               <TEmpty colSpan={5}>
                 <span className="flex flex-col items-center gap-2">
                   <span>{t("review.filter.empty")}</span>

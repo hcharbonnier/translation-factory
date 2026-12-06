@@ -15,39 +15,48 @@ const WORK = {
   title: "Test work",
   source_language: "zh",
   target_language: "fr",
-  chapter_count: 1,
-  chapter_status: { translated: 1 },
+  chapter_count: 2,
+  chapter_status: { translated: 2 },
   cost_usd: 0,
   bible_version: 1,
   active_jobs: 0,
   archived_at: null,
 };
 
-const CHAPTER: ChapterInfo = {
-  id: "w1.c0001",
-  index: 1,
-  title: "Chapitre 1",
-  char_count: 30,
-  segment_count: 3,
-  status: "translated",
-};
-
 const CATALOG: LlmCatalog = { models: [] };
 
-function segment(index: number, texte: string, status: "accepted" | "flagged"): SegmentInfo {
+type SegmentsByChapter = Record<number, SegmentInfo[]>;
+
+function chapterInfo(index: number, segments: SegmentInfo[]): ChapterInfo {
   return {
-    id: `w1.c0001.p0000${index + 1}`,
+    id: `w1.c000${index}`,
+    index,
+    title: `Chapitre ${index}`,
+    char_count: segments.length * 10,
+    segment_count: segments.length,
+    status: "translated",
+  };
+}
+
+function segment(
+  chapter: number,
+  index: number,
+  texte: string,
+  status: "accepted" | "flagged",
+): SegmentInfo {
+  return {
+    id: `w1.c000${chapter}.p${String(index + 1).padStart(5, "0")}`,
     index,
     type: "narration",
-    source_text: `Source ${index + 1}`,
+    source_text: `Source ${chapter}-${index + 1}`,
     char_count: 8,
     translation: {
-      id: 10 + index,
+      id: chapter * 100 + index,
       attempt: 1,
       texte,
       model: "b1:m/current",
       status,
-      context_hash: `hash-${index}`,
+      context_hash: `hash-${chapter}-${index}`,
       prompt_version: "v3",
       bible_version: 1,
       created_at: "2026-01-01T00:00:00Z",
@@ -80,7 +89,11 @@ function json(body: unknown): Response {
   });
 }
 
-function setup(segments: SegmentInfo[]) {
+function buildFetch(byChapter: SegmentsByChapter, deferChapter?: number) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const raw =
       typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -100,13 +113,32 @@ function setup(segments: SegmentInfo[]) {
     }
     if (path === "/api/locales") return json({ locales: [] });
     if (path === "/api/works/w1") return json(WORK);
-    if (path === "/api/works/w1/chapters") return json([CHAPTER]);
-    if (path === "/api/works/w1/chapters/1/segments") return json(segments);
-    if (path === "/api/works/w1/chapters/1/proposals") return json([]);
-    if (path === "/api/works/w1/chapters/1/author-notes") return json([]);
+    if (path === "/api/works/w1/chapters") {
+      const chapters = Object.keys(byChapter)
+        .map(Number)
+        .sort((a, b) => a - b)
+        .map((index) => chapterInfo(index, byChapter[index]));
+      return json(chapters);
+    }
+    const segmentsMatch = path.match(/^\/api\/works\/w1\/chapters\/(\d+)\/segments$/);
+    if (segmentsMatch) {
+      const chapter = Number(segmentsMatch[1]);
+      if (chapter === deferChapter) {
+        await gate;
+      }
+      return json(byChapter[chapter] ?? []);
+    }
+    if (/^\/api\/works\/w1\/chapters\/\d+\/(proposals|author-notes)$/.test(path)) {
+      return json([]);
+    }
     if (path === "/api/llm/catalog") return json(CATALOG);
     return json({ detail: "not found" });
   });
+  return { fetchMock, release };
+}
+
+function setup(byChapter: SegmentsByChapter, options: { deferChapter?: number } = {}) {
+  const { fetchMock, release } = buildFetch(byChapter, options.deferChapter);
   vi.stubGlobal("fetch", fetchMock);
 
   const client = new QueryClient({
@@ -129,6 +161,7 @@ function setup(segments: SegmentInfo[]) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { release };
 }
 
 function flaggedOnlyCheckbox() {
@@ -140,9 +173,9 @@ class FakeEventSource {
   close() {}
 }
 
-const FLAGGED = segment(1, "Traduction signalee", "flagged");
-const ACCEPTED_ONE = segment(0, "Traduction acceptee", "accepted");
-const ACCEPTED_TWO = segment(2, "Autre traduction", "accepted");
+const FLAGGED = segment(1, 1, "Traduction signalee", "flagged");
+const ACCEPTED_ONE = segment(1, 0, "Traduction acceptee", "accepted");
+const ACCEPTED_TWO = segment(1, 2, "Autre traduction", "accepted");
 
 beforeEach(() => {
   localStorage.setItem("ui_locale", "en");
@@ -157,7 +190,7 @@ afterEach(() => {
 
 describe("ReviewPage flagged-only filter", () => {
   it("shows every paragraph when the filter is off", async () => {
-    setup([ACCEPTED_ONE, FLAGGED, ACCEPTED_TWO]);
+    setup({ 1: [ACCEPTED_ONE, FLAGGED, ACCEPTED_TWO] });
 
     await screen.findByText("Traduction acceptee");
     expect(screen.getByText("Traduction signalee")).toBeTruthy();
@@ -167,7 +200,7 @@ describe("ReviewPage flagged-only filter", () => {
   });
 
   it("shows only flagged paragraphs and the count when checked", async () => {
-    setup([ACCEPTED_ONE, FLAGGED, ACCEPTED_TWO]);
+    setup({ 1: [ACCEPTED_ONE, FLAGGED, ACCEPTED_TWO] });
     await screen.findByText("Traduction acceptee");
 
     fireEvent.click(flaggedOnlyCheckbox());
@@ -179,7 +212,7 @@ describe("ReviewPage flagged-only filter", () => {
   });
 
   it("restores every paragraph when the filter is unchecked", async () => {
-    setup([ACCEPTED_ONE, FLAGGED, ACCEPTED_TWO]);
+    setup({ 1: [ACCEPTED_ONE, FLAGGED, ACCEPTED_TWO] });
     await screen.findByText("Traduction acceptee");
 
     fireEvent.click(flaggedOnlyCheckbox());
@@ -193,7 +226,7 @@ describe("ReviewPage flagged-only filter", () => {
   });
 
   it("shows a distinct empty state and clears the filter when nothing is flagged", async () => {
-    setup([ACCEPTED_ONE, ACCEPTED_TWO]);
+    setup({ 1: [ACCEPTED_ONE, ACCEPTED_TWO] });
     await screen.findByText("Traduction acceptee");
 
     fireEvent.click(flaggedOnlyCheckbox());
@@ -207,5 +240,43 @@ describe("ReviewPage flagged-only filter", () => {
     await screen.findByText("Traduction acceptee");
     expect(screen.getByText("Autre traduction")).toBeTruthy();
     expect((flaggedOnlyCheckbox() as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("does not flash an empty state while segments are loading", async () => {
+    const { release } = setup({ 1: [FLAGGED] }, { deferChapter: 1 });
+
+    fireEvent.click(flaggedOnlyCheckbox());
+
+    expect(screen.queryByText("1 flagged")).toBeNull();
+    expect(screen.queryByText("No paragraph in this chapter.")).toBeNull();
+    expect(screen.queryByText("No flagged paragraph in this chapter.")).toBeNull();
+
+    release();
+
+    await screen.findByText("Traduction signalee");
+    expect(screen.getByText("1 flagged")).toBeTruthy();
+  });
+
+  it("keeps the filter active when switching chapter", async () => {
+    setup({
+      1: [ACCEPTED_ONE, FLAGGED],
+      2: [
+        segment(2, 0, "Chapitre deux normal", "accepted"),
+        segment(2, 1, "Chapitre deux signale", "flagged"),
+      ],
+    });
+    await screen.findByText("Traduction acceptee");
+
+    fireEvent.click(flaggedOnlyCheckbox());
+    await waitFor(() => expect(screen.queryByText("Traduction acceptee")).toBeNull());
+
+    const select = screen.getByRole("combobox");
+    await waitFor(() => expect((select as HTMLSelectElement).options.length).toBe(2));
+    fireEvent.change(select, { target: { value: "2" } });
+
+    await screen.findByText("Chapitre deux signale");
+    expect(screen.queryByText("Chapitre deux normal")).toBeNull();
+    expect((flaggedOnlyCheckbox() as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("1 flagged")).toBeTruthy();
   });
 });
