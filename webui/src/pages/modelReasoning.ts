@@ -34,6 +34,23 @@ function reasoningRefusesDisable(options: ReasoningOptionsLike): boolean {
 }
 
 /**
+ * Nature de la borne de raisonnement — vocabulaire commun backend/UI.
+ *
+ * `hard` (budget gradue), `indicative` (effort doux), `on_off` (bascule : la
+ * pensee activee n'est pas plafonnee) ou `none`. Un modele `toggle` est
+ * `on_off`, jamais « borne ». Repli sur l'ancien vocabulaire (`status`,
+ * `hard_bound`, `reason`) pour une reponse backend anterieure.
+ */
+export function boundKind(
+  compat: ReasoningCompatibility,
+): "hard" | "indicative" | "on_off" | "none" {
+  if (compat.bound_kind) return compat.bound_kind;
+  if (compat.status === "incompatible") return "none";
+  if (compat.hard_bound) return "hard";
+  return compat.reason === "toggle" ? "on_off" : "indicative";
+}
+
+/**
  * Repli pur de la garde backend : classe un profil publie en borne dure
  * (`budget_tokens`), indicative (`effort`) ou incompatible (inconnu, raisonnement
  * impose). Le backend expose la meme classification ; ce repli sert quand une

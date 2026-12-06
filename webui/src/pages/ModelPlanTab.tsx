@@ -26,7 +26,7 @@ import {
 } from "../api";
 import { useConfirm, HelpNote } from "../help";
 import { useI18n } from "../i18n";
-import { reasoningCompatibility } from "./modelReasoning";
+import { boundKind, reasoningCompatibility } from "./modelReasoning";
 import {
   Button,
   Checkbox,
@@ -54,14 +54,6 @@ function decodeChoice(value: string): ModelPlanSelection | null {
   const split = value.indexOf(":");
   if (split === -1) return null;
   return { backend_id: value.slice(0, split), model: value.slice(split + 1) };
-}
-
-function boundKind(compat: ReasoningCompatibility): "hard" | "indicative" | "on_off" | "none" {
-  if (compat.bound_kind) return compat.bound_kind;
-  // Repli pour une reponse backend anterieure au vocabulaire `bound_kind`.
-  if (compat.status === "incompatible") return "none";
-  if (compat.hard_bound) return "hard";
-  return compat.reason === "toggle" ? "on_off" : "indicative";
 }
 
 function compatibilityTone(compat: ReasoningCompatibility): "ok" | "warn" | "danger" {

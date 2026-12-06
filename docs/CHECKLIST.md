@@ -1320,7 +1320,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       (repli sur le slot `translator` s'il est vide). Persistance : **une valeur JSON** dans
       `app_settings` (clé `model_plan`, version 1), **aucune migration**. API :
       `GET/PUT /api/llm/model-plan` (le PUT est **inerte** : aucun rôle écrit,
-      `config_version` inchangé) et `POST /api/llm/model-plan/apply` (**atomique** :
+      `config_version` inchangé), `POST /api/llm/model-plan/preview` (**aperçu non
+      persistant**, même corps que le PUT) et `POST /api/llm/model-plan/apply` (**atomique** :
       `role_impact`/garde D-J35 et échelle d'effort validées **avant toute écriture**, rôles
       surchargés ignorés, autres paramètres du rôle conservés, un seul bump de
       `config_version` si un `spec` change, plan vide = no-op) ; entrées d'audit

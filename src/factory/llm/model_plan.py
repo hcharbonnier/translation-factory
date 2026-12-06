@@ -340,10 +340,11 @@ async def preview_plan_view(
     """Apercu **non persistant** du plan projete (meme corps que le PUT).
 
     Construit le plan en memoire, puis appelle exactement `plan_view` : les
-    avertissements projetes (famille, `toggle`, garde de raisonnement) et les
-    erreurs bloquantes sont donc les memes que ceux d'une sauvegarde, sans
+    avertissements et erreurs de projection sont ceux de la vue persistee, sans
     ecrire `app_settings`, aucun role, ni bumper `config_version`. Aucun audit
-    n'est journalise (l'apercu n'est pas une action).
+    n'est journalise (l'apercu n'est pas une action). Contrairement a
+    `save_plan`, l'apercu ne refuse pas une selection indisponible : il la
+    remonte comme erreur `selection_unavailable` (comportement de `plan_view`).
     """
     plan = ModelPlan(
         slots=_validated_slots(selections, overrides),

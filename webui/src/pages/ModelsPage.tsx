@@ -32,6 +32,7 @@ import {
   type ReasoningCompatibility,
 } from "../api";
 import {
+  boundKind,
   modelFormPayload,
   reasoningCompatibility,
   reasoningGuardBlocks,
@@ -669,14 +670,6 @@ function modelCompatibility(
   model: LlmModelInfo | LlmCatalogModel,
 ): ReasoningCompatibility {
   return model.reasoning_compatibility ?? reasoningCompatibility(model.reasoning_options);
-}
-
-function boundKind(compat: ReasoningCompatibility): "hard" | "indicative" | "on_off" | "none" {
-  if (compat.bound_kind) return compat.bound_kind;
-  // Repli pour une reponse backend anterieure au vocabulaire `bound_kind`.
-  if (compat.status === "incompatible") return "none";
-  if (compat.hard_bound) return "hard";
-  return compat.reason === "toggle" ? "on_off" : "indicative";
 }
 
 function compatibilityTone(compat: ReasoningCompatibility): "ok" | "warn" | "danger" {

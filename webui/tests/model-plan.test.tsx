@@ -499,6 +499,12 @@ describe("Model plan tab", () => {
     expect(preview?.body?.slots).toMatchObject({
       translator: { backend_id: "b1", model: "qwen/qwen3-toggle" },
     });
+
+    // Un modele budget affiche « hard bound » : le vocabulaire distingue les
+    // trois natures de borne, jamais un toggle « borne ».
+    fireEvent.change(selects()[0], { target: { value: "b1:google/gemini-3" } });
+    expect(screen.getByText("hard bound")).toBeTruthy();
+    expect(screen.queryByText("on/off only")).toBeNull();
   });
 
   it("previews projected role conflicts live without saving", async () => {
@@ -597,19 +603,24 @@ describe("Model plan tab", () => {
         })
       ).length,
     ).toBeGreaterThan(0);
-    // La reponse obsolete (toggle) est ignoree ; l'avertissement local a
-    // disparu avec le choix budget.
+    // Laisser la reponse obsolete (toggle, ~900 ms) arriver *apres* la nouvelle :
+    // elle ne doit ni ecraser la vue fraiche ni reafficher son avertissement.
+    await new Promise((resolve) => setTimeout(resolve, 800));
     expect(
       screen.queryByText("on/off only: thinking ON is unbounded"),
     ).toBeNull();
     expect(screen.queryByText("stale toggle preview")).toBeNull();
-    // Debounce : le premier choix rapide n'a pas produit deux apercus distincts
-    // pour chaque frappe (au plus un par selection stabilisee).
     expect(
-      calls.filter(
-        (call) => call.method === "POST" && call.path === "/api/llm/model-plan/preview",
-      ).length,
-    ).toBeLessThanOrEqual(2);
+      screen.getAllByText("Selected model unavailable").length,
+    ).toBeGreaterThan(0);
+    // Debounce : un apercu par selection stabilisee, pas un par frappe.
+    const previews = calls.filter(
+      (call) => call.method === "POST" && call.path === "/api/llm/model-plan/preview",
+    );
+    expect(previews).toHaveLength(2);
+    expect(previews[previews.length - 1]?.body?.slots).toMatchObject({
+      translator: { backend_id: "b1", model: "google/gemini-3" },
+    });
   });
 
   it("shows warning severity, guidance and second-chance guidance", async () => {
