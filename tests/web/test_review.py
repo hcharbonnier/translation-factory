@@ -319,6 +319,9 @@ async def test_flagged_segment_exposes_readable_flag_reasons(harness: ReviewHarn
     assert reasons[0]["source"] == "status"
     assert reasons[0]["code"] == "status_flagged"
     assert reasons[0]["severity"] == "blocking"
+    async with harness.session_factory() as session:
+        view = await review_router.segment_view(session, SEGMENTS[0])
+    assert view.flag_severity == "blocking", "même niveau sur la vue de segment"
     deterministic_reason = next(
         reason for reason in reasons if reason["code"] == "deterministic_check_failed"
     )
@@ -386,6 +389,9 @@ async def test_warning_only_flag_is_not_blocking(harness: ReviewHarness) -> None
 
     assert segment["flag_severity"] == "warning"
     assert segment["flag_reasons"][0]["severity"] == "warning"
+    async with harness.session_factory() as session:
+        view = await review_router.segment_view(session, SEGMENTS[0])
+    assert view.flag_severity == "warning", "même niveau sur la vue de segment"
 
 
 async def test_superseded_flagged_attempt_is_not_current(harness: ReviewHarness) -> None:
@@ -433,6 +439,11 @@ async def test_superseded_flagged_attempt_is_not_current(harness: ReviewHarness)
     assert segment["flag_reasons"] == []
     assert segment["flag_severity"] is None
     assert len(segment["history"]) == 1, "l'historique est conservé"
+    async with harness.session_factory() as session:
+        view = await review_router.segment_view(session, SEGMENTS[0])
+    assert view.translation is None
+    assert view.flag_reasons == []
+    assert view.flag_severity is None
 
 
 async def test_stale_text_is_visible_but_carries_no_current_flag(harness: ReviewHarness) -> None:
