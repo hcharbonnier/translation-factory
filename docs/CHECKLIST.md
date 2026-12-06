@@ -1357,10 +1357,37 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `tests/web/test_model_plan.py` (aperçu non persistant, conflits projetés),
       `webui/tests/model-plan.test.tsx` (live avant Save, badges, debounce/race).
 - [x] **Déployé (06/12/2026, constat corrigé)** : le plan de modèles est fusionné dans
-      `litellm` et le conteneur `tf-web` tourne désormais
-      `translation-factory:litellm-98aab1e`, qui l'inclut. Aucune migration : le plan reste
+      `litellm` et le conteneur `tf-web` tourne l'image live
+      `translation-factory:litellm-ece22c9`, qui l'inclut. Aucune migration : le plan reste
       une valeur `app_settings` (`model_plan`), donc aucun changement de configuration de
       production.
+- [x] **Plan de modèles : thinking tri-état par slot et éditeur par rôle avancé (06/12/2026)** :
+      chaque slot porte un `thinking` **tri-état** (`null`/`Inherit` par défaut = conserver le
+      thinking stocké du rôle, `true` = forcer la pensée, `false` = la couper). Le tri-état
+      voyage tel quel dans le corps d'enregistrement et dans l'**aperçu live** ; le changer
+      **seul** déclenche l'aperçu (~400 ms). `Off` est une **borne dure** : l'application efface
+      `reasoning_effort`/`reasoning_budget` du rôle dans la même écriture (l'échelle d'effort
+      reste stockée mais inerte) ; sur un profil on/off, `On` est **non borné** (avertissement
+      `reasoning_toggle_unbounded`), et l'avertissement est **masqué** en `Off`. Changer de
+      modèle conserve le tri-état explicite. Un slot `second_chance` vide hérite du modèle
+      **et** du `thinking` du slot `translator` ; un `Inherit` hérité laisse chaque rôle garder
+      son thinking stocké. Persistance `model_plan` **v2** (champ additif `thinking`), lecture
+      **tolérante v1** (champ absent = Inherit, aucune réécriture avant le prochain Save),
+      aucune migration. Application atomique inchangée : `Apply` utilise le **plan persisté**
+      (Save requis, bouton **désactivé tant que le plan local est modifié**). Webui : l'onglet
+      principal « Rôles » est **supprimé** ; l'éditeur par rôle s'ouvre en **vue dédiée** depuis
+      l'action « Advanced settings » du plan (« Open the per-role editor »), avec retour
+      « Back to the model plan » ; tous ses réglages restent disponibles (modèle, thinking,
+      effort, budget, max_token, température, échelle d'effort, output_mode, test, impact), et
+      les surcharges par rôle du plan sont conservées. Preuves : `tests/unit/test_model_plan.py`
+      (tri-état par défaut, projection Inherit/On/Off), `tests/web/test_model_plan.py` (apply
+      Off/On/Inherit, seconde chance, plan v1 toléré, bump unique, conflits projetés),
+      `webui/tests/model-plan.test.tsx` (tri-état persisté, aperçu, borne Off) et
+      `webui/tests/models-roles-advanced.test.tsx` (onglet retiré, vue dédiée, édition par rôle).
+- [!] **Non déployé (06/12/2026)** : le thinking tri-état par slot et la vue avancée de
+      l'éditeur par rôle sont fusionnés dans `litellm` à HEAD `9aa2427` mais **ne sont pas
+      déployés** ; le conteneur `tf-web` tourne `translation-factory:litellm-ece22c9`, qui
+      précède ces changements. Aucune migration.
 - [!] **Non déployé (constat 05/12/2026, historique)** : les trois changements ci-dessus sont
       fusionnés dans `litellm` à HEAD `9aedb16` mais **ne sont pas déployés** ; le conteneur
       `tf-web` tournait alors l'image précédente `translation-factory:litellm-f602ea3` (qui

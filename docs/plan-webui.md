@@ -320,11 +320,13 @@ par le modèle configuré.
 
 ### W10 — Plan de modèles guidé par slots (06/12/2026)
 
-Ajout **additif** à l'espace admin « Modèles » : un onglet **« Plan de modèles »** propose
-un plan **manuel** par *slots de capacité* — aucun preset, aucune dérivation depuis les rôles
-courants, un plan neuf est **vide**. Le plan ne remplace pas l'**éditeur par rôle** (onglet
-« Rôles ») : il propage le couple backend/modèle et le `thinking` tri-état du slot
-(inherited/on/off) aux rôles du slot.
+Ajout **additif** à l'espace admin « Modèles » : un onglet **« Plan de modèles »** est le
+chemin normal de configuration des modèles par *slots de capacité* — aucun preset, aucune
+dérivation depuis les rôles courants, un plan neuf est **vide**. L'**éditeur par rôle** n'est
+plus un onglet principal : il s'ouvre depuis l'action **« Advanced settings »** du plan
+(« Open the per-role editor ») comme **vue dédiée**, avec un retour « Back to the model plan »
+vers le plan. Le plan ne remplace pas cet éditeur : il propage le couple backend/modèle et le
+`thinking` tri-état du slot (`Inherit`/`On`/`Off`) aux rôles du slot.
 
 | Slot | Rôles servis | Qualités attendues |
 |---|---|---|
@@ -339,13 +341,30 @@ courants, un plan neuf est **vide**. Le plan ne remplace pas l'**éditeur par r�
   (`POST /api/llm/model-plan/apply`) écrit les rôles de façon **atomique** après validation de
   la garde de raisonnement D-J35 et de l'échelle d'effort, ignore les rôles surchargés,
   conserve les autres paramètres du rôle et confirme le rayon d'invalidation avant écriture.
+- **Thinking tri-état par slot** : chaque sélection porte `thinking` — `Inherit` (**défaut**,
+  champ absent ou `null` : chaque rôle conserve son thinking stocké), `On` (force la pensée)
+  ou `Off` (la coupe). Le tri-état est transporté tel quel dans le corps d'enregistrement
+  (`PUT`) et dans l'**aperçu live** ; un changement de thinking **seul** déclenche l'aperçu.
+  `Off` est une **borne dure** : l'application efface `reasoning_effort` et `reasoning_budget`
+  du rôle dans la même écriture (l'échelle d'effort reste stockée mais **inerte**). Sur un
+  profil `on_off`, `On` est **non borné** (avertissement `reasoning_toggle_unbounded`), tandis
+  que `Off` est une borne dure : l'avertissement on/off est alors **masqué** pour ne pas
+  contredire l'état. Changer de modèle conserve le tri-état explicite du slot. Un slot
+  `second_chance` vide hérite du modèle **et** du `thinking` du slot `translator` ; un
+  `Inherit` hérité laisse chaque rôle garder son propre thinking stocké.
+- **Persistance v2** : le plan reste une **seule valeur JSON** `app_settings.model_plan`,
+  désormais en version **2** (champ additif `thinking` par slot). La lecture reste
+  **tolérante au format v1** (champ absent → `Inherit`) : aucune migration ni réécriture avant
+  le prochain *Enregistrer* (qui réécrit en v2).
 - **Aperçu live non persistant** : `POST /api/llm/model-plan/preview` accepte le **même corps**
   que le PUT (`slots`, `overrides`) et renvoie la **même** vue (slots, rôles projetés,
   avertissements) **sans écrire** `app_settings`, aucun rôle, ni `config_version` — et sans
-  entrée d'audit. L'UI l'appelle **débouncée** (~400 ms) à chaque sélection/surcharge et
-  ignore les réponses obsolètes (séquence de requête) : les conflits projetés et l'avertissement
-  `toggle` apparaissent **avant** tout Enregistrer. *Enregistrer* reste inerte, *Appliquer*
-  garde sa sémantique (pré-vol + confirmation).
+  entrée d'audit. L'UI l'appelle **débouncée** (~400 ms) à chaque sélection/surcharge (y
+  compris un changement de `thinking` seul) et ignore les réponses obsolètes (séquence de
+  requête) : les conflits projetés et l'avertissement `toggle` apparaissent **avant** tout
+  Enregistrer. *Enregistrer* reste inerte, *Appliquer* garde sa sémantique (pré-vol +
+  confirmation) et utilise le **plan persisté** : le bouton est **désactivé tant que le plan
+  local est modifié** (Save requis).
 - **Vocabulaire de borne unique** : `reasoning_compatibility` expose `bound_kind` —
   `hard` (budget de tokens, borne graduée), `indicative` (effort, borne douce), `on_off`
   (bascule fiable : pensée ON non plafonnée), `none` (profil inconnu ou raisonnement imposé) —
@@ -353,18 +372,26 @@ courants, un plan neuf est **vide**. Le plan ne remplace pas l'**éditeur par r�
   `hard`). Badges UI : « hard bound », « indicative bound », « on/off only », « incompatible » ;
   un modèle `toggle` n'est **jamais** dit « borné ». Le texte du plan devient
   « on/off only: thinking ON is unbounded; thinking OFF is a hard bound… ».
-- **Règles avancées** : surcharge par rôle (le plan saute le rôle) et bouton vers l'éditeur
-  par rôle pour les réglages fins ; les sélections devenues indisponibles sont désactivées.
+- **Règles avancées** : surcharge par rôle (le plan saute le rôle), conservée dans la section
+  « Advanced settings » du plan, et **vue dédiée de l'éditeur par rôle** ouverte depuis cette
+  section ; un bouton de retour ramène au plan. L'éditeur conserve **tous** ses réglages fins
+  (modèle, thinking tri-état, effort, budget, max_token, température, échelle d'effort,
+  output_mode, test, aperçu d'impact). Les sélections devenues indisponibles sont désactivées.
 - **Avertissements** non bloquants (familles juge/traducteur et nommage/juge, seconde chance
   identique ou de même famille, raisonnement `toggle` on/off seulement) ; bloquent l'application
   les erreurs `reasoning_incompatible` et `selection_unavailable`. `reasoning_incompatible`
   couvre les réglages **projetés** du rôle (profil publié incompatible — ex. `toggle` +
   `reasoning_effort` — et échelle d'effort refusée), exactement ceux que `role_impact` et
   `save_role` refusent : la vue, l'aperçu et l'application partagent la même validation. La
-  famille est dérivée du préfixe fournisseur, jamais devinée.
-- Contrat et tests dans `tests/web/test_model_plan.py` (dont l'aperçu non persistant et les
-  conflits projetés) et `webui/tests/model-plan.test.tsx` (aperçu live, badge `on/off only`,
-  debounce/race) ; survol du jalon dans `docs/CHECKLIST.md` §9.
+  famille est dérivée du préfixe fournisseur, jamais devinée. L'avertissement
+  `reasoning_toggle_unbounded` est **masqué** quand le slot force `thinking: off` (borne dure).
+- Contrat et tests dans `tests/unit/test_model_plan.py` (tri-état par défaut, projection
+  Inherit/On/Off, borne Off), `tests/web/test_model_plan.py` (aperçu non persistant, conflits
+  projetés, apply Off/On/Inherit, héritage seconde chance, plan v1 toléré, bump unique), et
+  côté UI `webui/tests/model-plan.test.tsx` (tri-état persisté, aperçu live dont thinking seul,
+  badge `on/off only`, debounce/race) et `webui/tests/models-roles-advanced.test.tsx` (onglet
+  « Rôles » retiré, vue dédiée depuis le plan, édition par rôle) ; survol du jalon dans
+  `docs/CHECKLIST.md` §9.
 
 ## 9. Points d'attention
 
