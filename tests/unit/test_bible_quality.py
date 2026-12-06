@@ -38,6 +38,7 @@ async def _seed(
                 target_language=target_language,
             )
         )
+        await session.flush()
         for chapter_index, texts in chapters.items():
             chapter_id = f"{work_id}.c{chapter_index:04d}"
             session.add(
@@ -62,6 +63,7 @@ async def _seed(
                         type="narration",
                     )
                 )
+        await session.flush()
         session.add_all([EntityRow(work_id=work_id, **entity) for entity in entities])
         session.add_all([AliasRow(**alias) for alias in aliases or []])
         session.add_all(
