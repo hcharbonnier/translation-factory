@@ -551,8 +551,8 @@ describe("data quality panel", () => {
     expect(await screen.findByText("Unused alias: 1")).toBeTruthy();
     expect(screen.getByText("Alias outside its range: 1")).toBeTruthy();
     expect(screen.getByText("2 warning(s)")).toBeTruthy();
-    expect(screen.getAllByText("Unused alias").length).toBeGreaterThan(1);
-    expect(screen.getAllByText("Alias outside its range").length).toBeGreaterThan(1);
+    expect(screen.getAllByText("Unused alias")).toHaveLength(1);
+    expect(screen.getAllByText("Alias outside its range")).toHaveLength(1);
     expect(screen.getByText("Lin")).toBeTruthy();
     expect(screen.getByText("Ghost")).toBeTruthy();
     expect(screen.getByText("This alias never appears in its declared chapter range.")).toBeTruthy();
