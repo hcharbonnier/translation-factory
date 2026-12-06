@@ -218,6 +218,13 @@ function UrlProbe() {
   return <div data-testid="url">{params.toString()}</div>;
 }
 
+class FakeEventSource {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  close() {
+    // no stream to close in the test
+  }
+}
+
 function setup(entry: string, handlers: Handlers = {}) {
   installApi(handlers);
   const client = new QueryClient({
@@ -301,6 +308,7 @@ const DISAGREE: TermReview = {
 beforeEach(() => {
   localStorage.setItem("ui_locale", "en");
   localStorage.setItem("simple_mode", "1");
+  vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
 });
 
 afterEach(() => {
