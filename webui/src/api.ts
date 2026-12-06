@@ -310,6 +310,63 @@ export interface Synonyms {
   model: string | null;
 }
 
+/** Resultat d'un modele pour la suggestion multi-modeles (ephemere). */
+export interface SynonymModelProposal {
+  model_id: number;
+  model_name: string;
+  backend_id: string;
+  backend_name: string;
+  candidates: SynonymCandidate[];
+  cost_usd: number | null;
+  latency_ms: number;
+  cached: boolean;
+  error: string | null;
+}
+
+/** Propositions groupees par modele/backend (aucune decision ecrite). */
+export interface SynonymsMulti {
+  proposals: SynonymModelProposal[];
+}
+
+/** Occurrence source d'une entite, ancree dans un extrait borne. */
+export interface EntityOccurrence {
+  segment_id: string;
+  chapter_index: number;
+  chapter_title: string | null;
+  segment_index: number;
+  form: string;
+  excerpt: string;
+  /** `excerpt[match_start:match_end] === form`. */
+  match_start: number;
+  match_end: number;
+  translation_text: string | null;
+  translation_status: string | null;
+}
+
+/** Page d'exemples d'usage source d'une entite (lecture seule). */
+export interface EntityOccurrences {
+  entity_id: string;
+  canonical_form: string;
+  total: number;
+  truncated: boolean;
+  limit: number;
+  offset: number;
+  items: EntityOccurrence[];
+}
+
+/** Avis du relecteur sur une decision : rapport seul, aucune ecriture. */
+export interface TermReview {
+  entity_id: string;
+  agree: boolean;
+  proposed_target_form: string | null;
+  reason: string | null;
+  confirm_keep: boolean;
+  council_target_form: string | null;
+  council_justification: string | null;
+  reviewer_model: string;
+  llm_call_id: number | null;
+}
+
 export interface ChapterInfo {
   id: string;
   index: number;

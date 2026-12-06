@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T13:20:23.151Z",
+  "generated_at": "2026-12-06T13:54:34.778Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3307,8 +3307,8 @@
       "help": "bible.gender"
     },
     "bible.entity.gender.unknown": {
-      "text": "Undecided",
-      "context": "Gender selector option: no decided gender.",
+      "text": "Unknown/Undefined",
+      "context": "Gender selector and filter option: no decided gender (null, empty or unknown).",
       "help": "bible.gender"
     },
     "bible.entity.gender.feminine": {
@@ -3345,6 +3345,191 @@
       "text": "discovered during translation",
       "context": "Provenance label for an entity discovered by the delta pass while translating (D-9); it stays undecided until the namer.",
       "help": "bible"
+    },
+    "bible.filter.undecided_only": {
+      "text": "Undecided only",
+      "context": "Quick toggle above the entity table: restrict the list to entities without a translation decision.",
+      "help": "bible.naming"
+    },
+    "bible.filter.undefined_gender_only": {
+      "text": "Undefined gender only",
+      "context": "Quick toggle above the entity table: restrict the list to entities whose gender is null, empty or unknown.",
+      "help": "bible.gender"
+    },
+    "bible.empty.filter": {
+      "text": "No entity matches the current filters.",
+      "context": "Empty state of the entity table when the active type, decision or gender filter matches nothing.",
+      "help": "bible.entity"
+    },
+    "bible.synonyms.multi.cost": {
+      "text": "{cost} $",
+      "context": "Cost of one model's variant proposal in the multi-model assistant (empty cost falls back to a no-cost label).",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.multi.no_cost": {
+      "text": "n/a",
+      "context": "Cost placeholder for a model proposal whose cost is not reported by the provider.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.multi.latency": {
+      "text": "{ms} ms",
+      "context": "Latency of one model's variant proposal in the multi-model assistant.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.multi.cached": {
+      "text": "cached",
+      "context": "Chip on a model proposal that was served from the prompt cache.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.multi.error": {
+      "text": "Error: {error}",
+      "context": "Isolated failure of one model in the multi-model variant assistant; the other models keep their results.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.multi.empty": {
+      "text": "No model returned a proposal.",
+      "context": "Empty state of the multi-model variant assistant when the response contains no model section.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.note": {
+      "text": "Proposals are advisory. Only Save writes a decision.",
+      "context": "Note under the multi-model variant proposals clarifying that using a form fills the editor without saving.",
+      "help": "bible.synonyms"
+    },
+    "bible.occurrences.title": {
+      "text": "Usages in the original",
+      "context": "Heading of the source usage panel in the entity editor, showing where the term appears in the source text.",
+      "help": "bible.entity"
+    },
+    "bible.occurrences.intro": {
+      "text": "Source passages where this term appears, with the matched form highlighted. Translations are shown when they exist; nothing is edited here.",
+      "context": "Explanatory text of the source usage panel in the entity editor.",
+      "help": "bible.entity"
+    },
+    "bible.occurrences.loading": {
+      "text": "Loading usages...",
+      "context": "Loading state of the source usage panel in the entity editor.",
+      "help": "bible.entity"
+    },
+    "bible.occurrences.error": {
+      "text": "Could not load the source usages.",
+      "context": "Error state of the source usage panel when the occurrences request fails.",
+      "help": "bible.entity"
+    },
+    "bible.occurrences.empty": {
+      "text": "No usage found in the original.",
+      "context": "Empty state of the source usage panel when the entity has no source occurrence.",
+      "help": "bible.entity"
+    },
+    "bible.occurrences.chapter": {
+      "text": "Ch. {index}",
+      "context": "Reference of the chapter of one source usage in the entity editor.",
+      "help": "bible.entity"
+    },
+    "bible.occurrences.segment": {
+      "text": "segment {index}",
+      "context": "Reference of the segment of one source usage in the entity editor.",
+      "help": "bible.entity"
+    },
+    "bible.occurrences.truncated": {
+      "text": "Only the first {total} usages are shown.",
+      "context": "Note of the source usage panel when the server capped the total number of occurrences.",
+      "help": "bible.entity"
+    },
+    "bible.occurrences.load_more": {
+      "text": "Load more",
+      "context": "Button of the source usage panel loading the next page of occurrences.",
+      "help": "bible.entity"
+    },
+    "bible.review.title": {
+      "text": "Reviewer opinion",
+      "context": "Heading of the report-only reviewer preview in the entity editor (D-N8).",
+      "help": "bible.entity"
+    },
+    "bible.review.button": {
+      "text": "Re-evaluate this term",
+      "context": "Button asking the reviewer for an advisory opinion on the current form; it writes no decision.",
+      "help": "bible.entity"
+    },
+    "bible.review.pending": {
+      "text": "Reviewing...",
+      "context": "Busy state of the reviewer preview button in the entity editor.",
+      "help": "bible.entity"
+    },
+    "bible.review.advisory": {
+      "text": "Advisory only: the reviewer writes no decision. Only Save changes the bible.",
+      "context": "Disclaimer under the reviewer preview button clarifying the report-only contract.",
+      "help": "bible.entity"
+    },
+    "bible.review.agree": {
+      "text": "Agrees",
+      "context": "Chip of the reviewer preview when the reviewer agrees with the submitted form.",
+      "help": "bible.entity"
+    },
+    "bible.review.disagree": {
+      "text": "Disagrees",
+      "context": "Chip of the reviewer preview when the reviewer disagrees with the submitted form.",
+      "help": "bible.entity"
+    },
+    "bible.review.proposed": {
+      "text": "Proposed form: {form}",
+      "context": "Line of the reviewer preview giving the form proposed by the reviewer.",
+      "help": "bible.entity"
+    },
+    "bible.review.reason": {
+      "text": "Reason: {reason}",
+      "context": "Line of the reviewer preview giving the reviewer's justification.",
+      "help": "bible.entity"
+    },
+    "bible.review.confirm_keep": {
+      "text": "The reviewer confirms that the original form should be kept.",
+      "context": "Line of the reviewer preview when the reviewer confirms a keep decision.",
+      "help": "bible.entity"
+    },
+    "bible.review.council": {
+      "text": "Council correction: {form}",
+      "context": "Line of the reviewer preview when the council was consulted and proposed a different form.",
+      "help": "bible.entity"
+    },
+    "bible.review.council_reason": {
+      "text": "Council reason: {reason}",
+      "context": "Line of the reviewer preview giving the council's justification.",
+      "help": "bible.entity"
+    },
+    "bible.review.use": {
+      "text": "Use this form",
+      "context": "Button of the reviewer preview copying the proposed form into the editor without saving.",
+      "help": "bible.entity"
+    },
+    "bible.review.model": {
+      "text": "reviewer: {model}",
+      "context": "Provenance line of the reviewer preview naming the model that produced the opinion.",
+      "help": "bible.entity"
+    },
+    "bible.review.error.404": {
+      "text": "Entity or work not found for the review.",
+      "context": "Error of the reviewer preview when the entity or work no longer exists.",
+      "help": "bible.entity"
+    },
+    "bible.review.error.400": {
+      "text": "This entity has no current decision to review yet.",
+      "context": "Error of the reviewer preview when the entity has no current decision.",
+      "help": "bible.entity"
+    },
+    "bible.review.error.409": {
+      "text": "The reviewer role is not configured.",
+      "context": "Error of the reviewer preview when no reviewer model is assigned.",
+      "help": "bible.entity"
+    },
+    "bible.review.error.502": {
+      "text": "The reviewer is unavailable right now.",
+      "context": "Error of the reviewer preview when the LLM call fails.",
+      "help": "bible.entity"
+    },
+    "bible.review.error.generic": {
+      "text": "The reviewer preview failed.",
+      "context": "Fallback error of the reviewer preview when the response carries no readable message.",
+      "help": "bible.entity"
     },
     "review.title": {
       "text": "Review",
