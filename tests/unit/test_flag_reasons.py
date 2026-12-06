@@ -36,6 +36,33 @@ def _issue(severity: str, category: str = "accuracy", segment_id: str = "w1.c000
     }
 
 
+def _evidence(
+    segment_id: str,
+    kind: str,
+    expected: str | None = None,
+    found: str | None = None,
+) -> dict[str, Any]:
+    item: dict[str, Any] = {"segment_id": segment_id, "kind": kind}
+    if expected is not None:
+        item["expected"] = expected
+    if found is not None:
+        item["found"] = found
+    return item
+
+
+def _det_evidence(
+    items: list[dict[str, Any]],
+    name: str = "names",
+    severity: str = "warning",
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "passed": False,
+        "severity": severity,
+        "evidence": items,
+    }
+
+
 def test_accepted_and_draft_have_no_reasons() -> None:
     qa = [_qa("judge", {"issues": [_issue("critical")], "confidence": 0.1}, verdict="repair")]
     assert build_flag_reasons("accepted", qa) == []
@@ -258,3 +285,131 @@ def test_dedupe_order_and_cap() -> None:
         ],
     )
     assert _codes(duplicated) == ["status_flagged", "judge_issue"]
+
+
+def test_evidence_is_localized_per_segment() -> None:
+    """Une ligne n'expose que les preuves de son segment, jamais la raison generique."""
+    check = _det_evidence(
+        [
+            _evidence("s1", "missing", "Lin Daiyu"),
+            _evidence("s2", "missing", "Bao Yu"),
+            _evidence("s2", "stray", "Bao Yu", "Daiyu"),
+        ]
+    )
+    qa = [_qa("deterministic", [check])]
+
+    s1 = build_flag_reasons("flagged", qa, segment_id="s1")
+    assert _codes(s1) == ["status_flagged", "bible_name_missing"]
+    assert s1[1].segment_id == "s1"
+    assert s1[1].expected == "Lin Daiyu"
+    assert s1[1].quote is None
+    assert "deterministic_check_failed" not in _codes(s1)
+
+    s2 = build_flag_reasons("flagged", qa, segment_id="s2")
+    assert _codes(s2) == ["status_flagged", "bible_name_missing", "bible_name_stray"]
+    assert [reason.segment_id for reason in s2[1:]] == ["s2", "s2"]
+    assert [reason.expected for reason in s2[1:]] == ["Bao Yu", "Bao Yu"]
+    stray = next(reason for reason in s2 if reason.code == "bible_name_stray")
+    assert stray.quote == "Daiyu"
+    assert "deterministic_check_failed" not in _codes(s2)
+
+
+def test_historical_check_without_evidence_keeps_generic_reason() -> None:
+    """Charge historique sans preuve : localisation inconnue, raison generique."""
+    qa = [_qa("deterministic", [_det_failed("names", "warning")])]
+    reasons = build_flag_reasons("flagged", qa, segment_id="s1")
+    assert _codes(reasons) == ["status_flagged", "deterministic_check_failed"]
+    assert reasons[1].detail == "names"
+    assert reasons[1].segment_id is None
+
+
+def test_judge_issue_carries_short_quote() -> None:
+    quote = "  \u00c9lise  \u9edb\n\x00 !  "
+    qa = [
+        _qa(
+            "judge",
+            {
+                "issues": [{**_issue("major"), "quote": quote}],
+                "confidence": 0.9,
+            },
+        )
+    ]
+    reasons = build_flag_reasons("flagged", qa)
+    judge = next(reason for reason in reasons if reason.code == "judge_issue")
+    assert judge.quote == "\u00c9lise \u9edb !"
+
+
+def test_evidence_preserves_unicode_and_collapses_whitespace() -> None:
+    check = _det_evidence(
+        [
+            _evidence("s1", "missing", "\u00c9lise\n\t\u9edb"),
+            _evidence("s1", "stray", "\u00c9lise \u9edb", "Dai\x00yu"),
+        ]
+    )
+    reasons = build_flag_reasons(
+        "flagged", [_qa("deterministic", [check])], segment_id="s1"
+    )
+    missing = next(reason for reason in reasons if reason.code == "bible_name_missing")
+    stray = next(reason for reason in reasons if reason.code == "bible_name_stray")
+    assert missing.expected == "\u00c9lise \u9edb"
+    assert missing.quote is None
+    assert stray.expected == "\u00c9lise \u9edb"
+    assert stray.quote == "Dai yu"
+
+
+def test_evidence_text_is_capped() -> None:
+    long = "\u00e9" * 300
+    check = _det_evidence(
+        [
+            _evidence("s1", "missing", long),
+            _evidence("s1", "stray", "x", long),
+        ]
+    )
+    reasons = build_flag_reasons(
+        "flagged", [_qa("deterministic", [check])], segment_id="s1"
+    )
+    missing = next(reason for reason in reasons if reason.code == "bible_name_missing")
+    stray = next(reason for reason in reasons if reason.code == "bible_name_stray")
+    assert missing.expected == "\u00e9" * 200
+    assert stray.quote == "\u00e9" * 200
+
+
+def test_evidence_dedupe_keeps_distinct_forms() -> None:
+    """Deux preuves identiques sont repliees, deux formes distinctes non."""
+    check = _det_evidence(
+        [
+            _evidence("s1", "stray", "Lin Daiyu", "daiyu"),
+            _evidence("s1", "stray", "Lin Daiyu", "daiyu"),
+            _evidence("s1", "stray", "Lin Daiyu", "lin"),
+        ]
+    )
+    reasons = build_flag_reasons(
+        "flagged", [_qa("deterministic", [check])], segment_id="s1"
+    )
+    strays = [reason for reason in reasons if reason.code == "bible_name_stray"]
+    assert [reason.quote for reason in strays] == ["daiyu", "lin"]
+
+
+def test_derive_severity_uses_segment_evidence() -> None:
+    """Le niveau derive suit les preuves du segment affiche."""
+    check = _det_evidence([_evidence("s1", "missing", "Lin Daiyu")], severity="blocking")
+    qa = [_qa("deterministic", [check])]
+    assert derive_flag_severity("flagged", qa, segment_id="s2") == "warning"
+    assert derive_flag_severity("flagged", qa, segment_id="s1") == "blocking"
+
+
+def test_evidence_ignores_unknown_structure() -> None:
+    """Une preuve malformee ou de type inconnu n'echoue jamais."""
+    check = _det_evidence(
+        [
+            {"segment_id": "s1", "kind": "unknown"},
+            {"segment_id": "s1"},
+            "not a dict",
+            {"segment_id": "s1", "kind": "missing", "expected": 42},
+        ]
+    )
+    reasons = build_flag_reasons(
+        "flagged", [_qa("deterministic", [check])], segment_id="s1"
+    )
+    assert _codes(reasons) == ["status_flagged", "bible_name_missing"]
+    assert reasons[1].expected is None

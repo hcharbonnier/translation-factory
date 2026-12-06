@@ -627,11 +627,14 @@ class QaOut(BaseModel):
 
 
 class FlagReasonOut(BaseModel):
-    """Raison lisible d'un statut `flagged` (relecture, aucun texte narratif).
+    """Raison lisible d'un statut `flagged` (relecture).
 
     `code` est stable et ASCII : l'interface le traduit, `detail` ne porte
-    qu'un nom de controle, une categorie MQM ou une valeur de seuil. Le helper
-    `factory.web.flag_reasons` est la seule source de ces lignes.
+    qu'un nom de controle, une categorie MQM ou une valeur de seuil. `expected`
+    et `quote` portent de **courts extraits** de relecture (forme de bible
+    attendue, jeton parasite ou citation du juge) : jamais un prompt, un secret
+    ni le texte source/cible complet. Le helper `factory.web.flag_reasons` est la
+    seule source de ces lignes.
     """
 
     source: Literal["status", "deterministic", "judge", "confidence", "minor_count"]
@@ -641,6 +644,8 @@ class FlagReasonOut(BaseModel):
     confidence: float | None = None
     count: int | None = None
     detail: str | None = None
+    expected: str | None = None
+    quote: str | None = None
 
 
 class SegmentOut(BaseModel):

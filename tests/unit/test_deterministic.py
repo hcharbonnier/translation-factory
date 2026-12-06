@@ -118,6 +118,43 @@ def test_names_fail() -> None:
     assert check.segment_ids == ["s1"], "segment fautif ciblé pour la réparation"
 
 
+def test_names_evidence_missing_and_stray() -> None:
+    """Chaque echec localise porte une preuve courte (forme attendue/jeton trouve)."""
+    w = _window(_seg("s1", "林黛玉说话。"))
+    missing_check = det.check_names(w, {"s1": "Elle parla."}, _bible(), _index())
+    assert not missing_check.passed
+    assert missing_check.segment_ids == ["s1"]
+    assert len(missing_check.evidence) == 1
+    missing = missing_check.evidence[0]
+    assert missing.segment_id == "s1"
+    assert missing.kind == "missing"
+    assert missing.expected == "Lin Daiyu"
+    assert missing.found is None
+
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[Entity(id="w1.e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="林黛玉")],
+        decisions=[TermDecision(id="1", entity_id="w1.e1", target_form="Lin Daiyu", version=1)],
+        aliases=[Alias(entity_id="w1.e1", alias_form="Daiyu")],
+    )
+    stray_check = det.check_names(
+        w, {"s1": "Lin Daiyu parla. — Daiyu ! cria-t-il."}, bible, _index()
+    )
+    assert not stray_check.passed
+    assert stray_check.segment_ids == ["s1"]
+    strays = [item for item in stray_check.evidence if item.kind == "stray"]
+    assert strays
+    assert all(item.segment_id == "s1" for item in strays)
+    assert all(item.expected == "Lin Daiyu" for item in strays)
+    assert strays[0].found == "daiyu"
+    assert all(item.kind == "stray" for item in stray_check.evidence)
+
+    passing = det.check_names(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
+    assert passing.passed
+    assert passing.evidence == []
+
+
 def test_names_stray_from_known_alias_flagged() -> None:
     """Variante d'alias connue (« Daiyu ») hors de la forme décidée → parasite."""
     bible = Bible(

@@ -402,10 +402,14 @@ async def list_segments(
                 qa=qa_rows,
                 original_qa=original_qa,
                 flag_reasons=build_flag_reasons(
-                    current.status if current is not None else None, qa_rows
+                    current.status if current is not None else None,
+                    qa_rows,
+                    segment_id=seg.id,
                 ),
                 flag_severity=derive_flag_severity(
-                    current.status if current is not None else None, qa_rows
+                    current.status if current is not None else None,
+                    qa_rows,
+                    segment_id=seg.id,
                 ),
             )
         )
@@ -1339,10 +1343,14 @@ async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
         qa=qa_rows,
         original_qa=original_qa,
         flag_reasons=build_flag_reasons(
-            current.status if current is not None else None, qa_rows
+            current.status if current is not None else None,
+            qa_rows,
+            segment_id=seg.id,
         ),
         flag_severity=derive_flag_severity(
-            current.status if current is not None else None, qa_rows
+            current.status if current is not None else None,
+            qa_rows,
+            segment_id=seg.id,
         ),
     )
 
