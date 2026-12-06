@@ -1,16 +1,17 @@
-# Handover - investigation du juge (etat au 2026-12-05)
+# Handover - investigation du juge (etat au 2026-12-06)
 
 ## 0. Objet et regle de lecture
 
 Ce document est un point d'entree autonome pour reprendre l'investigation du juge
 sans refaire les experiences closes. Il resume l'etat, les mesures, les decisions
-D-J19 a D-J36, ce qui est exclu, les hypotheses encore ouvertes, les artefacts et
+D-J19 a D-J37, ce qui est exclu, les hypotheses encore ouvertes, les artefacts et
 les pieges. Il ne remplace ni `docs/plan.md` ni `docs/CHECKLIST.md` : en cas de
 divergence, ces deux fichiers font foi.
 
 Regle de lecture : les experiences D-J19 a D-J32 sont closes, D-J33 acte
-l'avis consultatif comme etat cible durable, et D-J34 a D-J36 documentent trois
-changements de code fusionnes mais **non deployes**. Ne pas les relancer pour "verifier"
+l'avis consultatif comme etat cible durable, D-J34 a D-J36 documentent trois
+changements de code, et D-J37 l'hygiene/statut du juge ; tous sont fusionnes mais
+**non deployes**. Ne pas les relancer pour "verifier"
 un resultat deja etabli. Aucune nouvelle experience juge ne doit demarrer sans
 une decision operateur explicite ; le cas echeant, elle devra etre
 pre-enregistree, sur une hypothese nouvelle, avec un budget et un critere de
@@ -18,17 +19,15 @@ succes fixes avant tout appel LLM.
 
 ## 1. Contexte et etat courant
 
-- Date de reference : 2026-12-05.
-- Branche de reference : `litellm`, commit `9aedb16`
-  (`9aedb163ae12ef753eaeaae9becdfd7a3c98187d`, merge de
-  `feat/judge-truncation-resilience`, qui contient aussi
-  `feat/effective-reasoning-resolver` et `feat/models-reasoning-guardrail`).
-- Image deployee : `translation-factory:litellm-f602ea3`
-  (`sha256:4ae114f6ed173eda1ea929a3e968d34cd0b2b7c069c68d05628b7db845ef5795`),
-  qui contient les quatre correctifs anterieurs.
-  **HEAD `9aedb16` n'est pas deploye** : le conteneur `tf-web` tourne toujours
-  l'image precedente. Aucune migration, aucun changement de configuration de
-  production n'a ete applique pour D-J34 a D-J36.
+- Date de reference : 2026-12-06.
+- Branche de reference : `litellm`, commit `8cea1ad` (merge des lots du 06/12 :
+  sequence pipeline, plan equilibre, QA multilingue, hygiene/statut du juge,
+  bible/qualite).
+- Image deployee : `translation-factory:litellm-1f9265e` (anterieure au HEAD ;
+  elle contient le plan v2 et l'editeur avance, pas les lots du 06/12).
+  **HEAD `8cea1ad` n'est pas deploye** : le conteneur `tf-web` tourne l'image
+  precedente. Aucune migration, aucun changement de configuration de
+  production n'a ete applique pour D-J34 a D-J37.
 - Conteneur : `tf-web` sur la machine distante `ai`
   (`ssh <ai-user>@<ai-host>`), port `0.0.0.0:8000`, HTTP 200.
 - Donnees preservees lors du deploiement : base
@@ -59,7 +58,7 @@ succes fixes avant tout appel LLM.
 - Seconde chance : mecanisme differe distinct, gate `second_chance_enabled`
   toujours ferme par defaut. D-J30 ne l'a pas modifie.
 
-## 2. Journal des decisions et mesures (D-J19 a D-J36)
+## 2. Journal des decisions et mesures (D-J19 a D-J37)
 
 ### 2.1 Panel de requalification (meme protocole, 1 passe documentee par lot; reserve de l'audit de protocole plus bas)
 
@@ -368,11 +367,30 @@ Details utiles du panel :
   `tests/integration/test_translation_pipeline.py`,
   `webui/tests/review-flag-reasons.test.tsx`. Fusionne dans `litellm`
   (`9aedb16`), **non deploye**.
+- **D-J37 (06/12/2026, hygiene et statut du juge)** : `QaIssue.is_defect` devient
+  un champ structurel du schema v5 (propriete requise par le decodeur strict,
+  defaut `true`) ; une charge legacy sans champ vaut `true` et une entree `false`
+  est retiree a l'analyse. Une passe **vide** (`confidence <= 0.0` et aucune
+  issue reelle) est `unavailable="empty"` : aucun vote, aucun score, exclue de
+  l'agregation et du desaccord ; un lot tout-vide leve
+  `JudgeUnavailableError("empty")` et le pipeline persiste `score=None` avec la
+  marque bornee. `derive_flag_severity` ne renvoie `blocking` que pour un
+  controle deterministe bloquant en echec ; un flag juge seul (meme `critical`),
+  un warning, une faible confiance ou une indisponibilite restent `warning` — le
+  juge reste consultatif (D-J30). `flag_severity` est expose par
+  `list_segments` et `segment_view`, et l'UI affiche `blocking flag` /
+  `warning flag` ; `translations.status` reste binaire. Une tentative
+  `superseded` n'est jamais courante et ne fournit aucune raison de flag ; un
+  texte `stale` reste visible avec son statut mais sans flag courant. Aucune
+  migration. Tests : `tests/unit/test_judge.py`, `test_flag_reasons.py`,
+  `tests/web/test_review.py`, `tests/integration/test_translation_pipeline.py`,
+  `webui/tests/review-flag-reasons.test.tsx`. Fusionne dans `litellm`
+  (`8cea1ad`), **non deploye**.
 
-### 2.3 Questions ouvertes apres D-J34 a D-J36
+### 2.3 Questions ouvertes apres D-J34 a D-J37
 
-- **Deploiement** : les trois changements ne sont pas sur `ai` ; le conteneur
-  tourne encore `translation-factory:litellm-f602ea3`. Le rayon d'action nul
+- **Deploiement** : les quatre changements ne sont pas sur `ai` ; le conteneur
+  tourne encore `translation-factory:litellm-1f9265e`. Le rayon d'action nul
   (0 role change) est mesure sur la configuration courante ; a reconfirmer apres
   deploiement et apres toute edition de role.
 - **Bornes douces** : `budget_tokens` est un plafond de raisonnement demande,
@@ -388,7 +406,7 @@ Details utiles du panel :
   ajustement de taille de lot.
 - **Singleton en degradation de schema** : devient indisponible plutot que
   bloque ; c'est le prix de l'avis consultatif. A rapprocher du taux reel.
-- **J9/R1** : restent ouverts et parques par D-J33 ; D-J34 a D-J36 ne changent ni
+- **J9/R1** : restent ouverts et parques par D-J33 ; D-J34 a D-J37 ne changent ni
   les seuils, ni le modele, ni les passes, ni le statut consultatif.
 
 ## 3. Ce qui est exclu, avec preuves
@@ -747,7 +765,7 @@ production.
 
 - **Ne pas relancer les experiences closes** : D-J19 a D-J33, panel
   deepseek/gemini/gpt, diagnostic glm, ablation 1/3/10, alignement de prompt,
-  calibration v1/v2, rubrique v7, experience v8, experience v8.1. D-J34 a D-J36
+  calibration v1/v2, rubrique v7, experience v8, experience v8.1. D-J34 a D-J37
   sont des changements de code, pas des experiences a rejouer. Un nouveau
   travail doit etre une hypothese nouvelle, pre-enregistree, et n'est engage
   qu'apres une nouvelle decision operateur explicite (D-J33).
@@ -798,7 +816,13 @@ production.
   longueur ; le repli borne unique `thinking=False` + indisponibilite est la
   politique. Ne pas absorber les pannes transport/5xx/auth : elles doivent
   propager.
-- **Ne pas toucher aux notes existantes** : D-J19 a D-J36, les notes
+- **Hygiene/statut du juge (D-J37)** : `is_defect` est structurel et une entree
+  `false` est retiree ; une passe vide (0.0, zero issue) est
+  `unavailable="empty"` (aucun vote ni score) ; `blocking` reste reserve aux
+  controles deterministes bloquants en echec ; `superseded` n'est jamais
+  courante et un `stale` visible ne porte pas de flag courant. Ne pas
+  re-fabriquer un score sur une passe vide.
+- **Ne pas toucher aux notes existantes** : D-J19 a D-J37, les notes
   XLSum/Gutenberg et les notes de calibration de `docs/plan.md` et
   `docs/CHECKLIST.md` restent intactes. Ce handover les resume, il ne les
   remplace pas.
@@ -811,7 +835,7 @@ production.
 
 1. Lire `AGENTS.md` (invariants, roles, stack, conventions).
 2. Lire `docs/plan.md`, section 4.5 (decisions D-J19 a D-J33 ; pointeur B-4 pour
-   la troncature D-J36), puis ce handover pour D-J34 a D-J36.
+   la troncature D-J36), puis ce handover pour D-J34 a D-J37.
 3. Lire `docs/CHECKLIST.md`, section 10, backlog juge (statut OPEN mais parke
    par D-J33).
 4. Lire ce handover en entier, puis les rapports des unites pertinentes dans
@@ -857,9 +881,14 @@ explicite.
   plus de division de lot par longueur, division de schema conservee ; un
   candidat non note ne remplace jamais une reference notee ; un re-juge reussi
   remplace la marque ; les pannes transport propagent.
-- **Deploiement** : D-J34 a D-J36 sont fusionnes dans `litellm` a HEAD
-  `9aedb16` mais **non deployes** ; `tf-web` tourne toujours
-  `translation-factory:litellm-f602ea3`. Aucune migration ni configuration de
+- D-J37 : hygiene/statut du juge (`is_defect` structurel, `false` retire, passe
+  vide = indisponible `empty` sans vote ni score, `blocking` reserve aux
+  controles deterministes bloquants en echec, `superseded` jamais courante,
+  `stale` visible sans flag courant, `flag_severity` sur les deux lectures) ;
+  aucune migration.
+- **Deploiement** : D-J34 a D-J37 sont fusionnes dans `litellm` a HEAD
+  `8cea1ad` mais **non deployes** ; `tf-web` tourne toujours
+  `translation-factory:litellm-1f9265e`. Aucune migration ni configuration de
   production modifiee.
 - Experience v8 : close `run_invalide` (defaut de harnais, pas negatif
   scientifique) ; protocole non rejouable tel quel.

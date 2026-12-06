@@ -135,9 +135,13 @@ Adaptations minimales sans casser l'existant :
 4. **Éditeur de bible** (cœur de la demande) :
    - entités : liste filtrable (type, fréquence, 1re apparition), alias, faits personnages, matrice d'appel, guide de style ;
    - édition de la décision de terminologie : forme cible, stratégie, justification, bornes de validité (chapitres) ;
-   - **assistant synonymes** : bouton « proposer des variantes » → appel LLM tracé (rôle `analyst`, famille ≠ traducteur pour la relecture) → liste de candidats avec justification → sélection → nouvelle version `auteur="human"` ;
+   - **assistant synonymes** : bouton « proposer des variantes » → appel LLM tracé (rôle `analyst`, famille ≠ traducteur pour la relecture) → liste de candidats avec justification → sélection → nouvelle version `auteur="human"` ; mode **multi-modèles** (une section par backend/modèle, coût/latence/cache, échec isolé par modèle), « Use » ne fait que préremplir la forme cible ;
+   - **occurrences source** : panneau paginé par entité (chapitre/segment, extrait ancré sur la forme, chip de statut de traduction, états vide/erreur/tronqué) ;
+   - **relecture de décision** : action éditeur « Re-evaluate this term » → aperçu `reviewer`/conseil **consultatif, sans écriture de décision** ;
+   - **filtres** : « Undecided only » et « Undefined gender only », persistés dans l'URL (`?decision=&gender=`) ;
    - **aperçu d'impact** avant validation : nombre de segments/chapitres qui passeront `stale` ; bouton « valider et invalider » qui crée la version puis appelle `invalidate_stale` ;
    - historique des versions + diff (v_n → v_n+1).
+   - **onglet « Data quality »** : audit lecture seule groupé par entité (alias inutilisé, occurrence hors plage d'alias, décision après premier usage, script cible étranger au profil, alias imbriqué, forme cible vide), compteurs, échantillons de chapitres bornés, note de troncature, liens vers l'éditeur ; **aucun auto-fix ni action d'écriture**.
 5. **Relecture de traduction** — vue bilingue source/cible par chapitre et par segment, résultats QA déterministes + verdict du juge, édition manuelle d'un segment (nouvelle `attempt`), re-traduction ciblée d'un segment ou d'un chapitre, marquage accepté/flaggué.
 6. **Audit** — signalements (variantes de terme, tu/vous, entités sans décision), actions de correction rapides (saut vers l'éditeur de bible), bouton d'invalidation.
 7. **Export** — déclenchement EPUB + JSONL, téléchargement des artefacts.
@@ -178,6 +182,10 @@ GET  /api/works/{id}/bible                         (entités, familles, style, v
 GET  /api/works/{id}/bible/entities/{eid}
 PATCH /api/works/{id}/bible/entities/{eid}         nouvelle version + invalidation optionnelle
 POST /api/works/{id}/bible/entities/{eid}/synonyms {contexte} → candidats LLM tracés
+POST /api/works/{id}/bible/entities/{eid}/synonyms/multi {contexte, model_ids?} → propositions multi-modèles
+GET  /api/works/{id}/bible/entities/{eid}/occurrences  occurrences source paginées (bornées)
+POST /api/works/{id}/bible/entities/{eid}/review       aperçu de relecture (aucune écriture de décision)
+GET  /api/works/{id}/bible/quality                     audit de qualité lecture seule, borné
 POST/PATCH /api/works/{id}/bible/aliases[/{ref}]   famille alias (versionné, human) [éditeur]
 POST/PATCH /api/works/{id}/bible/facts[/{ref}]     famille faits (supersede) [éditeur]
 POST/PATCH /api/works/{id}/bible/address-rules[/{ref}]  matrice d'appel [éditeur]
@@ -402,6 +410,58 @@ sont encore servis par `main`.
   aperçu live dont thinking seul, badge `on/off only`, debounce/race) et
   `webui/tests/models-roles-advanced.test.tsx` (onglet « Rôles » retiré, vue dédiée depuis
   le plan, édition par rôle) ; survol du jalon dans `docs/CHECKLIST.md` §9.
+
+### W11 — Bible : occurrences, relecture et qualité des données (06/12/2026)
+
+Extension **additive** de l'éditeur de bible (W3), sans modifier les invariants d'écriture
+(append-only, `auteur="human"`, invalidation par hash).
+
+- **Synonymes multi-modèles** : l'assistant appelle
+  `POST .../synonyms/multi` (`{context, model_ids?}`) et rend **une section par
+  backend/modèle** avec candidats, justification, coût, latence, état du cache et erreur
+  isolée par modèle. Par défaut, tous les modèles actifs sur un backend activé sont
+  proposés ; une sélection explicite est validée (404 inconnu, 409 inactif/backend
+  désactivé, 400 sélection vide, doublons dédupliqués). Le résultat est **éphémère** :
+  aucune décision,
+  aucun job ; « Use » ne fait que préremplir la forme cible, le Save existant reste la seule
+  écriture. Un échec partiel renvoie 200 avec les propositions réussies ; 502 seulement si
+  tous les modèles échouent. Chaque appel est journalisé (`analyst`, modèle/backend réels,
+  coût, latence) et audité (`bible.synonyms_multi` avec les `llm_call_ids`).
+- **Occurrences source** : `GET .../occurrences` scanne les segments source (jamais
+  `segment_terms`), préfiltre par forme, confirme via l'index d'alias, applique les bornes
+  de dates d'alias et renvoie une occurrence par segment. Le panneau charge par pages,
+  affiche chapitre/segment, un extrait **ancré** (`match_start`/`match_end`, rendu `<mark>`
+  sans HTML brut), un chip de statut de traduction optionnel, et les états vide/erreur/
+  tronqué. `total` est plafonné et `truncated` signale l'arrêt anticipé.
+- **Relecture de décision** : bouton éditeur « Re-evaluate this term » →
+  `POST .../review`, qui réutilise les internes `reviewer`/conseil (rôle `reviewer`, sinon
+  `judge`), construit la décision depuis la décision courante et les surcharges éventuelles,
+  utilise la table complète des formes cibles pour les collisions et **n'écrit aucune
+  décision**. L'UI affiche accord/désaccord, forme proposée, raison, correction du conseil,
+  un « Use this form » de préremplissage et la mention explicite « advisory, no write » ;
+  erreurs 400/404/409/502 mappées. Aucun appel LLM automatique après un Save.
+- **Filtres et URL** : « Undecided only » et « Undefined gender only », persistés via
+  `useSearchParams` (`?decision=&gender=`, valeurs par défaut supprimées, jamais écrites),
+  avec un état vide propre au filtre et un libellé « Unknown/Undefined » pour le genre. Le
+  compteur de genre inconnu utilise le même prédicat que le filtre.
+- **Qualité des données** : onglet « Data quality » et `GET .../bible/quality` (lecteur),
+  audit **read-only** borné (`QUALITY_SCAN_FORMS=200`, `QUALITY_SEGMENT_SCAN_CAP=20000`,
+  `QUALITY_MAX_ISSUES=100`, 5 chapitres échantillonnés) groupé par entité : alias inutilisé,
+  occurrence hors plage d'alias, décision après premier usage, script cible étranger au
+  profil (`expected_scripts`, inerte si vide), alias imbriqué dans un mot plus long
+  (profils sans frontières : ignoré), forme cible vide. Les formes partagées sont
+  traitées prudemment, une cible `keep`/identité n'est pas signalée comme script
+  étranger ; une troncature supprime les conclusions
+  d'absence et reste visible. Aucun auto-fix, aucune écriture d'alias/décision. Limite
+  assumée : le contrôle vérifie le **script**, pas la langue (une cible latine anglaise
+  dans une œuvre française n'est pas signalée).
+
+Preuves : `tests/web/test_bible.py` (multi-modèles, provenance, validation, échecs),
+`tests/unit/test_review.py` (politique `meaningful`, relecture sans écriture, digest de
+collisions), `tests/unit/test_occurrences.py` (bornes, dates, ancres),
+`tests/unit/test_bible_quality.py`, `tests/web/test_bible_review_occurrences.py`,
+`webui/tests/bible-multi-occurrences-review.test.tsx` et
+`webui/tests/bible-detail-filters.test.tsx`.
 
 ## 9. Points d'attention
 

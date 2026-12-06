@@ -8,24 +8,26 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference mesuree le 03/12/2026 sur `ai` a HEAD 669d7dc (arbre de fusion, image deployee
-`translation-factory:litellm-669d7dc` ; a reactualiser a chaque fusion).
-Chemin par defaut SQLite : **2055 tests verts, 2 skips** :
+Reference mesuree le 06/12/2026 sur `ai` a HEAD `8cea1ad` (arbre de fusion ; l'image live
+`translation-factory:litellm-1f9265e` est **anterieure** : les lots fusionnes depuis ne
+sont pas deployes — voir §18 ; a reactualiser a chaque fusion).
+Chemin par defaut SQLite : **2886 tests verts, 2 skips** :
 `tests/unit/test_generic.py::test_target_language_id_with_real_lingua` (module optionnel
 `lingua` non installe dans cet environnement ; skip attendu, pas un echec) et
 `tests/unit/test_migrate.py::test_upgrade_schema_on_postgresql`
 (`FACTORY_TEST_PG_URL` absent, skip propre au chemin SQLite par defaut ; ce test ne
 tourne que sur le chemin PostgreSQL).
-`mypy --strict` (**181 fichiers**) et `ruff` propres ; webui `npm test` **rejoue le
-03/12** sur `ai` (**12 fichiers, 54 tests verts**) et `npm run build` OK
-(Node.js user-space ; audit G-1/G-4, reglages et journal d'audit synchronises).
+`mypy --strict` (**198 fichiers**) et `ruff` propres sur les fichiers modifies ; webui `npm test` **rejoue le
+06/12** sur `ai` (**21 fichiers, 145 tests verts**) et `npm run build` OK
+(bundle i18n 1530 chaines / 76 libelles / 128 sujets d'aide ; audit G-1/G-4, reglages et
+journal d'audit synchronises).
 Flaky corrige le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
 committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 
-`ruff check .` (scripts inclus) est propre au 03/12/2026.
+`ruff` est propre sur les fichiers modifies au 06/12/2026.
 
 Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts, 0 skip**
 (mesure PostgreSQL du 02/12, ligne distincte ; detail §10).
@@ -1356,11 +1358,11 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       unbounded… ». Preuves : `tests/unit/test_roles.py`, `tests/web/test_llm_config.py`,
       `tests/web/test_model_plan.py` (aperçu non persistant, conflits projetés),
       `webui/tests/model-plan.test.tsx` (live avant Save, badges, debounce/race).
-- [x] **Déployé (06/12/2026, constat corrigé)** : le plan de modèles est fusionné dans
-      `litellm` et le conteneur `tf-web` tourne l'image live
-      `translation-factory:litellm-ece22c9`, qui l'inclut. Aucune migration : le plan reste
-      une valeur `app_settings` (`model_plan`), donc aucun changement de configuration de
-      production.
+- [x] **Déployé (06/12/2026, constat corrigé)** : le plan de modèles (structure initiale,
+      persistée v2) est fusionné dans `litellm` et le conteneur `tf-web` tourne l'image live
+      `translation-factory:litellm-1f9265e`, qui l'inclut. La structure équilibrée v3
+      ci-dessous **n'est pas** dans cette image. Aucune migration : le plan reste une valeur
+      `app_settings` (`model_plan`), donc aucun changement de configuration de production.
 - [x] **Plan de modèles : thinking tri-état par slot et éditeur par rôle avancé (06/12/2026)** :
       chaque slot porte un `thinking` **tri-état** (`null`/`Inherit` par défaut = conserver le
       thinking stocké du rôle, `true` = forcer la pensée, `false` = la couper). Le tri-état
@@ -1405,10 +1407,12 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `tests/unit/test_model_plan.py`, `tests/web/test_model_plan.py` (mapping, apply,
       surcharges, avertissements, repli, tri-état, aperçu, tolérance ancien plan, plan vide),
       `webui/tests/model-plan.test.tsx`. **Non déployé** (branche `feat/model-plan-balanced-slots`).
-- [!] **Non déployé (06/12/2026)** : le thinking tri-état par slot et la vue avancée de
-      l'éditeur par rôle sont fusionnés dans `litellm` à HEAD `9aa2427` mais **ne sont pas
-      déployés** ; le conteneur `tf-web` tourne `translation-factory:litellm-ece22c9`, qui
-      précède ces changements. Aucune migration.
+- [!] **Non déployé (06/12/2026, HEAD `8cea1ad`)** : la structure équilibrée du plan, la
+      séquence pipeline serveur, la QA déterministe multilingue, l'hygiène/statut du juge
+      et les ajouts bible (occurrences, relecture, multi-modèles, qualité) sont fusionnés
+      dans `litellm` mais **ne sont pas déployés** ; le conteneur `tf-web` tourne
+      `translation-factory:litellm-1f9265e`, image antérieure (elle inclut le plan v2 et
+      l'éditeur avancé, pas ces lots). Aucune migration.
 - [!] **Non déployé (constat 05/12/2026, historique)** : les trois changements ci-dessus sont
       fusionnés dans `litellm` à HEAD `9aedb16` mais **ne sont pas déployés** ; le conteneur
       `tf-web` tournait alors l'image précédente `translation-factory:litellm-f602ea3` (qui
@@ -2090,4 +2094,93 @@ Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
       optionnel et non bloquant, traductions multi-arcs `w001` (budget dedie),
       installation des unites systemd, autorisation de nettoyage des repertoires
       orphelins `.kilo/worktrees`, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**.
+
+## 18. Lots fusionnés au 06/12/2026 (HEAD `8cea1ad`)
+
+Etat de référence : HEAD `8cea1ad`, image live `translation-factory:litellm-1f9265e`
+(antérieure). Les lots ci-dessous sont fusionnés dans `litellm` et **non déployés** ;
+aucune migration.
+
+- [x] **Séquence pipeline côté serveur (06/12/2026)** : le run complet n'est plus une
+      chaîne en processus mais un **coordinateur serveur** — la ligne `jobs` `stage=pipeline`
+      porte `__sequence__` dans `params` et sa progression dans `progress.sequence`. Il crée
+      **un job enfant ordinaire à la fois** (`ingest`/`prepass`/`translate`/`audit`/`export`),
+      attend son état final, avance sur `done` et échoue vite (`failed`/`canceled`) sur
+      échec/annulation d'un enfant. Il réutilise `pipeline_plan` et
+      `pipeline_stage_skip_reason` (plan/skip recalculés à chaque étape) ; au plus une
+      séquence active par œuvre (verrou `works.job_lock_seq` existant) ; stop/pause/resume
+      sont proxifiés vers l'enfant (arrêt atomique du coordinateur d'abord) ; la reprise
+      échoue le coordinateur et ses enfants et annule les workflows Temporal orphelins en
+      **best-effort** ; `translate.temporal` est accepté comme enfant ordinaire. Les cartes
+      d'étape affichent chaque enfant comme un job manuel, sans changement de `GET /jobs`,
+      du détail d'œuvre ni du SSE. Aucune migration. Preuves :
+      `tests/orchestration/test_pipeline_chain.py`, `tests/web/test_pipeline_api.py`,
+      `tests/orchestration/test_manager.py` (115 tests ciblés, suite 2782 verte au lot).
+
+- [x] **Plan de modèles équilibré (06/12/2026)** : voir le détail §9 — structure
+      `main`/`judge`/`second_chance`, sélection manuelle, plan vide, tri-état de thinking,
+      aperçu live, surcharges par rôle et éditeur avancé, Save vs Apply, persistance **v3**
+      avec tolérance v1/v2, avertissements de famille et
+      `main_shared_naming_review_independence`. **Non déployé** (l'image live contient le
+      plan v2, pas la structure équilibrée).
+
+- [x] **QA déterministe multilingue (06/12/2026)** : les règles QA vivent dans les profils
+      de langue (`QaProfile`, `LanguageProfile.gender_rules`) et le code générique n'a plus
+      de branche `fr`/`en`/`zh`. `names` porte stopwords, longueur distinctive, synonymes et
+      matching daté (décision/alias/entité visibles au chapitre) ; `numbers` porte tables de
+      mots, unités, marqueurs ignorables et grammaire idéographique, avec **warning par
+      défaut** (blocage opt-in par profil) ; `ratio` porte les bornes par paire et désactive
+      les types non calibrés (`poem`, `author_note`) pour toute paire ; `gender_agreement`
+      ne s'exécute que si le profil cible déclare marqueurs/pronoms/phrases nominales et
+      exclusions. Langue inconnue (`other`) : comportement inerte/conservateur (noms
+      génériques, nombres/genre inertes, ratio warning). `config/thresholds.json` ne bouge
+      que la source/symbole des bornes (valeurs calibrées et digest inchangés). Preuves :
+      `tests/qa/test_multilingual_qa_contract.py` (24 tests), suite 2818 verte au lot.
+
+- [x] **Hygiène et statut du juge (06/12/2026)** : `QaIssue.is_defect` est un champ
+      structurel du schéma v5 (strict : propriété requise, défaut vrai) ; une charge legacy
+      sans champ vaut `true` et une entrée `false` est écartée à l'analyse. Une passe
+      **vide** (confiance <= 0.0 et aucune issue réelle) devient `unavailable="empty"` : aucun
+      vote, aucun score, exclue de l'agrégation et du désaccord, et un lot tout-vide lève
+      `JudgeUnavailableError("empty")`. `derive_flag_severity` ne renvoie `blocking` que pour
+      un contrôle déterministe bloquant en échec ; un flag **juge seul** (même `critical`),
+      un warning, une faible confiance ou une indisponibilité restent `warning` — le juge
+      reste consultatif (D-J30). `flag_severity` est exposé par les deux lectures
+      (`list_segments`, `segment_view`) et l'UI affiche `blocking flag`/`warning flag` ;
+      `translations.status` reste binaire. Une tentative `superseded` n'est **jamais**
+      courante et ne fournit jamais de raison de flag ; un texte `stale` reste visible avec
+      son statut mais sans flag courant. Aucune migration. Preuves :
+      `tests/unit/test_judge.py`, `test_flag_reasons.py`, `tests/web/test_review.py`,
+      `tests/integration/test_translation_pipeline.py`,
+      `webui/tests/review-flag-reasons.test.tsx` (189 tests ciblés, suite 2807 verte au lot).
+
+- [x] **Bible — occurrences, relecture, multi-modèles, filtres et qualité (06/12/2026)** :
+      la politique `meaningful` route `keep`/`transliterate`/`hybrid` sur les types mappés
+      (personnages, organisations, lieux) vers le conseil ; `translate` reste direct et les
+      types non mappés restent `auto`. `POST .../bible/entities/{eid}/review` est un
+      **aperçu de relecture sans écriture de décision** (rôle `reviewer` sinon `judge`,
+      conseil, digest de la table de collisions dans la clé, candidat mécanique rendu pour
+      une décision `nomenclature` non modifiée). `GET .../occurrences` renvoie des
+      occurrences source datées (alias visibles au chapitre), ancrées
+      (`excerpt[match_start:match_end] == form`) et bornées (`truncated`). Côté UI :
+      synonymes **multi-modèles groupés** par backend/modèle (Usage = préremplissage seul,
+      Save reste la seule écriture), panneau d'occurrences avec chargement incrémental,
+      bouton éditeur « Re-evaluate this term » (advisoriel, sans écriture), filtres
+      « Undecided only » / « Undefined gender only » persistés en URL. `GET
+      /api/works/{id}/bible/quality` ajoute un audit **lecture seule** borné (alias inutilisé,
+      occurrence hors plage, décision après premier usage, script cible étranger au profil,
+      alias imbriqué, forme cible vide), sans auto-fix ; une cible `keep`/identité n'est pas
+      signalée comme script étranger. Il ne remplace pas la langue : une cible latine
+      anglaise dans une œuvre française n'est pas signalée. Preuves :
+      `tests/unit/test_review.py`, `test_occurrences.py`, `test_bible_quality.py`,
+      `tests/web/test_bible_review_occurrences.py`,
+      `webui/tests/bible-multi-occurrences-review.test.tsx`,
+      `bible-detail-filters.test.tsx`.
+
+- [x] **Vérification du 06/12/2026** : suite backend **2886 passés, 2 skips, 5 warnings** ;
+      `ruff` propre sur les fichiers modifiés et `mypy` **198 fichiers** ; webui **21
+      fichiers / 145 tests**, `npm run build` et `npm run i18n:check` verts (1530 chaines,
+      76 libelles, 128 sujets d'aide). Le flake SQLite connu
+      `test_sequence_failure_stops_active_child` est apparu une fois sous charge puis a
+      passé isolément et au rerun complet.
 
