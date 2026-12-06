@@ -260,6 +260,16 @@
       "context": "Button next to a suggested variant of the name, copying it into the target form field.",
       "help": "bible.synonyms"
     },
+    "bible.synonyms.applied": {
+      "text": "Applied",
+      "context": "Transient label of the button that copied a suggested variant into the target form field, confirming the click was taken into account.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.applied.announce": {
+      "text": "Applied \"{form}\" to the Target form field. Nothing is saved until you click Save.",
+      "context": "Accessible live announcement confirming that a suggested variant was copied into the target form field and that no decision was written.",
+      "help": "bible.synonyms"
+    },
     "bible.synonyms.empty": {
       "text": "No variant suggested.",
       "context": "Empty state of the variant list of the entity editor when the assistant proposed nothing.",

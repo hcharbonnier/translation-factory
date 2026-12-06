@@ -270,6 +270,15 @@ function UrlProbe() {
   return <div data-testid="url">{params.toString()}</div>;
 }
 
+function decisionWrites(): number {
+  const mocked = globalThis.fetch as unknown as {
+    mock: { calls: Array<[RequestInfo | URL, RequestInit?]> };
+  };
+  return mocked.mock.calls.filter(
+    ([, init]) => (init?.method ?? "GET").toUpperCase() === "PATCH",
+  ).length;
+}
+
 class FakeEventSource {
   onmessage: ((event: MessageEvent) => void) | null = null;
   close() {
@@ -386,7 +395,15 @@ describe("multi-model synonym proposals", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "Use" })[1]);
     expect(target.value).toBe("Lin the Immortal");
+    // Visible and accessible feedback: the button confirms, the live region names
+    // the form, and the target field receives focus.
+    expect(screen.getByRole("button", { name: "Applied" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain(
+      'Applied "Lin the Immortal" to the Target form field.',
+    );
+    expect(document.activeElement).toBe(target);
     // No save request was issued by "Use": the only decision write is Save.
+    expect(decisionWrites()).toBe(0);
     expect(screen.getByRole("button", { name: /Save and invalidate/ })).toBeTruthy();
   });
 
