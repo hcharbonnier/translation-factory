@@ -239,6 +239,7 @@ describe("Models advanced role editor", () => {
 
     await openPlan();
     await openRoleEditor();
+    await screen.findByText("judge");
 
     const cap = screen.getAllByRole("spinbutton")[0] as HTMLInputElement;
     fireEvent.change(cap, { target: { value: "2048" } });
