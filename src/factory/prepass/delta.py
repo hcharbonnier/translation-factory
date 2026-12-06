@@ -34,6 +34,7 @@ du pré-passe ; le namer et les outils de fusion arbitrent ensuite.
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.audit.invalidation import invalidate_stale
+from factory.bible.quality import foreign_script_chars
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
@@ -58,6 +60,8 @@ from factory.models.translation import SceneAnalysis
 from factory.orchestration.errors import JobCanceled
 from factory.prepass.map import MAP_INPUT_VERSION, ProgressFn, _chapter_text
 from factory.prepass.reduce import entity_id, strip_segment_id_prefix
+
+logger = logging.getLogger(__name__)
 
 #: Provenance des lignes découvertes par le delta (append-only, invariant 9).
 DELTA_AUTHOR = "delta"
@@ -118,6 +122,14 @@ class DeltaPersistResult:
     #: Une variante exacte a été rattachée à une entité connue : toute fenêtre
     #: où cette entité est présente change de ref d'alias (invalidation large).
     added_aliases: bool = False
+    #: Formes candidates rejetées faute d'occurrence dans le texte source
+    #: (surface cible, translittération ou périphrase). Jamais persistées.
+    dropped_forms: list[str] = field(default_factory=list)
+
+    @property
+    def dropped_count(self) -> int:
+        """Nombre de formes candidates rejetées (observabilité)."""
+        return len(self.dropped_forms)
 
 
 @dataclass
@@ -132,6 +144,13 @@ class DeltaPhaseResult:
     sweep_failures: list[tuple[int, str]] = field(default_factory=list)
     #: Balayage sauté (prompt absent de `prompts/{version}/`) : canal 2 inactif.
     sweep_skipped: bool = False
+    #: Formes candidates rejetées faute d'occurrence dans le texte source.
+    dropped_forms: list[str] = field(default_factory=list)
+
+    @property
+    def dropped_count(self) -> int:
+        """Nombre de formes candidates rejetées (observabilité)."""
+        return len(self.dropped_forms)
 
 
 def clean_form(raw: str) -> str | None:
@@ -152,20 +171,51 @@ def clean_form(raw: str) -> str | None:
     return form
 
 
-def speaker_observations(scene: SceneAnalysis, chapter_index: int) -> list[DeltaObservation]:
-    """Canal 1 : formes de locuteurs non triviales de l'analyse de scène.
+def _is_foreign_surface(form: str, source_language: str | None) -> bool:
+    """Vrai si toutes les lettres de la forme sont hors des scripts source.
+
+    Conservateur : une forme mixte (script source + lettres etrangeres) n'est
+    pas "clairement" une surface cible et reste candidate. Un profil sans
+    script declare rend le controle inerte (aucune regle inventee).
+    """
+    if not source_language:
+        return False
+    expected = get_profile(source_language).expected_scripts
+    if not expected:
+        return False
+    foreign = foreign_script_chars(form, expected)
+    if not foreign:
+        return False
+    letters = [char for char in form if char.isalpha()]
+    return bool(letters) and all(char in foreign for char in letters)
+
+
+def speaker_observations(
+    scene: SceneAnalysis,
+    chapter_index: int,
+    *,
+    source_text: str,
+    source_language: str | None = None,
+) -> list[DeltaObservation]:
+    """Canal 1 : formes de locuteurs non triviales de l'analyse de scene.
 
     F-2 : `Speaker.entity` porte la forme de surface des locuteurs non
-    rattachés — le canal les capte tels quels. Le diff contre les formes
-    connues est fait par `persist_delta_entities` (la
-    bible peut avoir changé entre la traduction et la frontière de lot) — ici,
-    on ne filtre que le bruit évident.
+    rattaches. Defense en profondeur : la forme doit etre une sous-chaine
+    verbatim du texte source du chapitre et ne peut pas etre entierement dans
+    un script etranger au profil source ; une reponse cible (traduction,
+    romanisation, periphrase) est rejetee avant de devenir candidate. Le diff
+    contre les formes connues reste fait par `persist_delta_entities` (la
+    bible peut avoir change entre la traduction et la frontiere de lot).
     """
     observations: list[DeltaObservation] = []
     seen: set[str] = set()
     for speaker in scene.speakers:
         form = clean_form(speaker.entity)
         if form is None or form in seen:
+            continue
+        if form not in source_text:
+            continue
+        if _is_foreign_surface(form, source_language):
             continue
         seen.add(form)
         observations.append(
@@ -314,6 +364,11 @@ async def persist_delta_entities(
     entité connue (ex. `WANG LIN` pour `Wang Lin`) est rattachée à cette entité
     comme alias `delta` : sans cette ligne, la détection exacte ne verrait pas
     la graphie et la fiche manquerait dans ces fenêtres.
+
+    Garde source (defense en profondeur) : une forme candidate sans aucune
+    occurrence dans le texte source (surface cible, translitteration,
+    periphrase) est rejetee avant toute ecriture. Le rejet est journalise
+    (work/chapitre/formes) et expose dans `dropped_forms`.
     """
     targets = await known_form_targets(session, work.id)
     known = set(targets)
@@ -344,13 +399,27 @@ async def persist_delta_entities(
         if await session.get(Entity, eid) is not None:
             continue
         firsts = [usage[f][0] for f in cand.forms if usage.get(f)]
+        if not firsts:
+            # Aucune forme du candidat n'existe dans la source : surface cible
+            # (traduction, romanisation, periphrase). Jamais d'entite ni
+            # d'alias fantome avec `from_chapter=None`.
+            result.dropped_forms.extend(cand.forms)
+            logger.warning(
+                "delta: candidat sans occurrence dans le texte source rejete",
+                extra={
+                    "work_id": work.id,
+                    "chapter": cand.first_chapter,
+                    "forms": cand.forms,
+                },
+            )
+            continue
         session.add(
             Entity(
                 id=eid,
                 work_id=work.id,
                 type=cand.type,
                 canonical_form=cand.canonical_form,
-                first_chapter=min(firsts) if firsts else cand.first_chapter,
+                first_chapter=min(firsts),
                 # Jamais deviné : genre, rôle et liens restent non décidés
                 # (invariant 2) — le namer et les éditions tranchent.
                 gender=None,
@@ -571,6 +640,7 @@ async def run_delta_phase(
     persisted = await persist_delta_entities(session, work, observations)
     result.new_entity_ids = persisted.new_entity_ids
     result.new_forms = persisted.new_forms
+    result.dropped_forms = persisted.dropped_forms
 
     # Persistance et invalidation dans la **même transaction** : si l'activité
     # est rejouée (timeout, redémarrage), le retry ne peut pas trouver les

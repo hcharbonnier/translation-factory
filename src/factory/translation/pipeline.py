@@ -1497,8 +1497,16 @@ async def _translate_window_unit(
 
     # D-9 : canal « locuteurs de la scène » — les formes non triviales voyagent
     # avec le résultat du chapitre jusqu'à la phase delta (frontière de lot).
+    # Garde source : seules les surfaces verbatim du chapitre sont retenues.
+    chapter_source = "\n".join(seg.source_text for seg in chapter.segments)
     chapter_result.delta_speakers.extend(
-        obs.form for obs in speaker_observations(scene, chapter.index)
+        obs.form
+        for obs in speaker_observations(
+            scene,
+            chapter.index,
+            source_text=chapter_source,
+            source_language=work.source_language,
+        )
     )
 
     # C2.2 : `scene.risk_segments` arrive après l'assemblage — ses risques ne

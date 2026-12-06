@@ -60,6 +60,8 @@ def test_scene_prompt_declares_the_contract() -> None:
     """`scene.md` : surface des non rattachés, politesse énumérée, `intent` explicite."""
     prompt = load_scene_prompt(PROMPTS_DIR, "v5")
     assert "forme de surface" in prompt, "locuteurs non rattachés → surface (candidats delta)"
+    assert "verbatim" in prompt, "surface = sous-chaîne exacte du texte source"
+    assert "Li Yao" in prompt and "李耀" in prompt, "contre-exemple de romanisation"
     for value in ("tu", "vous", "familier", "neutre", "respectueux", "honorifique"):
         assert value in prompt, f"valeur de politesse {value} non déclarée"
     for literal in INTENT_LITERALS:
@@ -90,7 +92,12 @@ def test_unattached_speaker_surface_becomes_delta_candidate() -> None:
             Speaker(segment_id="s2", entity="洛璃"),
         ]
     )
-    obs = delta_mod.speaker_observations(scene, chapter_index=3)
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=3,
+        source_text="洛璃说道。",
+        source_language="zh-s",
+    )
     candidates = delta_mod.candidate_entities(obs, known_forms={"林黛玉"})
     assert [c.canonical_form for c in candidates] == ["洛璃"]
     assert candidates[0].first_chapter == 3
@@ -109,5 +116,27 @@ def test_pronoun_speaker_surface_never_becomes_delta_candidate() -> None:
             Speaker(segment_id="s3", entity="洛璃"),
         ]
     )
-    obs = delta_mod.speaker_observations(scene, chapter_index=4)
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=4,
+        source_text="洛璃说道。",
+        source_language="zh-s",
+    )
     assert [o.form for o in obs] == ["洛璃"]
+
+
+def test_speaker_surface_must_be_verbatim_source_substring() -> None:
+    """Defense en profondeur : une reponse cible n'entre jamais dans le delta."""
+    scene = SceneAnalysis(
+        speakers=[
+            Speaker(segment_id="s1", entity="Li Yao"),
+            Speaker(segment_id="s2", entity="李耀"),
+        ]
+    )
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=2,
+        source_text="李耀走了进来。",
+        source_language="zh-s",
+    )
+    assert [o.form for o in obs] == ["李耀"]
