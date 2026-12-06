@@ -54,7 +54,6 @@ import {
 
 const TYPES = ["character", "place", "faction", "item", "technique", "title"];
 
-const TARGET_FORM_ID = "bible-target-form";
 const APPLIED_FEEDBACK_MS = 1800;
 
 /** Filtre « décision » (N6) : non décidées, stratégie `keep`, ou auteur. */
@@ -259,16 +258,13 @@ export function EntityEditor({
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState<{ key: string; form: string } | null>(null);
-  const appliedTimer = useRef<number | null>(null);
+  const targetFieldRef = useRef<HTMLDivElement | null>(null);
 
-  const clearAppliedTimer = () => {
-    if (appliedTimer.current !== null) {
-      window.clearTimeout(appliedTimer.current);
-      appliedTimer.current = null;
-    }
-  };
-
-  useEffect(() => clearAppliedTimer, []);
+  useEffect(() => {
+    if (!applied) return;
+    const timer = window.setTimeout(() => setApplied(null), APPLIED_FEEDBACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [applied]);
 
   useEffect(() => {
     setForm((f) => ({
@@ -284,7 +280,6 @@ export function EntityEditor({
     setReview(null);
     setReviewError(null);
     setApplied(null);
-    clearAppliedTimer();
   }, [entity.id, entity.current_decision?.version]);
 
   // "Use" ne fait que pre-remplir le champ : aucun enregistrement, aucun appel API.
@@ -293,13 +288,8 @@ export function EntityEditor({
   const applyCandidate = (key: string, form: string) => {
     setForm((f) => ({ ...f, target_form: form }));
     setApplied({ key, form });
-    clearAppliedTimer();
-    appliedTimer.current = window.setTimeout(() => {
-      setApplied(null);
-      appliedTimer.current = null;
-    }, APPLIED_FEEDBACK_MS);
-    const input = document.getElementById(TARGET_FORM_ID) as HTMLInputElement | null;
-    if (input) {
+    const input = targetFieldRef.current?.querySelector("input");
+    if (input instanceof HTMLInputElement) {
       input.focus();
       const reduceMotion =
         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -480,12 +470,13 @@ export function EntityEditor({
             label={t("bible.entity.target_form.label")}
             hint={t("bible.entity.target_form.hint")}
           >
-            <TextInput
-              id={TARGET_FORM_ID}
-              className={cn("mt-1", applied && "ring-2 ring-accent")}
-              value={form.target_form}
-              onChange={(e) => setForm({ ...form, target_form: e.target.value })}
-            />
+            <div ref={targetFieldRef}>
+              <TextInput
+                className={cn("mt-1", applied && "ring-2 ring-accent")}
+                value={form.target_form}
+                onChange={(e) => setForm({ ...form, target_form: e.target.value })}
+              />
+            </div>
           </HelpField>
           <p role="status" aria-live="polite" className="mt-1 min-h-4 text-xs text-ok">
             {applied
