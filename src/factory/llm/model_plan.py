@@ -1,0 +1,711 @@
+"""Plan de modeles guide par capacites (backend uniquement, sans UI).
+
+Le plan est un choix **manuel** : l'operateur designe un modele par *slot*
+(fente de capacite) et le systeme propage ce modele aux roles du slot. Il
+n'existe ni preset ni derivation automatique depuis les roles courants : un
+plan neuf est vide (`GET` renvoie les slots sans selection).
+
+Slots (decision operateur) et roles servis :
+
+- `translator`      -> `translator` ;
+- `judge`           -> `judge`, `reviewer`, `council` (relecture et conseil
+  tournent sur le meme modele que le juge) ;
+- `naming`          -> `namer` ;
+- `utility`         -> `extractor`, `summarizer`, `analyst`,
+  `chapter_rule_generator` ;
+- `second_chance`   -> `second_chance_translator` (optionnel ; non renseigne,
+  le role retombe sur le modele du slot `translator`).
+
+Persistance : une **seule valeur JSON** dans `app_settings` (cle `model_plan`),
+sans migration de schema. `save_plan` est **inerte** : il n'ecrit aucun role et
+ne change pas `config_version` (aucune traduction n'est invalidee). Seul
+`apply_plan` ecrit les roles, via `config_store.save_role` (donc avec ses
+validations et son journal de version).
+
+Garde-fous : les avertissements de famille et de seconde chance ne bloquent
+**jamais** ; ils signalent. Une famille inconnue (identifiant sans prefixe
+fournisseur) n'est jamais devinee : aucune comparaison de famille n'est alors
+possible, donc aucun avertissement de famille n'est emis. En revanche, la garde
+de raisonnement D-J35 (`reasoning_guard_blocks`) reste appliquee : `apply_plan`
+pre-valide chaque role cible et refuse l'application si le modele choisi ne peut
+pas honorer les reglages de raisonnement conserves du role. Les roles surcharges
+(`overrides[role] = true`) ne sont ni valides ni ecrits : c'est la porte de
+sortie d'un role regle a la main. Une selection devenue indisponible (modele
+supprime ou retire de l'instance) est une **erreur de validation**, pas un
+avertissement souple : elle est signalee en lecture et refusee a l'application,
+comme toute selection invalide.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import AppSetting, utcnow
+from factory.llm import config_store as cs
+from factory.llm.roles import (
+    DEFAULT_OUTPUT_MODE,
+    REASONING_REASON_MANDATORY,
+    ReasoningCompatibility,
+    reasoning_compatibility,
+    reasoning_guard_blocks,
+)
+
+#: Cle `app_settings` du plan (valeur JSON unique, pas de table dediee).
+MODEL_PLAN_SETTING_KEY = "model_plan"
+
+#: Version du format JSON persiste (evolution additive).
+MODEL_PLAN_VERSION = 1
+
+#: Message d'aide statique de la seconde chance : aucune metrique fiable de
+#: « plus fort » n'existe, la recommendation est donc qualitative.
+SECOND_CHANCE_GUIDANCE = (
+    "No reliable strength metric exists: prefer a model that is strictly "
+    "stronger than the translator slot and from another family. This is "
+    "guidance only; the plan never blocks on it."
+)
+
+
+@dataclass(frozen=True)
+class SlotDefinition:
+    """Definition d'un slot de capacite (statique, cote serveur)."""
+
+    id: str
+    label_key: str
+    qualities: tuple[str, ...]
+    roles: tuple[str, ...]
+    optional: bool = False
+    fallback_slot: str | None = None
+
+
+SLOT_DEFINITIONS: tuple[SlotDefinition, ...] = (
+    SlotDefinition(
+        id="translator",
+        label_key="models.plan.slot.translator",
+        qualities=("translation_quality", "source_fidelity", "long_form_consistency"),
+        roles=("translator",),
+    ),
+    SlotDefinition(
+        id="judge",
+        label_key="models.plan.slot.judge",
+        qualities=("independent_family_from_translator", "mqm_scoring", "review_council"),
+        roles=("judge", "reviewer", "council"),
+    ),
+    SlotDefinition(
+        id="naming",
+        label_key="models.plan.slot.naming",
+        qualities=("editorial_naming", "independent_family_from_judge"),
+        roles=("namer",),
+    ),
+    SlotDefinition(
+        id="utility",
+        label_key="models.plan.slot.utility",
+        qualities=("structured_extraction", "summaries", "high_throughput"),
+        roles=("extractor", "summarizer", "analyst", "chapter_rule_generator"),
+    ),
+    SlotDefinition(
+        id="second_chance",
+        label_key="models.plan.slot.second_chance",
+        qualities=("stronger_than_translator", "distinct_model_or_family"),
+        roles=("second_chance_translator",),
+        optional=True,
+        fallback_slot="translator",
+    ),
+)
+
+SLOT_BY_ID: dict[str, SlotDefinition] = {slot.id: slot for slot in SLOT_DEFINITIONS}
+
+#: Ensemble des roles couverts par un slot (union statique).
+PLAN_ROLES: tuple[str, ...] = tuple(
+    role for slot in SLOT_DEFINITIONS for role in slot.roles
+)
+
+#: Codes d'avertissement stables (l'UI les traduit, le backend les utilise).
+WARNING_JUDGE_FAMILY = "judge_family_matches_translator"
+WARNING_NAMING_FAMILY = "naming_family_matches_judge"
+WARNING_SECOND_CHANCE_IDENTICAL = "second_chance_matches_translator"
+WARNING_SECOND_CHANCE_FAMILY = "second_chance_family_matches_translator"
+WARNING_TOGGLE_UNBOUNDED = "reasoning_toggle_unbounded"
+WARNING_REASONING_INCOMPATIBLE = "reasoning_incompatible"
+WARNING_SELECTION_UNAVAILABLE = "selection_unavailable"
+
+SEVERITY_WARNING = "warning"
+SEVERITY_ERROR = "error"
+
+
+@dataclass(frozen=True)
+class PlanSelection:
+    """Modele choisi pour un slot (backend + identifiant fournisseur)."""
+
+    backend_id: str
+    model: str
+
+
+@dataclass(frozen=True)
+class ModelPlan:
+    """Plan persiste : selections par slot + surcharges par role."""
+
+    slots: dict[str, PlanSelection]
+    overrides: dict[str, bool]
+
+
+@dataclass(frozen=True)
+class PlanTarget:
+    """Role cible d'une application, avec la selection qui l'alimente."""
+
+    role: str
+    slot_id: str
+    selection: PlanSelection | None
+    source_slot_id: str | None
+    overridden: bool
+
+
+def model_family(model_name: str) -> str | None:
+    """Famille derivee du prefixe fournisseur (`qwen/`, `deepseek/`, ...).
+
+    Le catalogue ne porte pas de colonne `family` : le prefixe de l'identifiant
+    OpenRouter est la seule information stable. Un identifiant sans prefixe
+    (`deepseek-chat`) reste de famille inconnue (`None`) : jamais de famille
+    devinee a partir du nom du modele.
+    """
+    name = (model_name or "").strip().lower()
+    if "/" not in name:
+        return None
+    prefix = name.split("/", 1)[0].strip()
+    return prefix or None
+
+
+def resolve_targets(plan: ModelPlan) -> list[PlanTarget]:
+    """Roles cibles du plan, dans l'ordre des slots.
+
+    La seconde chance non renseignee retombe sur le slot `translator` :
+    `source_slot_id` vaut alors `translator` (le role garde son `slot_id`
+    `second_chance`). Un role surcharge reste cible mais ne sera ni valide ni
+    ecrit par `apply_plan`.
+    """
+    targets: list[PlanTarget] = []
+    for slot in SLOT_DEFINITIONS:
+        selection = plan.slots.get(slot.id)
+        source_slot_id: str | None = slot.id if selection is not None else None
+        if selection is None and slot.fallback_slot is not None:
+            selection = plan.slots.get(slot.fallback_slot)
+            if selection is not None:
+                source_slot_id = slot.fallback_slot
+        for role in slot.roles:
+            targets.append(
+                PlanTarget(
+                    role=role,
+                    slot_id=slot.id,
+                    selection=selection,
+                    source_slot_id=source_slot_id,
+                    overridden=bool(plan.overrides.get(role)),
+                )
+            )
+    return targets
+
+
+async def validate_selection(session: AsyncSession, selection: PlanSelection) -> None:
+    """Le modele choisi existe et a ete **ajoute a l'instance**.
+
+    Un simple candidat de catalogue (`active=False`) n'est pas un choix : il
+    faut d'abord l'ajouter (meme contrat que la selection des roles). Aucun
+    modele n'est invente ni normalise : l'identifiant fournisseur est la verite.
+    """
+    backend = await cs.get_backend(session, selection.backend_id)
+    row = await cs.get_model(session, selection.backend_id, selection.model)
+    if row is None:
+        raise cs.ConfigError(
+            f"modele non enregistre : {selection.model!r} sur le backend "
+            f"{backend.name!r} — ajoutez-le d'abord (ecran Modeles)"
+        )
+    if not row.active:
+        raise cs.ConfigError(
+            f"modele non ajoute a l'instance : {selection.model!r} — "
+            "ajoutez-le d'abord (ecran Modeles)"
+        )
+
+
+async def load_plan(session: AsyncSession) -> ModelPlan:
+    """Plan persiste ; plan **vide** si la cle est absente ou illisible.
+
+    Une valeur corrompue ne casse jamais la lecture : les selections invalides
+    sont ignorees (l'UI repart d'un slot vide).
+    """
+    row = await session.get(AppSetting, MODEL_PLAN_SETTING_KEY)
+    data = row.value if row is not None and isinstance(row.value, dict) else {}
+    slots: dict[str, PlanSelection] = {}
+    raw_slots = data.get("slots")
+    if isinstance(raw_slots, dict):
+        for slot_id in SLOT_BY_ID:
+            raw = raw_slots.get(slot_id)
+            if not isinstance(raw, dict):
+                continue
+            backend_id = raw.get("backend_id")
+            model = raw.get("model")
+            if (
+                isinstance(backend_id, str)
+                and backend_id
+                and isinstance(model, str)
+                and model
+            ):
+                slots[slot_id] = PlanSelection(backend_id=backend_id, model=model)
+    overrides: dict[str, bool] = {}
+    raw_overrides = data.get("overrides")
+    if isinstance(raw_overrides, dict):
+        for role, value in raw_overrides.items():
+            if role in PLAN_ROLES and value is True:
+                overrides[role] = True
+    return ModelPlan(slots=slots, overrides=overrides)
+
+
+async def save_plan(
+    session: AsyncSession,
+    *,
+    selections: dict[str, PlanSelection | None],
+    overrides: dict[str, bool],
+    user_id: int | None = None,
+) -> ModelPlan:
+    """Remplace le plan persiste — **sans ecrire aucun role** (inerte).
+
+    Le corps est autoritaire pour les slots couverts : un slot absent ou `None`
+    efface la selection. Chaque selection est validee (backend + modele ajoute) ;
+    une surcharge ne peut viser qu'un role couvert par un slot. Aucun bump de
+    `config_version` : le plan seul n'invalide rien.
+    """
+    unknown = sorted(set(selections) - set(SLOT_BY_ID))
+    if unknown:
+        raise cs.ConfigError(
+            f"slot inconnu : {', '.join(unknown)} "
+            f"(attendu : {', '.join(SLOT_BY_ID)})"
+        )
+    unknown_roles = sorted(set(overrides) - set(PLAN_ROLES))
+    if unknown_roles:
+        raise cs.ConfigError(
+            f"role inconnu pour une surcharge : {', '.join(unknown_roles)} "
+            f"(attendu : {', '.join(PLAN_ROLES)})"
+        )
+    slots: dict[str, PlanSelection] = {}
+    for slot_id, selection in selections.items():
+        if selection is None:
+            continue
+        await validate_selection(session, selection)
+        slots[slot_id] = selection
+    normalized = {role: True for role, value in overrides.items() if value}
+    payload: dict[str, Any] = {
+        "version": MODEL_PLAN_VERSION,
+        "slots": {
+            slot_id: {"backend_id": selection.backend_id, "model": selection.model}
+            for slot_id, selection in slots.items()
+        },
+        "overrides": normalized,
+    }
+    row = await session.get(AppSetting, MODEL_PLAN_SETTING_KEY)
+    if row is None:
+        session.add(
+            AppSetting(key=MODEL_PLAN_SETTING_KEY, value=payload, updated_by=user_id)
+        )
+    else:
+        row.value = payload
+        row.updated_by = user_id
+        row.updated_at = utcnow()
+    await session.flush()
+    return ModelPlan(slots=slots, overrides=normalized)
+
+
+async def plan_view(
+    session: AsyncSession, plan: ModelPlan | None = None
+) -> dict[str, Any]:
+    """Vue complete consommee par l'API (slots, roles, surcharges, avertissements).
+
+    Les avertissements sont recalcules a chaque lecture : famille, seconde
+    chance, profil `toggle`, selection devenue indisponible et garde de
+    raisonnement par role non surcharge. Aucun n'est bloquant ici (la garde
+    bloquante est appliquee par `apply_plan`).
+    """
+    current = plan if plan is not None else await load_plan(session)
+    stored = await cs.load_roles(session)
+    details: dict[str, dict[str, Any]] = {}
+    slots_out: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+
+    for slot in SLOT_DEFINITIONS:
+        selection = current.slots.get(slot.id)
+        detail = None
+        if selection is not None:
+            detail = await _selection_details(session, selection)
+            details[slot.id] = detail
+            if not detail["available"]:
+                warnings.append(
+                    _warning(
+                        WARNING_SELECTION_UNAVAILABLE,
+                        SEVERITY_ERROR,
+                        slot_id=slot.id,
+                        message=(
+                            f"slot `{slot.id}`: model `{selection.model}` is no longer "
+                            "registered and active on its backend; re-select it."
+                        ),
+                    )
+                )
+            elif detail["profile_type"] == "toggle":
+                warnings.append(
+                    _warning(
+                        WARNING_TOGGLE_UNBOUNDED,
+                        SEVERITY_WARNING,
+                        slot_id=slot.id,
+                        message=(
+                            f"slot `{slot.id}`: model `{selection.model}` uses a toggle "
+                            "reasoning profile; the reasoning level cannot be bounded."
+                        ),
+                        guidance=(
+                            "Toggle models expose on/off only. Choose a budget_tokens "
+                            "model for a hard bound or an effort model for an "
+                            "indicative bound."
+                        ),
+                    )
+                )
+        slots_out.append(
+            {
+                "id": slot.id,
+                "label_key": slot.label_key,
+                "qualities": list(slot.qualities),
+                "roles": list(slot.roles),
+                "optional": slot.optional,
+                "fallback_slot": slot.fallback_slot,
+                "selected": detail,
+            }
+        )
+
+    warnings.extend(_family_warnings(current, details))
+
+    targets = resolve_targets(current)
+    roles_out: list[dict[str, Any]] = []
+    for target in targets:
+        row = stored.get(target.role)
+        current_backend = row.backend_id if row is not None else None
+        current_model = row.model if row is not None else None
+        selection = target.selection
+        planned_backend = selection.backend_id if selection is not None else None
+        planned_model = selection.model if selection is not None else None
+        matches = (
+            selection is not None
+            and row is not None
+            and row.backend_id == selection.backend_id
+            and row.model == selection.model
+        )
+        roles_out.append(
+            {
+                "role": target.role,
+                "slot_id": target.slot_id,
+                "overridden": target.overridden,
+                "backend_id": current_backend,
+                "model": current_model,
+                "planned_backend_id": planned_backend,
+                "planned_model": planned_model,
+                "planned_slot_id": target.source_slot_id,
+                "matches_plan": matches,
+            }
+        )
+        if target.overridden or selection is None:
+            continue
+        detail = details.get(target.source_slot_id or "")
+        if detail is None or not detail["available"]:
+            continue
+        message = _reasoning_block_message(
+            target.role, selection.model, row, detail["compatibility"]
+        )
+        if message is not None:
+            warnings.append(
+                _warning(
+                    WARNING_REASONING_INCOMPATIBLE,
+                    SEVERITY_ERROR,
+                    slot_id=target.slot_id,
+                    role=target.role,
+                    message=message,
+                )
+            )
+
+    return {
+        "slots": slots_out,
+        "overrides": {role: True for role, value in current.overrides.items() if value},
+        "roles": roles_out,
+        "warnings": warnings,
+        "second_chance_guidance": SECOND_CHANCE_GUIDANCE,
+    }
+
+
+async def apply_plan(
+    session: AsyncSession, *, user_id: int | None = None
+) -> dict[str, Any]:
+    """Ecrit les roles des slots selectionnes, en respectant les surcharges.
+
+    Pre-validation **avant toute ecriture** : selections existantes, puis
+    rayon d'invalidation et garde de raisonnement de chaque role non surcharge
+    (`config_store.role_impact`, qui applique aussi la garde D-J35). Une erreur
+    sur un role annule l'application entiere (aucune ecriture partielle) ; la
+    surcharge du role est la porte de sortie. Les autres parametres du role
+    (thinking, effort, budget, max_token, temperature, output_mode, echelle)
+    sont conserves : seul le couple backend/modele change. Un seul bump de
+    `config_version` cloture l'application quand au moins un `spec` change
+    (une application idempotente n'invalide rien).
+
+    Les ecritures sont enveloppees dans un point de sauvegarde : meme une erreur
+    de validation qui echapperait a la pre-validation ne laisse aucune ecriture
+    partielle derriere elle.
+    """
+    plan = await load_plan(session)
+    stored = await cs.load_roles(session)
+    targets = resolve_targets(plan)
+    selected = [target for target in targets if target.selection is not None]
+    skipped = [target.role for target in selected if target.overridden]
+    to_apply = [target for target in selected if not target.overridden]
+
+    checked: set[tuple[str, str]] = set()
+    for target in to_apply:
+        selection = target.selection
+        assert selection is not None
+        key = (selection.backend_id, selection.model)
+        if key in checked:
+            continue
+        checked.add(key)
+        await validate_selection(session, selection)
+
+    impacts: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for target in to_apply:
+        selection = target.selection
+        assert selection is not None
+        try:
+            impact = await cs.role_impact(
+                session,
+                target.role,
+                backend_id=selection.backend_id,
+                model=selection.model,
+            )
+        except cs.ConfigError as exc:
+            errors.append(f"{target.role}: {exc}")
+        else:
+            impacts.append(impact)
+    if errors:
+        raise cs.ConfigError(
+            "plan de modeles refuse (aucun role ecrit) : " + " ; ".join(errors)
+        )
+
+    try:
+        async with session.begin_nested():
+            for target in to_apply:
+                selection = target.selection
+                assert selection is not None
+                row = stored.get(target.role)
+                await cs.save_role(
+                    session,
+                    target.role,
+                    backend_id=selection.backend_id,
+                    model=selection.model,
+                    max_token=row.max_token if row is not None else None,
+                    temperature=row.temperature if row is not None else None,
+                    thinking=row.thinking if row is not None else None,
+                    reasoning_effort=row.reasoning_effort if row is not None else None,
+                    reasoning_budget=row.reasoning_budget if row is not None else None,
+                    effort_ladder=(
+                        list(row.effort_ladder)
+                        if row is not None and row.effort_ladder
+                        else None
+                    ),
+                    output_mode=(
+                        row.output_mode if row is not None else DEFAULT_OUTPUT_MODE
+                    ),
+                    updated_by=user_id,
+                    reason=f"model-plan:{target.slot_id}",
+                    bump=False,
+                )
+    except cs.ConfigError as exc:
+        raise cs.ConfigError(
+            "plan de modeles refuse (aucun role ecrit) : " + str(exc)
+        ) from exc
+    if to_apply and any(bool(impact.get("changed")) for impact in impacts):
+        await cs.bump_config_version(
+            session, changed_by=user_id, reason="model-plan:applied"
+        )
+
+    view = await plan_view(session, plan)
+    return {
+        "applied_roles": [target.role for target in to_apply],
+        "skipped_roles": skipped,
+        "impacts": impacts,
+        "warnings": view["warnings"],
+    }
+
+
+async def _selection_details(
+    session: AsyncSession, selection: PlanSelection
+) -> dict[str, Any]:
+    """Details d'une selection : famille, profil publie, borne, disponibilite."""
+    row = await cs.get_model(session, selection.backend_id, selection.model)
+    options = row.reasoning_options if row is not None else None
+    compat = reasoning_compatibility(options)
+    profile_type = options.get("type") if isinstance(options, dict) else None
+    return {
+        "backend_id": selection.backend_id,
+        "model": selection.model,
+        "family": model_family(selection.model),
+        "available": row is not None and row.active,
+        "reasoning_options": options,
+        "reasoning_compatibility": compat.as_dict(),
+        "can_bound_reasoning": compat.hard_bound,
+        "profile_type": profile_type,
+        "compatibility": compat,
+    }
+
+
+def _family(
+    selection: PlanSelection | None,
+    details: dict[str, dict[str, Any]],
+    slot_id: str,
+) -> str | None:
+    if selection is None:
+        return None
+    detail = details.get(slot_id)
+    if detail is None:
+        return model_family(selection.model)
+    family = detail.get("family")
+    return family if isinstance(family, str) else None
+
+
+def _same_family(
+    left: PlanSelection | None,
+    right: PlanSelection | None,
+    details: dict[str, dict[str, Any]],
+    left_slot: str,
+    right_slot: str,
+) -> bool:
+    left_family = _family(left, details, left_slot)
+    right_family = _family(right, details, right_slot)
+    return left_family is not None and left_family == right_family
+
+
+def _family_warnings(
+    plan: ModelPlan, details: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Avertit sur les croisements de famille (jamais bloquant).
+
+    Une famille inconnue (identifiant sans prefixe fournisseur) ne peut pas etre
+    comparee : **aucun** avertissement de famille n'est alors emis, plutot qu'une
+    famille devinee a partir du nom du modele. Seule l'egalite exacte du modele
+    reste detectable dans ce cas.
+    """
+    warnings: list[dict[str, Any]] = []
+    translator = plan.slots.get("translator")
+    judge = plan.slots.get("judge")
+    naming = plan.slots.get("naming")
+    second = plan.slots.get("second_chance")
+
+    if translator is not None and judge is not None:
+        identical = translator.model == judge.model
+        if identical or _same_family(judge, translator, details, "judge", "translator"):
+            warnings.append(
+                _warning(
+                    WARNING_JUDGE_FAMILY,
+                    SEVERITY_WARNING,
+                    slot_id="judge",
+                    message=(
+                        f"judge slot model `{judge.model}` is in the same family as "
+                        f"translator slot model `{translator.model}` (or identical); "
+                        "the judge guardrail expects another family."
+                    ),
+                )
+            )
+
+    if naming is not None and judge is not None:
+        identical = naming.model == judge.model
+        if identical or _same_family(naming, judge, details, "naming", "judge"):
+            warnings.append(
+                _warning(
+                    WARNING_NAMING_FAMILY,
+                    SEVERITY_WARNING,
+                    slot_id="naming",
+                    message=(
+                        f"naming slot model `{naming.model}` is in the same family as "
+                        f"judge slot model `{judge.model}` (or identical); reviewer and "
+                        "council run on the judge slot."
+                    ),
+                )
+            )
+
+    if translator is not None and second is not None:
+        if second.model == translator.model:
+            warnings.append(
+                _warning(
+                    WARNING_SECOND_CHANCE_IDENTICAL,
+                    SEVERITY_WARNING,
+                    slot_id="second_chance",
+                    message=(
+                        f"second-chance model `{second.model}` is identical to the "
+                        f"translator slot model `{translator.model}`."
+                    ),
+                    guidance=SECOND_CHANCE_GUIDANCE,
+                )
+            )
+        elif _same_family(second, translator, details, "second_chance", "translator"):
+            warnings.append(
+                _warning(
+                    WARNING_SECOND_CHANCE_FAMILY,
+                    SEVERITY_WARNING,
+                    slot_id="second_chance",
+                    message=(
+                        f"second-chance model `{second.model}` is in the same family "
+                        f"as the translator slot model `{translator.model}`."
+                    ),
+                    guidance=SECOND_CHANCE_GUIDANCE,
+                )
+            )
+    return warnings
+
+
+def _reasoning_block_message(
+    role: str,
+    model: str,
+    row: Any,
+    compat: ReasoningCompatibility,
+) -> str | None:
+    """La garde D-J35 bloquerait-elle ce role avec ses reglages conserves ?"""
+    if row is None:
+        return None
+    blocked = reasoning_guard_blocks(
+        compat,
+        thinking=row.thinking,
+        reasoning_effort=row.reasoning_effort,
+        reasoning_budget=row.reasoning_budget,
+    )
+    if not blocked:
+        return None
+    if compat.reason == REASONING_REASON_MANDATORY:
+        return (
+            f"role `{role}`: model `{model}` forces reasoning and ignores "
+            "`thinking: false`; override this role or choose a bounded model."
+        )
+    return (
+        f"role `{role}`: model `{model}` publishes no bounded reasoning profile "
+        "while the role requests reasoning; override this role or choose a "
+        "`budget_tokens`/`effort` model."
+    )
+
+
+def _warning(
+    code: str,
+    severity: str,
+    *,
+    slot_id: str | None = None,
+    role: str | None = None,
+    message: str,
+    guidance: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "code": code,
+        "severity": severity,
+        "slot_id": slot_id,
+        "role": role,
+        "message": message,
+        "guidance": guidance,
+    }

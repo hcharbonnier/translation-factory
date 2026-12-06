@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import LlmModel, utcnow
 from factory.llm import catalog as catalog_mod
 from factory.llm import config_store as cs
+from factory.llm import model_plan as model_plan_mod
 from factory.llm import presets as presets_mod
 from factory.llm import secrets as sec
 from factory.llm.config_store import effective_models
@@ -38,6 +39,9 @@ from factory.web.schemas import (
     LlmTestRequest,
     ModelDeleteOut,
     ModelOut,
+    ModelPlanApplyOut,
+    ModelPlanOut,
+    ModelPlanSaveRequest,
     ModelsRefreshOut,
     ModelUpsertRequest,
     ProviderPresetOut,
@@ -862,6 +866,101 @@ async def test_llm_role(
 ) -> LlmTestOut:
     """Teste la conf (forme historique, corps `{role}`) — idem `/roles/{role}/test`."""
     return await _test_role(request, session, payload.role, auth)
+
+
+# ---------------------------------------------------------------- plan modeles
+
+
+async def _plan_out(session: AsyncSession) -> ModelPlanOut:
+    return ModelPlanOut(**(await model_plan_mod.plan_view(session)))
+
+
+@router.get("/model-plan", response_model=ModelPlanOut)
+async def get_model_plan(auth: Viewer, session: DbSession) -> ModelPlanOut:
+    """Plan guide par slots — **vide** tant que l'operateur n'a rien choisi.
+
+    Expose les slots (roles servis, qualites), la selection courante, l'etat de
+    chaque role, les surcharges et les avertissements recalcules (famille,
+    seconde chance, `toggle`, garde de raisonnement). Lecture seule : aucun role
+    n'est ecrit.
+    """
+    del auth
+    return await _plan_out(session)
+
+
+@router.put("/model-plan", response_model=ModelPlanOut, dependencies=[Depends(require_csrf)])
+async def save_model_plan(
+    payload: ModelPlanSaveRequest, auth: AdminUser, session: DbSession
+) -> ModelPlanOut:
+    """Enregistre les selections **sans ecrire aucun role** (inerte).
+
+    Chaque selection est validee (backend connu, modele ajoute a l'instance) ;
+    aucun `config_version` n'est bumpe, donc aucune traduction invalidee. Le
+    corps remplace le plan entier (slot absent = efface, surcharges levees).
+    """
+    selections = {
+        slot_id: (
+            model_plan_mod.PlanSelection(
+                backend_id=selection.backend_id, model=selection.model
+            )
+            if selection is not None
+            else None
+        )
+        for slot_id, selection in payload.slots.items()
+    }
+    try:
+        await model_plan_mod.save_plan(
+            session,
+            selections=selections,
+            overrides=payload.overrides,
+            user_id=auth.user.id,
+        )
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    audit.record(
+        session,
+        action="llm.model_plan.saved",
+        user_id=auth.user.id,
+        entity_type="app_setting",
+        entity_id=model_plan_mod.MODEL_PLAN_SETTING_KEY,
+        detail={
+            "slots": sorted(slot_id for slot_id, sel in selections.items() if sel is not None),
+            "overrides": sorted(role for role, value in payload.overrides.items() if value),
+        },
+    )
+    return await _plan_out(session)
+
+
+@router.post(
+    "/model-plan/apply",
+    response_model=ModelPlanApplyOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def apply_model_plan(auth: AdminUser, session: DbSession) -> ModelPlanApplyOut:
+    """Ecrit les roles des slots selectionnes, en respectant les surcharges.
+
+    Pre-validation atomique : une garde de raisonnement (D-J35) ou un profil
+    incompatible sur un role non surcharge annule l'application (aucune ecriture
+    partielle). Les autres parametres du role sont conserves ; seul le couple
+    backend/modele change. Retourne les roles appliques, ignores (surcharges),
+    le rayon d'invalidation et les avertissements recalcules.
+    """
+    try:
+        result = await model_plan_mod.apply_plan(session, user_id=auth.user.id)
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    audit.record(
+        session,
+        action="llm.model_plan.applied",
+        user_id=auth.user.id,
+        entity_type="app_setting",
+        entity_id=model_plan_mod.MODEL_PLAN_SETTING_KEY,
+        detail={
+            "applied_roles": result["applied_roles"],
+            "skipped_roles": result["skipped_roles"],
+        },
+    )
+    return ModelPlanApplyOut(**result)
 
 
 # ---------------------------------------------------------------- réglages
