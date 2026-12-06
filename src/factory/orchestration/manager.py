@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -534,10 +535,8 @@ class JobManager:
             await self._transition_status(job_id, "paused", expected=("running",))
             child_id = await self._sequence_current_child(job_id)
             if child_id is not None:
-                try:
+                with contextlib.suppress(InvalidJobState):
                     await self.pause(child_id)
-                except InvalidJobState:
-                    pass
             await self._emit(
                 job.work_id, {"kind": "job.paused", "job_id": job_id, "stage": job.stage}
             )
@@ -564,10 +563,8 @@ class JobManager:
             await self._transition_status(job_id, "running", expected=("paused",))
             child_id = await self._sequence_current_child(job_id)
             if child_id is not None:
-                try:
+                with contextlib.suppress(InvalidJobState):
                     await self.resume(child_id)
-                except InvalidJobState:
-                    pass
             await self._emit(
                 job.work_id, {"kind": "job.resumed", "job_id": job_id, "stage": job.stage}
             )
@@ -689,11 +686,9 @@ class JobManager:
             raise InvalidJobState(f"job {coordinator_id} déjà terminé ({job.status})")
         child_id = await self._sequence_current_child(coordinator_id)
         if child_id is not None:
-            try:
+            # Enfant déjà terminé entre l'instantané et l'arrêt : rien à faire.
+            with contextlib.suppress(InvalidJobState):
                 await self.stop(child_id, force=force)
-            except InvalidJobState:
-                # Enfant déjà terminé entre l'instantané et l'arrêt : rien à faire.
-                pass
         await self._update(coordinator_id, status="canceled", finished=True)
         await self._emit(
             job.work_id,
@@ -726,7 +721,7 @@ class JobManager:
 
     async def _sequence_settings(self) -> Settings:
         async with self._session_factory() as session:
-            settings = await effective_settings(session, self._settings)
+            settings = cast(Settings, await effective_settings(session, self._settings))
             await session.commit()
         return settings
 
@@ -917,16 +912,12 @@ class JobManager:
                 # met en pause **l'enfant qui vient d'être créé**.
                 coordinator = await self.get(coordinator_id)
                 if coordinator.status in ("canceled", STOPPING_STATUS):
-                    try:
+                    with contextlib.suppress(InvalidJobState):
                         await self.stop(child.id, force=True)
-                    except InvalidJobState:
-                        pass
                     return
                 if coordinator.status == "paused":
-                    try:
+                    with contextlib.suppress(InvalidJobState):
                         await self.pause(child.id)
-                    except InvalidJobState:
-                        pass
                 final_child = await self._wait_child_final(child.id)
                 self._sequence_children.pop(coordinator_id, None)
                 if final_child.status == "done":
