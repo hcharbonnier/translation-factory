@@ -449,6 +449,10 @@ async def apply_plan(
     sont conserves : seul le couple backend/modele change. Un seul bump de
     `config_version` cloture l'application quand au moins un `spec` change
     (une application idempotente n'invalide rien).
+
+    Les ecritures sont enveloppees dans un point de sauvegarde : meme une erreur
+    de validation qui echapperait a la pre-validation ne laisse aucune ecriture
+    partielle derriere elle.
     """
     plan = await load_plan(session)
     stored = await cs.load_roles(session)
@@ -488,30 +492,38 @@ async def apply_plan(
             "plan de modeles refuse (aucun role ecrit) : " + " ; ".join(errors)
         )
 
-    for target in to_apply:
-        selection = target.selection
-        assert selection is not None
-        row = stored.get(target.role)
-        await cs.save_role(
-            session,
-            target.role,
-            backend_id=selection.backend_id,
-            model=selection.model,
-            max_token=row.max_token if row is not None else None,
-            temperature=row.temperature if row is not None else None,
-            thinking=row.thinking if row is not None else None,
-            reasoning_effort=row.reasoning_effort if row is not None else None,
-            reasoning_budget=row.reasoning_budget if row is not None else None,
-            effort_ladder=(
-                list(row.effort_ladder)
-                if row is not None and row.effort_ladder
-                else None
-            ),
-            output_mode=row.output_mode if row is not None else DEFAULT_OUTPUT_MODE,
-            updated_by=user_id,
-            reason=f"model-plan:{target.slot_id}",
-            bump=False,
-        )
+    try:
+        async with session.begin_nested():
+            for target in to_apply:
+                selection = target.selection
+                assert selection is not None
+                row = stored.get(target.role)
+                await cs.save_role(
+                    session,
+                    target.role,
+                    backend_id=selection.backend_id,
+                    model=selection.model,
+                    max_token=row.max_token if row is not None else None,
+                    temperature=row.temperature if row is not None else None,
+                    thinking=row.thinking if row is not None else None,
+                    reasoning_effort=row.reasoning_effort if row is not None else None,
+                    reasoning_budget=row.reasoning_budget if row is not None else None,
+                    effort_ladder=(
+                        list(row.effort_ladder)
+                        if row is not None and row.effort_ladder
+                        else None
+                    ),
+                    output_mode=(
+                        row.output_mode if row is not None else DEFAULT_OUTPUT_MODE
+                    ),
+                    updated_by=user_id,
+                    reason=f"model-plan:{target.slot_id}",
+                    bump=False,
+                )
+    except cs.ConfigError as exc:
+        raise cs.ConfigError(
+            "plan de modeles refuse (aucun role ecrit) : " + str(exc)
+        ) from exc
     if to_apply and any(bool(impact.get("changed")) for impact in impacts):
         await cs.bump_config_version(
             session, changed_by=user_id, reason="model-plan:applied"
