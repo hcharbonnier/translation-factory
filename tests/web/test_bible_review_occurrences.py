@@ -818,6 +818,16 @@ async def test_quality_readable_by_reader(engine, tmp_path) -> None:
         assert response.status_code == 200
 
 
+async def test_quality_does_not_require_translator_role(engine, tmp_path) -> None:
+    """L'audit ne dépend d'aucun rôle LLM (pas de `translator` requis)."""
+    async with harness(engine, tmp_path, _never_called, seed_roles=False) as h:
+        client = h.client()
+        async with client:
+            await login(client, "admin", "admin")
+            response = await client.get("/api/works/w1/bible/quality")
+        assert response.status_code == 200, response.text
+
+
 async def test_quality_unknown_work_404(occurrence_harness: Harness) -> None:
     response = await _quality(occurrence_harness, work_id="inconnu")
     assert response.status_code == 404

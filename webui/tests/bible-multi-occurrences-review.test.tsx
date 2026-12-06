@@ -148,7 +148,7 @@ function qualityFixture(): BibleQuality {
     ],
     counts_by_code: { alias_unused: 1, occurrence_outside_alias_range: 1 },
     counts_by_severity: { warning: 2 },
-    truncated: false,
+    truncated: true,
   };
 }
 
@@ -560,6 +560,9 @@ describe("data quality panel", () => {
       screen.getByText(
         "Only 3 occurrence(s) outside the range; sample chapters: 4, 5.",
       ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Some results were capped; the report shows a bounded sample."),
     ).toBeTruthy();
 
     const links = screen.getAllByRole("link", { name: "Open the entity" });

@@ -951,10 +951,10 @@ function QualityPanel({
               );
             })}
           </ul>
-          {data.truncated && (
-            <p className="mt-3 text-xs text-ink-mute">{t("bible.quality.truncated")}</p>
-          )}
         </>
+      )}
+      {data?.truncated && (
+        <p className="mt-3 text-xs text-ink-mute">{t("bible.quality.truncated")}</p>
       )}
     </div>
   );

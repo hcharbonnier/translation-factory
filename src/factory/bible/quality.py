@@ -173,6 +173,29 @@ def _within_range(chapter: int, from_chapter: int | None, to_chapter: int | None
     return not (to_chapter is not None and chapter > to_chapter)
 
 
+def _bare_strategy(strategie: str | None) -> str:
+    """Stratégie nue d'une décision persistée (`namer : keep` → `keep`)."""
+    value = (strategie or "").strip().lower()
+    if value.startswith("namer : "):
+        value = value[len("namer : ") :].strip()
+    return value
+
+
+def _is_identity_like(
+    target_form: str, strategie: str | None, canonical_form: str
+) -> bool:
+    """Forme cible volontairement identique à la source (`keep`).
+
+    Une conservation est un choix tracé (invariant 2), pas un défaut de script :
+    elle ne doit jamais être signalée comme forme cible étrangère. On reconnaît
+    la stratégie `keep` (préfixe `namer : ` compris) et l'égalité stricte avec
+    la forme canonique.
+    """
+    if target_form.strip() == canonical_form.strip():
+        return True
+    return _bare_strategy(strategie) == "keep"
+
+
 def _entity_forms(bible: Bible) -> dict[str, dict[str, _FormSpec]]:
     """Formes par entité : canonique d'abord, puis alias (la plage d'alias gagne).
 
@@ -260,10 +283,7 @@ async def _scan_segments(
 
     truncated = False
     scanned = 0
-    while True:
-        if scanned >= QUALITY_SEGMENT_SCAN_CAP:
-            truncated = True
-            break
+    while scanned < QUALITY_SEGMENT_SCAN_CAP:
         batch = min(QUALITY_SCAN_BATCH, QUALITY_SEGMENT_SCAN_CAP - scanned)
         rows = (await session.execute(base.limit(batch).offset(scanned))).all()
         if not rows:
@@ -290,6 +310,11 @@ async def _scan_segments(
                     nested[form] += 1
         if len(rows) < batch:
             break
+    if scanned >= QUALITY_SEGMENT_SCAN_CAP:
+        more = (
+            await session.execute(base.limit(1).offset(QUALITY_SEGMENT_SCAN_CAP))
+        ).first()
+        truncated = more is not None
     return accepted, raw, nested, truncated
 
 
@@ -315,12 +340,15 @@ def _build_issues(
     raw: dict[str, Counter[int]],
     nested: Counter[str],
     scanned_forms: set[str],
+    shared_forms: set[str],
+    absence_reliable: bool,
 ) -> list[QualityIssue]:
     profile = get_profile(source_language)
     boundaried_source = (
         profile.status is not ProfileStatus.IDENTITY
         and profile.term_rules.word_boundaries
     )
+    target_profile = get_profile(target_language)
     decisions = {decision.entity_id: decision for decision in bible.decisions}
     first_occurrence = _first_occurrence_chapters(accepted)
 
@@ -333,9 +361,15 @@ def _build_issues(
             alias.alias_form for alias in bible.aliases if alias.entity_id == entity.id
         }
 
-        for form, spec in sorted(entity_forms.items()):
+        # Un balayage tronqué ne couvre pas tout le corpus : toute conclusion
+        # d'absence (« jamais dans la plage », « seulement en dehors », « toujours
+        # imbriqué ») serait un faux positif. On les tait et `truncated` le dit.
+        for form, spec in (
+            sorted(entity_forms.items()) if absence_reliable else ()
+        ):
             if form not in declared_aliases or form not in scanned_forms:
                 continue
+            shared = form in shared_forms
             counts = accepted.get((entity.id, form), Counter())
             accepted_total = sum(counts.values())
             raw_total = sum(raw.get(form, Counter()).values())
@@ -361,7 +395,12 @@ def _build_issues(
                     )
                 )
                 continue
-            if accepted_total == 0 and boundaried_source and nested_total > 0:
+            if (
+                not shared
+                and accepted_total == 0
+                and boundaried_source
+                and nested_total > 0
+            ):
                 issues.append(
                     QualityIssue(
                         code=CODE_ALIAS_NESTED_IN_LONGER_WORD,
@@ -387,7 +426,10 @@ def _build_issues(
                 for chapter, count in counts.items()
                 if _within_range(chapter, spec.from_chapter, spec.to_chapter)
             }
-            if not inside:
+            # Une surface partagée par plusieurs entités ne permet pas
+            # d'attribuer une occurrence hors plage à une déclaration précise :
+            # on s'abstient plutôt que de signaler la mauvaise entité.
+            if not shared and not inside:
                 issues.append(
                     QualityIssue(
                         code=CODE_OCCURRENCE_OUTSIDE_ALIAS_RANGE,
@@ -453,7 +495,11 @@ def _build_issues(
             )
             continue
 
-        target_profile = get_profile(target_language)
+        if _is_identity_like(
+            decision.target_form, decision.strategie, entity.canonical_form
+        ):
+            continue
+
         foreign = foreign_script_chars(
             decision.target_form, target_profile.expected_scripts
         )
@@ -506,6 +552,7 @@ async def audit_bible_quality(
         session, work_id, scanned, owners, source_language
     )
     truncated = truncated or scan_truncated
+    shared_forms = {form for form, forms in owners.items() if len(forms) > 1}
 
     issues = _build_issues(
         bible,
@@ -516,6 +563,8 @@ async def audit_bible_quality(
         raw,
         nested,
         set(scanned),
+        shared_forms,
+        not scan_truncated,
     )
     issues.sort(key=_sort_key)
     if len(issues) > QUALITY_MAX_ISSUES:

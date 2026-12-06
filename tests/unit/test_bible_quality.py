@@ -15,6 +15,7 @@ from factory.db.orm import Entity as EntityRow
 from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.db.orm import Work as WorkRow
+from factory.languages import REGISTRY, LanguageProfile, ProfileStatus
 from factory.models.ir import source_hash
 
 
@@ -137,6 +138,11 @@ async def test_alias_unused_and_occurrence_outside_range(factory) -> None:
 
     # L'alias non daté qui apparaît est sain : aucun défaut pour « 黛玉 ».
     assert all(issue.alias_form != "黛玉" for issue in report.issues)
+    assert report.counts_by_code == {
+        quality_mod.CODE_ALIAS_UNUSED: 1,
+        quality_mod.CODE_OCCURRENCE_OUTSIDE_ALIAS_RANGE: 1,
+    }
+    assert report.counts_by_severity == {"warning": 2}
 
 
 async def test_decision_starts_after_first_occurrence(factory) -> None:
@@ -171,7 +177,20 @@ async def test_decision_starts_after_first_occurrence(factory) -> None:
     assert issue.sample_chapters == (1,)
 
 
-async def test_target_form_foreign_script_and_unknown_profile_skipped(factory) -> None:
+async def test_target_form_foreign_script_uses_constructed_profile(
+    monkeypatch, factory
+) -> None:
+    monkeypatch.setitem(
+        REGISTRY,
+        "xx",
+        LanguageProfile(
+            code="xx",
+            name="profil construit",
+            script="cyrillic",
+            expected_scripts=("cyrillic",),
+            status=ProfileStatus.IMPLEMENTED,
+        ),
+    )
     await _seed(
         factory,
         chapters={1: ["林黛玉来了。"]},
@@ -182,7 +201,7 @@ async def test_target_form_foreign_script_and_unknown_profile_skipped(factory) -
         decisions=[
             {"entity_id": "e1", "target_form": "Lin Daiyu", "version": 1, "auteur": "human"}
         ],
-        target_language="ru",
+        target_language="xx",
     )
 
     report = await _audit(factory)
@@ -314,3 +333,159 @@ async def test_sample_chapters_are_bounded(factory) -> None:
     assert outside.occurrence_count == 10
     assert len(outside.sample_chapters) <= quality_mod.QUALITY_SAMPLE_CHAPTERS
     assert outside.sample_chapters == (1, 2, 3, 4, 5)
+
+
+async def test_open_ended_alias_range_is_respected(factory) -> None:
+    await _seed(
+        factory,
+        chapters={1: ["黛玉来了。"], 3: ["黛玉走了。"]},
+        entities=[
+            {"id": "e1", "type": "character", "canonical_form": "林黛玉", "first_chapter": 1}
+        ],
+        aliases=[
+            {"entity_id": "e1", "alias_form": "黛玉", "frequency": 1, "from_chapter": 2}
+        ],
+    )
+
+    report = await _audit(factory)
+    assert quality_mod.CODE_ALIAS_UNUSED not in _codes(report)
+    assert quality_mod.CODE_OCCURRENCE_OUTSIDE_ALIAS_RANGE not in _codes(report)
+
+
+async def test_keep_target_is_not_flagged_as_foreign_script(factory) -> None:
+    await _seed(
+        factory,
+        chapters={1: ["林黛玉来了。"]},
+        entities=[
+            {"id": "e1", "type": "character", "canonical_form": "林黛玉", "first_chapter": 1}
+        ],
+        aliases=[{"entity_id": "e1", "alias_form": "林黛玉", "frequency": 1}],
+        decisions=[
+            {
+                "entity_id": "e1",
+                "target_form": "林黛玉",
+                "strategie": "keep",
+                "version": 1,
+                "auteur": "human",
+            }
+        ],
+        target_language="fr",
+    )
+
+    report = await _audit(factory)
+    assert quality_mod.CODE_TARGET_FORM_FOREIGN_SCRIPT not in _codes(report)
+
+
+async def test_empty_target_form_is_flagged(factory) -> None:
+    await _seed(
+        factory,
+        chapters={1: ["林黛玉来了。"]},
+        entities=[
+            {"id": "e1", "type": "character", "canonical_form": "林黛玉", "first_chapter": 1}
+        ],
+        aliases=[{"entity_id": "e1", "alias_form": "林黛玉", "frequency": 1}],
+        decisions=[
+            {"entity_id": "e1", "target_form": "   ", "version": 1, "auteur": "human"}
+        ],
+    )
+
+    report = await _audit(factory)
+    issue = next(
+        issue
+        for issue in report.issues
+        if issue.code == quality_mod.CODE_TARGET_FORM_EMPTY
+    )
+    assert issue.target_form == "   "
+    assert quality_mod.CODE_TARGET_FORM_FOREIGN_SCRIPT not in _codes(report)
+
+
+async def test_shared_alias_range_is_not_attributed_to_one_entity(factory) -> None:
+    await _seed(
+        factory,
+        chapters={1: ["Shared。"], 2: ["Shared。"]},
+        entities=[
+            {"id": "e1", "type": "character", "canonical_form": "One", "first_chapter": 1},
+            {"id": "e2", "type": "character", "canonical_form": "Two", "first_chapter": 1},
+        ],
+        aliases=[
+            {
+                "entity_id": "e1",
+                "alias_form": "Shared",
+                "frequency": 1,
+                "from_chapter": 1,
+                "to_chapter": 1,
+            },
+            {"entity_id": "e2", "alias_form": "Shared", "frequency": 1},
+        ],
+        source_language="en",
+    )
+
+    report = await _audit(factory)
+    assert quality_mod.CODE_OCCURRENCE_OUTSIDE_ALIAS_RANGE not in _codes(report)
+    assert quality_mod.CODE_ALIAS_NESTED_IN_LONGER_WORD not in _codes(report)
+    assert quality_mod.CODE_ALIAS_UNUSED not in _codes(report)
+
+
+async def test_truncated_scan_does_not_emit_alias_unused(
+    monkeypatch, factory
+) -> None:
+    monkeypatch.setattr(quality_mod, "QUALITY_SEGMENT_SCAN_CAP", 1)
+    monkeypatch.setattr(quality_mod, "QUALITY_SCAN_BATCH", 1)
+    await _seed(
+        factory,
+        chapters={1: ["C。"], 2: ["C。"]},
+        entities=[
+            {"id": "e1", "type": "character", "canonical_form": "C", "first_chapter": 1}
+        ],
+        aliases=[{"entity_id": "e1", "alias_form": "Ghost", "frequency": 1}],
+    )
+
+    report = await _audit(factory)
+    assert report.truncated is True
+    assert quality_mod.CODE_ALIAS_UNUSED not in _codes(report)
+
+
+async def test_truncated_false_when_scan_exactly_covers(
+    monkeypatch, factory
+) -> None:
+    monkeypatch.setattr(quality_mod, "QUALITY_SEGMENT_SCAN_CAP", 1)
+    monkeypatch.setattr(quality_mod, "QUALITY_SCAN_BATCH", 1)
+    await _seed(
+        factory,
+        chapters={1: ["C。"]},
+        entities=[
+            {"id": "e1", "type": "character", "canonical_form": "C", "first_chapter": 1}
+        ],
+        aliases=[{"entity_id": "e1", "alias_form": "Ghost", "frequency": 1}],
+    )
+
+    report = await _audit(factory)
+    assert report.truncated is False
+    unused = next(
+        issue
+        for issue in report.issues
+        if issue.code == quality_mod.CODE_ALIAS_UNUSED
+    )
+    assert unused.alias_form == "Ghost"
+
+
+async def test_form_cap_skips_unscanned_alias_without_false_unused(
+    monkeypatch, factory
+) -> None:
+    monkeypatch.setattr(quality_mod, "QUALITY_SCAN_FORMS", 1)
+    await _seed(
+        factory,
+        chapters={1: ["C。"]},
+        entities=[
+            {"id": "e1", "type": "character", "canonical_form": "C", "first_chapter": 1}
+        ],
+        aliases=[
+            {"entity_id": "e1", "alias_form": "A1", "frequency": 1},
+            {"entity_id": "e1", "alias_form": "A2", "frequency": 1},
+        ],
+    )
+
+    report = await _audit(factory)
+    assert report.truncated is True
+    assert [issue.alias_form for issue in report.issues] == ["A1"]
+    assert report.issues[0].code == quality_mod.CODE_ALIAS_UNUSED
