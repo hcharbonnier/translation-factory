@@ -42,6 +42,8 @@ PCT = "A%B"
 PCT_ID = entity_id("w1", PCT)
 YI = "乙"
 YI_ID = entity_id("w1", YI)
+MECH = "孙悟空"
+MECH_ID = entity_id("w1", MECH)
 
 
 def _make_work() -> Work:
@@ -121,6 +123,10 @@ async def _seed_corpus(factory: Any) -> None:
                     id=YI_ID, work_id="w1", type="character",
                     canonical_form=YI, first_chapter=1,
                 ),
+                EntityRow(
+                    id=MECH_ID, work_id="w1", type="character",
+                    canonical_form=MECH, first_chapter=1,
+                ),
                 AliasRow(entity_id=LIN_ID, alias_form=LIN, frequency=10),
                 AliasRow(entity_id=LIN_ID, alias_form="黛玉", frequency=6),
                 # Alias daté : seule la forme « 林妹妹 » du chapitre 1 est valable.
@@ -145,6 +151,14 @@ async def _seed_corpus(factory: Any) -> None:
                     target_form="Yi",
                     strategie="namer : translate",
                     justification="autre entité",
+                    version=1,
+                    auteur="nomenclature",
+                ),
+                TermDecisionRow(
+                    entity_id=MECH_ID,
+                    target_form="Sun Wukong",
+                    strategie="pinyin (nom de famille d'abord)",
+                    justification="décision mécanique",
                     version=1,
                     auteur="nomenclature",
                 ),
@@ -431,13 +445,16 @@ async def test_occurrences_unknown_entity_404(occurrence_harness: Harness) -> No
 
 
 async def _review(
-    harness: Harness, body: dict[str, Any] | None = None
+    harness: Harness,
+    body: dict[str, Any] | None = None,
+    *,
+    entity_id: str = LIN_ID,
 ) -> httpx.Response:
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
         return await client.post(
-            f"/api/works/w1/bible/entities/{LIN_ID}/review",
+            f"/api/works/w1/bible/entities/{entity_id}/review",
             headers=headers,
             json=body or {},
         )
@@ -614,6 +631,32 @@ async def test_review_override_collision_uses_full_bible_table(engine, tmp_path)
             ).scalar_one()
         assert lin.target_form == "Lin Daiyu"
         assert yi.target_form == "Yi"
+
+
+async def test_review_mechanical_decision_passes_candidate(engine, tmp_path) -> None:
+    """Une décision mécanique courante garde son candidat mécanique.
+
+    Une forme éditée à la main devient éditoriale : le candidat mécanique
+    disparaît (le relecteur ne juge pas une forme qui ne serait pas celle du
+    profil).
+    """
+    captured: dict[str, Any] = {}
+
+    def handler(model: str, body: dict) -> str:
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        captured["decision"] = payload[0]
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    async with harness(engine, tmp_path, handler) as h:
+        response = await _review(h, {}, entity_id=MECH_ID)
+        assert response.status_code == 200, response.text
+        assert captured["decision"]["mechanical_form"] is not None
+        captured.clear()
+        response = await _review(h, {"target_form": "Sun Wukong"}, entity_id=MECH_ID)
+        assert response.status_code == 200, response.text
+        assert captured["decision"]["mechanical_form"] is None
 
 
 async def test_review_without_current_decision_400(engine, tmp_path) -> None:

@@ -33,6 +33,7 @@ from factory.models.bible import Bible
 from factory.models.ir import Work
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.manager import ACTIVE_STATUSES
+from factory.prepass import nomenclature as nomenclature_mod
 from factory.prepass import review as review_mod
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import ResolvedEntity
@@ -287,6 +288,7 @@ def _review_table(
     strategie: str,
     justification: str,
     confidence: float | None,
+    mechanical_form: str | None,
 ) -> tuple[NomenclatureDecision, list[NomenclatureDecision]]:
     """Décision modifiée + table complète des décisions courantes.
 
@@ -295,9 +297,10 @@ def _review_table(
     ciblée du re-nommage). Les entités sans décision courante sont ignorées :
     il n'y a pas encore de forme cible à comparer.
 
-    `mechanical_form` reste `None` : l'aperçu relit une décision
-    éditoriale/humaine, le candidat mécanique n'est pas une donnée persistée et
-    n'est pas re-déduit ici — le relecteur ne juge pas un candidat absent.
+    `mechanical_form` n'est renseigné que pour une décision **mécanique**
+    courante non modifiée (`auteur="nomenclature"`) : le relecteur retrouve
+    alors le candidat que la pré-passe lui fournissait. Une décision éditée à
+    la main ou issue du namer/du conseil reste éditoriale (`None`).
     """
     current = {d.entity_id: d for d in bible.decisions}
     target: NomenclatureDecision | None = None
@@ -314,7 +317,7 @@ def _review_table(
                 strategie=strategie,
                 justification=justification,
                 confidence=confidence,
-                mechanical_form=None,
+                mechanical_form=mechanical_form,
             )
             table.append(target)
         else:
@@ -900,9 +903,28 @@ async def review_term(
     # confiance qui ne porte plus sur la décision soumise (D-N8).
     overridden = overrides.target_form is not None or overrides.strategie is not None
     confidence = None if overridden else current.confidence
+    # Une décision mécanique courante non modifiée retrouve son candidat
+    # mécanique (le relecteur pré-passe l'a reçu) ; une édition humaine/namer
+    # n'en a pas.
+    mechanical_form: str | None = None
+    if not overridden and current.auteur == "nomenclature":
+        entity = next((e for e in bible.entities if e.id == entity_id), None)
+        if entity is not None:
+            try:
+                mechanical_form = nomenclature_mod.decide(
+                    _resolved_for_review(bible, entity), work_row.source_language
+                ).mechanical_form
+            except Exception:  # noqa: BLE001 — candidat indicatif, jamais bloquant
+                mechanical_form = None
     try:
         decision, table = _review_table(
-            bible, entity_id, target_form, strategie, justification, confidence
+            bible,
+            entity_id,
+            target_form,
+            strategie,
+            justification,
+            confidence,
+            mechanical_form,
         )
     except EntityNotFound as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
