@@ -141,6 +141,7 @@ export function ModelPlanTab({
     mutationFn: () => api<ModelPlanApply>("/llm/model-plan/apply", { method: "POST" }),
     onSuccess: (data) => {
       setApplyResult(data);
+      setSaved(false);
       onError(null);
       invalidateAfterApply();
     },
