@@ -21,6 +21,7 @@ from factory.db import persist
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import AuditLog, Translation
 from factory.db.orm import Entity as EntityRow
+from factory.db.orm import LlmCall as LlmCallRow
 from factory.db.orm import LlmRole as LlmRoleRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.db.orm import Work as WorkRow
@@ -408,6 +409,10 @@ async def test_review_agrees_and_does_not_write(engine, tmp_path) -> None:
             ).scalar_one()
             assert audit.entity_id == LIN_ID
             assert audit.detail["llm_call_id"] == payload["llm_call_id"]
+            call = await session.get(LlmCallRow, payload["llm_call_id"])
+            assert call is not None, "la ligne llm_calls est committée (provenance)"
+            assert call.role in {"reviewer", "judge"}
+            assert call.prompt_version
 
 
 async def test_review_council_correction_is_advisory_only(engine, tmp_path) -> None:
