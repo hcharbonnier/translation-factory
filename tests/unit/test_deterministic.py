@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from factory.context.alias_index import AliasIndex
+from factory.context.alias_index import AliasIndex, AliasMatch
 from factory.context.assembler import Window
+from factory.languages import get_profile
 from factory.models.bible import AddressRule, Alias, Bible, Entity, EntityType, TermDecision
 from factory.models.ir import Segment, SegmentType
 from factory.qa import deterministic as det
@@ -430,6 +431,271 @@ def test_names_short_target_single_distinctive_token_still_passes() -> None:
         w, {"s1": "le Vautour se tenait tapi derrière une montagne."},
         _bible_liyao(), _index_liyao(),
     )
+    assert check.passed, check.details
+
+
+def test_outermost_match_forms_keeps_forms_and_semantics() -> None:
+    """Formes conservées ; incluses ignorées, spans égaux et chevauchements gardés.
+
+    `_outermost_matches` reste la vue par entité, dans l'ordre d'apparition.
+    """
+    matches = [
+        AliasMatch("e1", "abc", 0, 3),
+        AliasMatch("e2", "abd", 0, 3),
+        AliasMatch("e1", "abc", 5, 8),
+        AliasMatch("e3", "bc", 1, 3),
+        AliasMatch("e4", "def", 2, 5),
+    ]
+    forms = det._outermost_match_forms(matches)
+    assert [(m.entity_id, m.form) for m in forms] == [
+        ("e1", "abc"),
+        ("e2", "abd"),
+        ("e4", "def"),
+    ]
+    assert det._outermost_matches(matches) == ["e1", "e2", "e4"]
+
+
+def test_names_equal_length_alias_does_not_open_tolerance() -> None:
+    """Un alias de même longueur compacte (« Li-Yao » vs « Li Yao ») n'ouvre rien."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.e1",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="Li Yao",
+            )
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.e1",
+                target_form="Li Yao le Vautour",
+                version=1,
+            )
+        ],
+    )
+    index = AliasIndex([("Li Yao", "w1.e1"), ("Li-Yao", "w1.e1")])
+    w = _window(_seg("s1", "Li-Yao parle."))
+    check = det.check_names(w, {"s1": "Li Yao parla."}, bible, index)
+    assert not check.passed
+    assert "Li Yao le Vautour" in (check.details or "")
+
+
+def test_names_unicode_equivalent_alias_does_not_open_tolerance() -> None:
+    """NFC vs NFD du même nom : aucune fausse différence de longueur."""
+    canonical = "Al\u00e9"
+    alias = "Ale\u0301"
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.e1",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form=canonical,
+            )
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.e1",
+                target_form="Al\u00e9 Yao le Vautour",
+                version=1,
+            )
+        ],
+    )
+    index = AliasIndex([(canonical, "w1.e1"), (alias, "w1.e1")])
+    w = _window(_seg("s1", alias + " parle."))
+    check = det.check_names(w, {"s1": "Al\u00e9 Yao parla."}, bible, index)
+    assert not check.passed
+    assert "Al\u00e9 Yao le Vautour" in (check.details or "")
+
+
+def test_names_longer_alias_does_not_open_tolerance() -> None:
+    """Un alias plus long que la forme canonique garde le comportement strict."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.e1",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="Li Yao",
+            )
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.e1",
+                target_form="Li Yao le Vautour",
+                version=1,
+            )
+        ],
+    )
+    index = AliasIndex(
+        [("Li Yao", "w1.e1"), ("Li Yao le Vautour", "w1.e1")]
+    )
+    w = _window(_seg("s1", "Li Yao le Vautour parle."))
+    check = det.check_names(w, {"s1": "Li Yao parla."}, bible, index)
+    assert not check.passed
+    assert "Li Yao le Vautour" in (check.details or "")
+
+
+def test_names_canonical_plus_short_alias_keeps_strict() -> None:
+    """Canonique et alias court dans le même segment : la mention complète gagne.
+
+    La tolérance exige que **toutes** les formes source soient strictement plus
+    courtes ; un segment qui mentionne aussi la forme canonique reste strict.
+    """
+    w = _window(_seg("s1", "李耀走了。秃鹫李耀来了。"))
+    check = det.check_names(
+        w, {"s1": "Li Yao se tenait tapi derrière une montagne."},
+        _bible_liyao(), _index_liyao(),
+    )
+    assert not check.passed
+    assert "Li Yao le Vautour" in (check.details or "")
+
+
+def test_short_target_runs_preserve_internal_separators() -> None:
+    """Les séparateurs internes (virgule) restent dans la tranche littérale."""
+    rules = get_profile("fr").qa.names
+    runs = det._short_target_runs("Li Yao, le Vautour", rules)
+    assert "li yao, le" in runs
+    assert "yao, le vautour" in runs
+    assert all(not run.startswith(",") and not run.endswith(",") for run in runs)
+
+
+def test_short_target_runs_bounded() -> None:
+    """Forme cible très longue : nombre de runs borné, jamais la forme entière."""
+    rules = get_profile("fr").qa.names
+    form = " ".join(
+        [
+            "Alpha", "Bravo", "Charlie", "Delta", "Echo",
+            "Foxtrot", "Golf", "Hotel", "India", "Juliet",
+        ]
+    )
+    runs = det._short_target_runs(form, rules)
+    assert len(runs) <= 2 * (det._SHORT_RUN_MAX_TOKENS - 1)
+    assert all(len(run.split()) <= det._SHORT_RUN_MAX_TOKENS for run in runs)
+    assert form.lower() not in runs
+
+
+def test_short_target_runs_disabled_without_stopwords() -> None:
+    """Profil cible non calibré (pas de stopwords) : aucun run, comportement strict."""
+    rules = get_profile("de").qa.names
+    assert not rules.stopwords
+    assert det._short_target_runs("Li Yao le Vautour", rules) == []
+
+
+def test_names_cjk_target_short_form_stays_strict() -> None:
+    """Cible CJK : pas de frontière de mot, donc pas de tolérance de bord.
+
+    Comportement conservateur assumé : la forme entière reste exigée (le repli
+    des jetons distinctifs rend déjà la forme normalisée complète pour un script
+    sans espaces). Aucune règle de découpage n'est inventée.
+    """
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.e1",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="林黛玉",
+            )
+        ],
+        decisions=[
+            TermDecision(id="1", entity_id="w1.e1", target_form="林黛玉", version=1)
+        ],
+    )
+    index = AliasIndex([("林黛玉", "w1.e1"), ("黛玉", "w1.e1")])
+    w = _window(_seg("s1", "黛玉来了。"))
+    check = det.check_names(w, {"s1": "黛玉来了。"}, bible, index, "ja")
+    assert not check.passed
+
+
+def test_names_short_alias_run_covers_alias_stray() -> None:
+    """Une source latine alias court (« Li ») rendue « Li Yao » n'est pas parasite.
+
+    Le run admis couvre l'occurrence d'alias qu'il contient lors du contrôle des
+    insertions parasites ; sans cela le segment resterait signalé malgré un nom
+    correctement rendu.
+    """
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.e1",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="Li Yao",
+            )
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.e1",
+                target_form="Li Yao le Vautour",
+                version=1,
+            )
+        ],
+        aliases=[Alias(entity_id="w1.e1", alias_form="Li")],
+    )
+    index = AliasIndex([("Li Yao", "w1.e1"), ("Li", "w1.e1")])
+    w = _window(_seg("s1", "Li parle."))
+    check = det.check_names(w, {"s1": "Li Yao parla."}, bible, index)
+    assert check.passed, check.details
+
+
+def test_names_shared_short_run_with_other_entity_known_ambiguity() -> None:
+    """Ambiguïté assumée : un préfixe partagé avec une autre entité peut suffire.
+
+    Rien ne distingue « Li Yao » (forme courte de A) de « Li Yao le Loup » (nom
+    complet de B) dans la cible. Le contrôle reste `warning` : il signale, il
+    n'invalide pas. Ce test fige le comportement connu.
+    """
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.e1",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="Li Yao",
+            ),
+            Entity(
+                id="w1.e2",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="Li Yao le Loup",
+            ),
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.e1",
+                target_form="Li Yao le Vautour",
+                version=1,
+            ),
+            TermDecision(
+                id="2",
+                entity_id="w1.e2",
+                target_form="Li Yao le Loup",
+                version=1,
+            ),
+        ],
+    )
+    index = AliasIndex([("Li Yao", "w1.e1"), ("Li", "w1.e1")])
+    w = _window(_seg("s1", "Li parle."))
+    check = det.check_names(w, {"s1": "Li Yao le Loup arriva."}, bible, index)
     assert check.passed, check.details
 
 

@@ -849,16 +849,41 @@ def _distinctive_tokens(form: str, rules: NameQaRules) -> list[str]:
     return [token for token in tokens if len(token) >= 2]
 
 
+#: Nombre maximal de jetons d'un run court : une "forme courte" ne s'étend pas
+#: sur une longue énumération ; borne le coût sur les formes cibles très longues.
+_SHORT_RUN_MAX_TOKENS = 8
+
+
+def _short_form_key(form: str) -> str:
+    """Clé compacte d'une forme source, pour comparer les longueurs.
+
+    NFC (formes composées/décomposées équivalentes), casse repliée, diacritiques
+    retirés, puis seuls les caractères alphanumériques conservés : les variantes
+    d'espacement, de trait d'union, d'apostrophe ou d'accentuation d'un même nom
+    partagent la même clé. Un alias strictement plus court doit l'être aussi sur
+    cette clé, sinon une simple variante orthographique ouvrirait la tolérance.
+    """
+    text = unicodedata.normalize("NFC", form).casefold()
+    decomposed = unicodedata.normalize("NFD", text)
+    return "".join(
+        char
+        for char in decomposed
+        if not unicodedata.combining(char) and char.isalnum()
+    )
+
+
 def _is_strict_short_form(source_form: str, canonical_form: str) -> bool:
     """`source_form` est un alias **strictement plus court** que la forme canonique.
 
-    Comparaison sur la normalisation de `term_check` (casse, espaces,
-    apostrophes). Une mention de la forme canonique complète, ou d'un alias de
-    longueur égale ou supérieure, n'ouvre **pas** la tolérance de forme courte :
-    le rappel sur les mentions explicites du nom complet reste inchangé.
+    Comparaison sur une clé compacte (`_short_form_key`) : casse, espaces,
+    traits d'union, apostrophes, accents et normalisation Unicode ne créent pas
+    une fausse différence de longueur. Une mention de la forme canonique
+    complète, ou d'un alias de longueur égale ou supérieure, n'ouvre **pas** la
+    tolérance de forme courte : le rappel sur les mentions explicites du nom
+    complet reste inchangé.
     """
-    short = term_check.normalize(source_form)
-    canonical = term_check.normalize(canonical_form)
+    short = _short_form_key(source_form)
+    canonical = _short_form_key(canonical_form)
     return 0 < len(short) < len(canonical)
 
 
@@ -868,12 +893,16 @@ def _short_target_runs(target_form: str, rules: NameQaRules) -> list[str]:
     Un run est un **bord littéral** de la forme décidée : une suite contiguë de
     ses jetons, préfixe ou suffixe, jamais un assemblage de jetons disjoints ni
     une forme inventée. Il doit porter au moins deux jetons hors ``stopwords`` :
-    un bord fait uniquement de mots-outils ne suffit pas. Scripts sans espaces
-    (CJK) : aucun run n'est produit, le repli des jetons distinctifs couvre déjà
-    la forme.
+    un bord fait uniquement de mots-outils ne suffit pas. Les séparateurs
+    internes (virgule, trait d'union, apostrophe) sont conservés par la tranche
+    de la forme normalisée. La longueur d'un run est bornée par
+    ``_SHORT_RUN_MAX_TOKENS``, ce qui borne aussi leur nombre (une forme courte
+    ne couvre pas une longue énumération). Un profil cible sans ``stopwords`` (non calibré) ou une forme
+    cible à script sans espaces (CJK) ne produit aucun run : le comportement
+    strict reste en vigueur, aucune règle de langue n'est inventée.
     """
     normalized = term_check.normalize(target_form)
-    if not form_uses_spaces(target_form):
+    if not rules.stopwords or not form_uses_spaces(target_form):
         return []
     tokens = [
         (m.start(), m.end(), m.group(0))
@@ -884,7 +913,8 @@ def _short_target_runs(target_form: str, rules: NameQaRules) -> list[str]:
         return []
     runs: list[str] = []
     seen: set[str] = set()
-    for length in range(2, count):
+    last_length = min(count - 1, _SHORT_RUN_MAX_TOKENS)
+    for length in range(2, last_length + 1):
         for start_index in (0, count - length):
             window = tokens[start_index : start_index + length]
             if (
@@ -899,6 +929,37 @@ def _short_target_runs(target_form: str, rules: NameQaRules) -> list[str]:
     return runs
 
 
+def _present_short_runs(
+    decision: TermDecision,
+    entity: Entity | None,
+    text: str,
+    target_language: str,
+    mode: term_check.MatchMode,
+    rules: NameQaRules,
+    source_forms: Sequence[str],
+) -> list[str]:
+    """Runs courts présents, si le source n'emploie que des alias **plus courts**.
+
+    La tolérance exige que **toutes** les formes source matchées soient
+    strictement plus courtes que la forme canonique : une mention complète (ou
+    un alias de longueur égale/supérieure) garde le comportement strict, même
+    si un alias court figure aussi dans le segment. Condition **cible** : un
+    bord contigu de la forme décidée (préfixe/suffixe, au moins deux mots
+    pleins) est présent selon le mode de l'entité. Aucune autre tolérance.
+    """
+    if entity is None or not source_forms:
+        return []
+    if not all(
+        _is_strict_short_form(form, entity.canonical_form) for form in source_forms
+    ):
+        return []
+    return [
+        run
+        for run in _short_target_runs(decision.target_form, rules)
+        if term_check.term_present(run, text, mode, target_language=target_language)
+    ]
+
+
 def _short_alias_present(
     decision: TermDecision,
     entity: Entity | None,
@@ -908,26 +969,12 @@ def _short_alias_present(
     rules: NameQaRules,
     source_forms: Sequence[str],
 ) -> bool:
-    """Un bord court de la forme cible est admis si le source a raccourci le nom.
-
-    Condition **source** : au moins une occurrence externe du segment emploie un
-    alias strictement plus court que la forme canonique de l'entité. Condition
-    **cible** : un bord contigu de la forme décidée (préfixe/suffixe, au moins
-    deux mots pleins) est présent selon le mode de l'entité. Aucune autre
-    tolérance : une mention complète du source garde le comportement strict.
-    """
-    if entity is None or not source_forms:
-        return False
-    if not any(
-        _is_strict_short_form(form, entity.canonical_form) for form in source_forms
-    ):
-        return False
-    for run in _short_target_runs(decision.target_form, rules):
-        if term_check.term_present(
-            run, text, mode, target_language=target_language
-        ):
-            return True
-    return False
+    """Un bord court de la forme cible est admis si le source a raccourci le nom."""
+    return bool(
+        _present_short_runs(
+            decision, entity, text, target_language, mode, rules, source_forms
+        )
+    )
 
 
 def _name_present(
@@ -947,14 +994,17 @@ def _name_present(
     (`TermRules.inflections`). Les synonymes ne sont admis que s'ils sont
     déclarés par le profil — jamais devinés.
 
-    **Tolérance alias court** (FP mesuré, `w001.c0001`) : si le source a employé
-    un alias **strictement plus court** que la forme canonique de l'entité, un
-    bord contigu de la forme cible portant au moins deux mots pleins est admis
-    (« Li Yao » pour « Li Yao le Vautour »). Elle ne s'applique jamais à une
-    mention du nom canonique complet ni à un alias de longueur égale ou
-    supérieure ; le bord doit être littéral (aucune forme inventée) et jamais
-    composé de seuls mots-outils. La forme complète, les synonymes et les jetons
-    distinctifs restent essayés **d'abord**.
+    **Tolérance alias court** (FP mesuré, `w001.c0001`) : si **toutes** les
+    formes source matchées sont des alias **strictement plus courts** que la
+    forme canonique de l'entité, un bord contigu de la forme cible portant au
+    moins deux mots pleins est admis (« Li Yao » pour « Li Yao le Vautour »).
+    Une mention du nom canonique complet ou d'un alias de longueur égale ou
+    supérieure garde le comportement strict, même si un alias court figure
+    aussi dans le segment ; le bord doit être littéral (aucune forme inventée)
+    et jamais composé de seuls mots-outils. La forme complète, les synonymes et
+    les jetons distinctifs restent essayés **d'abord**. Un profil cible sans
+    ``stopwords`` (non calibré) ou une cible à script sans espaces (CJK) ne
+    produit aucun run : la tolérance reste alors désactivée.
     """
     mode = term_check.mode_for(entity.type if entity is not None else None)
     if term_check.term_present(
@@ -1024,15 +1074,21 @@ def check_names(
 
     **Tolérance alias court** (FP mesuré sur `w001.c0001`) : le matcher conserve
     désormais la **forme** de chaque occurrence externe (`_outermost_match_forms`)
-    et non seulement l'entité. Lorsque le source emploie un alias **strictement
-    plus court** que la forme canonique de l'entité (« 李耀 » pour « 秃鹫李耀 »),
-    un bord contigu de la forme cible portant au moins deux mots pleins est admis
-    (« Li Yao » pour « Li Yao le Vautour ») : préfixe ou suffixe littéral, jamais
-    une forme inventée, jamais un run de seuls mots-outils, et uniquement selon
-    le mode de l'entité et les frontières/flexions du profil cible. Une mention
-    de la forme canonique **complète** ou d'un alias non strictement plus court
-    garde le comportement strict (forme complète ou jeton distinctif >= au seuil).
-    Cette tolérance reste `warning` : elle réduit un faux positif sans durcir le
+    et non seulement l'entité. Lorsque **toutes** les formes source matchées sont
+    des alias **strictement plus courts** que la forme canonique de l'entité
+    (« 李耀 » pour « 秃鹫李耀 »), un bord contigu de la forme cible portant au
+    moins deux mots pleins est admis (« Li Yao » pour « Li Yao le Vautour ») :
+    préfixe ou suffixe littéral, jamais une forme inventée, jamais un run de
+    seuls mots-outils, et uniquement selon le mode de l'entité et les
+    frontières/flexions du profil cible. Une mention de la forme canonique
+    **complète** ou d'un alias non strictement plus court garde le comportement
+    strict (forme complète ou jeton distinctif >= au seuil), même si un alias
+    court figure aussi dans le segment. Le run admis couvre les variantes
+    d'alias qu'il contient lors du contrôle des insertions parasites (une
+    source latine « Li » rendue « Li Yao » n'est pas un parasite). La tolérance
+    est désactivée pour un profil cible sans ``stopwords`` (non calibré) et pour
+    une cible à script sans espaces (CJK), où le comportement strict reste en
+    vigueur. Elle reste `warning` : elle réduit un faux positif sans durcir le
     contrôle.
 
     `warning` **depuis la sonde `probe_names` (J2-bis, 30/10)** : FP mesurés à
@@ -1091,10 +1147,17 @@ def check_names(
                 )
                 continue
             others = tuple(f for f in decided_forms if f != decision.target_form)
+            # Un run court légitime couvre aussi les variantes d'alias qu'il
+            # contient : sans cela, une source latine (alias « Li » dans la cible
+            # « Li Yao ») serait signalée comme insertion parasite alors que le
+            # nom est rendu par sa forme courte.
+            covered_short = _present_short_runs(
+                decision, entity, fr, target_language, mode, name_rules, source_forms
+            )
             strays = term_check.find_stray_forms(
                 decision.target_form,
                 fr,
-                others,
+                (*others, *covered_short),
                 target_language=target_language,
                 mode=mode,
                 alias_forms=tuple(alias_forms_by_entity.get(entity_id, ())),
