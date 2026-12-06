@@ -578,3 +578,35 @@ async def test_update_up_to_date_locale_is_conflict(harness: LocalesHarness) -> 
 
     assert response.status_code == 409
     assert "jour" in response.json()["detail"]
+
+async def test_legacy_target_without_digest_establishes_baseline(harness: LocalesHarness) -> None:
+    """Une cible sans empreinte n'est pas signalee perimee ; le premier run pose la baseline."""
+    target = _translated_target()
+    del target.strings["app.logout"]
+    save_bundle(harness.locales_dir / "es.json", target)
+
+    async with harness.client() as client:
+        headers = await login(client, "alice", "password123")
+        coverage = (await client.get("/api/locales/coverage")).json()
+        es = _coverage_of(coverage, "es")
+        assert es["missing"] == 1
+        assert es["source_changed"] is False
+
+        started = await client.post(
+            "/api/locales", json={"code": "es", "label": "Español"}, headers=headers
+        )
+        assert started.status_code == 200, started.text
+        await wait_translation(client, "es")
+
+        coverage = (await client.get("/api/locales/coverage")).json()
+        assert _coverage_of(coverage, "es")["up_to_date"] is True
+
+    state = json.loads(
+        (
+            Path(harness.app.state.orchestrator.settings.artifacts_dir)
+            / "i18n"
+            / "es.state.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert state["mode"] == "incremental"
+    assert state["source_digest"] == bundle_digest(source_bundle())
