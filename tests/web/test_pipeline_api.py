@@ -168,7 +168,7 @@ async def test_job_stop_rerun_and_state_errors(harness: PipelineHarness) -> None
 
 
 async def test_full_pipeline_over_api(harness: PipelineHarness) -> None:
-    """Un seul job `pipeline` enchaîne les étapes de production (œuvre déjà importée)."""
+    """Un job coordinateur `pipeline` crée les étapes comme des jobs ordinaires."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -182,15 +182,86 @@ async def test_full_pipeline_over_api(harness: PipelineHarness) -> None:
         assert job["stage"] == "pipeline"
         await asyncio.wait_for(harness.manager.wait(job["id"]), timeout=15)
 
-        final = next(
-            j for j in (await client.get("/api/works/w1/jobs")).json() if j["id"] == job["id"]
-        )
+        jobs = (await client.get("/api/works/w1/jobs")).json()
+        final = next(j for j in jobs if j["id"] == job["id"])
         assert final["status"] == "done"
         assert final["result"]["steps"] == 4
         assert final["result"]["completed"] == "prepass → translate → audit → export"
         assert final["result"]["skipped"] == "ingest"
+
+        # Chaque étape est bien un job ordinaire, visible et terminé.
+        children = [
+            j for j in jobs if j["id"] != job["id"] and j["stage"] != "pipeline"
+        ]
+        assert [child["stage"] for child in children] == [
+            "prepass",
+            "translate",
+            "audit",
+            "export",
+        ]
+        assert all(child["status"] == "done" for child in children)
+        assert next(child for child in children if child["stage"] == "prepass")["params"] == {
+            "units": 1
+        }
+
         detail = (await client.get("/api/works/w1")).json()
         assert detail["stages"]["pipeline"] == "done"
+        assert detail["stages"]["prepass"] == "done"
+        assert detail["stages"]["translate"] == "done"
+
+
+async def test_sequence_stop_proxies_to_child_and_manual_stage_is_refused(
+    harness: PipelineHarness,
+) -> None:
+    """Pendant une séquence : lancement manuel refusé, arrêt relayé à l'enfant."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        created = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={
+                "stage": "pipeline",
+                "params": {"prepass": {"units": 1, "hold": True}},
+            },
+        )
+        assert created.status_code == 201
+        coordinator_id = created.json()["id"]
+        await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
+
+        jobs = (await client.get("/api/works/w1/jobs")).json()
+        coordinator = next(j for j in jobs if j["id"] == coordinator_id)
+        child = next(
+            j
+            for j in jobs
+            if j["id"] != coordinator_id and j["stage"] == "prepass"
+        )
+        assert child["status"] == "running"
+        # Le coordinateur expose l'étape/enfant courant dans sa progression.
+        assert coordinator["progress"]["sequence"]["current_stage"] == "prepass"
+        assert coordinator["progress"]["sequence"]["current_child"] == child["id"]
+
+        refused = await client.post(
+            "/api/works/w1/jobs", headers=headers, json={"stage": "translate", "params": {}}
+        )
+        assert refused.status_code == 409
+
+        second = await client.post(
+            "/api/works/w1/jobs", headers=headers, json={"stage": "pipeline", "params": {}}
+        )
+        assert second.status_code == 409
+
+        stopped = await client.post(f"/api/jobs/{coordinator_id}/stop", headers=headers)
+        assert stopped.status_code == 200
+        harness.events["release"].set()
+        await asyncio.wait_for(harness.manager.wait(coordinator_id), timeout=15)
+
+        jobs = (await client.get("/api/works/w1/jobs")).json()
+        assert next(j for j in jobs if j["id"] == coordinator_id)["status"] == "canceled"
+        assert next(j for j in jobs if j["id"] == child["id"])["status"] == "canceled"
+        # Aucune étape suivante n'a démarré.
+        assert [j["stage"] for j in jobs if j["id"] not in (coordinator_id, child["id"])] == []
+
 
 
 async def test_pipeline_refused_while_a_stage_is_running(harness: PipelineHarness) -> None:

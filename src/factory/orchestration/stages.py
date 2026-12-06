@@ -927,18 +927,160 @@ StageRunner = Callable[[StageContext], Awaitable[dict[str, Any]]]
 
 # Ordre de production du pipeline complet (`stage.pipeline`) : `bench` en est
 # hors chaîne (évaluation, pas production). `ingest` n'est enchaîné que si
-# l'œuvre n'a encore aucun chapitre (voir `run_pipeline_stage`).
+# l'œuvre n'a encore aucun chapitre (voir `pipeline_plan`).
 PIPELINE_STAGES: tuple[str, ...] = ("ingest", "prepass", "translate", "audit", "export")
 
 
-async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
-    """Pipeline complet : enchaîne les étapes de production, **s'arrête à la première erreur**.
+@dataclass
+class PipelinePlan:
+    """Plan d'enchaînement du pipeline complet.
 
-    Chaque étape tourne dans l'ordre (`PIPELINE_STAGES`) via son exécutable
-    habituel ; la pause/arrêt coopératifs sont honorés entre deux étapes **et**
-    à l'intérieur de chacune (checkpoints des pipelines). Une étape en échec
-    interrompt la chaîne : l'erreur est reportée sur le job avec le nom de
-    l'étape fautive, les étapes suivantes ne démarrent pas.
+    Le plan décrit **quelles étapes sont candidates** (l'ingestion seulement
+    pour une œuvre vide), les options de chaque étape, et le périmètre de
+    couverture exigé de la pré-passe. Les sauts (« déjà fait et valide ») ne
+    sont **pas** figés ici : ils se recalculent à chaque étape à partir de
+    l'état courant de la base (`pipeline_stage_skip_reason`), car une étape
+    exécutée change les entrées des suivantes (traduction → audit/export).
+    """
+
+    work_id: str
+    stages: list[str]
+    options: dict[str, dict[str, Any]]
+    translate_options: dict[str, Any]
+    force_all: bool
+    chapter_count: int
+    ingested_at: datetime | None
+    required_prepass: set[int]
+    skipped: list[str]
+
+    def stage_params(self, stage: str) -> dict[str, Any]:
+        """Paramètres transmis à l'étape seule (forme imbriquée du pipeline)."""
+        if stage == "translate":
+            return dict(self.translate_options)
+        return dict(self.options.get(stage, {}))
+
+
+async def pipeline_plan(
+    session_factory: async_sessionmaker[AsyncSession],
+    work_id: str,
+    params: dict[str, Any] | None,
+) -> PipelinePlan:
+    """Calcule le plan d'enchaînement depuis l'état de la base (aucun saut figé).
+
+    `force` (relance) est propagé à `translate` et neutralise tous les sauts
+    (hors `ingest`) : le plan porte ce drapeau, l'évaluation des sauts
+    (`pipeline_stage_skip_reason`) le respecte. Le mode durable de `translate`
+    (`temporal`) est **accepté** : en séquence, l'étape est un job ordinaire et
+    le coordinateur attend son état final (voir `JobManager.start_sequence`).
+    """
+    raw = dict(params or {})
+    options: dict[str, dict[str, Any]] = {
+        stage: dict(raw[stage])
+        for stage in PIPELINE_STAGES
+        if isinstance(raw.get(stage), dict)
+    }
+    translate_options = dict(options.get("translate", {}))
+    force_all = bool(raw.get("force"))
+    if force_all:
+        translate_options.setdefault("force", True)
+
+    from sqlalchemy import select
+
+    from factory.db.orm import Chapter
+    from factory.db.orm import Work as WorkRow
+
+    async with session_factory() as session:
+        chapter_indexes = {
+            int(i)
+            for i in (
+                await session.execute(select(Chapter.index).where(Chapter.work_id == work_id))
+            ).scalars()
+        }
+        ingested_at = (
+            await session.execute(select(WorkRow.ingested_at).where(WorkRow.id == work_id))
+        ).scalar_one_or_none()
+    chapter_count = len(chapter_indexes)
+    # Couverture exigée de la pré-passe (BF-03) : le périmètre que ce run
+    # traduit réellement — une bible échantillonnée qui ne le couvre pas n'est
+    # jamais « déjà faite ».
+    required_prepass = _required_prepass_coverage(chapter_indexes, translate_options)
+    stages = [stage for stage in PIPELINE_STAGES if stage != "ingest" or chapter_count == 0]
+    skipped = ["ingest"] if chapter_count > 0 else []
+    return PipelinePlan(
+        work_id=work_id,
+        stages=stages,
+        options=options,
+        translate_options=translate_options,
+        force_all=force_all,
+        chapter_count=chapter_count,
+        ingested_at=ingested_at,
+        required_prepass=required_prepass,
+        skipped=skipped,
+    )
+
+
+async def pipeline_stage_skip_reason(
+    plan: PipelinePlan,
+    session_factory: async_sessionmaker[AsyncSession],
+    stage: str,
+    *,
+    settings: Settings,
+) -> str | None:
+    """Raison du saut si l'étape est déjà faite et toujours valide, sinon `None`.
+
+    Source unique des sauts, partagée par l'exécution en processus
+    (`run_pipeline_stage`, compatibilité) et la séquence de jobs ordinaires
+    (`JobManager.start_sequence`). La lecture est faite **au moment de
+    l'étape** : les entrées d'`audit`/`export` incluent les traductions que
+    l'étape précédente vient d'écrire.
+    """
+    if plan.force_all:
+        return None
+    if stage == "prepass":
+        async with session_factory() as session:
+            frozen = await _prepass_frozen_after(
+                session, plan.work_id, plan.ingested_at, plan.required_prepass
+            )
+        return "déjà fait et valide" if frozen else None
+    if stage == "translate":
+        if plan.translate_options.get("force") or plan.translate_options.get("only_chapters"):
+            return None
+        from factory.translation import pipeline as translation_pipeline
+
+        async with session_factory() as session:
+            models = await effective_models(session)
+            sc_cfg = translation_pipeline._second_chance_cfg(models, settings)
+            pending = await _translation_pending(
+                session,
+                plan.work_id,
+                second_chance_model=sc_cfg.spec if sc_cfg else None,
+            )
+            if not pending:
+                # Reprise : une couture dont l'amont a change n'est pas `stale`
+                # en base ; le plan de reprise doit quand meme la rejouer
+                # (jamais de texte perime servi comme « a jour »).
+                pending = await _translation_has_stale_window(
+                    session, plan.work_id, models=models, settings=settings
+                )
+        return None if pending else "toutes les traductions sont à jour"
+    if stage in ("audit", "export"):
+        key = (
+            _export_params_key(plan.options.get("export", {})) if stage == "export" else ""
+        )
+        async with session_factory() as session:
+            current = await _work_inputs_stamp(session, plan.work_id, params_key=key)
+            last = await _last_inputs_stamp(session, plan.work_id, stage)
+        return "aucune entrée changée depuis la dernière exécution" if last == current else None
+    return None
+
+
+async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
+    """Pipeline complet en processus : enchaîne les étapes, **s'arrête à la première erreur**.
+
+    Compatibilité : la webui passe désormais par la séquence de jobs ordinaires
+    (`JobManager.start_sequence`) ; ce runner reste l'exécutable de l'étape
+    `pipeline` pour les appels directs (CLI, tests) et partage exactement la
+    même logique de plan/saut (`pipeline_plan` / `pipeline_stage_skip_reason`).
 
     **Jamais de reprise à zéro** : une étape déjà faite et toujours valide est
     *sautée* (mentionnée dans `skipped` du bilan) — seul ce qui reste s'exécute.
@@ -961,110 +1103,39 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
       `translate` même sans travail en attente.
 
     Le mode durable (`translate` → `temporal`) ne s'applique pas à un
-    enchaînement local : il faut lancer l'étape `translate` seule pour l'activer
-    (refus explicite, jamais de repli silencieux).
+    enchaînement **en processus** : il faut lancer l'étape `translate` seule
+    (ou la séquence de jobs, qui accepte `temporal`) — refus explicite, jamais
+    de repli silencieux.
     """
     runners = ctx.runners if ctx.runners is not None else REGISTRY
-    options: dict[str, dict[str, Any]] = {
-        stage: dict(ctx.params[stage])
-        for stage in PIPELINE_STAGES
-        if isinstance(ctx.params.get(stage), dict)
-    }
-    if options.get("translate", {}).get("temporal"):
+    raw_translate = (ctx.params or {}).get("translate")
+    if isinstance(raw_translate, dict) and raw_translate.get("temporal"):
         raise ValueError(
             "pipeline complet : le mode durable (`temporal`) ne s'applique pas à un "
-            "enchaînement — lancer l'étape `translate` seule pour l'activer"
+            "enchaînement en processus — lancer l'étape `translate` seule (ou la "
+            "séquence de jobs) pour l'activer"
         )
-    translate_options = dict(options.get("translate", {}))
-    force_all = bool(ctx.params.get("force"))
-    if force_all:
-        translate_options.setdefault("force", True)
-
-    from sqlalchemy import select
-
-    from factory.db.orm import Chapter
-    from factory.db.orm import Work as WorkRow
-
-    async with ctx.session_factory() as session:
-        chapter_indexes = {
-            int(i)
-            for i in (
-                await session.execute(
-                    select(Chapter.index).where(Chapter.work_id == ctx.work_id)
-                )
-            ).scalars()
-        }
-        ingested_at = (
-            await session.execute(
-                select(WorkRow.ingested_at).where(WorkRow.id == ctx.work_id)
-            )
-        ).scalar_one_or_none()
-    chapter_count = len(chapter_indexes)
-    # Couverture exigée de la pré-passe (BF-03) : le périmètre que ce run
-    # traduit réellement — une bible échantillonnée qui ne le couvre pas n'est
-    # jamais « déjà faite ».
-    required_prepass = _required_prepass_coverage(chapter_indexes, translate_options)
-    planned = [
-        stage for stage in PIPELINE_STAGES if stage != "ingest" or chapter_count == 0
-    ]
-    missing = [stage for stage in planned if stage not in runners]
+    plan = await pipeline_plan(ctx.session_factory, ctx.work_id, ctx.params)
+    missing = [stage for stage in plan.stages if stage not in runners]
     if missing:
         raise ValueError(f"étape(s) indisponible(s) dans le pipeline : {', '.join(missing)}")
 
-    async def _already_done(stage: str) -> str | None:
-        """Raison du saut si l'étape est déjà faite et toujours valide, sinon `None`."""
-        if force_all:
-            return None
-        if stage == "prepass":
-            async with ctx.session_factory() as session:
-                frozen = await _prepass_frozen_after(
-                    session, ctx.work_id, ingested_at, required_prepass
-                )
-            return "déjà fait et valide" if frozen else None
-        if stage == "translate":
-            if translate_options.get("force") or translate_options.get("only_chapters"):
-                return None
-            from factory.translation import pipeline as translation_pipeline
-
-            async with ctx.session_factory() as session:
-                models = await effective_models(session)
-                sc_cfg = translation_pipeline._second_chance_cfg(models, ctx.settings)
-                pending = await _translation_pending(
-                    session, ctx.work_id, second_chance_model=sc_cfg.spec if sc_cfg else None
-                )
-                if not pending:
-                    # Reprise : une couture dont l'amont a change n'est pas
-                    # `stale` en base ; le plan de reprise doit quand meme la
-                    # rejouer (jamais de texte perime servi comme « a jour »).
-                    pending = await _translation_has_stale_window(
-                        session, ctx.work_id, models=models, settings=ctx.settings
-                    )
-            return None if pending else "toutes les traductions sont à jour"
-        if stage in ("audit", "export"):
-            key = _export_params_key(options.get("export", {})) if stage == "export" else ""
-            async with ctx.session_factory() as session:
-                current = await _work_inputs_stamp(session, ctx.work_id, params_key=key)
-                last = await _last_inputs_stamp(session, ctx.work_id, stage)
-            return "aucune entrée changée depuis la dernière exécution" if last == current else None
-        return None
-
     results: dict[str, Any] = {}
     executed: list[str] = []
-    skipped: list[str] = ["ingest"] if chapter_count > 0 else []
-    for index, stage in enumerate(planned, start=1):
+    skipped: list[str] = list(plan.skipped)
+    for index, stage in enumerate(plan.stages, start=1):
         await ctx.checkpoint()
         if ctx.model_guard is not None:
             await ctx.model_guard.check(ctx.session_factory)
-        reason = await _already_done(stage)
+        reason = await pipeline_stage_skip_reason(
+            plan, ctx.session_factory, stage, settings=ctx.settings
+        )
         if reason is not None:
             skipped.append(stage)
-            await _report(ctx, stage, index, len(planned), f"sautée — {reason}")
+            await _report(ctx, stage, index, len(plan.stages), f"sautée — {reason}")
             continue
-        await _report(ctx, stage, index, len(planned))
-        sub_ctx = replace(
-            ctx,
-            params=translate_options if stage == "translate" else dict(options.get(stage, {})),
-        )
+        await _report(ctx, stage, index, len(plan.stages))
+        sub_ctx = replace(ctx, params=plan.stage_params(stage))
         try:
             results[stage] = await runners[stage](sub_ctx)
         except (JobCanceled, asyncio.CancelledError):
@@ -1073,7 +1144,7 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
             message = str(exc) or exc.__class__.__name__
             raise RuntimeError(f"pipeline interrompu à l'étape `{stage}` : {message}") from exc
         executed.append(stage)
-    await _report(ctx, "done", len(planned), len(planned))
+    await _report(ctx, "done", len(plan.stages), len(plan.stages))
     summary: dict[str, Any] = {
         "work_id": ctx.work_id,
         "steps": len(executed),

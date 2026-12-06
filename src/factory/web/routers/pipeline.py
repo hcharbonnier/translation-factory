@@ -711,14 +711,26 @@ async def create_job(
             )
     manager = _orchestrator(request)
     try:
-        job = await manager.start(
-            work_id,
-            payload.stage,
-            params=payload.params,
-            triggered_by=auth.user.username,
-            stop_active=payload.stop_active,
-            stop_job_ids=payload.stop_job_ids,
-        )
+        if payload.stage == "pipeline":
+            # Le pipeline n'est plus un job monolithique : c'est un coordinateur
+            # de séquence qui crée les étapes comme des jobs ordinaires (une à
+            # la fois), toutes visibles et pilotables dans la liste.
+            job = await manager.start_sequence(
+                work_id,
+                params=payload.params,
+                triggered_by=auth.user.username,
+                stop_active=payload.stop_active,
+                stop_job_ids=payload.stop_job_ids,
+            )
+        else:
+            job = await manager.start(
+                work_id,
+                payload.stage,
+                params=payload.params,
+                triggered_by=auth.user.username,
+                stop_active=payload.stop_active,
+                stop_job_ids=payload.stop_job_ids,
+            )
     except JobError as exc:
         raise _http_error(exc) from exc
     audit.record(
