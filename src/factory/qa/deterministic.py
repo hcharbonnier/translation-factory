@@ -658,6 +658,7 @@ def check_numbers(
     if target_profile.status is ProfileStatus.IDENTITY:
         return _check("numbers", True, severity=CheckSeverity.WARNING)
     number_rules = target_profile.qa.numbers
+    source_number_rules = source_profile.qa.numbers
     severity = (
         CheckSeverity.BLOCKING if number_rules.blocking else CheckSeverity.WARNING
     )
@@ -678,17 +679,19 @@ def check_numbers(
             seg.source_text,
             source_separators,
             source_decimal,
-            number_rules.skippable_markers,
+            source_number_rules.skippable_markers,
         )
         if source_cjk:
             source_values |= _chinese_values(
-                seg.source_text, number_rules.skippable_markers
+                seg.source_text, source_number_rules.skippable_markers
             )
         alternatives = (
             _unit_alternatives(
-                seg.source_text, number_rules.unit_factors, source_cjk
+                seg.source_text,
+                source_number_rules.unit_factors,
+                source_cjk,
             )
-            if number_rules.unit_factors
+            if source_number_rules.unit_factors
             else {}
         )
         target_values = _digit_values(fr, target_separators, target_decimal)
@@ -808,11 +811,19 @@ def _name_present(
             target_language=target_language,
         ):
             return True
+    # Le jeton distinctif garde le **mode de l'entité** : un nom propre strict
+    # (`EXACT`) ne se satisfait pas d'un pluriel ni d'un mot commun d'une autre
+    # entité ; une entité flexive (`INFLECTABLE`) accepte les flexions du profil.
+    token_mode = (
+        term_check.MatchMode.EXACT
+        if mode is term_check.MatchMode.EXACT
+        else term_check.MatchMode.INFLECTABLE
+    )
     for token in _distinctive_tokens(decision.target_form, rules):
         if term_check.term_present(
             token,
             text,
-            term_check.MatchMode.INFLECTABLE,
+            token_mode,
             target_language=target_language,
         ):
             return True
