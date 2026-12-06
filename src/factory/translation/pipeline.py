@@ -2532,6 +2532,14 @@ async def _retranslate_delta_chapters(
     refixe le chapitre sur ses lignes finales. Un echec de re-traduction
     propage une erreur claire : le job ne doit jamais se terminer en succes
     avec des chapitres `stale`. Budget et annulation sont re-leves tels quels.
+
+    Cascade de continuite : re-traduire un chapitre change son verbatim final,
+    donc le `context_hash` du chapitre suivant peut ne plus etre reproductible.
+    Cette passe **bornee** ne poursuit pas cette cascade : un chapitre non
+    invalide par le delta n'est pas re-traduit ici (il reste `translated` /
+    `flagged`, donc visible de l'audit). Une invalidation ulterieure le
+    signalera ; c'est le compromis explicite entre correction immediate et
+    absence de boucle delta -> re-traduction -> delta.
     """
     by_index = {chapter.index: chapter for chapter in chapters}
     targets = sorted({int(index) for index in chapter_indices if int(index) in by_index})
