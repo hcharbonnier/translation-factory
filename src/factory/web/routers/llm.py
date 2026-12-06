@@ -881,7 +881,9 @@ def _plan_selections(
     return {
         slot_id: (
             model_plan_mod.PlanSelection(
-                backend_id=selection.backend_id, model=selection.model
+                backend_id=selection.backend_id,
+                model=selection.model,
+                thinking=selection.thinking,
             )
             if selection is not None
             else None
@@ -975,9 +977,10 @@ async def apply_model_plan(auth: AdminUser, session: DbSession) -> ModelPlanAppl
 
     Pre-validation atomique : une garde de raisonnement (D-J35) ou un profil
     incompatible sur un role non surcharge annule l'application (aucune ecriture
-    partielle). Les autres parametres du role sont conserves ; seul le couple
-    backend/modele change. Retourne les roles appliques, ignores (surcharges),
-    le rayon d'invalidation et les avertissements recalcules.
+    partielle). Le thinking du slot est ecrit tel quel (`null` = conserver le
+    thinking stocke ; `false` efface les leviers de raisonnement) ; les autres
+    parametres du role sont conserves. Retourne les roles appliques, ignores
+    (surcharges), le rayon d'invalidation et les avertissements recalcules.
     """
     try:
         result = await model_plan_mod.apply_plan(session, user_id=auth.user.id)

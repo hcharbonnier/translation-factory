@@ -323,7 +323,8 @@ par le modèle configuré.
 Ajout **additif** à l'espace admin « Modèles » : un onglet **« Plan de modèles »** propose
 un plan **manuel** par *slots de capacité* — aucun preset, aucune dérivation depuis les rôles
 courants, un plan neuf est **vide**. Le plan ne remplace pas l'**éditeur par rôle** (onglet
-« Rôles ») : il ne propage que le couple backend/modèle aux rôles du slot.
+« Rôles ») : il propage le couple backend/modèle et le `thinking` tri-état du slot
+(inherited/on/off) aux rôles du slot.
 
 | Slot | Rôles servis | Qualités attendues |
 |---|---|---|

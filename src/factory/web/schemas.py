@@ -923,10 +923,16 @@ class RoleImpactOut(BaseModel):
 
 
 class ModelPlanSelectionIn(BaseModel):
-    """Modele choisi pour un slot du plan (backend + identifiant fournisseur)."""
+    """Modele choisi pour un slot du plan (backend + identifiant fournisseur).
+
+    `thinking` est tri-etat : `null`/observe = heriter (ne rien changer au role),
+    `true` = forcer la pensee, `false` = la couper (les leviers de raisonnement
+    du role sont alors effaces a l'application).
+    """
 
     backend_id: str = Field(min_length=1, max_length=64)
     model: str = Field(min_length=1, max_length=256)
+    thinking: bool | None = None
 
 
 class ModelPlanSaveRequest(BaseModel):
@@ -944,6 +950,8 @@ class ModelPlanSaveRequest(BaseModel):
 class ModelPlanSelectionOut(BaseModel):
     backend_id: str
     model: str
+    #: Tri-etat du slot : `None` = heriter, `True` = on, `False` = off.
+    thinking: bool | None = None
     family: str | None = None
     #: Le modele est-il encore enregistre et ajoute a l'instance ?
     available: bool = True
@@ -985,8 +993,12 @@ class ModelPlanRoleOut(BaseModel):
     overridden: bool = False
     backend_id: str | None = None
     model: str | None = None
+    #: Thinking actuellement stocke sur le role (`None` = aucun reglage).
+    thinking: bool | None = None
     planned_backend_id: str | None = None
     planned_model: str | None = None
+    #: Thinking projete par le slot du plan (`None` = heriter/ne pas changer).
+    planned_thinking: bool | None = None
     planned_slot_id: str | None = None
     matches_plan: bool = False
 
