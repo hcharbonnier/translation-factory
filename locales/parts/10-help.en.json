@@ -551,7 +551,7 @@
     },
     "audit.findings": {
       "title": "Findings",
-      "plain": "The list of anomalies found, with the passage concerned. Blocking findings tied to a paragraph are re-translated by the audit; warnings are reported only. Fixing terminology in the glossary still applies the correction everywhere.",
+      "plain": "The findings table is a live preview recomputed when the page loads; it does not re-translate anything. When you run the audit, blocking findings tied to a paragraph are re-translated in bounded rounds, and warnings are only reported. The history table shows the persisted status of each finding: Open, Reported, Repaired or Remaining. Fixing terminology in the glossary still applies the correction everywhere.",
       "steps": [],
       "technical": "",
       "warning": "",

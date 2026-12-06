@@ -236,13 +236,13 @@
       "help": "audit.findings"
     },
     "audit.severity.blocking": {
-      "text": "Blocking · re-translated",
-      "context": "Severity badge for a finding that reopens the paragraph it targets.",
+      "text": "Blocking",
+      "context": "Severity badge for a finding that the audit may re-translate when you run it; the live findings table itself does not re-translate anything.",
       "help": "audit.findings"
     },
     "audit.severity.warning": {
-      "text": "Warning · reported",
-      "context": "Severity badge for a finding that is reported without rewriting anything.",
+      "text": "Warning",
+      "context": "Severity badge for a finding that is reported only, never rewritten.",
       "help": "audit.findings"
     },
     "audit.history.title": {

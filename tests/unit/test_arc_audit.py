@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from factory.audit.arc_audit import (
     AuditResult,
     check_new_entities,
@@ -327,3 +329,360 @@ def test_unknown_audit_kind_is_warning_and_never_targets() -> None:
     )
     assert result.findings[0].severity == "warning"
     assert result.blocking_targets() == []
+
+
+def _short_form_bible(
+    canonical_form: str,
+    alias_forms: tuple[str, ...],
+    target_form: str,
+    *,
+    entity_type: EntityType = EntityType.CHARACTER,
+) -> tuple[Bible, AliasIndex]:
+    """Bible minimale pour les cas de forme courte (audit des termes)."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="e1",
+                work_id="w1",
+                type=entity_type,
+                canonical_form=canonical_form,
+            )
+        ],
+        aliases=[
+            Alias(entity_id="e1", alias_form=form, frequency=1)
+            for form in alias_forms
+        ],
+        decisions=[
+            TermDecision(
+                id="d1",
+                entity_id="e1",
+                target_form=target_form,
+                version=1,
+            )
+        ],
+    )
+    index = AliasIndex([(form, "e1") for form in alias_forms])
+    return bible, index
+
+
+@pytest.mark.parametrize(
+    ("canonical", "alias", "target", "translation"),
+    [
+        (
+            "\u79c3\u9e6b\u674e\u8000",
+            "\u674e\u8000",
+            "Li Yao le Vautour",
+            "Li Yao se tenait tapi derriere une montagne.",
+        ),
+        (
+            "\u5996\u5200\u5f6d\u6d77",
+            "\u5f6d\u6d77",
+            "Peng Hai, la Lame d\u00e9moniaque",
+            "Peng Hai trancha net.",
+        ),
+    ],
+)
+def test_term_variant_accepts_short_target_for_short_source_alias(
+    canonical: str, alias: str, target: str, translation: str
+) -> None:
+    """FP mesure : un alias source court admet un bord court de la forme cible."""
+    bible, index = _short_form_bible(canonical, (canonical, alias), target)
+    findings = check_term_variants(
+        [_seg("s1", f"{alias} parle.")],
+        {"s1": translation},
+        bible,
+        index,
+    )
+    assert findings == []
+
+
+def test_term_variant_canonical_source_keeps_full_target_requirement() -> None:
+    """La forme canonique complete du source n'ouvre pas la tolerance."""
+    bible, index = _short_form_bible(
+        "\u79c3\u9e6b\u674e\u8000",
+        ("\u79c3\u9e6b\u674e\u8000", "\u674e\u8000"),
+        "Li Yao le Vautour",
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u79c3\u9e6b\u674e\u8000 parle.")],
+        {"s1": "Li Yao parla."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+    assert findings[0].kind == "term_variant"
+    assert "Li Yao le Vautour" in findings[0].details
+
+
+def test_term_variant_canonical_source_single_word_target_stays_blocking() -> None:
+    """Le bord d'un seul mot reste refuse quand le source dit le nom complet."""
+    bible, index = _short_form_bible(
+        "\u661f\u8000\u8054\u90a6",
+        ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
+        "F\u00e9d\u00e9ration de Xingyao",
+        entity_type=EntityType.FACTION,
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u661f\u8000\u8054\u90a6 parle.")],
+        {"s1": "La F\u00e9d\u00e9ration recrutait."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_single_word_target_for_short_alias_stays_blocking() -> None:
+    """Limite conservatrice : un bord d'un seul mot reste signale (FP residuel).
+
+    `Federation de Xingyao` rendu par `Federation` ne satisfait pas la regle des
+    deux mots pleins. Accepter ce bord unique masquerait une omission partielle
+    (`cerveau` pour `cerveau de cristal`) ou un jeton generique partage ; le
+    choix sur est de conserver le signalement.
+    """
+    bible, index = _short_form_bible(
+        "\u661f\u8000\u8054\u90a6",
+        ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
+        "F\u00e9d\u00e9ration de Xingyao",
+        entity_type=EntityType.FACTION,
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u8054\u90a6 parle.")],
+        {"s1": "La F\u00e9d\u00e9ration recrutait."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_partial_omission_stays_blocking() -> None:
+    """`cerveau` seul n'est pas `cerveau de cristal` : omission partielle bloquante."""
+    bible, index = _short_form_bible(
+        "\u7247\u5f0f\u6676\u8111",
+        ("\u7247\u5f0f\u6676\u8111", "\u6676\u8111"),
+        "cerveau de cristal",
+        entity_type=EntityType.ITEM,
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u6676\u8111 brilla.")],
+        {"s1": "Le cerveau brilla."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_two_word_name_never_reduces_to_one_token() -> None:
+    """`Jiang Meng` ne peut pas etre satisfait par `Jiang` seul."""
+    bible, index = _short_form_bible(
+        "\u5b5f\u6c5f",
+        ("\u5b5f\u6c5f",),
+        "Jiang Meng",
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u5b5f\u6c5f parle.")],
+        {"s1": "Jiang parla."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_generic_prefix_shared_with_other_entity_stays_blocking() -> None:
+    """Un prefixe generique (`Federation de`) ne satisfait pas la forme complete."""
+    bible, index = _short_form_bible(
+        "\u661f\u8000\u8054\u90a6",
+        ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
+        "F\u00e9d\u00e9ration de Xingyao",
+        entity_type=EntityType.FACTION,
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u8054\u90a6 parle.")],
+        {"s1": "La F\u00e9d\u00e9ration de Lune recrutait."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_punctuated_target_accepts_contiguous_run() -> None:
+    """La virgule interne de la forme cible reste dans le bord contigu."""
+    bible, index = _short_form_bible(
+        "\u79c3\u9e6b\u674e\u8000",
+        ("\u79c3\u9e6b\u674e\u8000", "\u674e\u8000"),
+        "Li Yao, le Vautour",
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u674e\u8000 parle.")],
+        {"s1": "Li Yao parla."},
+        bible,
+        index,
+    )
+    assert findings == []
+
+
+def test_term_variant_spaceless_target_stays_strict() -> None:
+    """Une cible CJK n'a pas de bord de mot : le prefixe court reste signale."""
+    bible, index = _short_form_bible(
+        "\u661f\u8000\u8054\u90a6",
+        ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
+        "\u661f\u8000\u8054\u90a6",
+        entity_type=EntityType.FACTION,
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u8054\u90a6 parle.")],
+        {"s1": "\u661f\u8000 parle."},
+        bible,
+        index,
+        "ja",
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_profile_without_stopwords_stays_strict() -> None:
+    """Profil cible sans stopwords : aucune tolerance de bord court."""
+    bible, index = _short_form_bible(
+        "\u79c3\u9e6b\u674e\u8000",
+        ("\u79c3\u9e6b\u674e\u8000", "\u674e\u8000"),
+        "Li Yao le Vautour",
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u674e\u8000 parle.")],
+        {"s1": "Li Yao parla."},
+        bible,
+        index,
+        "de",
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_multi_entity_segment_flags_only_missing_one() -> None:
+    """Deux entites dans un segment : seule celle dont la cible manque est signalee."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="e1",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="\u79c3\u9e6b\u674e\u8000",
+            ),
+            Entity(
+                id="e2",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="\u5b5f\u6c5f",
+            ),
+        ],
+        aliases=[
+            Alias(entity_id="e1", alias_form="\u674e\u8000", frequency=5),
+            Alias(entity_id="e2", alias_form="\u5b5f\u6c5f", frequency=5),
+        ],
+        decisions=[
+            TermDecision(
+                id="d1",
+                entity_id="e1",
+                target_form="Li Yao le Vautour",
+                version=1,
+            ),
+            TermDecision(
+                id="d2",
+                entity_id="e2",
+                target_form="Jiang Meng",
+                version=1,
+            ),
+        ],
+    )
+    index = AliasIndex([("\u674e\u8000", "e1"), ("\u5b5f\u6c5f", "e2")])
+    findings = check_term_variants(
+        [_seg("s1", "\u674e\u8000 et \u5b5f\u6c5f parlent.")],
+        {"s1": "Li Yao et Meng Jiang parlent."},
+        bible,
+        index,
+    )
+    assert [f.entity_id for f in findings] == ["e2"]
+
+
+
+def test_term_variant_inverted_name_remains_blocking() -> None:
+    """Un nom inverse (Meng Jiang pour Jiang Meng) reste un ecart bloquant."""
+    bible, index = _short_form_bible(
+        "\u5b5f\u6c5f",
+        ("\u5b5f\u6c5f",),
+        "Jiang Meng",
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u5b5f\u6c5f parle.")],
+        {"s1": "Meng Jiang parla."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+    assert findings[0].kind == "term_variant"
+
+
+def test_term_variant_omitted_term_remains_blocking() -> None:
+    """Une omission complete (cerveau de cristal absent) reste bloquante."""
+    bible, index = _short_form_bible(
+        "\u7247\u5f0f\u6676\u8111",
+        ("\u7247\u5f0f\u6676\u8111", "\u6676\u8111"),
+        "cerveau de cristal",
+        entity_type=EntityType.ITEM,
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u6676\u8111 brilla.")],
+        {"s1": "Il regarda l'objet."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_equal_or_longer_alias_does_not_open_tolerance() -> None:
+    """Un alias de longueur egale ou superieure garde le comportement strict."""
+    bible, index = _short_form_bible(
+        "Li Yao",
+        ("Li Yao", "Li Yao le Vautour"),
+        "Li Yao le Vautour",
+    )
+    findings = check_term_variants(
+        [_seg("s1", "Li Yao le Vautour parle.")],
+        {"s1": "Li Yao parla."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_short_source_alias_unrelated_target_still_fails() -> None:
+    """Alias source court + nom etranger en cible : toujours un defaut."""
+    bible, index = _short_form_bible(
+        "\u79c3\u9e6b\u674e\u8000",
+        ("\u79c3\u9e6b\u674e\u8000", "\u674e\u8000"),
+        "Li Yao le Vautour",
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u674e\u8000 parle.")],
+        {"s1": "Wang Wu parla."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+
+
+def test_term_variant_short_run_covers_latin_alias_stray() -> None:
+    """Un run court legitime couvre l'alias latin qu'il contient (pas de parasite)."""
+    bible, index = _short_form_bible(
+        "Li Yao",
+        ("Li Yao", "Li"),
+        "Li Yao le Vautour",
+    )
+    findings = check_term_variants(
+        [_seg("s1", "Li parle.")],
+        {"s1": "Li Yao parla."},
+        bible,
+        index,
+    )
+    assert findings == []
