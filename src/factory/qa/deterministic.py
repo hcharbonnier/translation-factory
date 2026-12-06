@@ -25,11 +25,11 @@ import re
 import statistics
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
-from factory.context.alias_index import AliasIndex
+from factory.context.alias_index import AliasIndex, AliasMatch
 from factory.context.assembler import (
     Window,
     _address_rules_a_date,
@@ -42,6 +42,7 @@ from factory.context.assembler import (
 from factory.languages import (
     TYPOGRAPHY_REGISTRY,
     GenderRules,
+    LanguageProfile,
     NameQaRules,
     ProfileStatus,
     chinese_to_int,
@@ -50,7 +51,13 @@ from factory.languages import (
     ratio_bounds_registry,
     roman_to_int,
 )
-from factory.models.bible import GENDER_LABELS, AddressRule, Bible
+from factory.models.bible import (
+    GENDER_LABELS,
+    AddressRule,
+    Bible,
+    Entity,
+    TermDecision,
+)
 from factory.models.ir import Segment
 from factory.models.qa import CheckSeverity, DeterministicCheck, RatioCalibration
 from factory.models.translation import SceneAnalysis
@@ -76,6 +83,8 @@ TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
 RATIO_BOUNDS: dict[tuple[str, str], dict[str, tuple[float, float]]] = (
     ratio_bounds_registry()
 )
+#: Repli générique historique (sonde `ratio-bounds`), indépendant de toute paire.
+_DEFAULT_RATIO: tuple[float, float] = (0.5, 3.0)
 
 # Chiffres à **frontières** (B-9) : `\d` couvre l'ASCII et la pleine largeur
 # (catégorie Nd) ; les bornes excluent la sous-chaîne (« 12 » satisfait
@@ -422,7 +431,7 @@ def _separator_pat(separators: tuple[str, ...]) -> re.Pattern[str] | None:
     return re.compile(rf"(?<=\d)(?:{joined})(?=\d)")
 
 
-def _decimal_sep(profile) -> str:
+def _decimal_sep(profile: LanguageProfile) -> str:
     """Séparateur décimal déclaré par la typographie du profil (défaut ``.``)."""
     typography = TYPOGRAPHY_REGISTRY.get(profile.typography)
     return typography.number_decimal_sep if typography is not None else "."
@@ -550,9 +559,9 @@ def _unit_alternatives(
                 continue
             if not any(digit in token for digit in _CHINESE_DIGITS):
                 continue
-            value = chinese_to_int(token)
-            if value is not None and value > 0:
-                add(Decimal(value), Decimal(value) * factor_dec)
+            chinese_value = chinese_to_int(token)
+            if chinese_value is not None and chinese_value > 0:
+                add(Decimal(chinese_value), Decimal(chinese_value) * factor_dec)
     return alternatives
 
 
@@ -718,7 +727,7 @@ def check_numbers(
     return _check("numbers", True, severity=severity)
 
 
-def _outermost_matches(matches: Sequence) -> list[str]:
+def _outermost_matches(matches: Sequence[AliasMatch]) -> list[str]:
     """Entités des matchs, en ignorant les alias **inclus** dans un plus long.
 
     Seuls les matchs **strictement inclus** dans un match de portée plus grande
@@ -784,8 +793,8 @@ def _distinctive_tokens(form: str, rules: NameQaRules) -> list[str]:
 
 
 def _name_present(
-    decision,
-    entity,
+    decision: TermDecision,
+    entity: Entity | None,
     text: str,
     target_language: str,
     rules: NameQaRules,
@@ -1148,7 +1157,7 @@ def _segment_gendered_entities(
 
 def _marker_matches(
     text: str, pattern: re.Pattern[str], exclusions: tuple[re.Pattern[str], ...]
-):
+) -> Iterator[re.Match[str]]:
     """Occurrences d'un marqueur hors tournures impersonnelles déclarées."""
     exclusion_spans = [
         (match.start(), match.end())
