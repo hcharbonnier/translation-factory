@@ -202,7 +202,7 @@ describe("BiblePage filters", () => {
     expect(screen.getByRole("option", { name: "Feminine (1)" })).toBeTruthy();
     expect(screen.getByRole("option", { name: "Neuter (1)" })).toBeTruthy();
     expect(screen.getByRole("option", { name: "Plural (1)" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Undecided (3)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Unknown/Undefined (3)" })).toBeTruthy();
 
     const genderSelect = screen.getAllByRole("combobox")[2] as HTMLSelectElement;
     expect(Array.from(genderSelect.options).map((option) => option.value)).toEqual([

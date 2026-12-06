@@ -1,20 +1,23 @@
 /** Éditeur de bible (lexique) : entités, décisions de terminologie, annexes. */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   api,
+  ApiError,
   workQueryKey,
   type BibleData,
   type BibleEntity,
   type BibleEntityDetail,
+  type EntityOccurrences,
   type Impact,
   type Job,
   type JobConflict,
   type ProposalsApplyResult,
   type RenamePreview,
-  type Synonyms,
+  type SynonymsMulti,
+  type TermReview,
 } from "../api";
 import { useAuth } from "../auth";
 import { WorkLayout } from "../components/WorkLayout";
@@ -62,6 +65,16 @@ const DECISION_FILTERS = [
 
 const GENDER_FILTERS = ["all", "masculine", "feminine", "neuter", "plural", "unknown"] as const;
 
+/** Lit un filtre de l'URL en le normalisant sur ses valeurs connues. */
+function filterParam<T extends readonly string[]>(
+  value: string | null,
+  values: T,
+): T[number] {
+  return value !== null && (values as readonly string[]).includes(value)
+    ? (value as T[number])
+    : values[0];
+}
+
 /**
  * Columns wrap by content instead of being pinned or width-constrained: the
  * decision chip (version + target) breaks onto several lines, and the table
@@ -90,6 +103,127 @@ interface DecisionForm {
   reason: string;
 }
 
+/** Exemples d'usage source d'une entite, ancres dans un extrait borne. */
+function OccurrencesPanel({ workId, entityId }: { workId: string; entityId: string }) {
+  const { t } = useI18n();
+  const occurrences = useInfiniteQuery({
+    queryKey: ["bible-occurrences", workId, entityId],
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({
+        limit: "20",
+        offset: String(pageParam),
+        per_chapter: "3",
+        max_chars: "240",
+      });
+      return api<EntityOccurrences>(
+        `/works/${workId}/bible/entities/${entityId}/occurrences?${params.toString()}`,
+      );
+    },
+    initialPageParam: 0,
+    getNextPageParam: (last) => {
+      const next = last.offset + last.items.length;
+      return last.items.length > 0 && next < last.total ? next : undefined;
+    },
+  });
+  const items = occurrences.data?.pages.flatMap((page) => page.items) ?? [];
+  const first = occurrences.data?.pages[0];
+
+  return (
+    <div className="mt-5 border-t border-line pt-5">
+      <h3 className="mb-2 flex items-center gap-1 text-sm font-semibold text-ink">
+        {t("bible.occurrences.title")}
+        <HelpTip topic="bible.entity" />
+      </h3>
+      <p className="mb-2.5 text-xs text-ink-mute">{t("bible.occurrences.intro")}</p>
+      {occurrences.isLoading && (
+        <p className="text-sm text-ink-mute">{t("bible.occurrences.loading")}</p>
+      )}
+      {occurrences.isError && (
+        <ErrorNote hint={t("bible.error.check_field")}>
+          {t("bible.occurrences.error")}
+        </ErrorNote>
+      )}
+      {!occurrences.isLoading && !occurrences.isError && items.length === 0 && (
+        <p className="text-sm text-ink-mute">{t("bible.occurrences.empty")}</p>
+      )}
+      {items.length > 0 && (
+        <ul className="space-y-2">
+          {items.map((item, index) => {
+            const start = Math.max(0, Math.min(item.match_start, item.excerpt.length));
+            const end = Math.max(start, Math.min(item.match_end, item.excerpt.length));
+            const statusKey = `review.status.${item.translation_status ?? ""}`;
+            const statusLabel =
+              item.translation_status && t(statusKey) !== statusKey
+                ? t(statusKey)
+                : item.translation_status;
+            return (
+              <li
+                key={`${item.segment_id}-${index}`}
+                className="rounded-control border border-line bg-surface-2 px-3 py-2"
+              >
+                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-mute">
+                  <span className="ui-mono">
+                    {t("bible.occurrences.chapter", { index: item.chapter_index })}
+                  </span>
+                  {item.chapter_title && <span>{item.chapter_title}</span>}
+                  <span>
+                    {t("bible.occurrences.segment", { index: item.segment_index + 1 })}
+                  </span>
+                  {statusLabel && (
+                    <Chip
+                      tone={
+                        item.translation_status === "flagged" ||
+                        item.translation_status === "rejected"
+                          ? "danger"
+                          : item.translation_status === "draft"
+                            ? "run"
+                            : item.translation_status === "superseded"
+                              ? "neutral"
+                              : "ok"
+                      }
+                    >
+                      {statusLabel}
+                    </Chip>
+                  )}
+                </div>
+                <p className="mt-1 text-sm leading-relaxed text-ink">
+                  {item.excerpt.slice(0, start)}
+                  <mark className="rounded-[2px] bg-warn-soft px-0.5 text-ink">
+                    {item.excerpt.slice(start, end)}
+                  </mark>
+                  {item.excerpt.slice(end)}
+                </p>
+                {item.translation_text && (
+                  <p className="mt-1 border-s-2 border-line ps-2 text-xs leading-relaxed text-ink-soft">
+                    {item.translation_text}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {first?.truncated && (
+        <p className="mt-2 text-xs text-ink-mute">
+          {t("bible.occurrences.truncated", { total: first.total })}
+        </p>
+      )}
+      {occurrences.hasNextPage && (
+        <div className="mt-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            busy={occurrences.isFetchingNextPage}
+            onClick={() => occurrences.fetchNextPage()}
+          >
+            {t("bible.occurrences.load_more")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function EntityEditor({
   workId,
   entity,
@@ -113,8 +247,10 @@ export function EntityEditor({
     reason: "",
   });
   const [impact, setImpact] = useState<Impact | null>(null);
-  const [synonyms, setSynonyms] = useState<Synonyms | null>(null);
+  const [synonyms, setSynonyms] = useState<SynonymsMulti | null>(null);
   const [context, setContext] = useState("");
+  const [review, setReview] = useState<TermReview | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -128,6 +264,8 @@ export function EntityEditor({
     }));
     setImpact(null);
     setSynonyms(null);
+    setReview(null);
+    setReviewError(null);
   }, [entity.id, entity.current_decision?.version]);
 
   const expectedVersion = entity.current_decision?.version ?? 0;
@@ -179,7 +317,7 @@ export function EntityEditor({
 
   const suggest = useMutation({
     mutationFn: () =>
-      api<Synonyms>(`/works/${workId}/bible/entities/${entity.id}/synonyms`, {
+      api<SynonymsMulti>(`/works/${workId}/bible/entities/${entity.id}/synonyms/multi`, {
         method: "POST",
         body: JSON.stringify({ context }),
       }),
@@ -188,6 +326,37 @@ export function EntityEditor({
       setError(null);
     },
     onError,
+  });
+
+  // D-N8 : le relecteur ne produit qu'un avis. Aucune ecriture, aucun
+  // changement de la decision courante : seul le bouton Enregistrer decide.
+  const reviewTerm = useMutation({
+    mutationFn: () =>
+      api<TermReview>(`/works/${workId}/bible/entities/${entity.id}/review`, {
+        method: "POST",
+        body: JSON.stringify({
+          target_form: form.target_form || undefined,
+          strategie: form.strategie || undefined,
+          justification: form.justification || undefined,
+        }),
+      }),
+    onSuccess: (data) => {
+      setReview(data);
+      setReviewError(null);
+      setError(null);
+    },
+    onError: (err) => {
+      setReview(null);
+      if (err instanceof ApiError) {
+        const key = `bible.review.error.${err.status}`;
+        const mapped = t(key);
+        setReviewError(mapped === key ? err.message : mapped);
+      } else {
+        setReviewError(
+          err instanceof Error ? err.message : t("bible.review.error.generic"),
+        );
+      }
+    },
   });
 
   // C-5 : le genre est une décision humaine (append-only, jamais re-tranchée).
@@ -375,6 +544,92 @@ export function EntityEditor({
               .
             </HelpNote>
           )}
+          {canEdit && (
+            <div className="border-t border-line pt-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="flex items-center gap-1 text-sm font-semibold text-ink">
+                  {t("bible.review.title")}
+                  <HelpTip topic="bible.entity" />
+                </h3>
+                <Button
+                  size="sm"
+                  className="ms-auto"
+                  busy={reviewTerm.isPending}
+                  onClick={() => reviewTerm.mutate()}
+                >
+                  {reviewTerm.isPending
+                    ? t("bible.review.pending")
+                    : t("bible.review.button")}
+                </Button>
+              </div>
+              <p className="mt-1 text-xs text-ink-mute">{t("bible.review.advisory")}</p>
+              {reviewError && (
+                <ErrorNote className="mt-2" hint={t("bible.error.check_field")}>
+                  {reviewError}
+                </ErrorNote>
+              )}
+              {review && (
+                <div className="mt-2 rounded-control border border-line bg-surface-2 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Chip tone={review.agree ? "ok" : "warn"}>
+                      {review.agree ? t("bible.review.agree") : t("bible.review.disagree")}
+                    </Chip>
+                    <span className="text-xs text-ink-mute">
+                      {t("bible.review.model", { model: review.reviewer_model })}
+                    </span>
+                  </div>
+                  {review.proposed_target_form && (
+                    <p className="mt-1.5 text-sm text-ink">
+                      {t("bible.review.proposed", {
+                        form: review.proposed_target_form,
+                      })}
+                    </p>
+                  )}
+                  {review.reason && (
+                    <p className="mt-1 text-xs text-ink-soft">
+                      {t("bible.review.reason", { reason: review.reason })}
+                    </p>
+                  )}
+                  {review.confirm_keep && (
+                    <p className="mt-1 text-xs text-ink-soft">
+                      {t("bible.review.confirm_keep")}
+                    </p>
+                  )}
+                  {review.council_target_form && (
+                    <div className="mt-1.5">
+                      <p className="text-sm text-ink">
+                        {t("bible.review.council", {
+                          form: review.council_target_form,
+                        })}
+                      </p>
+                      {review.council_justification && (
+                        <p className="mt-0.5 text-xs text-ink-soft">
+                          {t("bible.review.council_reason", {
+                            reason: review.council_justification,
+                          })}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {(review.council_target_form || review.proposed_target_form) && (
+                    <Button
+                      size="sm"
+                      className="mt-2"
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          target_form:
+                            review.council_target_form ?? review.proposed_target_form ?? "",
+                        })
+                      }
+                    >
+                      {t("bible.review.use")}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="space-y-5">
@@ -407,31 +662,73 @@ export function EntityEditor({
               </Button>
             )}
             {synonyms && (
-              <ul className="mt-2.5 space-y-1.5">
-                {synonyms.candidates.map((c) => (
-                  <li
-                    key={c.form}
-                    className="flex items-start gap-2 rounded-control border border-line bg-surface-2 px-3 py-2"
+              <div className="mt-2.5 space-y-2.5">
+                {synonyms.proposals.map((proposal) => (
+                  <section
+                    key={proposal.model_id}
+                    aria-label={`${proposal.backend_name} - ${proposal.model_name}`}
+                    className="rounded-control border border-line bg-surface-2 px-3 py-2"
                   >
-                    <div>
-                      <div className="text-sm font-medium text-ink">{c.form}</div>
-                      <div className="text-xs text-ink-mute">{c.justification}</div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-ink">
+                        {proposal.backend_name} - {proposal.model_name}
+                      </span>
+                      <span className="text-xs text-ink-mute">
+                        {t("bible.synonyms.multi.cost", {
+                          cost:
+                            proposal.cost_usd != null
+                              ? proposal.cost_usd.toFixed(4)
+                              : t("bible.synonyms.multi.no_cost"),
+                        })}
+                        {" / "}
+                        {t("bible.synonyms.multi.latency", {
+                          ms: proposal.latency_ms,
+                        })}
+                      </span>
+                      {proposal.cached && (
+                        <Chip tone="neutral">{t("bible.synonyms.multi.cached")}</Chip>
+                      )}
                     </div>
-                    {canEdit && (
-                      <Button
-                        size="sm"
-                        className="ms-auto"
-                        onClick={() => setForm({ ...form, target_form: c.form })}
-                      >
-                        {t("bible.synonyms.use")}
-                      </Button>
+                    {proposal.error ? (
+                      <p className="mt-1 text-xs text-danger">
+                        {t("bible.synonyms.multi.error", { error: proposal.error })}
+                      </p>
+                    ) : (
+                      <ul className="mt-1.5 space-y-1.5">
+                        {proposal.candidates.map((c) => (
+                          <li
+                            key={`${proposal.model_id}-${c.form}`}
+                            className="flex items-start gap-2 rounded-control border border-line bg-surface px-3 py-2"
+                          >
+                            <div>
+                              <div className="text-sm font-medium text-ink">{c.form}</div>
+                              <div className="text-xs text-ink-mute">{c.justification}</div>
+                            </div>
+                            {canEdit && (
+                              <Button
+                                size="sm"
+                                className="ms-auto"
+                                onClick={() => setForm({ ...form, target_form: c.form })}
+                              >
+                                {t("bible.synonyms.use")}
+                              </Button>
+                            )}
+                          </li>
+                        ))}
+                        {proposal.candidates.length === 0 && (
+                          <li className="text-sm text-ink-mute">{t("bible.synonyms.empty")}</li>
+                        )}
+                      </ul>
                     )}
-                  </li>
+                  </section>
                 ))}
-                {synonyms.candidates.length === 0 && (
-                  <li className="text-sm text-ink-mute">{t("bible.synonyms.empty")}</li>
+                {synonyms.proposals.length === 0 && (
+                  <p className="text-sm text-ink-mute">{t("bible.synonyms.multi.empty")}</p>
                 )}
-              </ul>
+                {synonyms.proposals.length > 0 && (
+                  <p className="text-xs text-ink-mute">{t("bible.synonyms.note")}</p>
+                )}
+              </div>
             )}
           </div>
 
@@ -495,6 +792,8 @@ export function EntityEditor({
         </div>
       </div>
 
+      <OccurrencesPanel workId={workId} entityId={entity.id} />
+
       <div className="mt-5 grid gap-5 border-t border-line pt-5 lg:grid-cols-2">
         <AliasPanel workId={workId} entity={entity} canEdit={canEdit} />
         <FactPanel workId={workId} entity={entity} facts={detail?.facts ?? []} canEdit={canEdit} />
@@ -520,9 +819,20 @@ export function BiblePage() {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [typeFilter, setTypeFilter] = useState("all");
-  const [decisionFilter, setDecisionFilter] = useState<(typeof DECISION_FILTERS)[number]>("all");
-  const [genderFilter, setGenderFilter] = useState<(typeof GENDER_FILTERS)[number]>("all");
+  // Filtres decision/genre persistes dans l'URL (?decision=&gender=).
+  const decisionFilter = filterParam(searchParams.get("decision"), DECISION_FILTERS);
+  const genderFilter = filterParam(searchParams.get("gender"), GENDER_FILTERS);
+  const setFilter = (name: "decision" | "gender", value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === "all") {
+      next.delete(name);
+    } else {
+      next.set(name, value);
+    }
+    setSearchParams(next, { replace: true });
+  };
   const [confidenceSort, setConfidenceSort] = useState<"none" | "asc" | "desc">("none");
   const [tab, setTab] = useState<BibleTab>("entites");
   const [massBusy, setMassBusy] = useState(false);
@@ -740,13 +1050,17 @@ export function BiblePage() {
   const undecidedCount = bible.data.entities.filter(
     (e) => e.current_decision === null,
   ).length;
-  // C-5 : entités sans genre décidé — jamais devinées.
-  const unknownGenderCount = bible.data.unknown_gender_count;
 
   const entitiesAll = bible.data.entities;
 
   const normalizeGender = (gender: string | null): string =>
     gender === null || gender === "" || gender === "unknown" ? "unknown" : gender;
+
+  // C-5 : entites sans genre decide, comptees avec le meme predicat que le
+  // filtre (null / vide / "unknown") plutot que le seul compteur serveur.
+  const unknownGenderCount = entitiesAll.filter(
+    (e) => normalizeGender(e.gender) === "unknown",
+  ).length;
 
   const matchesDecisionValue = (e: BibleEntity, value: string) => {
     const d = e.current_decision;
@@ -775,6 +1089,9 @@ export function BiblePage() {
     entitiesAll.filter((e) => matchesDecisionValue(e, value)).length;
   const optionLabel = (text: string, count: number) =>
     t("bible.filter.option", { label: text, count });
+
+  const hasActiveFilters =
+    typeFilter !== "all" || decisionFilter !== "all" || genderFilter !== "all";
 
   let entities = entitiesAll.filter(
     (e) =>
@@ -877,9 +1194,7 @@ export function BiblePage() {
               <Select
                 className="w-44"
                 value={decisionFilter}
-                onChange={(e) =>
-                  setDecisionFilter(e.target.value as (typeof DECISION_FILTERS)[number])
-                }
+                onChange={(e) => setFilter("decision", e.target.value)}
               >
                 {DECISION_FILTERS.map((value) => (
                   <option key={value} value={value}>
@@ -896,9 +1211,7 @@ export function BiblePage() {
               <Select
                 className="w-44"
                 value={genderFilter}
-                onChange={(e) =>
-                  setGenderFilter(e.target.value as (typeof GENDER_FILTERS)[number])
-                }
+                onChange={(e) => setFilter("gender", e.target.value)}
               >
                 {GENDER_FILTERS.map((value) => (
                   <option key={value} value={value}>
@@ -912,6 +1225,20 @@ export function BiblePage() {
                 ))}
               </Select>
             </label>
+            <Checkbox
+              checked={decisionFilter === "undecided"}
+              onChange={(e) =>
+                setFilter("decision", e.target.checked ? "undecided" : "all")
+              }
+              label={t("bible.filter.undecided_only")}
+            />
+            <Checkbox
+              checked={genderFilter === "unknown"}
+              onChange={(e) =>
+                setFilter("gender", e.target.checked ? "unknown" : "all")
+              }
+              label={t("bible.filter.undefined_gender_only")}
+            />
             {canEdit && (
               <>
                 <Button className="ms-auto" busy={massBusy} onClick={() => void applyProposals()}>
@@ -1025,7 +1352,9 @@ export function BiblePage() {
                     </TR>
                   ))}
                   {entities.length === 0 && (
-                    <TEmpty colSpan={7}>{t("bible.empty.type")}</TEmpty>
+                    <TEmpty colSpan={7}>
+                      {hasActiveFilters ? t("bible.empty.filter") : t("bible.empty.type")}
+                    </TEmpty>
                   )}
                 </tbody>
               </Table>
