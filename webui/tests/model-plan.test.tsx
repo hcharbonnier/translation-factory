@@ -1,0 +1,732 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConfirmProvider } from "../src/help";
+import { I18nProvider, SimpleModeProvider } from "../src/i18n";
+import { ModelPlanTab } from "../src/pages/ModelPlanTab";
+import type { ModelPlan, ModelPlanRole, ModelPlanSlot } from "../src/api";
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function pathOf(input: RequestInfo | URL): string {
+  const raw =
+    typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  return raw.replace(/^https?:\/\/[^/]+/, "");
+}
+
+const BACKENDS = [
+  {
+    id: "b1",
+    name: "OpenRouter",
+    provider: "openrouter",
+    protocol: "openai_chat",
+    base_url: "https://openrouter.ai/api/v1",
+    key_set: true,
+    key_hint: "...1234",
+    extra_headers: null,
+    timeout_s: 60,
+    max_concurrency: 4,
+    rate_limit_per_second: null,
+    enabled: true,
+    created_at: null,
+    updated_at: null,
+  },
+];
+
+const COMPAT_INCOMPATIBLE = {
+  status: "incompatible",
+  profile: null,
+  hard_bound: false,
+  can_disable: false,
+  reason: "unknown",
+};
+
+const MODELS = [
+  {
+    id: 1,
+    model_name: "qwen/qwen3",
+    source: "manual",
+    backend_id: "b1",
+    known: true,
+    supports_structured_output: true,
+    reasoning_options: null,
+    reasoning_compatibility: COMPAT_INCOMPATIBLE,
+  },
+  {
+    id: 2,
+    model_name: "deepseek/deepseek-chat",
+    source: "manual",
+    backend_id: "b1",
+    known: true,
+    supports_structured_output: true,
+    reasoning_options: { type: "effort", values: ["low", "high"] },
+    reasoning_compatibility: {
+      status: "indicative",
+      profile: "effort",
+      hard_bound: false,
+      can_disable: true,
+      reason: "effort_indicative",
+    },
+  },
+  {
+    id: 3,
+    model_name: "google/gemini-3",
+    source: "manual",
+    backend_id: "b1",
+    known: true,
+    supports_structured_output: true,
+    reasoning_options: { type: "budget_tokens", min: 128, max: 8192 },
+    reasoning_compatibility: {
+      status: "compatible",
+      profile: "budget_tokens",
+      hard_bound: true,
+      can_disable: true,
+      reason: "budget_tokens",
+    },
+  },
+];
+
+const SELECTED_QWEN = {
+  backend_id: "b1",
+  model: "qwen/qwen3",
+  family: "qwen",
+  available: true,
+  reasoning_options: null,
+  reasoning_compatibility: COMPAT_INCOMPATIBLE,
+  can_bound_reasoning: false,
+};
+
+const SLOT_DEFS: Array<[string, string, string[], string[], boolean, string | null]> = [
+  [
+    "translator",
+    "models.plan.slot.translator",
+    ["translation_quality", "source_fidelity", "long_form_consistency"],
+    ["translator"],
+    false,
+    null,
+  ],
+  [
+    "judge",
+    "models.plan.slot.judge",
+    ["independent_family_from_translator", "mqm_scoring", "review_council"],
+    ["judge", "reviewer", "council"],
+    false,
+    null,
+  ],
+  [
+    "naming",
+    "models.plan.slot.naming",
+    ["editorial_naming", "independent_family_from_judge"],
+    ["namer"],
+    false,
+    null,
+  ],
+  [
+    "utility",
+    "models.plan.slot.utility",
+    ["structured_extraction", "summaries", "high_throughput"],
+    ["extractor", "summarizer", "analyst", "chapter_rule_generator"],
+    false,
+    null,
+  ],
+  [
+    "second_chance",
+    "models.plan.slot.second_chance",
+    ["stronger_than_translator", "distinct_model_or_family"],
+    ["second_chance_translator"],
+    true,
+    "translator",
+  ],
+];
+
+function roleRow(role: string, slotId: string, model: string | null = null): ModelPlanRole {
+  return {
+    role,
+    slot_id: slotId,
+    overridden: false,
+    backend_id: model ? "b1" : null,
+    model,
+    planned_backend_id: null,
+    planned_model: null,
+    planned_slot_id: null,
+    matches_plan: false,
+  };
+}
+
+function basePlan(): ModelPlan {
+  return {
+    slots: SLOT_DEFS.map(([id, labelKey, qualities, roles, optional, fallback]) => ({
+      id,
+      label_key: labelKey,
+      qualities,
+      roles,
+      optional,
+      fallback_slot: fallback,
+      selected: null,
+    })) satisfies ModelPlanSlot[],
+    overrides: {},
+    roles: [
+      roleRow("translator", "translator", "legacy/base"),
+      roleRow("judge", "judge", "google/gemini-3"),
+      roleRow("reviewer", "judge", "google/gemini-3"),
+      roleRow("council", "judge"),
+      roleRow("namer", "naming"),
+      roleRow("extractor", "utility", "qwen/qwen3"),
+      roleRow("summarizer", "utility", "qwen/qwen3"),
+      roleRow("analyst", "utility", "qwen/qwen3"),
+      roleRow("chapter_rule_generator", "utility", "qwen/qwen3"),
+      roleRow("second_chance_translator", "second_chance"),
+    ],
+    warnings: [],
+    second_chance_guidance:
+      "No reliable strength metric exists: prefer a strictly stronger model from another family.",
+  };
+}
+
+function savedPlan(): ModelPlan {
+  const plan = basePlan();
+  plan.slots = plan.slots.map((slot) =>
+    slot.id === "translator" ? { ...slot, selected: SELECTED_QWEN } : slot,
+  );
+  plan.roles = plan.roles.map((role) =>
+    role.role === "translator"
+      ? {
+          ...role,
+          planned_backend_id: "b1",
+          planned_model: "qwen/qwen3",
+          planned_slot_id: "translator",
+        }
+      : role,
+  );
+  return plan;
+}
+
+interface ApiState {
+  plan: ModelPlan;
+  saveResponse: ModelPlan;
+  applyResponse: {
+    applied_roles: string[];
+    skipped_roles: string[];
+    impacts: unknown[];
+    warnings: unknown[];
+  };
+  backends?: unknown[];
+  models?: unknown[];
+  saveError?: string;
+}
+
+interface RecordedCall {
+  method: string;
+  path: string;
+  body: Record<string, unknown> | null;
+}
+
+function mockApi(state: ApiState) {
+  const calls: RecordedCall[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = pathOf(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body =
+      typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+    calls.push({ method, path, body });
+    if (path === "/api/locales") return json({ locales: [] });
+    if (path === "/api/llm/backends" && method === "GET") {
+      return json(state.backends ?? BACKENDS);
+    }
+    if (path === "/api/llm/catalog" && method === "GET") {
+      return json({ models: state.models ?? MODELS });
+    }
+    if (path === "/api/llm/model-plan" && method === "GET") return json(state.plan);
+    if (path === "/api/llm/model-plan" && method === "PUT") {
+      if (state.saveError) return json({ detail: state.saveError }, 400);
+      state.plan = state.saveResponse;
+      return json(state.plan);
+    }
+    if (path === "/api/llm/model-plan/apply" && method === "POST") {
+      return json(state.applyResponse);
+    }
+    if (path.startsWith("/api/llm/roles/") && path.includes("/impact")) {
+      const match = path.match(/^\/api\/llm\/roles\/([^/?]+)\/impact/);
+      const role = match ? decodeURIComponent(match[1]) : "";
+      const changed = role === "translator";
+      return json({
+        role,
+        current_spec: "old",
+        new_spec: "new",
+        changed,
+        segments: changed ? 120 : 0,
+        chapters: changed ? 5 : 0,
+        global_impact: changed,
+        message: changed ? "translator changes the whole corpus" : "no change",
+      });
+    }
+    return json({ detail: "not found" }, 404);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { calls, fetchMock };
+}
+
+function setup(
+  onError: (message: string | null) => void = () => {},
+  onOpenRoles: () => void = () => {},
+) {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  const tree: ReactNode = (
+    <QueryClientProvider client={client}>
+      <SimpleModeProvider>
+        <I18nProvider>
+          <ConfirmProvider>
+            <ModelPlanTab canWrite onError={onError} onOpenRoles={onOpenRoles} />
+          </ConfirmProvider>
+        </I18nProvider>
+      </SimpleModeProvider>
+    </QueryClientProvider>
+  );
+  return render(tree);
+}
+
+function selects(): HTMLSelectElement[] {
+  return screen.getAllByRole("combobox") as HTMLSelectElement[];
+}
+
+function saveButton(): HTMLButtonElement {
+  return screen.getByRole("button", { name: /^save$/i }) as HTMLButtonElement;
+}
+
+function applyButton(): HTMLButtonElement {
+  return screen.getByRole("button", { name: /apply (the )?plan/i }) as HTMLButtonElement;
+}
+
+function defaultState(overrides: Partial<ApiState> = {}): ApiState {
+  return {
+    plan: basePlan(),
+    saveResponse: savedPlan(),
+    applyResponse: {
+      applied_roles: ["translator"],
+      skipped_roles: [],
+      impacts: [
+        {
+          role: "translator",
+          current_spec: "old",
+          new_spec: "new",
+          changed: true,
+          segments: 120,
+          chapters: 5,
+          global_impact: true,
+          message: "translator changes the whole corpus",
+        },
+      ],
+      warnings: [],
+    },
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn());
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("Model plan tab", () => {
+  it("renders the four slots plus the optional second chance, starting empty", async () => {
+    mockApi(defaultState());
+    setup();
+
+    expect(await screen.findByText("Translation")).toBeTruthy();
+    expect(screen.getByText("Judge, review and council")).toBeTruthy();
+    expect(screen.getByText("Naming")).toBeTruthy();
+    expect(screen.getByText("Utility")).toBeTruthy();
+    expect(screen.getByText("Second chance")).toBeTruthy();
+
+    expect(screen.getByText("Translation quality")).toBeTruthy();
+    expect(screen.getByText("Serves roles: translator")).toBeTruthy();
+    expect(screen.getByText(/falls back to the translation slot/i)).toBeTruthy();
+
+    // No auto-selection from the current roles: every picker is empty.
+    const pickers = selects();
+    expect(pickers).toHaveLength(5);
+    for (const picker of pickers) expect(picker.value).toBe("");
+    expect(saveButton().disabled).toBe(true);
+    expect(applyButton().disabled).toBe(true);
+  });
+
+  it("records a voluntary selection and separates save from apply", async () => {
+    const { calls } = mockApi(defaultState());
+    setup();
+
+    await screen.findByText("Translation");
+    fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3" } });
+
+    expect(selects()[0].value).toBe("b1:qwen/qwen3");
+    expect(saveButton().disabled).toBe(false);
+    expect(applyButton().disabled).toBe(true);
+    expect(screen.getByText(/unsaved changes/i)).toBeTruthy();
+
+    fireEvent.click(saveButton());
+
+    await waitFor(() => {
+      const put = calls.find(
+        (call) => call.method === "PUT" && call.path === "/api/llm/model-plan",
+      );
+      expect(put).toBeTruthy();
+      expect(put?.body?.slots).toMatchObject({
+        translator: { backend_id: "b1", model: "qwen/qwen3" },
+        judge: null,
+        naming: null,
+        utility: null,
+        second_chance: null,
+      });
+      expect(put?.body?.overrides).toEqual({});
+    });
+
+    // Saving is inert: no role write and no apply call.
+    expect(calls.some((call) => call.method === "POST" && call.path.includes("/apply"))).toBe(
+      false,
+    );
+    expect(
+      calls.some((call) => call.method === "PUT" && call.path.startsWith("/api/llm/roles/")),
+    ).toBe(false);
+
+    await screen.findByText(/plan saved\. no role was written/i);
+    expect(applyButton().disabled).toBe(false);
+  });
+
+  it("shows warning severity, guidance and second-chance guidance", async () => {
+    const plan = basePlan();
+    plan.slots = plan.slots.map((slot) =>
+      slot.id === "judge"
+        ? {
+            ...slot,
+            selected: {
+              ...SELECTED_QWEN,
+              model: "deepseek/deepseek-chat",
+              family: "deepseek",
+              available: false,
+            },
+          }
+        : slot,
+    );
+    plan.warnings = [
+      {
+        code: "reasoning_toggle_unbounded",
+        severity: "warning",
+        slot_id: "translator",
+        role: null,
+        message: "slot translator: model qwen/qwen3 uses a toggle reasoning profile.",
+        guidance: "Toggle models expose on/off only.",
+      },
+      {
+        code: "selection_unavailable",
+        severity: "error",
+        slot_id: "judge",
+        role: null,
+        message: "slot judge: model deepseek/deepseek-chat is no longer registered.",
+        guidance: null,
+      },
+      {
+        code: "reasoning_incompatible",
+        severity: "error",
+        slot_id: "utility",
+        role: "extractor",
+        message: "role extractor: model qwen/qwen3 forces reasoning.",
+        guidance: null,
+      },
+      {
+        code: "judge_family_matches_translator",
+        severity: "warning",
+        slot_id: "judge",
+        role: null,
+        message: "slot judge: model google/gemini-3 is close to the translator family.",
+        guidance: "Prefer a model from another family.",
+      },
+    ];
+    mockApi(defaultState({ plan }));
+    setup();
+
+    expect(await screen.findByText("Reasoning cannot be bounded")).toBeTruthy();
+    expect(screen.getByText(/toggle models expose on\/off only/i)).toBeTruthy();
+    expect(screen.getByText("Selected model unavailable")).toBeTruthy();
+    expect(screen.getByText("Reasoning incompatible with this role")).toBeTruthy();
+    expect(screen.getByText("Judge family close to the translator")).toBeTruthy();
+    expect(screen.getAllByText("Warning").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Error").length).toBeGreaterThan(0);
+    expect(
+      screen.getByText(/no reliable strength metric exists/i),
+    ).toBeTruthy();
+    // Error-severity warnings block Apply; soft warnings do not.
+    expect(applyButton().disabled).toBe(true);
+    expect(
+      screen.getByText(/apply is blocked while the plan has errors/i),
+    ).toBeTruthy();
+  });
+
+  it("requires confirmation before applying a plan that invalidates cached work", async () => {
+    const { calls } = mockApi(defaultState());
+    setup();
+
+    await screen.findByText("Translation");
+    fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3" } });
+    fireEvent.click(saveButton());
+    await screen.findByText(/plan saved\. no role was written/i);
+
+    fireEvent.click(applyButton());
+
+    expect(await screen.findByText("Apply the model plan?")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "translator: 120 segment(s) over 5 chapter(s) will be invalidated.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("The translator changes: the whole translated corpus is invalidated."),
+    ).toBeTruthy();
+
+    // Cancelling leaves the roles untouched.
+    fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    await waitFor(() =>
+      expect(
+        calls.some((call) => call.method === "POST" && call.path === "/api/llm/model-plan/apply"),
+      ).toBe(false),
+    );
+
+    fireEvent.click(applyButton());
+    await screen.findByText("Apply the model plan?");
+    fireEvent.click(screen.getByRole("button", { name: /apply and invalidate/i }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter(
+          (call) => call.method === "POST" && call.path === "/api/llm/model-plan/apply",
+        ),
+      ).toHaveLength(1),
+    );
+    expect(await screen.findByText("Applied roles:")).toBeTruthy();
+    expect(screen.getByText(/skipped roles \(overridden\):/i)).toBeTruthy();
+    expect(
+      calls.some((call) => call.method === "PUT" && call.path.startsWith("/api/llm/roles/")),
+    ).toBe(false);
+  });
+
+  it("marks overrides and persists them without applying roles", async () => {
+    const plan = savedPlan();
+    const { calls } = mockApi(defaultState({ plan }));
+    const onOpenRoles = vi.fn();
+    setup(() => {}, onOpenRoles);
+
+    await screen.findByText("Translation");
+    fireEvent.click(screen.getByRole("button", { name: /advanced settings/i }));
+    const checkbox = screen.getByRole("checkbox", { name: "translator" }) as HTMLInputElement;
+    fireEvent.click(checkbox);
+
+    expect(checkbox.checked).toBe(true);
+    expect(screen.getAllByText("Overridden (skipped)").length).toBeGreaterThan(0);
+    expect(saveButton().disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /open the per-role editor/i }));
+    expect(onOpenRoles).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      const put = calls.find(
+        (call) => call.method === "PUT" && call.path === "/api/llm/model-plan",
+      );
+      expect(put?.body?.overrides).toEqual({ translator: true });
+    });
+    expect(
+      calls.some((call) => call.method === "PUT" && call.path.startsWith("/api/llm/roles/")),
+    ).toBe(false);
+  });
+
+  it("shows an unavailable current model but never lets it be re-selected", async () => {
+    const plan = basePlan();
+    plan.slots = plan.slots.map((slot) =>
+      slot.id === "judge"
+        ? {
+            ...slot,
+            selected: {
+              ...SELECTED_QWEN,
+              model: "gone/model",
+              family: "gone",
+              available: false,
+            },
+          }
+        : slot,
+    );
+    plan.warnings = [
+      {
+        code: "selection_unavailable",
+        severity: "error",
+        slot_id: "judge",
+        role: null,
+        message: "slot judge: model gone/model is no longer registered.",
+        guidance: null,
+      },
+    ];
+    const disabledBackend = {
+      ...BACKENDS[0],
+      id: "b2",
+      name: "Disabled backend",
+      enabled: false,
+    };
+    const disabledModel = {
+      ...MODELS[0],
+      id: 4,
+      model_name: "qwen/hidden",
+      backend_id: "b2",
+    };
+    mockApi(
+      defaultState({
+        plan,
+        backends: [...BACKENDS, disabledBackend],
+        models: [...MODELS, disabledModel],
+      }),
+    );
+    setup();
+
+    const judge = (await screen.findByRole("combobox", {
+      name: /judge, review and council - model/i,
+    })) as HTMLSelectElement;
+    const stale = within(judge).getByRole("option", {
+      name: /gone\/model \(unavailable\)/i,
+    }) as HTMLOptionElement;
+    expect(stale.disabled).toBe(true);
+    // Models on a disabled backend are not offered at all.
+    expect(
+      within(judge).queryByRole("option", { name: /disabled backend - qwen\/hidden/i }),
+    ).toBeNull();
+    // A selection_unavailable error blocks apply.
+    expect(applyButton().disabled).toBe(true);
+  });
+
+  it("skips overridden roles when applying and reports them", async () => {
+    const plan = savedPlan();
+    plan.slots = plan.slots.map((slot) =>
+      slot.id === "translator" ? { ...slot, selected: SELECTED_QWEN } : slot,
+    );
+    plan.roles = plan.roles.map((role) =>
+      role.role === "translator"
+        ? {
+            ...role,
+            overridden: true,
+            planned_backend_id: "b1",
+            planned_model: "qwen/qwen3",
+            planned_slot_id: "translator",
+          }
+        : role,
+    );
+    plan.overrides = { translator: true };
+    const { calls } = mockApi(
+      defaultState({
+        plan,
+        applyResponse: {
+          applied_roles: [],
+          skipped_roles: ["translator"],
+          impacts: [],
+          warnings: [],
+        },
+      }),
+    );
+    setup();
+
+    await screen.findByText("Translation");
+    expect(screen.getAllByText("Overridden (skipped)").length).toBeGreaterThan(0);
+    fireEvent.click(applyButton());
+
+    await screen.findByText("Applied roles:");
+    const skippedLabel = screen.getByText("Skipped roles (overridden):");
+    expect(skippedLabel.parentElement?.textContent).toContain("translator");
+    // Overridden roles are neither previewed nor planned for writing.
+    expect(
+      calls.some(
+        (call) => call.method === "GET" && call.path.includes("/impact"),
+      ),
+    ).toBe(false);
+  });
+
+  it("applies without confirmation when no role spec changes", async () => {
+    const plan = savedPlan();
+    plan.slots = plan.slots.map((slot) =>
+      slot.id === "translator" ? { ...slot, selected: SELECTED_QWEN } : slot,
+    );
+    // Current assignment already equals the plan: no cached work is invalidated.
+    plan.roles = plan.roles.map((role) =>
+      role.role === "translator"
+        ? { ...role, backend_id: "b1", model: "qwen/qwen3", matches_plan: true }
+        : role,
+    );
+    const { calls } = mockApi(
+      defaultState({
+        plan,
+        applyResponse: {
+          applied_roles: ["translator"],
+          skipped_roles: [],
+          impacts: [
+            {
+              role: "translator",
+              current_spec: "same",
+              new_spec: "same",
+              changed: false,
+              segments: 0,
+              chapters: 0,
+              global_impact: false,
+              message: "no change",
+            },
+          ],
+          warnings: [],
+        },
+      }),
+    );
+    setup();
+
+    await screen.findByText("Translation");
+    fireEvent.click(applyButton());
+
+    await screen.findByText("Applied roles:");
+    expect(screen.queryByText("Apply the model plan?")).toBeNull();
+    expect(
+      calls.some((call) => call.method === "GET" && call.path.includes("/impact")),
+    ).toBe(false);
+  });
+
+  it("surfaces backend validation errors from save", async () => {
+    const onError = vi.fn();
+    mockApi(
+      defaultState({
+        saveError: "modele non ajoute a l'instance : qwen/qwen3 - ajoutez-le d'abord",
+      }),
+    );
+    setup(onError);
+
+    await screen.findByText("Translation");
+    fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3" } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(
+        expect.stringContaining("modele non ajoute a l'instance"),
+      ),
+    );
+  });
+});

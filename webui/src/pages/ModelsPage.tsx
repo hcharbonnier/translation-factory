@@ -43,6 +43,7 @@ import {
 } from "./modelReasoning";
 import { useAuth } from "../auth";
 import { useDialogFocus } from "../a11y";
+import { ModelPlanTab } from "./ModelPlanTab";
 import { HelpField, HelpNote, HelpTip, useConfirm } from "../help";
 import { useI18n } from "../i18n";
 import {
@@ -65,7 +66,7 @@ import {
   type TabItem,
 } from "../ui";
 
-type TabKey = "backends" | "models" | "roles" | "settings";
+type TabKey = "backends" | "models" | "roles" | "plan" | "settings";
 
 const PROTOCOLS = ["openai_chat", "openai_responses"];
 const OUTPUT_MODES = ["tool_call", "json_schema", "auto"];
@@ -117,6 +118,7 @@ export function ModelsPage() {
     { key: "backends", label: label("models.tab.backends"), panelId: "models-panel-backends" },
     { key: "models", label: label("models.tab.models"), panelId: "models-panel-models" },
     { key: "roles", label: label("models.tab.roles"), panelId: "models-panel-roles" },
+    { key: "plan", label: label("models.tab.plan"), panelId: "models-panel-plan" },
     { key: "settings", label: label("models.tab.settings"), panelId: "models-panel-settings" },
   ];
 
@@ -160,6 +162,15 @@ export function ModelsPage() {
       {tab === "roles" && (
         <div role="tabpanel" id="models-panel-roles" aria-labelledby="models-panel-roles-tab">
           <RolesTab canWrite={canWrite} onError={setError} />
+        </div>
+      )}
+      {tab === "plan" && (
+        <div role="tabpanel" id="models-panel-plan" aria-labelledby="models-panel-plan-tab">
+          <ModelPlanTab
+            canWrite={canWrite}
+            onError={setError}
+            onOpenRoles={() => setTab("roles")}
+          />
         </div>
       )}
       {tab === "settings" && (
