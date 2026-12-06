@@ -227,6 +227,9 @@ describe("ExportPage download safeguards", () => {
       // l'oeuvre meme sans evenement SSE, puis s'arrete au statut terminal.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(4000);
+        // Le fetch declenche par l'intervalle est asynchrone : laisser ses
+        // microtaches se resoudre avant d'observer le DOM.
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
       });
       const epub = screen.getByRole("link", { name: /Download the EPUB/i });
       expect(epub.getAttribute("href")).toBe("/api/artifacts/ZXhwb3J0L3cxLmVwdWI");
