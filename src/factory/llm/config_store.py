@@ -1288,6 +1288,37 @@ def _check_effort_ladder(
     return list(effort_ladder)
 
 
+def validate_role_projection(
+    role: str,
+    model: str,
+    model_row: LlmModel | None,
+    *,
+    thinking: bool | None,
+    reasoning_effort: str | None,
+    reasoning_budget: int | None,
+    effort_ladder: list[str] | None,
+) -> None:
+    """Valide une projection backend/modèle pour un rôle — source **unique**.
+
+    Partagée par l'aperçu d'impact (`role_impact`), la lecture du plan
+    (`model_plan.plan_view`) et son application (`model_plan.apply_plan`) : le
+    profil publié (`_check_reasoning_choice`, garde D-J35 comprise) et l'échelle
+    (`_check_effort_ladder`) sont donc vérifiés exactement de la même façon
+    partout. Une projection acceptée par la vue ne peut pas être refusée par
+    l'application, et inversement — pas de rôle ignoré silencieusement.
+    """
+    options = model_row.reasoning_options if model_row is not None else None
+    _check_reasoning_choice(
+        options,
+        thinking,
+        reasoning_effort,
+        reasoning_budget,
+        role=role,
+        model=model,
+    )
+    _check_effort_ladder(role, effort_ladder, model_row)
+
+
 async def load_roles(session: AsyncSession) -> dict[str, LlmRole]:
     rows = await session.scalars(select(LlmRole).order_by(LlmRole.role))
     return {row.role: row for row in rows}
@@ -1922,19 +1953,17 @@ async def role_impact(
     model_row = (
         await get_model(session, target_backend, target_model) if target_backend is not None else None
     )
-    _check_reasoning_choice(
-        model_row.reasoning_options if model_row is not None else None,
-        projected_thinking,
-        projected_effort,
-        projected_budget,
-        role=role,
-        model=target_model,
+    # Validation projetée unique : même helper que la lecture du plan
+    # (`plan_view`) et son application (`apply_plan`), donc aucune divergence.
+    validate_role_projection(
+        role,
+        target_model,
+        model_row,
+        thinking=projected_thinking,
+        reasoning_effort=projected_effort,
+        reasoning_budget=projected_budget,
+        effort_ladder=projected_ladder,
     )
-    # L'echelle projetee est validee comme a la sauvegarde : sans ce controle,
-    # l'apercu (et un apply de plan qui s'appuie dessus) accepterait une
-    # echelle que `save_role` refuserait pour le nouveau profil (ex. un role
-    # portant une echelle vers un modele `toggle`/`budget_tokens`).
-    _check_effort_ladder(role, projected_ladder, model_row)
     # Projection = **exactement** ce que `load_models_config` produira après
     # `save_role` : même constructeur `_resolve_role_config` (reasoning du rôle,
     # échelle filtrée D-M20, raisonnement effectif résolu). Toute règle

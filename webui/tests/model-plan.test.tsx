@@ -226,6 +226,8 @@ interface ApiState {
   backends?: unknown[];
   models?: unknown[];
   saveError?: string;
+  /** Roles dont l'endpoint d'impact renvoie 400 (conflit de projection). */
+  impactErrorRoles?: string[];
 }
 
 interface RecordedCall {
@@ -261,6 +263,12 @@ function mockApi(state: ApiState) {
     if (path.startsWith("/api/llm/roles/") && path.includes("/impact")) {
       const match = path.match(/^\/api\/llm\/roles\/([^/?]+)\/impact/);
       const role = match ? decodeURIComponent(match[1]) : "";
+      if ((state.impactErrorRoles ?? []).includes(role)) {
+        return json(
+          { detail: "profil `toggle` : seul `thinking` (on/off) est publié" },
+          400,
+        );
+      }
       const changed = role === "translator";
       return json({
         role,
@@ -467,8 +475,12 @@ describe("Model plan tab", () => {
 
     expect(await screen.findByText("Reasoning cannot be bounded")).toBeTruthy();
     expect(screen.getByText(/toggle models expose on\/off only/i)).toBeTruthy();
-    expect(screen.getByText("Selected model unavailable")).toBeTruthy();
-    expect(screen.getByText("Reasoning incompatible with this role")).toBeTruthy();
+    // Error-severity warnings are shown both on their slot and next to the
+    // Apply button (role + conflict), so there are several matches.
+    expect(screen.getAllByText("Selected model unavailable").length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText("Reasoning incompatible with this role").length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText("Judge family close to the translator")).toBeTruthy();
     expect(screen.getAllByText("Warning").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Error").length).toBeGreaterThan(0);
@@ -526,6 +538,31 @@ describe("Model plan tab", () => {
     expect(screen.getByText(/skipped roles \(overridden\):/i)).toBeTruthy();
     expect(
       calls.some((call) => call.method === "PUT" && call.path.startsWith("/api/llm/roles/")),
+    ).toBe(false);
+  });
+
+  it("names the role when an apply pre-flight impact check fails", async () => {
+    const onError = vi.fn();
+    const plan = savedPlan();
+    const { calls } = mockApi(
+      defaultState({ plan, impactErrorRoles: ["translator"] }),
+    );
+    setup(onError);
+
+    await screen.findByText("Translation");
+    fireEvent.click(applyButton());
+
+    // Inline near the Apply button: role name + conflict, not only the banner.
+    expect(await screen.findByText("Apply pre-flight failed")).toBeTruthy();
+    expect(screen.getByText(/translator: .*toggle/i)).toBeTruthy();
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(expect.stringContaining("translator:")),
+    );
+    // A failed pre-flight never sends the apply request.
+    expect(
+      calls.some(
+        (call) => call.method === "POST" && call.path === "/api/llm/model-plan/apply",
+      ),
     ).toBe(false);
   });
 

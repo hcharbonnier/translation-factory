@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T00:55:58.308Z",
+  "generated_at": "2026-12-06T01:24:22.630Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4992,6 +4992,21 @@
     "models.plan.apply_blocked": {
       "text": "Apply is blocked while the plan has errors (unavailable selection or incompatible reasoning). Fix the affected slots or override the affected roles, then save again.",
       "context": "Explanation shown when error-severity warnings disable the Apply button.",
+      "help": "models.plan"
+    },
+    "models.plan.blocking_title": {
+      "text": "Errors blocking apply",
+      "context": "Title of the list of error-severity plan warnings shown next to the Apply button (role and conflict).",
+      "help": "models.plan"
+    },
+    "models.plan.preflight_failed": {
+      "text": "Apply pre-flight failed",
+      "context": "Title shown next to the Apply button when the per-role impact pre-check was rejected before any apply request.",
+      "help": "models.plan"
+    },
+    "models.plan.preflight_hint": {
+      "text": "Fix the roles named above — clear the conflicting setting, choose a compatible model, or override the role — then save and apply again.",
+      "context": "Explanation under the pre-flight error list shown when an impact check fails.",
       "help": "models.plan"
     },
     "models.plan.roles_title": {

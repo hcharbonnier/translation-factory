@@ -99,6 +99,9 @@ export function ModelPlanTab({
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const [applyResult, setApplyResult] = useState<ModelPlanApply | null>(null);
+  // Erreurs du pre-vol d'impact (une par role refuse), affichees pres du bouton
+  // Appliquer : la banniere de page est loin et ne nomme pas toujours le role.
+  const [preflightErrors, setPreflightErrors] = useState<string[]>([]);
 
   // Le plan persiste est la reference : un refetch (apres save/apply) remet les
   // selections locales a jour. Les changements locaux ne declenchent pas de
@@ -132,6 +135,7 @@ export function ModelPlanTab({
       queryClient.setQueryData(PLAN_QUERY_KEY, data);
       setDirty(false);
       setSaved(true);
+      setPreflightErrors([]);
       onError(null);
     },
     onError: (err) => onError(err instanceof Error ? err.message : t("models.error")),
@@ -142,6 +146,7 @@ export function ModelPlanTab({
     onSuccess: (data) => {
       setApplyResult(data);
       setSaved(false);
+      setPreflightErrors([]);
       onError(null);
       invalidateAfterApply();
     },
@@ -205,6 +210,7 @@ export function ModelPlanTab({
     setDirty(true);
     setSaved(false);
     setApplyResult(null);
+    setPreflightErrors([]);
     onError(null);
   }
 
@@ -213,6 +219,7 @@ export function ModelPlanTab({
     setDirty(true);
     setSaved(false);
     setApplyResult(null);
+    setPreflightErrors([]);
     onError(null);
   }
 
@@ -232,6 +239,7 @@ export function ModelPlanTab({
   async function submitApply() {
     if (!plan.data || dirty) return;
     onError(null);
+    setPreflightErrors([]);
     // Pre-vol du rayon d'invalidation : l'application ecrit les roles, donc
     // une confirmation explicite est exigee des qu'un role change reellement.
     const targets = plan.data.roles.filter(
@@ -241,21 +249,33 @@ export function ModelPlanTab({
         role.planned_backend_id !== null &&
         role.planned_model !== null,
     );
-    let impacts: LlmRoleImpact[] = [];
-    try {
-      impacts = await Promise.all(
-        targets.map((role) =>
-          api<LlmRoleImpact>(
-            `/llm/roles/${role.role}/impact?` +
-              new URLSearchParams({
-                backend_id: String(role.planned_backend_id),
-                model: String(role.planned_model),
-              }),
-          ),
+    // `allSettled` : un role refuse ne doit pas masquer les autres ni couper le
+    // diagnostic. Chaque echec est prefixe par le role fautif.
+    const settled = await Promise.allSettled(
+      targets.map((role) =>
+        api<LlmRoleImpact>(
+          `/llm/roles/${role.role}/impact?` +
+            new URLSearchParams({
+              backend_id: String(role.planned_backend_id),
+              model: String(role.planned_model),
+            }),
         ),
-      );
-    } catch (err) {
-      onError(err instanceof Error ? err.message : t("models.error"));
+      ),
+    );
+    const impacts: LlmRoleImpact[] = [];
+    const failures: string[] = [];
+    settled.forEach((result, index) => {
+      if (result.status === "fulfilled") {
+        impacts.push(result.value);
+        return;
+      }
+      const reason = result.reason;
+      const message = reason instanceof Error ? reason.message : String(reason);
+      failures.push(`${targets[index].role}: ${message}`);
+    });
+    if (failures.length > 0) {
+      setPreflightErrors(failures);
+      onError(failures.join(" · "));
       return;
     }
     const changed = impacts.filter((impact) => impact.changed);
@@ -495,6 +515,30 @@ export function ModelPlanTab({
             </Button>
           )}
         </Toolbar>
+        {preflightErrors.length > 0 && (
+          <HelpNote tone="danger" className="mt-3">
+            <p className="text-xs font-semibold">{t("models.plan.preflight_failed")}</p>
+            <ul className="mt-1 list-inside list-disc text-xs">
+              {preflightErrors.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs">{t("models.plan.preflight_hint")}</p>
+          </HelpNote>
+        )}
+        {blockingWarnings.length > 0 && (
+          <div className="mt-3">
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-mute">
+              {t("models.plan.blocking_title")}
+            </p>
+            {blockingWarnings.map((warning, index) => (
+              <WarningNote
+                key={`${warning.code}-${warning.slot_id ?? ""}-${warning.role ?? ""}-${index}`}
+                warning={warning}
+              />
+            ))}
+          </div>
+        )}
         <p className="mt-2 text-xs text-ink-mute">{t("models.plan.save_vs_apply")}</p>
         {dirty && (
           <p className="mt-1 text-xs text-warn">{t("models.plan.dirty_warning")}</p>
