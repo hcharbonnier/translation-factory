@@ -279,7 +279,10 @@ function mockApi(state: ApiState) {
   return { calls, fetchMock };
 }
 
-function setup(onError: (message: string | null) => void = () => {}) {
+function setup(
+  onError: (message: string | null) => void = () => {},
+  onOpenRoles: () => void = () => {},
+) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -291,7 +294,7 @@ function setup(onError: (message: string | null) => void = () => {}) {
       <SimpleModeProvider>
         <I18nProvider>
           <ConfirmProvider>
-            <ModelPlanTab canWrite onError={onError} onOpenRoles={() => {}} />
+            <ModelPlanTab canWrite onError={onError} onOpenRoles={onOpenRoles} />
           </ConfirmProvider>
         </I18nProvider>
       </SimpleModeProvider>
@@ -450,6 +453,14 @@ describe("Model plan tab", () => {
         message: "role extractor: model qwen/qwen3 forces reasoning.",
         guidance: null,
       },
+      {
+        code: "judge_family_matches_translator",
+        severity: "warning",
+        slot_id: "judge",
+        role: null,
+        message: "slot judge: model google/gemini-3 is close to the translator family.",
+        guidance: "Prefer a model from another family.",
+      },
     ];
     mockApi(defaultState({ plan }));
     setup();
@@ -458,6 +469,7 @@ describe("Model plan tab", () => {
     expect(screen.getByText(/toggle models expose on\/off only/i)).toBeTruthy();
     expect(screen.getByText("Selected model unavailable")).toBeTruthy();
     expect(screen.getByText("Reasoning incompatible with this role")).toBeTruthy();
+    expect(screen.getByText("Judge family close to the translator")).toBeTruthy();
     expect(screen.getAllByText("Warning").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Error").length).toBeGreaterThan(0);
     expect(
@@ -520,7 +532,8 @@ describe("Model plan tab", () => {
   it("marks overrides and persists them without applying roles", async () => {
     const plan = savedPlan();
     const { calls } = mockApi(defaultState({ plan }));
-    setup();
+    const onOpenRoles = vi.fn();
+    setup(() => {}, onOpenRoles);
 
     await screen.findByText("Translation");
     fireEvent.click(screen.getByRole("button", { name: /advanced settings/i }));
@@ -530,6 +543,9 @@ describe("Model plan tab", () => {
     expect(checkbox.checked).toBe(true);
     expect(screen.getAllByText("Overridden (skipped)").length).toBeGreaterThan(0);
     expect(saveButton().disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /open the per-role editor/i }));
+    expect(onOpenRoles).toHaveBeenCalledTimes(1);
 
     fireEvent.click(saveButton());
     await waitFor(() => {
