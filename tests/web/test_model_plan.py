@@ -93,8 +93,13 @@ async def _preview_plan(
     )
 
 
-def _selection(backend_id: str, model: str) -> dict[str, str]:
-    return {"backend_id": backend_id, "model": model}
+def _selection(
+    backend_id: str, model: str, thinking: bool | None = None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"backend_id": backend_id, "model": model}
+    if thinking is not None:
+        payload["thinking"] = thinking
+    return payload
 
 
 async def test_empty_plan_exposes_slots_without_selection(client: httpx.AsyncClient) -> None:
@@ -933,3 +938,318 @@ async def test_model_plan_permissions_csrf_and_audit(
     actions = {(row.action, row.entity_id) for row in rows}
     assert ("llm.model_plan.saved", mp.MODEL_PLAN_SETTING_KEY) in actions
     assert ("llm.model_plan.applied", mp.MODEL_PLAN_SETTING_KEY) in actions
+
+
+# ------------------------------------------------------- thinking par slot
+
+
+async def _version(client: httpx.AsyncClient, headers: dict[str, str]) -> int:
+    response = await client.get("/api/llm/versions", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()["current_version"]
+
+
+async def test_apply_slot_thinking_off_clears_reasoning_levers(
+    client: httpx.AsyncClient,
+) -> None:
+    """Slot `false` : le role est coupe et ses leviers effaces dans la meme ecriture."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(
+        client,
+        headers,
+        backend_id,
+        "m/reasoning",
+        {"type": "budget_tokens", "min": 1024, "max": 16384},
+    )
+    assigned = await client.put(
+        "/api/llm/roles/translator",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/reasoning",
+            "thinking": True,
+            "reasoning_budget": 4096,
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    saved = await _save_plan(
+        client,
+        headers,
+        {"translator": _selection(backend_id, "m/reasoning", thinking=False)},
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    translator = next(slot for slot in body["slots"] if slot["id"] == "translator")
+    assert translator["selected"]["thinking"] is False
+    role = next(row for row in body["roles"] if row["role"] == "translator")
+    assert role["planned_thinking"] is False
+    assert role["thinking"] is True
+    assert role["matches_plan"] is False
+
+    before_apply = await _version(client, headers)
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    impacts = {impact["role"]: impact for impact in applied.json()["impacts"]}
+    assert impacts["translator"]["changed"] is True
+    # Une seule version bumpee pour toute l'application.
+    assert await _version(client, headers) == before_apply + 1
+
+    role = (await _roles(client, headers))["translator"]
+    assert role["thinking"] is False
+    assert role["reasoning_budget"] is None
+    # La seconde chance vide herite la selection entiere du traducteur.
+    second = (await _roles(client, headers))["second_chance_translator"]
+    assert second["thinking"] is False
+
+    # Idempotent : re-appliquer ne change rien et ne bumpe plus.
+    version_after = await _version(client, headers)
+    again = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert again.status_code == 200, again.text
+    assert all(impact["changed"] is False for impact in again.json()["impacts"])
+    assert await _version(client, headers) == version_after
+
+
+async def test_apply_slot_thinking_inherit_leaves_stored_thinking_unchanged(
+    client: httpx.AsyncClient,
+) -> None:
+    """Slot `null` : le thinking stocke du role n'est pas touche."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(
+        client,
+        headers,
+        backend_id,
+        "m/reasoning",
+        {"type": "budget_tokens", "min": 1024, "max": 16384},
+    )
+    assigned = await client.put(
+        "/api/llm/roles/judge",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/reasoning",
+            "thinking": True,
+            "reasoning_budget": 4096,
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    saved = await _save_plan(
+        client, headers, {"judge": _selection(backend_id, "m/reasoning")}
+    )
+    assert saved.status_code == 200, saved.text
+    role = next(row for row in saved.json()["roles"] if row["role"] == "judge")
+    assert role["planned_thinking"] is None
+    assert role["matches_plan"] is True
+
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    judge = (await _roles(client, headers))["judge"]
+    assert judge["thinking"] is True
+    assert judge["reasoning_budget"] == 4096
+
+
+async def test_apply_slot_thinking_on_sets_explicit_true(client: httpx.AsyncClient) -> None:
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(
+        client,
+        headers,
+        backend_id,
+        "m/reasoning",
+        {"type": "budget_tokens", "min": 1024, "max": 16384},
+    )
+    assigned = await client.put(
+        "/api/llm/roles/translator",
+        headers=headers,
+        json={"backend_id": backend_id, "model": "m/reasoning", "thinking": False},
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    saved = await _save_plan(
+        client,
+        headers,
+        {"translator": _selection(backend_id, "m/reasoning", thinking=True)},
+    )
+    assert saved.status_code == 200, saved.text
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    role = (await _roles(client, headers))["translator"]
+    assert role["thinking"] is True
+
+
+async def test_matches_plan_accounts_for_the_slot_thinking(
+    client: httpx.AsyncClient,
+) -> None:
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(client, headers, backend_id, "m/t")
+    assigned = await client.put(
+        "/api/llm/roles/judge",
+        headers=headers,
+        json={"backend_id": backend_id, "model": "m/t", "thinking": False},
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    def match(body: dict[str, Any]) -> bool:
+        return next(row for row in body["roles"] if row["role"] == "judge")[
+            "matches_plan"
+        ]
+
+    # Thinking herite : backend/modele suffisent.
+    inherited = await _save_plan(
+        client, headers, {"judge": _selection(backend_id, "m/t")}
+    )
+    assert inherited.status_code == 200, inherited.text
+    assert match(inherited.json()) is True
+
+    # Thinking explicite different du stocke : pas d'egalite.
+    differs = await _save_plan(
+        client, headers, {"judge": _selection(backend_id, "m/t", thinking=True)}
+    )
+    assert differs.status_code == 200, differs.text
+    assert match(differs.json()) is False
+
+    # Thinking explicite egal au stocke : egalite.
+    same = await _save_plan(
+        client, headers, {"judge": _selection(backend_id, "m/t", thinking=False)}
+    )
+    assert same.status_code == 200, same.text
+    assert match(same.json()) is True
+
+
+async def test_preview_accepts_and_exposes_slot_thinking(
+    client: httpx.AsyncClient, app: Any
+) -> None:
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(client, headers, backend_id, "m/t")
+
+    preview = await _preview_plan(
+        client,
+        headers,
+        {"translator": _selection(backend_id, "m/t", thinking=False)},
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    slots = {slot["id"]: slot for slot in body["slots"]}
+    assert slots["translator"]["selected"]["thinking"] is False
+    roles = {row["role"]: row for row in body["roles"]}
+    assert roles["second_chance_translator"]["planned_thinking"] is False
+    # L'apercu ne persiste rien.
+    async with app.state.session_factory() as session:
+        assert await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY) is None
+
+
+async def test_plan_refuses_thinking_off_on_a_mandatory_reasoning_model(
+    client: httpx.AsyncClient,
+) -> None:
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(
+        client,
+        headers,
+        backend_id,
+        "m/mandatory",
+        {"type": "toggle", "mandatory": True},
+    )
+
+    saved = await _save_plan(
+        client,
+        headers,
+        {"judge": _selection(backend_id, "m/mandatory", thinking=False)},
+    )
+    assert saved.status_code == 200, saved.text
+    errors = [
+        warning
+        for warning in saved.json()["warnings"]
+        if warning["code"] == "reasoning_incompatible"
+        and warning["role"] == "judge"
+    ]
+    assert errors
+    assert errors[0]["severity"] == "error"
+    assert errors[0]["slot_id"] == "judge"
+
+    blocked = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert blocked.status_code == 400
+    assert "plan de modeles refuse" in blocked.json()["detail"]
+    assert (await _roles(client, headers))["judge"]["assigned"] is False
+
+
+async def test_plan_refuses_thinking_on_an_unknown_reasoning_profile(
+    client: httpx.AsyncClient,
+) -> None:
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(client, headers, backend_id, "m/unknown-profile")
+
+    saved = await _save_plan(
+        client,
+        headers,
+        {"judge": _selection(backend_id, "m/unknown-profile", thinking=True)},
+    )
+    assert saved.status_code == 200, saved.text
+    errors = [
+        warning
+        for warning in saved.json()["warnings"]
+        if warning["code"] == "reasoning_incompatible"
+        and warning["role"] == "judge"
+    ]
+    assert errors
+    assert errors[0]["severity"] == "error"
+
+    blocked = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert blocked.status_code == 400
+    assert "plan de modeles refuse" in blocked.json()["detail"]
+
+
+async def test_second_chance_empty_inherits_the_translator_thinking(
+    client: httpx.AsyncClient,
+) -> None:
+    """Decision : un second-chance vide herite modele **et** thinking du traducteur."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    for model in ("m/plain", "m/second"):
+        await _add_model(client, headers, backend_id, model)
+
+    saved = await _save_plan(
+        client,
+        headers,
+        {"translator": _selection(backend_id, "m/plain", thinking=False)},
+    )
+    assert saved.status_code == 200, saved.text
+    roles = {row["role"]: row for row in saved.json()["roles"]}
+    assert roles["second_chance_translator"]["planned_model"] == "m/plain"
+    assert roles["second_chance_translator"]["planned_thinking"] is False
+    assert roles["second_chance_translator"]["planned_slot_id"] == "translator"
+
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    second = (await _roles(client, headers))["second_chance_translator"]
+    assert second["model"] == "m/plain"
+    assert second["thinking"] is False
+
+    # Un slot second_chance explicite garde son propre thinking (null = heriter
+    # du stocke, pas du traducteur).
+    saved = await _save_plan(
+        client,
+        headers,
+        {
+            "translator": _selection(backend_id, "m/plain", thinking=False),
+            "second_chance": _selection(backend_id, "m/second"),
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    roles = {row["role"]: row for row in saved.json()["roles"]}
+    assert roles["second_chance_translator"]["planned_model"] == "m/second"
+    assert roles["second_chance_translator"]["planned_thinking"] is None

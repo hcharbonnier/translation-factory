@@ -16,11 +16,24 @@ Slots (decision operateur) et roles servis :
 - `second_chance`   -> `second_chance_translator` (optionnel ; non renseigne,
   le role retombe sur le modele du slot `translator`).
 
+Chaque selection de slot porte un reglage **tri-etat** `thinking` :
+`None` = heriter (ne rien changer au role), `True` = forcer la pensee,
+`False` = la couper. Un slot `second_chance` non renseigne herite du slot
+`translator` **le modele et le thinking** (selection entiere), pour rester
+coherent avec le modele herite. `apply_plan` ecrit ce thinking ; couper la
+pensee (`False`) efface `reasoning_effort`/`reasoning_budget` dans la meme
+ecriture (combinaison refusee par `config_store`).
+
 Persistance : une **seule valeur JSON** dans `app_settings` (cle `model_plan`),
 sans migration de schema. `save_plan` est **inerte** : il n'ecrit aucun role et
 ne change pas `config_version` (aucune traduction n'est invalidee). Seul
 `apply_plan` ecrit les roles, via `config_store.save_role` (donc avec ses
 validations et son journal de version).
+
+Format JSON : `MODEL_PLAN_VERSION = 2` ajoute `slots[slot].thinking` (absent =
+`None`, herite). Le chargement reste tolerant au format v1 (champ absent) :
+aucune migration ni reecriture n'est necessaire, un plan v1 se lit tel quel et
+est reecrit en v2 au prochain `save_plan`.
 
 Garde-fous : les avertissements de famille et de seconde chance ne bloquent
 **jamais** ; ils signalent. Une famille inconnue (identifiant sans prefixe
@@ -56,7 +69,9 @@ from factory.llm.roles import (
 MODEL_PLAN_SETTING_KEY = "model_plan"
 
 #: Version du format JSON persiste (evolution additive).
-MODEL_PLAN_VERSION = 1
+#: v2 : `slots[slot].thinking` (tri-etat ; absent = heriter). Le chargement
+#: accepte le format v1 sans migration (champ absent -> `None`).
+MODEL_PLAN_VERSION = 2
 
 #: Message d'aide statique de la seconde chance : aucune metrique fiable de
 #: « plus fort » n'existe, la recommendation est donc qualitative.
@@ -136,10 +151,16 @@ SEVERITY_ERROR = "error"
 
 @dataclass(frozen=True)
 class PlanSelection:
-    """Modele choisi pour un slot (backend + identifiant fournisseur)."""
+    """Modele choisi pour un slot (backend + identifiant fournisseur).
+
+    `thinking` est tri-etat : `None` = heriter (ne rien changer au role),
+    `True` = forcer la pensee, `False` = la couper (et effacer les leviers de
+    raisonnement du role dans la meme ecriture).
+    """
 
     backend_id: str
     model: str
+    thinking: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -181,8 +202,10 @@ def resolve_targets(plan: ModelPlan) -> list[PlanTarget]:
 
     La seconde chance non renseignee retombe sur le slot `translator` :
     `source_slot_id` vaut alors `translator` (le role garde son `slot_id`
-    `second_chance`). Un role surcharge reste cible mais ne sera ni valide ni
-    ecrit par `apply_plan`.
+    `second_chance`). L'heritage porte sur la **selection entiere**, donc le
+    modele **et** le thinking du slot `translator` : un second-chance vide
+    pense comme le traducteur. Un role surcharge reste cible mais ne sera ni
+    valide ni ecrit par `apply_plan`.
     """
     targets: list[PlanTarget] = []
     for slot in SLOT_DEFINITIONS:
@@ -203,6 +226,25 @@ def resolve_targets(plan: ModelPlan) -> list[PlanTarget]:
                 )
             )
     return targets
+
+
+def projected_reasoning(
+    selection: PlanSelection, row: Any
+) -> tuple[bool | None, str | None, int | None]:
+    """Raisonnement projete apres application du thinking du slot.
+
+    Source **unique** partagee par `plan_view` et `apply_plan` : `None` dans le
+    slot = conserver le thinking stocke ; `False` = couper la pensee **et**
+    effacer `reasoning_effort`/`reasoning_budget` (combinaison refusee par
+    `config_store`). Retourne `(thinking, effort, budget)`.
+    """
+    stored_thinking = row.thinking if row is not None else None
+    thinking = selection.thinking if selection.thinking is not None else stored_thinking
+    if thinking is False:
+        return thinking, None, None
+    effort = row.reasoning_effort if row is not None else None
+    budget = row.reasoning_budget if row is not None else None
+    return thinking, effort, budget
 
 
 async def validate_selection(session: AsyncSession, selection: PlanSelection) -> None:
@@ -249,7 +291,13 @@ async def load_plan(session: AsyncSession) -> ModelPlan:
                 and isinstance(model, str)
                 and model
             ):
-                slots[slot_id] = PlanSelection(backend_id=backend_id, model=model)
+                raw_thinking = raw.get("thinking")
+                slots[slot_id] = PlanSelection(
+                    backend_id=backend_id,
+                    model=model,
+                    # v1 sans champ / valeur invalide -> heriter (`None`).
+                    thinking=raw_thinking if isinstance(raw_thinking, bool) else None,
+                )
     overrides: dict[str, bool] = {}
     raw_overrides = data.get("overrides")
     if isinstance(raw_overrides, dict):
@@ -280,7 +328,11 @@ async def save_plan(
     payload: dict[str, Any] = {
         "version": MODEL_PLAN_VERSION,
         "slots": {
-            slot_id: {"backend_id": selection.backend_id, "model": selection.model}
+            slot_id: {
+                "backend_id": selection.backend_id,
+                "model": selection.model,
+                "thinking": selection.thinking,
+            }
             for slot_id, selection in slots.items()
         },
         "overrides": normalized,
@@ -441,11 +493,15 @@ async def plan_view(
         selection = target.selection
         planned_backend = selection.backend_id if selection is not None else None
         planned_model = selection.model if selection is not None else None
+        current_thinking = row.thinking if row is not None else None
+        planned_thinking = selection.thinking if selection is not None else None
         matches = (
             selection is not None
             and row is not None
             and row.backend_id == selection.backend_id
             and row.model == selection.model
+            # `None` = heriter : le thinking stocke n'entre pas dans la comparaison.
+            and (selection.thinking is None or row.thinking == selection.thinking)
         )
         roles_out.append(
             {
@@ -454,8 +510,10 @@ async def plan_view(
                 "overridden": target.overridden,
                 "backend_id": current_backend,
                 "model": current_model,
+                "thinking": current_thinking,
                 "planned_backend_id": planned_backend,
                 "planned_model": planned_model,
+                "planned_thinking": planned_thinking,
                 "planned_slot_id": target.source_slot_id,
                 "matches_plan": matches,
             }
@@ -466,14 +524,20 @@ async def plan_view(
         if detail is None or not detail["available"]:
             continue
         model_row = model_rows.get((selection.backend_id, selection.model))
+        # Projection exacte de `apply_plan` : couper la pensee efface les
+        # leviers de raisonnement dans la meme ecriture, donc la validation
+        # projetee doit les voir absents (sinon conflit fantome).
+        projected_thinking, projected_effort, projected_budget = projected_reasoning(
+            selection, row
+        )
         try:
             cs.validate_role_projection(
                 target.role,
                 selection.model,
                 model_row,
-                thinking=row.thinking if row is not None else None,
-                reasoning_effort=row.reasoning_effort if row is not None else None,
-                reasoning_budget=row.reasoning_budget if row is not None else None,
+                thinking=projected_thinking,
+                reasoning_effort=projected_effort,
+                reasoning_budget=projected_budget,
                 effort_ladder=(
                     list(row.effort_ladder)
                     if row is not None and row.effort_ladder
@@ -516,11 +580,13 @@ async def apply_plan(
     profil publie, garde D-J35 et echelle d'effort), puis rayon d'invalidation
     (`config_store.role_impact`). Une erreur sur un role annule l'application
     entiere (aucune ecriture partielle) ; la surcharge du role est la porte de
-    sortie. Les autres parametres du role (thinking, effort, budget, max_token,
-    temperature, output_mode, echelle) sont conserves : seul le couple
-    backend/modele change. Un seul bump de `config_version` cloture
-    l'application quand au moins un `spec` change (une application idempotente
-    n'invalide rien).
+    sortie. Le thinking du slot est ecrit tel quel (`None` = conserver le
+    thinking stocke) ; le couper (`False`) efface `reasoning_effort` et
+    `reasoning_budget` dans la meme ecriture. Les autres parametres du role
+    (max_token, temperature, output_mode, echelle) sont conserves : seul le
+    couple backend/modele et le thinking changent. Un seul bump de
+    `config_version` cloture l'application quand au moins un `spec` change
+    (une application idempotente n'invalide rien).
 
     Les ecritures sont enveloppees dans un point de sauvegarde : meme une erreur
     de validation qui echapperait a la pre-validation ne laisse aucune ecriture
@@ -550,6 +616,9 @@ async def apply_plan(
         assert selection is not None
         row = stored.get(target.role)
         model_row = await cs.get_model(session, selection.backend_id, selection.model)
+        projected_thinking, projected_effort, projected_budget = projected_reasoning(
+            selection, row
+        )
         try:
             # Même validation projetée que `plan_view` : si la vue a signalé une
             # erreur, l'application la refuse ; si elle n'a rien signalé, rien
@@ -558,9 +627,9 @@ async def apply_plan(
                 target.role,
                 selection.model,
                 model_row,
-                thinking=row.thinking if row is not None else None,
-                reasoning_effort=row.reasoning_effort if row is not None else None,
-                reasoning_budget=row.reasoning_budget if row is not None else None,
+                thinking=projected_thinking,
+                reasoning_effort=projected_effort,
+                reasoning_budget=projected_budget,
                 effort_ladder=(
                     list(row.effort_ladder)
                     if row is not None and row.effort_ladder
@@ -572,6 +641,11 @@ async def apply_plan(
                 target.role,
                 backend_id=selection.backend_id,
                 model=selection.model,
+                # `None` = conserver le thinking stocke ; `False` = le couper,
+                # ce qui projette aussi le retrait effort/budget (meme ecriture).
+                thinking=selection.thinking,
+                clear_reasoning_effort=projected_thinking is False,
+                clear_reasoning_budget=projected_thinking is False,
             )
         except cs.ConfigError as exc:
             errors.append(f"{target.role}: {exc}")
@@ -588,6 +662,9 @@ async def apply_plan(
                 selection = target.selection
                 assert selection is not None
                 row = stored.get(target.role)
+                projected_thinking, projected_effort, projected_budget = (
+                    projected_reasoning(selection, row)
+                )
                 await cs.save_role(
                     session,
                     target.role,
@@ -595,9 +672,9 @@ async def apply_plan(
                     model=selection.model,
                     max_token=row.max_token if row is not None else None,
                     temperature=row.temperature if row is not None else None,
-                    thinking=row.thinking if row is not None else None,
-                    reasoning_effort=row.reasoning_effort if row is not None else None,
-                    reasoning_budget=row.reasoning_budget if row is not None else None,
+                    thinking=projected_thinking,
+                    reasoning_effort=projected_effort,
+                    reasoning_budget=projected_budget,
                     effort_ladder=(
                         list(row.effort_ladder)
                         if row is not None and row.effort_ladder
@@ -638,6 +715,9 @@ def _selection_details(
     return {
         "backend_id": selection.backend_id,
         "model": selection.model,
+        # Tri-etat du slot : `None` = heriter. Expose tel quel (pas de defaut
+        # invente ici) pour que l'UI distingue « heriter » de « on/off ».
+        "thinking": selection.thinking,
         "family": model_family(selection.model),
         "available": row is not None and row.active,
         "reasoning_options": options,

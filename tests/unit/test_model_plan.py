@@ -70,3 +70,38 @@ def test_targets_mark_overrides_and_unselected_slots() -> None:
     # Slot sans selection et sans repli : aucune cible planifiee.
     assert targets["translator"].selection is None
     assert targets["translator"].source_slot_id is None
+
+
+def _row(**values: object) -> object:
+    from types import SimpleNamespace
+
+    defaults = {
+        "thinking": None,
+        "reasoning_effort": None,
+        "reasoning_budget": None,
+    }
+    defaults.update(values)
+    return SimpleNamespace(**defaults)
+
+
+def test_plan_selection_thinking_defaults_to_inherit() -> None:
+    selection = mp.PlanSelection(backend_id="bk_1", model="qwen/qwen3-max")
+    assert selection.thinking is None
+
+
+def test_projected_reasoning_inherit_keeps_the_stored_thinking() -> None:
+    selection = mp.PlanSelection(backend_id="bk_1", model="m/x")
+    row = _row(thinking=True, reasoning_budget=4096)
+    assert mp.projected_reasoning(selection, row) == (True, None, 4096)
+
+
+def test_projected_reasoning_off_clears_effort_and_budget() -> None:
+    selection = mp.PlanSelection(backend_id="bk_1", model="m/x", thinking=False)
+    row = _row(thinking=True, reasoning_effort="low", reasoning_budget=4096)
+    assert mp.projected_reasoning(selection, row) == (False, None, None)
+
+
+def test_projected_reasoning_on_sets_explicit_true() -> None:
+    selection = mp.PlanSelection(backend_id="bk_1", model="m/x", thinking=True)
+    row = _row(thinking=False)
+    assert mp.projected_reasoning(selection, row) == (True, None, None)
