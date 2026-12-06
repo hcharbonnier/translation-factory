@@ -414,7 +414,7 @@ mesuré 3/3 notes retenues) · F2 contraintes de traduction absentes de `repair.
 résumé d'œuvre + résumé de série) · F4 alias absents de l'analyse de scène ·
 F6 conseil un désaccord par appel (→ lots de 15, thinking coupé) · F7 résumé d'arc hors
 `context_hash` (→ `arc_summary` + `work_summary` dans les empreintes) · F9 guide de style
-en repr Python (`CONTEXT_RENDER_VERSION` = 6 aujourd'hui, 2 au moment du défaut) · F10 guide injecté dans la scène
+en repr Python (`CONTEXT_RENDER_VERSION` = 7 aujourd'hui, 2 au moment du défaut) · F10 guide injecté dans la scène
 (→ `scene_prefix`, −1 370 tok, `scene_hash` propre) · F11 fenêtre du juge non bornée
 (→ lotissement dynamique par budgets de contexte/sortie, mode fixe 25 conservé pour
 compatibilité) · F12 aucun plafond de sortie (`max_token` par rôle) ·
@@ -449,7 +449,7 @@ conseil 15 + thinking coupé (R3 proposait 20–40 + effort réduit), plafonds d
 au-dessus des tailles mesurées (R5).
 
 **Versions actuelles** : `prompts_version = "v5"` (v1-v4 figés, chaque bump invalide
-les clés, invariant 6), `CONTEXT_RENDER_VERSION = 6`, `MAP_INPUT_VERSION = 2`,
+les clés, invariant 6), `CONTEXT_RENDER_VERSION = 7`, `MAP_INPUT_VERSION = 2`,
 `STYLE_INPUT_VERSION = 3` (ajout du guide hérité de série).
 
 **Mesures de validation à produire** (protocole du rapport source §10) : latence/chapitre

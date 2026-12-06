@@ -21,10 +21,23 @@ du...). Toutes les dimensions valent ``original`` par defaut : une oeuvre
 existante, ou une politique stockee sans ``measurements``, ne change ni de
 prefixe ni de ``context_hash`` tant qu'un choix explicite n'est pas pose.
 
+Une convention horaire unique porte le format des heures :
+
+- ``auto`` (defaut) resout depuis le profil de la langue cible (anglais :
+  ``12h``, autres cibles enregistrees : ``24h``, repli sur ``24h``) ;
+- ``12h`` impose les chiffres avec AM/PM (par exemple ``2:30 PM``) ;
+- ``24h`` impose les chiffres avec deux-points (par exemple ``14:30``).
+
+Le bloc horaire est **toujours** injecte au traducteur (regle universelle : une
+heure s'ecrit toujours en chiffres, jamais en toutes lettres). Il change donc
+le prefixe stable et le ``context_hash`` de toute oeuvre - re-traduction
+deliberee, pas une regression. Le choix horaire est **local a l'oeuvre** et
+n'est jamais herite d'une serie.
+
 La politique de noms guide les decisions **nouvelles** de la pre-passe : elle
 n'ecrase jamais une decision deja persistee (invariant 2/9). Une copie heritee
 de la serie ne remplace jamais un choix local (valeur non ``auto`` pour un nom,
-valeur non ``original`` pour une mesure).
+valeur non ``original`` pour une mesure, valeur non ``auto`` pour les heures).
 """
 
 from __future__ import annotations
@@ -35,6 +48,7 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any
 
+from factory.languages import get_profile
 from factory.models.bible import EntityType
 
 
@@ -60,6 +74,18 @@ class MeasurementDimension(StrEnum):
     TEMPERATURE = "temperature"
 
 
+class TimeFormat(StrEnum):
+    """Convention horaire d'une oeuvre.
+
+    ``auto`` resout depuis le profil de la langue cible ; ``12h`` et ``24h``
+    fixent le format. Les heures s'ecrivent toujours en chiffres.
+    """
+
+    AUTO = "auto"
+    HOUR_12 = "12h"
+    HOUR_24 = "24h"
+
+
 #: Ordre canonique des categories de noms (API, UI, empreinte).
 DIMENSIONS: tuple[PolicyDimension, ...] = (
     PolicyDimension.CHARACTERS,
@@ -75,6 +101,13 @@ MEASUREMENT_DIMENSIONS: tuple[MeasurementDimension, ...] = (
     MeasurementDimension.AREA,
     MeasurementDimension.SPEED,
     MeasurementDimension.TEMPERATURE,
+)
+
+#: Valeurs admises pour la convention horaire (API, UI, validation).
+TIME_FORMATS: tuple[TimeFormat, ...] = (
+    TimeFormat.AUTO,
+    TimeFormat.HOUR_12,
+    TimeFormat.HOUR_24,
 )
 
 #: Valeur neutre d'une dimension de mesure : l'unite source est conservee.
@@ -142,6 +175,29 @@ def default_measurements() -> dict[str, str]:
     return {dimension.value: MEASUREMENT_ORIGINAL for dimension in MEASUREMENT_DIMENSIONS}
 
 
+def default_times() -> str:
+    """Convention horaire par defaut : ``auto`` (resolue par le profil cible)."""
+    return TimeFormat.AUTO.value
+
+
+def normalize_times(raw: Any) -> str:
+    """Normalise la convention horaire en ``auto`` | ``12h`` | ``24h``.
+
+    Accepte la forme stockee (chaine) et une eventuelle forme objet
+    ``{"format": ...}`` ; toute valeur absente ou inconnue retombe sur ``auto``
+    (degradation sure, jamais une convention inventee).
+    """
+    value: Any = raw.get("format") if isinstance(raw, Mapping) else raw
+    if isinstance(value, TimeFormat):
+        return value.value
+    if isinstance(value, str):
+        try:
+            return TimeFormat(value).value
+        except ValueError:
+            return TimeFormat.AUTO.value
+    return TimeFormat.AUTO.value
+
+
 def normalize_measurements(raw: Mapping[str, Any] | None) -> dict[str, str]:
     """Normalise les mesures : toutes les dimensions presentes, valeurs sures.
 
@@ -161,11 +217,13 @@ def normalize_measurements(raw: Mapping[str, Any] | None) -> dict[str, str]:
 def normalize_policy(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     """Normalise une politique stockee ou recue de l'API.
 
-    Retourne les trois categories de noms au premier niveau et un objet
-    ``measurements`` (six dimensions toujours presentes). Une valeur de nom
-    absente ou inconnue retombe sur ``auto`` ; une mesure absente ou inconnue
-    retombe sur ``original`` (degradation sure : une politique illisible ne
-    contraint rien). Les cles inconnues sont ignorees. Une politique stockee
+    Retourne les trois categories de noms au premier niveau, un objet
+    ``measurements`` (six dimensions toujours presentes) et une convention
+    ``times`` (``auto`` | ``12h`` | ``24h``, ``auto`` par defaut). Une valeur de
+    nom absente ou inconnue retombe sur ``auto`` ; une mesure absente ou
+    inconnue retombe sur ``original`` ; une convention horaire absente ou
+    inconnue retombe sur ``auto`` (degradation sure : une politique illisible
+    ne contraint rien). Les cles inconnues sont ignorees. Une politique stockee
     sans ``measurements`` normalise donc vers ``original`` partout.
     """
     source: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
@@ -178,6 +236,7 @@ def normalize_policy(raw: Mapping[str, Any] | None) -> dict[str, Any]:
             except ValueError:
                 policy[dimension.value] = PolicyValue.AUTO.value
     policy["measurements"] = normalize_measurements(source.get("measurements"))
+    policy["times"] = normalize_times(source.get("times"))
     return policy
 
 
@@ -186,20 +245,50 @@ def measurements_for(policy: Mapping[str, Any] | None) -> dict[str, str]:
     return normalize_measurements(normalize_policy(policy).get("measurements"))
 
 
+def times_for(policy: Mapping[str, Any] | None) -> str:
+    """Convention horaire normalisee d'une politique (``auto`` par defaut)."""
+    return normalize_times(normalize_policy(policy).get("times"))
+
+
+def resolve_time_format(policy: Mapping[str, Any] | None, target_language: str | None) -> str:
+    """Format horaire effectif : choix explicite, sinon profil de la cible.
+
+    Le profil porte la convention par defaut de la langue cible (anglais :
+    ``12h``, autres profils enregistres : ``24h``). Une valeur de profil
+    inattendue, une langue cible absente/vide ou un profil inconnu retombe sur
+    ``24h`` (repli sur).
+    """
+    setting = times_for(policy)
+    if setting != TimeFormat.AUTO.value:
+        return setting
+    profile_format = get_profile(target_language).time_format
+    if profile_format == TimeFormat.HOUR_12.value:
+        return TimeFormat.HOUR_12.value
+    return TimeFormat.HOUR_24.value
+
+
+def has_time_policy(policy: Mapping[str, Any] | None) -> bool:
+    """Vrai si la convention horaire est un choix explicite (non ``auto``)."""
+    return times_for(policy) != TimeFormat.AUTO.value
+
+
 def has_measurement_policy(policy: Mapping[str, Any] | None) -> bool:
     """Vrai si au moins une dimension de mesure n'est pas ``original``."""
     return any(value != MEASUREMENT_ORIGINAL for value in measurements_for(policy).values())
 
 
 def is_explicit(policy: Mapping[str, Any] | None) -> bool:
-    """Vrai si la politique porte un choix local (nom ou mesure).
+    """Vrai si la politique porte un choix local (nom, mesure ou heures).
 
     Un nom explicite est une categorie non ``auto`` ; une mesure explicite est
-    une dimension non ``original``. Sert a l'heritage de serie : un choix local,
-    meme uniquement sur les mesures, n'est jamais ecrase.
+    une dimension non ``original`` ; une convention horaire explicite est une
+    valeur non ``auto``. Sert a l'heritage de serie : un choix local, meme
+    uniquement sur les mesures ou les heures, n'est jamais ecrase.
     """
     normalized = normalize_policy(policy)
     if any(normalized[dimension.value] != PolicyValue.AUTO.value for dimension in DIMENSIONS):
+        return True
+    if normalized["times"] != TimeFormat.AUTO.value:
         return True
     return any(
         value != MEASUREMENT_ORIGINAL
@@ -208,12 +297,12 @@ def is_explicit(policy: Mapping[str, Any] | None) -> bool:
 
 
 def policy_fingerprint(policy: Mapping[str, Any] | None) -> str:
-    """Empreinte stable de la politique complete, mesures incluses.
+    """Empreinte stable de la politique complete, mesures et heures incluses.
 
     Sert aux cles qui doivent suivre toute la politique (identite de
     configuration). Pour la pre-passe, qui ne depend que des noms, utiliser
-    `name_policy_fingerprint` : une convention de mesure ne doit pas rejouer le
-    nommage.
+    `name_policy_fingerprint` : une convention de mesure ou d'heures ne doit pas
+    rejouer le nommage.
     """
     payload = json.dumps(normalize_policy(policy), sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
@@ -222,9 +311,10 @@ def policy_fingerprint(policy: Mapping[str, Any] | None) -> str:
 def name_policy_fingerprint(policy: Mapping[str, Any] | None) -> str:
     """Empreinte stable des seules categories de noms (pre-passe).
 
-    Les mesures n'entrent pas dans cette empreinte : elles ne concernent que la
-    traduction. Un changement de mesure ne rejoue donc ni le nommage, ni la
-    relecture, ni le conseil ; le `context_hash` de traduction les couvre.
+    Les mesures et la convention horaire n'entrent pas dans cette empreinte :
+    elles ne concernent que la traduction. Un changement de mesure ou d'heures
+    ne rejoue donc ni le nommage, ni la relecture, ni le conseil ; le
+    `context_hash` de traduction les couvre.
     """
     normalized = normalize_policy(policy)
     payload = json.dumps(
@@ -315,8 +405,43 @@ def measurement_policy_block(policy: Mapping[str, Any] | None) -> str:
 def policy_payload(policy: Mapping[str, Any] | None) -> dict[str, str]:
     """Forme serialisable de la politique de noms (trois categories presentes).
 
-    Les mesures sont volontairement exclues : ce payload alimente le prompt du
-    namer, qui ne doit jamais recevoir de conventions de conversion.
+    Les mesures et les heures sont volontairement exclues : ce payload alimente
+    le prompt du namer, qui ne doit jamais recevoir de conventions de conversion
+    ni de format horaire.
     """
     normalized = normalize_policy(policy)
     return {dimension.value: normalized[dimension.value] for dimension in DIMENSIONS}
+
+
+def time_policy_block(
+    policy: Mapping[str, Any] | None, target_language: str | None
+) -> str:
+    """Bloc de convention horaire, contraignant, injecte au traducteur.
+
+    Toujours non vide : la regle "une heure s'ecrit toujours en chiffres" est
+    universelle, meme quand la convention vaut ``auto``. Le format effectif
+    (``12h`` ou ``24h``) est resolu depuis le profil de la langue cible.
+    """
+    setting = times_for(policy)
+    resolved = resolve_time_format(policy, target_language)
+    if resolved == TimeFormat.HOUR_12.value:
+        format_line = "12 heures, chiffres avec AM/PM (par exemple 2:30 PM)"
+    else:
+        format_line = "24 heures, chiffres avec deux-points (par exemple 14:30)"
+    origin = (
+        "automatique, deduite du profil de la langue cible"
+        if setting == TimeFormat.AUTO.value
+        else "choix explicite de l'oeuvre"
+    )
+    return "\n".join(
+        [
+            "== CONVENTIONS HORAIRES (contraignantes pour cette oeuvre) ==",
+            f"Format effectif : {format_line} ({origin}).",
+            "Regles :",
+            "1. Ecris toujours une heure avec des chiffres, jamais en toutes lettres.",
+            "2. Une heure du texte source ecrite en mots (par exemple deux heures et "
+            "demie, midi) doit etre rendue en chiffres.",
+            "3. Le guide de style et la typographie peuvent ajuster les espaces, "
+            "mais les chiffres sont obligatoires.",
+        ]
+    )

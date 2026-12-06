@@ -6,6 +6,12 @@ import type { Job, TranslationPolicy, WorkDetail } from "../src/api";
 import { AuthProvider } from "../src/auth";
 import { ConfirmProvider } from "../src/help";
 import { I18nProvider, SimpleModeProvider } from "../src/i18n";
+import {
+  DEFAULT_TIME_FORMAT,
+  timeFormatChanged,
+  timeFormatDraft,
+  timeFormatPayload,
+} from "../src/pages/timeFormat";
 import { WorkPage } from "../src/pages/WorkPage";
 
 const DEFAULT_POLICY: TranslationPolicy = {
@@ -20,6 +26,7 @@ const DEFAULT_POLICY: TranslationPolicy = {
     speed: "original",
     temperature: "original",
   },
+  times: "auto",
   origin: null,
   origin_title: null,
   confirmed_at: null,
@@ -30,6 +37,7 @@ const DEFAULT_POLICY_BODY = {
   organizations: "auto",
   places: "auto",
   measurements: { ...DEFAULT_POLICY.measurements },
+  times: "auto",
 };
 
 function makeWork(policy: Partial<TranslationPolicy> = {}): WorkDetail {
@@ -92,7 +100,10 @@ interface RecordedCall {
   body: unknown;
 }
 
-function setup(initial: WorkDetail): { calls: RecordedCall[]; work: WorkDetail } {
+function setup(
+  initial: WorkDetail,
+  { role = "admin" }: { role?: "admin" | "reader" } = {},
+): { calls: RecordedCall[]; work: WorkDetail } {
   const work = initial;
   const calls: RecordedCall[] = [];
   vi.stubGlobal(
@@ -110,7 +121,7 @@ function setup(initial: WorkDetail): { calls: RecordedCall[]; work: WorkDetail }
         return json({
           id: 1,
           username: "tester",
-          role: "admin",
+          role,
           is_active: true,
           must_change_password: false,
           created_at: "2026-01-01T00:00:00Z",
@@ -209,8 +220,10 @@ it("groups both policies in one card with a summary and status", async () => {
   expect(screen.getByText(/Not configured/i)).toBeTruthy();
   expect(screen.getByText(/Characters: Automatic/i)).toBeTruthy();
   expect(screen.getByText(/Distance and length: Keep source unit/i)).toBeTruthy();
+  expect(screen.getByText(/^Automatic$/i)).toBeTruthy();
   expect(screen.queryByRole("heading", { name: /Proper-name translation policy/i })).toBeNull();
   expect(screen.queryByRole("heading", { name: /Measurements and units/i })).toBeNull();
+  expect(screen.queryByRole("heading", { name: /^Clock times$/i })).toBeNull();
 });
 
 it("opens the dialog with both sections and saves the combined policy", async () => {
@@ -221,10 +234,12 @@ it("opens the dialog with both sections and saves the combined policy", async ()
   const dialog = await screen.findByRole("dialog");
   within(dialog).getByRole("heading", { name: /Proper-name translation policy/i });
   within(dialog).getByRole("heading", { name: /Measurements and units/i });
+  within(dialog).getByRole("heading", { name: /^Clock times$/i });
   const selects = within(dialog).getAllByRole("combobox");
-  expect(selects).toHaveLength(9);
+  expect(selects).toHaveLength(10);
   fireEvent.change(selects[2], { target: { value: "keep" } });
   fireEvent.change(selects[3], { target: { value: "metric" } });
+  fireEvent.change(selects[9], { target: { value: "24h" } });
   fireEvent.click(within(dialog).getByRole("button", { name: /Save translation settings/i }));
 
   await waitFor(() => {
@@ -243,10 +258,42 @@ it("opens the dialog with both sections and saves the combined policy", async ()
         speed: "original",
         temperature: "original",
       },
+      times: "24h",
     });
   });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(await screen.findByText(/^Configured$/i)).toBeTruthy();
+});
+
+it("saves a 12-hour clock time choice and shows it in the summary", async () => {
+  const { calls } = setup(makeWork());
+  await screen.findByRole("heading", { name: /Translation settings/i });
+  fireEvent.click(screen.getByRole("button", { name: /Define translation settings/i }));
+
+  const dialog = await screen.findByRole("dialog");
+  const selects = within(dialog).getAllByRole("combobox");
+  fireEvent.change(selects[9], { target: { value: "12h" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: /Save translation settings/i }));
+
+  await waitFor(() => {
+    const put = calls.find(
+      (call) => call.path === "/api/works/w1/translation-policy" && call.method === "PUT",
+    );
+    expect(put?.body).toMatchObject({ times: "12h" });
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByText(/^12-hour$/i)).toBeTruthy();
+});
+
+it("drafts, payloads and detects an unsaved clock time change", () => {
+  expect(timeFormatDraft(null)).toBe(DEFAULT_TIME_FORMAT);
+  expect(timeFormatDraft(undefined)).toBe(DEFAULT_TIME_FORMAT);
+  expect(timeFormatDraft(DEFAULT_POLICY)).toBe("auto");
+  expect(timeFormatDraft({ ...DEFAULT_POLICY, times: "12h" })).toBe("12h");
+  expect(timeFormatPayload("24h")).toEqual({ times: "24h" });
+  expect(timeFormatChanged(DEFAULT_TIME_FORMAT, DEFAULT_POLICY)).toBe(false);
+  expect(timeFormatChanged("12h", DEFAULT_POLICY)).toBe(true);
+  expect(timeFormatChanged("24h", { ...DEFAULT_POLICY, times: "24h" })).toBe(false);
 });
 
 it("shows the inherited origin notice on the grouped card", async () => {
@@ -295,6 +342,7 @@ it("opens the settings dialog from the prepass warning without launching", async
   const dialog = await screen.findByRole("dialog");
   within(dialog).getByRole("heading", { name: /Proper-name translation policy/i });
   within(dialog).getByRole("heading", { name: /Measurements and units/i });
+  within(dialog).getByRole("heading", { name: /^Clock times$/i });
   expect(screen.queryByText(/Translation settings not confirmed/i)).toBeNull();
   expect(calls.filter((call) => call.path === "/api/works/w1/jobs")).toHaveLength(0);
 });
@@ -351,6 +399,15 @@ it("disables defining settings on an archived work", async () => {
   await screen.findByRole("heading", { name: /Translation settings/i });
   const button = screen.getByRole("button", { name: /Define translation settings/i });
   expect((button as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/Not configured/i)).toBeTruthy();
+});
+
+it("hides the settings button for a reader", async () => {
+  setup(makeWork(), { role: "reader" });
+  await screen.findByRole("heading", { name: /Translation settings/i });
+  expect(
+    screen.queryByRole("button", { name: /Define translation settings/i }),
+  ).toBeNull();
   expect(screen.getByText(/Not configured/i)).toBeTruthy();
 });
 

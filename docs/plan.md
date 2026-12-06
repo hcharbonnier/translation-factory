@@ -187,10 +187,13 @@ detection 100 % et 0 % sans alerte) : la decision de promotion de `target_script
 
 ### 2.3 Versions de rendu et invalidation  *(R-1, R-6)*
 
-- `CONTEXT_RENDER_VERSION` est à **6** (campagnes 1 et 2 cumulées ; la valeur 4 correspondait à la
+- `CONTEXT_RENDER_VERSION` est à **7** (campagnes 1 et 2 cumulées, puis convention horaire du
+  06/12 : bloc de format toujours injecté au traducteur, sans `scene_prefix` ni juge). La valeur
+  4 correspondait à la
   campagne 1 : hash alias/noyau/résumés, anti-spoiler, type de segment,
   typos ; **J5** : fiche de faits bornée + facettes `statut`/`camp`, guide de style à libellés
-  neutres). Le texte « une seule montée » est abandonné : les lots C (genre, matrice
+  neutres ; la valeur 6 ajoutait le préfixe-scène voix/temps (F-4). Le texte « une seule montée »
+  est abandonné : les lots C (genre, matrice
   dirigée),
   D (rendu neutre, budget de préfixe, état de fin d'arc) et F (étiquette « source non traduite »)
   **changent le rendu** et ont monté la version. Doctrine : **les montées sont cumulatives et

@@ -117,6 +117,9 @@ export type NamePolicyValue = "auto" | "translate" | "keep" | "meaningful";
 export type MeasurementUnitValue = "metric" | "imperial" | "original";
 export type TemperatureUnitValue = "celsius" | "fahrenheit" | "original";
 
+/** Convention horaire de l'oeuvre (`auto` = resolue par la langue cible). */
+export type TimeFormatValue = "auto" | "12h" | "24h";
+
 /** Conventions de mesures, une valeur par dimension (`original` par defaut). */
 export interface MeasurementPolicy {
   distance: MeasurementUnitValue;
@@ -133,6 +136,7 @@ export interface TranslationPolicy {
   organizations: NamePolicyValue;
   places: NamePolicyValue;
   measurements: MeasurementPolicy;
+  times: TimeFormatValue;
   origin: string | null;
   origin_title: string | null;
   /** Horodatage UTC de la derniere confirmation explicite (PUT reussi). */

@@ -59,6 +59,7 @@ async def test_policy_default_is_auto_and_visible_in_work_detail(app_lifespan) -
                 "speed": "original",
                 "temperature": "original",
             },
+            "times": "auto",
             "origin": None,
             "origin_title": None,
             "confirmed_at": None,
@@ -67,6 +68,7 @@ async def test_policy_default_is_auto_and_visible_in_work_detail(app_lifespan) -
         assert detail.status_code == 200
         assert detail.json()["translation_policy"]["places"] == "auto"
         assert detail.json()["translation_policy"]["measurements"]["distance"] == "original"
+        assert detail.json()["translation_policy"]["times"] == "auto"
         assert detail.json()["translation_policy"]["confirmed_at"] is None
         assert (await client.get("/api/works/absente/translation-policy")).status_code == 404
 
@@ -94,6 +96,7 @@ async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lif
                     "speed": "original",
                     "temperature": "celsius",
                 },
+                "times": "24h",
             },
         )
         assert put.status_code == 200, put.text
@@ -111,6 +114,7 @@ async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lif
             "speed": "original",
             "temperature": "celsius",
         }
+        assert body["times"] == "24h"
         assert body["origin"] is None
         assert body["origin_title"] is None
         confirmed_at = body["confirmed_at"]
@@ -120,6 +124,7 @@ async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lif
         assert again.json()["organizations"] == "translate"
         assert again.json()["measurements"]["distance"] == "metric"
         assert again.json()["measurements"]["temperature"] == "celsius"
+        assert again.json()["times"] == "24h"
         returned = datetime.fromisoformat(
             again.json()["confirmed_at"].replace("Z", "+00:00")
         )
@@ -145,6 +150,13 @@ async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lif
             },
         )
         assert invalid_measurement.status_code == 422
+
+        invalid_times = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=editor_headers,
+            json={"times": "clock"},
+        )
+        assert invalid_times.status_code == 422
 
         async with app_lifespan.state.session_factory() as session:
             actions = (
@@ -232,6 +244,7 @@ async def test_policy_put_preserves_sections_not_provided(app_lifespan) -> None:
         {
             "characters": "keep",
             "measurements": {"distance": "metric", "temperature": "celsius"},
+            "times": "12h",
         }
     )
     await _seed_work(app_lifespan, "w1", policy=initial, origin="w0")
@@ -249,6 +262,7 @@ async def test_policy_put_preserves_sections_not_provided(app_lifespan) -> None:
         assert body["characters"] == "translate"
         assert body["measurements"]["distance"] == "metric"
         assert body["measurements"]["temperature"] == "celsius"
+        assert body["times"] == "12h", "un client legacy ne remet pas les heures a auto"
         assert body["origin"] is None
 
         measurements_only = await client.put(
@@ -264,6 +278,18 @@ async def test_policy_put_preserves_sections_not_provided(app_lifespan) -> None:
         assert merged["measurements"]["weight"] == "imperial"
         assert merged["measurements"]["distance"] == "metric"
         assert merged["measurements"]["temperature"] == "celsius"
+        assert merged["times"] == "12h"
+
+        times_only = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=headers,
+            json={"times": "24h"},
+        )
+        assert times_only.status_code == 200, times_only.text
+        hours = times_only.json()
+        assert hours["times"] == "24h"
+        assert hours["characters"] == "translate"
+        assert hours["measurements"]["weight"] == "imperial"
 
 
 async def test_inheritance_skips_parent_without_explicit_policy(session) -> None:
@@ -303,6 +329,28 @@ async def test_legacy_policy_without_measurements_normalizes_safely(app_lifespan
         body = response.json()
         assert body["characters"] == "keep"
         assert body["measurements"] == default_measurements()
+        assert body["times"] == "auto"
+
+
+async def test_legacy_policy_with_unknown_times_normalizes_to_auto(app_lifespan) -> None:
+    """Une valeur stockee inconnue est lue comme ``auto`` (degradation sure)."""
+    await _seed_work(app_lifespan, "w1", policy={"characters": "keep", "times": "clock"})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/translation-policy")
+        assert response.status_code == 200
+        assert response.json()["times"] == "auto"
+        detail = await client.get("/api/works/w1")
+        assert detail.json()["translation_policy"]["times"] == "auto"
+        names_only = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=headers,
+            json={"characters": "auto", "organizations": "auto", "places": "auto"},
+        )
+        assert names_only.status_code == 200
+        assert names_only.json()["times"] == "auto"
 
 
 async def test_series_inheritance_copies_measurements_and_keeps_local_choice(
@@ -355,6 +403,92 @@ async def test_series_inheritance_copies_measurements_and_keeps_local_choice(
     assert normalized_local["measurements"]["distance"] == "original"
     assert normalized_local["characters"] == "auto", "un choix de mesure n'ecrase pas les noms"
     assert local.translation_policy_origin is None, "un choix local n'est jamais ecrase"
+
+async def test_series_inheritance_does_not_copy_time_format(session) -> None:
+    """La convention horaire est locale a l'oeuvre : jamais heritee de la serie."""
+    parent_policy = normalize_policy({"characters": "keep", "times": "12h"})
+    session.add(
+        WorkRow(
+            id="parent",
+            title="Parent",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=parent_policy,
+        )
+    )
+    session.add(
+        WorkRow(id="child", title="Child", source_language="zh-s", target_language="fr")
+    )
+    await session.commit()
+
+    await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
+    await session.commit()
+
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    assert normalize_policy(child.translation_policy)["characters"] == "keep"
+    assert normalize_policy(child.translation_policy)["times"] == "auto"
+    assert child.translation_policy_origin == "parent"
+
+
+async def test_local_time_choice_blocks_series_inheritance(session) -> None:
+    """Un choix horaire local est explicite et n'est jamais ecrase."""
+    parent_policy = normalize_policy({"characters": "keep"})
+    session.add(
+        WorkRow(
+            id="parent",
+            title="Parent",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=parent_policy,
+        )
+    )
+    session.add(
+        WorkRow(
+            id="child",
+            title="Child",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=normalize_policy({"times": "12h"}),
+        )
+    )
+    await session.commit()
+
+    await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
+    await session.commit()
+
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    normalized = normalize_policy(child.translation_policy)
+    assert normalized["times"] == "12h"
+    assert normalized["characters"] == "auto"
+    assert child.translation_policy_origin is None
+
+
+async def test_series_inheritance_skips_parent_with_time_only_choice(session) -> None:
+    """Un parent dont le seul choix est horaire ne transmet rien (origin honnete)."""
+    session.add(
+        WorkRow(
+            id="parent",
+            title="Parent",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=normalize_policy({"times": "12h"}),
+        )
+    )
+    session.add(
+        WorkRow(id="child", title="Child", source_language="zh-s", target_language="fr")
+    )
+    await session.commit()
+
+    await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
+    await session.commit()
+
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    assert child.translation_policy is None
+    assert child.translation_policy_origin is None
+
 
 async def test_put_default_policy_confirms_without_changing_values(app_lifespan) -> None:
     """Enregistrer les valeurs par defaut est une validation explicite."""

@@ -1351,6 +1351,11 @@ class LanguageProfile:
     # nombres (mots/unités/approximations), bornes de ratio par paire/type.
     # Défaut vide = repli sûr (aucune règle de langue inventée), voir `QaProfile`.
     qa: QaProfile = field(default_factory=QaProfile)
+    # Convention horaire par défaut de la **cible** (résolue par la politique de
+    # traduction quand elle vaut `auto`). Déclaratif : l'anglais est en 12 h,
+    # toutes les autres cibles (y compris `other`/inconnu) en 24 h. Une valeur
+    # hors `12h`/`24h` retombe sur 24 h côté politique (repli sûr).
+    time_format: str = "24h"
     # --- F-1 : consignes de traduction par sujet (blocs de prompt) -----------
     # Règles **écrites** du prompt traducteur/réparation, par sujet (arbitrage
     # fidélité/naturalité, voix et temps, idiomes, onomatopées, humour, poésie,
@@ -1617,6 +1622,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         segment_rules=SegmentRules(),
         nomenclature="identity",
         typography="en",
+        time_format="12h",
         residual_re=None,
         politeness=None,
         term_rules=TermRules(inflections=("es", "s")),
@@ -1990,6 +1996,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         segment_rules=SegmentRules(),
         nomenclature="identity",
         typography="none",
+        time_format="24h",
         residual_re=_NONLATIN_RESIDUAL_RE,
         politeness=None,
         # B-9 : famille inconnue : bornes les plus larges, groupements usuels.

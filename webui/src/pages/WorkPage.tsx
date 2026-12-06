@@ -56,6 +56,13 @@ import {
   type MeasurementDimension,
   type MeasurementPolicyDraft,
 } from "./measurementPolicy";
+import {
+  DEFAULT_TIME_FORMAT,
+  TIME_FORMAT_VALUES,
+  timeFormatDraft,
+  timeFormatPayload,
+  type TimeFormatDraft,
+} from "./timeFormat";
 import { unmetStagePrerequisites } from "./stagePrerequisites";
 import {
   Button,
@@ -249,12 +256,14 @@ function JobResultChips({ result }: { result: Record<string, unknown> }) {
 
 type PolicyWarningChoice = "settings" | "launch" | "cancel";
 
-/** Dialogue unique de definition des reglages de traduction (noms + mesures). */
+/** Dialogue unique de definition des reglages de traduction (noms + mesures + heures). */
 function TranslationSettingsDialog({
   namePolicy,
   measurementPolicy,
+  timeFormat,
   onNamePolicy,
   onMeasurementPolicy,
+  onTimeFormat,
   onSave,
   onClose,
   saving,
@@ -264,8 +273,10 @@ function TranslationSettingsDialog({
 }: {
   namePolicy: NamePolicyDraft;
   measurementPolicy: MeasurementPolicyDraft;
+  timeFormat: TimeFormatDraft;
   onNamePolicy: (draft: NamePolicyDraft) => void;
   onMeasurementPolicy: (draft: MeasurementPolicyDraft) => void;
+  onTimeFormat: (draft: TimeFormatDraft) => void;
   onSave: () => void;
   onClose: () => void;
   saving: boolean;
@@ -371,6 +382,29 @@ function TranslationSettingsDialog({
           </HelpNote>
         </section>
 
+        <section className="mt-6">
+          <h3 className="text-sm font-semibold text-ink">{t("work.time_format.title")}</h3>
+          <p className="mt-1 text-xs text-ink-mute">{t("work.time_format.intro")}</p>
+          <div className="mt-3 grid gap-4 sm:grid-cols-3">
+            <Field label={t("work.time_format.label")}>
+              <Select
+                value={timeFormat}
+                disabled={disabled}
+                onChange={(event) => onTimeFormat(event.target.value as TimeFormatDraft)}
+              >
+                {TIME_FORMAT_VALUES.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`work.time_format.value.${value}`)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          <HelpNote tone="warning" className="mt-3">
+            {t("work.time_format.warning")}
+          </HelpNote>
+        </section>
+
         <div className="mt-6 flex justify-end gap-2">
           <Button ref={cancelRef} variant="secondary" onClick={onClose}>
             {t("dialog.cancel")}
@@ -465,6 +499,7 @@ export function WorkPage() {
   const [measurementPolicy, setMeasurementPolicy] = useState<MeasurementPolicyDraft>(
     DEFAULT_MEASUREMENT_POLICY,
   );
+  const [timeFormat, setTimeFormat] = useState<TimeFormatDraft>(DEFAULT_TIME_FORMAT);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [policyWarning, setPolicyWarning] = useState<{
     resolve: (choice: PolicyWarningChoice) => void;
@@ -479,6 +514,7 @@ export function WorkPage() {
     if (work.data) {
       setNamePolicy(namePolicyDraft(work.data.translation_policy));
       setMeasurementPolicy(measurementPolicyDraft(work.data.translation_policy));
+      setTimeFormat(timeFormatDraft(work.data.translation_policy));
     }
   }, [work.data]);
 
@@ -563,8 +599,8 @@ export function WorkPage() {
   // Politique de traduction : choix local, a poser avant la pre-passe. Le
   // serveur efface la provenance heritee ; les decisions deja prises ne sont
   // pas re-tranchees (seules les entites non decidees sont rejouees).
-  // Chaque panneau enregistre la politique **complete** (noms + mesures) :
-  // sauvegarder l'un ne remet jamais l'autre a zero.
+  // Chaque panneau enregistre la politique **complete** (noms + mesures +
+  // heures) : sauvegarder l'un ne remet jamais l'autre a zero.
   const savePolicy = useMutation({
     mutationFn: () =>
       api<TranslationPolicy>(`/works/${workId}/translation-policy`, {
@@ -572,12 +608,14 @@ export function WorkPage() {
         body: JSON.stringify({
           ...namePolicyPayload(namePolicy),
           measurements: measurementPolicyPayload(measurementPolicy),
+          ...timeFormatPayload(timeFormat),
         }),
       }),
     onSuccess: (data) => {
       setError(null);
       setNamePolicy(namePolicyDraft(data));
       setMeasurementPolicy(measurementPolicyDraft(data));
+      setTimeFormat(timeFormatDraft(data));
       setSettingsOpen(false);
       invalidate();
     },
@@ -597,6 +635,7 @@ export function WorkPage() {
   function openTranslationSettings() {
     setNamePolicy(namePolicyDraft(detail.translation_policy));
     setMeasurementPolicy(measurementPolicyDraft(detail.translation_policy));
+    setTimeFormat(timeFormatDraft(detail.translation_policy));
     setSettingsOpen(true);
   }
 
@@ -1156,6 +1195,7 @@ export function WorkPage() {
 
   const savedNames = namePolicyDraft(detail.translation_policy);
   const savedMeasurements = measurementPolicyDraft(detail.translation_policy);
+  const savedTimeFormat = timeFormatDraft(detail.translation_policy);
   const nameSummary = NAME_POLICY_DIMENSIONS.map(
     (dimension) =>
       `${t(`work.name_policy.dimension.${dimension}`)}: ` +
@@ -1166,6 +1206,7 @@ export function WorkPage() {
       `${t(`work.measurement_policy.dimension.${dimension}`)}: ` +
       `${t(`work.measurement_policy.value.${savedMeasurements[dimension]}`)}`,
   ).join("; ");
+  const timeSummary = t(`work.time_format.value.${savedTimeFormat}`);
 
   return (
     <WorkLayout>
@@ -1358,6 +1399,12 @@ export function WorkPage() {
               {t("work.translation_settings.measurements_label")}
             </dt>
             <dd className="mt-0.5 text-ink-soft">{measurementSummary}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-ink-mute">
+              {t("work.translation_settings.times_label")}
+            </dt>
+            <dd className="mt-0.5 text-ink-soft">{timeSummary}</dd>
           </div>
         </dl>
         {detail.translation_policy.origin && (
@@ -1648,8 +1695,10 @@ export function WorkPage() {
         <TranslationSettingsDialog
           namePolicy={namePolicy}
           measurementPolicy={measurementPolicy}
+          timeFormat={timeFormat}
           onNamePolicy={setNamePolicy}
           onMeasurementPolicy={setMeasurementPolicy}
+          onTimeFormat={setTimeFormat}
           onSave={() => savePolicy.mutate()}
           onClose={() => setSettingsOpen(false)}
           saving={savePolicy.isPending}

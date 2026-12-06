@@ -54,13 +54,15 @@ class TranslationPolicyIn(BaseModel):
     """Politique de traduction en entree : sections optionnelles, fusionnees.
 
     Un champ absent (ou ``null``) conserve la valeur stockee. Un client legacy
-    qui n'envoie que les noms ne remet donc pas les mesures a ``original``.
+    qui n'envoie que les noms ne remet donc pas les mesures a ``original`` ni la
+    convention horaire a ``auto``.
     """
 
     characters: PolicyValue | None = None
     organizations: PolicyValue | None = None
     places: PolicyValue | None = None
     measurements: MeasurementPolicyIn | None = None
+    times: Literal["auto", "12h", "24h"] | None = None
 
 
 class TranslationPolicyOut(BaseModel):
@@ -70,6 +72,8 @@ class TranslationPolicyOut(BaseModel):
     organizations: PolicyValue = PolicyValue.AUTO
     places: PolicyValue = PolicyValue.AUTO
     measurements: MeasurementPolicyOut = Field(default_factory=MeasurementPolicyOut)
+    #: Convention horaire effective (``auto`` = resolue par la langue cible).
+    times: Literal["auto", "12h", "24h"] = "auto"
     origin: str | None = None
     origin_title: str | None = None
     #: Horodatage UTC de la derniere confirmation explicite (PUT reussi).

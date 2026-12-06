@@ -278,7 +278,7 @@ async def _relations_out(session: AsyncSession, work_id: str) -> list[WorkRelati
 async def _translation_policy_out(
     session: AsyncSession, work: WorkRow
 ) -> TranslationPolicyOut:
-    """Politique effective (noms ``auto`` et mesures ``original`` si NULL)."""
+    """Politique effective (noms ``auto``, mesures ``original``, heures ``auto`` si NULL)."""
     origin_title: str | None = None
     if work.translation_policy_origin:
         origin_work = await session.get(WorkRow, work.translation_policy_origin)
@@ -390,15 +390,16 @@ async def set_translation_policy(
     auth: EditorUser,
     session: DbSession,
 ) -> TranslationPolicyOut:
-    """Enregistre la politique de traduction (noms + mesures), tracee.
+    """Enregistre la politique de traduction (noms + mesures + heures), tracee.
 
     L'ecriture est locale : ``translation_policy_origin`` retombe a ``NULL``.
     Les sections absentes du PUT conservent leur valeur stockee. Les noms
     entrent dans le manifeste de pre-passe et dans la cle d'idempotence du
     nommage : un changement rejoue les entites **encore non decidees** (les
     decisions existantes ne sont jamais re-tranchees, invariant 2). Les mesures
-    entrent dans le ``context_hash`` de traduction : un changement invalide les
-    fenetres concernees au prochain rejeu (invariant 6).
+    et la convention horaire entrent dans le ``context_hash`` de traduction :
+    un changement invalide les fenetres concernees au prochain rejeu
+    (invariant 6).
     """
     work = await session.get(WorkRow, work_id)
     if work is None:
@@ -422,6 +423,8 @@ async def set_translation_policy(
             value = getattr(payload.measurements, measurement_dimension.value)
             if value is not None:
                 effective["measurements"][measurement_dimension.value] = value
+    if payload.times is not None:
+        effective["times"] = payload.times
     work.translation_policy = effective
     work.translation_policy_origin = None
     # Action explicite de l'utilisateur : la politique est confirmee, meme si
