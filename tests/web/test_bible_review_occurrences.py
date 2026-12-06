@@ -87,8 +87,8 @@ def _make_work() -> Work:
                 index=4,
                 title="Chapitre 4",
                 segments=[
-                    seg(4, 0, "Le code A%B est exact."),
-                    seg(4, 1, "Le code AxB est différent."),
+                    seg(4, 0, "Le code AxB est différent."),
+                    seg(4, 1, "Le code A%B est exact."),
                 ],
             ),
         ],
@@ -326,12 +326,23 @@ async def test_occurrences_scan_cap_sets_truncated(
 
 
 async def test_occurrences_prefilter_autoescapes_special_forms(
-    occurrence_harness: Harness,
+    occurrence_harness: Harness, monkeypatch
 ) -> None:
-    """Le préfiltre SQL traite `%` littéralement (pas un joker)."""
+    """Le préfiltre SQL traite `%` littéralement (pas un joker).
+
+    `AxB` précède `A%B` et le budget de lecture vaut une ligne : sans
+    `autoescape`, le LIKE élargi chargerait `AxB` en premier, l'automate le
+    rejetterait, et `A%B` ne serait jamais atteint. Le test prouve donc le
+    préfiltre, pas seulement la confirmation.
+    """
+    import factory.bible.occurrences as occurrences_mod
+
+    monkeypatch.setattr(occurrences_mod, "_OCCURRENCE_BATCH", 1)
+    monkeypatch.setattr(occurrences_mod, "OCCURRENCE_SCAN_CAP", 1)
     payload = await _occurrences(occurrence_harness, PCT_ID)
     assert payload["total"] == 1
-    assert [item["segment_id"] for item in payload["items"]] == [segment_id("w1", 4, 0)]
+    assert payload["truncated"] is False
+    assert [item["segment_id"] for item in payload["items"]] == [segment_id("w1", 4, 1)]
     assert payload["items"][0]["form"] == PCT
     assert payload["items"][0]["excerpt"][
         payload["items"][0]["match_start"] : payload["items"][0]["match_end"]

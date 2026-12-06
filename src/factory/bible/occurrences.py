@@ -228,7 +228,16 @@ async def find_occurrences(
     per_chapter_counts: dict[int, int] = {}
     scanned = 0
     while True:
-        rows = (await session.execute(base.limit(_OCCURRENCE_BATCH).offset(scanned))).all()
+        # Borne dure : au-delà du plafond, une sonde d'une ligne distingue un
+        # arrêt complet d'un arrêt anticipé (jamais de lecture d'un lot de plus).
+        if scanned >= OCCURRENCE_SCAN_CAP:
+            more = (
+                await session.execute(base.limit(1).offset(scanned))
+            ).first()
+            truncated = more is not None
+            break
+        batch = min(_OCCURRENCE_BATCH, OCCURRENCE_SCAN_CAP - scanned)
+        rows = (await session.execute(base.limit(batch).offset(scanned))).all()
         if not rows:
             break
         scanned += len(rows)
@@ -282,7 +291,7 @@ async def find_occurrences(
                     ),
                 )
             )
-        if truncated or len(rows) < _OCCURRENCE_BATCH:
+        if truncated or len(rows) < batch:
             break
         if scanned >= OCCURRENCE_SCAN_CAP:
             truncated = True
