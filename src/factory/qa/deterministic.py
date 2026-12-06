@@ -30,7 +30,13 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from typing import Literal
 
-from factory.context.alias_index import AliasIndex, AliasMatch
+from factory.bible import short_forms as _short_forms
+from factory.bible.short_forms import distinctive_tokens as _distinctive_tokens
+from factory.bible.short_forms import outermost_match_forms as _outermost_match_forms
+from factory.bible.short_forms import outermost_matches as _outermost_matches
+from factory.bible.short_forms import present_short_runs as _present_short_runs
+from factory.bible.short_forms import short_alias_present as _short_alias_present
+from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
     Window,
     _address_rules_a_date,
@@ -48,7 +54,6 @@ from factory.languages import (
     NumberQaRules,
     ProfileStatus,
     chinese_to_int,
-    form_uses_spaces,
     get_profile,
     normalize_language_code,
     ratio_bounds_registry,
@@ -82,6 +87,15 @@ from factory.qa.scripts import (
 
 # Types de segments traduits (author_note est conservé tel quel, non traduit).
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
+
+# Compatibilité des noms privés historiques de ce module (tests unitaires) :
+# les helpers vivent désormais dans `factory.bible.short_forms`, partagés avec
+# l'audit. Les alias gardent la surface interne de `deterministic`.
+_NAME_TOKEN_RE = _short_forms.NAME_TOKEN_RE
+_SHORT_RUN_MAX_TOKENS = _short_forms.SHORT_RUN_MAX_TOKENS
+_is_strict_short_form = _short_forms.is_strict_short_form
+_short_form_key = _short_forms.short_form_key
+_short_target_runs = _short_forms.short_target_runs
 
 # Bornes du ratio longueur par paire (source, cible) et par type. Le registre
 # est **construit depuis les profils cibles** (`QaProfile.ratio.bounds_by_source`,
@@ -770,53 +784,6 @@ def check_numbers(
     return _check("numbers", True, severity=severity)
 
 
-def _outermost_match_forms(matches: Sequence[AliasMatch]) -> list[AliasMatch]:
-    """Matchs les plus externes, en conservant la **forme** de chaque occurrence.
-
-    Même sémantique d'inclusion que `_outermost_matches` : seuls les matchs
-    **strictement inclus** dans un match de portée plus grande sont supprimés ;
-    les occurrences autonomes restent contrôlées, deux entités de portée **égale**
-    sur le même span ne se suppriment pas l'une l'autre, un chevauchement partiel
-    n'est pas une inclusion et est conservé. Déduplication par couple
-    (entité, forme) dans l'ordre d'apparition : une même entité peut donc porter
-    plusieurs formes dans un segment (forme canonique **et** alias court).
-    """
-    kept: list[AliasMatch] = []
-    seen: set[tuple[str, str]] = set()
-    for match in matches:
-        match_len = match.end - match.start
-        if any(
-            other.end - other.start > match_len
-            and other.start <= match.start
-            and other.end >= match.end
-            for other in matches
-        ):
-            continue
-        key = (match.entity_id, match.form)
-        if key not in seen:
-            seen.add(key)
-            kept.append(match)
-    return kept
-
-
-def _outermost_matches(matches: Sequence[AliasMatch]) -> list[str]:
-    """Entités des matchs, en ignorant les alias **inclus** dans un plus long.
-
-    Seuls les matchs **strictement inclus** dans un match de portée plus grande
-    sont supprimés. Les occurrences autonomes du même alias restent contrôlées ;
-    deux entités de portée **égale** sur le même span ne se suppriment pas l'une
-    l'autre ; un chevauchement partiel n'est pas une inclusion et est conservé.
-    Déduplication dans l'ordre d'apparition.
-    """
-    kept: list[str] = []
-    seen: set[str] = set()
-    for match in _outermost_match_forms(matches):
-        if match.entity_id not in seen:
-            seen.add(match.entity_id)
-            kept.append(match.entity_id)
-    return kept
-
-
 def _outermost_entities(alias_index: AliasIndex, text: str) -> list[str]:
     """Entités présentes dans `text`, en ignorant les alias **inclus** dans un plus long.
 
@@ -827,161 +794,6 @@ def _outermost_entities(alias_index: AliasIndex, text: str) -> list[str]:
     ferait échouer le contrôle sur une traduction légitime du nom long.
     """
     return _outermost_matches(alias_index.detect(text))
-
-
-#: Jetons alphabétiques Unicode (lettres seules) d'une forme cible.
-_NAME_TOKEN_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
-
-
-def _distinctive_tokens(form: str, rules: NameQaRules) -> list[str]:
-    """Jetons distinctifs d'une forme cible (repli générique, profil-driven).
-
-    Script à espaces : mots pleins hors ``stopwords`` et au-delà de
-    ``min_distinctive_len`` ; à défaut, mots de deux lettres au moins. Script
-    sans espaces (CJK) : la forme entière est le jeton (la correspondance y est
-    déjà une sous-chaîne normalisée). Un profil inconnu n'a ni stopwords ni
-    seuil surchargé : les jetons longs restent un repli sûr.
-    """
-    normalized = term_check.normalize(form)
-    if not form_uses_spaces(form):
-        return [normalized] if normalized else []
-    tokens = [
-        token
-        for token in _NAME_TOKEN_RE.findall(normalized)
-        if token not in rules.stopwords
-    ]
-    distinctive = [token for token in tokens if len(token) >= rules.min_distinctive_len]
-    if distinctive:
-        return distinctive
-    return [token for token in tokens if len(token) >= 2]
-
-
-#: Nombre maximal de jetons d'un run court : une "forme courte" ne s'étend pas
-#: sur une longue énumération ; borne le coût sur les formes cibles très longues.
-_SHORT_RUN_MAX_TOKENS = 8
-
-
-def _short_form_key(form: str) -> str:
-    """Clé compacte d'une forme source, pour comparer les longueurs.
-
-    NFC (formes composées/décomposées équivalentes), casse repliée, diacritiques
-    retirés, puis seuls les caractères alphanumériques conservés : les variantes
-    d'espacement, de trait d'union, d'apostrophe ou d'accentuation d'un même nom
-    partagent la même clé. Un alias strictement plus court doit l'être aussi sur
-    cette clé, sinon une simple variante orthographique ouvrirait la tolérance.
-    """
-    text = unicodedata.normalize("NFC", form).casefold()
-    decomposed = unicodedata.normalize("NFD", text)
-    return "".join(
-        char
-        for char in decomposed
-        if not unicodedata.combining(char) and char.isalnum()
-    )
-
-
-def _is_strict_short_form(source_form: str, canonical_form: str) -> bool:
-    """`source_form` est un alias **strictement plus court** que la forme canonique.
-
-    Comparaison sur une clé compacte (`_short_form_key`) : casse, espaces,
-    traits d'union, apostrophes, accents et normalisation Unicode ne créent pas
-    une fausse différence de longueur. Une mention de la forme canonique
-    complète, ou d'un alias de longueur égale ou supérieure, n'ouvre **pas** la
-    tolérance de forme courte : le rappel sur les mentions explicites du nom
-    complet reste inchangé.
-    """
-    short = _short_form_key(source_form)
-    canonical = _short_form_key(canonical_form)
-    return 0 < len(short) < len(canonical)
-
-
-def _short_target_runs(target_form: str, rules: NameQaRules) -> list[str]:
-    """Bords contigus (préfixe/suffixe) de la forme cible, au moins deux mots pleins.
-
-    Un run est un **bord littéral** de la forme décidée : une suite contiguë de
-    ses jetons, préfixe ou suffixe, jamais un assemblage de jetons disjoints ni
-    une forme inventée. Il doit porter au moins deux jetons hors ``stopwords`` :
-    un bord fait uniquement de mots-outils ne suffit pas. Les séparateurs
-    internes (virgule, trait d'union, apostrophe) sont conservés par la tranche
-    de la forme normalisée. La longueur d'un run est bornée par
-    ``_SHORT_RUN_MAX_TOKENS``, ce qui borne aussi leur nombre (une forme courte
-    ne couvre pas une longue énumération). Un profil cible sans ``stopwords`` (non calibré) ou une forme
-    cible à script sans espaces (CJK) ne produit aucun run : le comportement
-    strict reste en vigueur, aucune règle de langue n'est inventée.
-    """
-    normalized = term_check.normalize(target_form)
-    if not rules.stopwords or not form_uses_spaces(target_form):
-        return []
-    tokens = [
-        (m.start(), m.end(), m.group(0))
-        for m in _NAME_TOKEN_RE.finditer(normalized)
-    ]
-    count = len(tokens)
-    if count < 2:
-        return []
-    runs: list[str] = []
-    seen: set[str] = set()
-    last_length = min(count - 1, _SHORT_RUN_MAX_TOKENS)
-    for length in range(2, last_length + 1):
-        for start_index in (0, count - length):
-            window = tokens[start_index : start_index + length]
-            if (
-                sum(1 for _, _, token in window if token not in rules.stopwords)
-                < 2
-            ):
-                continue
-            run = normalized[window[0][0] : window[-1][1]]
-            if run not in seen:
-                seen.add(run)
-                runs.append(run)
-    return runs
-
-
-def _present_short_runs(
-    decision: TermDecision,
-    entity: Entity | None,
-    text: str,
-    target_language: str,
-    mode: term_check.MatchMode,
-    rules: NameQaRules,
-    source_forms: Sequence[str],
-) -> list[str]:
-    """Runs courts présents, si le source n'emploie que des alias **plus courts**.
-
-    La tolérance exige que **toutes** les formes source matchées soient
-    strictement plus courtes que la forme canonique : une mention complète (ou
-    un alias de longueur égale/supérieure) garde le comportement strict, même
-    si un alias court figure aussi dans le segment. Condition **cible** : un
-    bord contigu de la forme décidée (préfixe/suffixe, au moins deux mots
-    pleins) est présent selon le mode de l'entité. Aucune autre tolérance.
-    """
-    if entity is None or not source_forms:
-        return []
-    if not all(
-        _is_strict_short_form(form, entity.canonical_form) for form in source_forms
-    ):
-        return []
-    return [
-        run
-        for run in _short_target_runs(decision.target_form, rules)
-        if term_check.term_present(run, text, mode, target_language=target_language)
-    ]
-
-
-def _short_alias_present(
-    decision: TermDecision,
-    entity: Entity | None,
-    text: str,
-    target_language: str,
-    mode: term_check.MatchMode,
-    rules: NameQaRules,
-    source_forms: Sequence[str],
-) -> bool:
-    """Un bord court de la forme cible est admis si le source a raccourci le nom."""
-    return bool(
-        _present_short_runs(
-            decision, entity, text, target_language, mode, rules, source_forms
-        )
-    )
 
 
 def _name_present(

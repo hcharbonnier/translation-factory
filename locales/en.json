@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T18:08:17.760Z",
+  "generated_at": "2026-12-06T21:04:26.820Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4272,13 +4272,13 @@
       "help": "audit.findings"
     },
     "audit.severity.blocking": {
-      "text": "Blocking · re-translated",
-      "context": "Severity badge for a finding that reopens the paragraph it targets.",
+      "text": "Blocking",
+      "context": "Severity badge for a finding that the audit may re-translate when you run it; the live findings table itself does not re-translate anything.",
       "help": "audit.findings"
     },
     "audit.severity.warning": {
-      "text": "Warning · reported",
-      "context": "Severity badge for a finding that is reported without rewriting anything.",
+      "text": "Warning",
+      "context": "Severity badge for a finding that is reported only, never rewritten.",
       "help": "audit.findings"
     },
     "audit.history.title": {
@@ -8629,7 +8629,7 @@
     },
     "audit.findings": {
       "title": "Findings",
-      "plain": "The list of anomalies found, with the passage concerned. Blocking findings tied to a paragraph are re-translated by the audit; warnings are reported only. Fixing terminology in the glossary still applies the correction everywhere.",
+      "plain": "The findings table is a live preview recomputed when the page loads; it does not re-translate anything. When you run the audit, blocking findings tied to a paragraph are re-translated in bounded rounds, and warnings are only reported. The history table shows the persisted status of each finding: Open, Reported, Repaired or Remaining. Fixing terminology in the glossary still applies the correction everywhere.",
       "steps": [],
       "technical": "",
       "warning": "",

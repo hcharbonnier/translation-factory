@@ -18,6 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.audit import style
 from factory.audit.findings import AuditFinding, AuditResult
+from factory.bible.short_forms import (
+    outermost_match_forms,
+    present_short_runs,
+    single_distinctive_edge_runs,
+)
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
     Window,
@@ -113,6 +118,19 @@ def check_term_variants(
     `visible_entities` les entités révélées au chapitre (prompt et QA) — sans
     quoi une décision future ou un alias non encore révélé produirait un faux
     écart. Par défaut (appels historiques) : toutes les décisions, sans filtre.
+
+    **Tolérance alias court** (même règle que la QA des noms, FP mesuré sur
+    `w001`) : le matcher conserve la **forme** de chaque occurrence externe
+    (`outermost_match_forms`). Lorsque **toutes** les formes source matchées
+    sont des alias **strictement plus courts** que la forme canonique de
+    l'entité, un bord contigu de la forme cible portant au moins deux mots
+    pleins est admis (`Li Yao` pour `Li Yao le Vautour`, `Peng Hai` pour
+    `Peng Hai, la Lame démoniaque`). Le cas d'un nom cible à deux mots pleins
+    rendu par un seul bord (`Fédération` pour `Fédération de Xingyao`) est admis
+    par `single_distinctive_edge_runs`, sous la même garde stricte et seulement
+    si la forme cible porte au moins trois jetons. Une mention de la forme
+    canonique complète, ou d'un alias de longueur égale ou supérieure, garde le
+    comportement strict : l'inversion et l'omission restent `blocking`.
     """
     decision_by_entity = (
         dict(decisions)
@@ -124,6 +142,7 @@ def check_term_variants(
     aliases_by_entity: dict[str, list[str]] = {}
     for a in bible.aliases:
         aliases_by_entity.setdefault(a.entity_id, []).append(a.alias_form)
+    name_rules = get_profile(target_language).qa.names
     findings: list[AuditFinding] = []
     for seg in segments:
         if seg.type not in TRANSLATED_TYPES:
@@ -131,18 +150,27 @@ def check_term_variants(
         fr = translations.get(seg.id)
         if fr is None:
             continue
-        entity_ids = alias_index.entities_in(seg.source_text)
-        if visible_entities is not None:
-            entity_ids &= visible_entities
-        for entity_id in entity_ids:
+        forms_by_entity: dict[str, list[str]] = {}
+        for match in outermost_match_forms(alias_index.detect(seg.source_text)):
+            if visible_entities is not None and match.entity_id not in visible_entities:
+                continue
+            forms_by_entity.setdefault(match.entity_id, []).append(match.form)
+        for entity_id, source_forms in forms_by_entity.items():
             decision = decision_by_entity.get(entity_id)
             if decision is None:
                 continue
             entity = entity_by_id.get(entity_id)
             mode = term_check.mode_for(entity.type if entity is not None else None)
-            if not term_check.term_present(
+            full_present = term_check.term_present(
                 decision.target_form, fr, mode, target_language=target_language
-            ):
+            )
+            short_runs = present_short_runs(
+                decision, entity, fr, target_language, mode, name_rules, source_forms
+            )
+            single_runs = single_distinctive_edge_runs(
+                decision, entity, fr, target_language, mode, name_rules, source_forms
+            )
+            if not full_present and not short_runs and not single_runs:
                 findings.append(
                     AuditFinding(
                         kind="term_variant",
@@ -153,10 +181,11 @@ def check_term_variants(
                 )
                 continue
             others = tuple(f for f in decided_forms if f != decision.target_form)
+            covered_short = (*short_runs, *single_runs)
             strays = term_check.find_stray_forms(
                 decision.target_form,
                 fr,
-                others,
+                (*others, *covered_short),
                 target_language=target_language,
                 mode=mode,
                 alias_forms=tuple(aliases_by_entity.get(entity_id, ())),
