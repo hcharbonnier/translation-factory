@@ -80,6 +80,9 @@ def _handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
+    # --- Traduction (M2) ---
+    if "correcteur bilingue" in system:
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
     if "guide de style" in system and "traducteur littéraire" not in system:
         return json.dumps(
             {
@@ -99,9 +102,6 @@ def _handler(model: str, body: dict) -> str:
         return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
-    # --- Traduction (M2) ---
-    if "correcteur bilingue" in system:
-        return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
     if "Réparation ciblée" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
         return json.dumps(
