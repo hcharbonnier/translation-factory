@@ -567,10 +567,13 @@ class JobManager:
         # `pending` est accepté : une pause demandée avant le démarrage de
         # l'exécuteur empêche ce démarrage (voir `_mark_running`).
         job = await self._transition_status(job_id, "paused", expected=("pending", "running"))
-        if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
-            if job.workflow_id is not None:
-                await self._temporal.pause(self._workflow_id(job))
-            # Sinon le workflow n'a jamais été lancé : la pause bloque son départ.
+        if (
+            self._uses_temporal(job.stage, job.params)
+            and self._temporal is not None
+            and job.workflow_id is not None
+        ):
+            await self._temporal.pause(self._workflow_id(job))
+        # Sinon le workflow n'a jamais été lancé : la pause bloque son départ.
         await self._emit(job.work_id, {"kind": "job.paused", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
@@ -1068,10 +1071,10 @@ class JobManager:
                     children[stage] = final_child.id
                     results[stage] = {"job_id": final_child.id, "status": "done"}
                     child_result = final_child.result or {}
-                    try:
-                        model_switches += int(child_result.get("model_switches") or 0)
-                    except (TypeError, ValueError):
-                        pass
+                    with contextlib.suppress(TypeError, ValueError):
+                        model_switches += int(
+                            child_result.get("model_switches") or 0
+                        )
                     drift = child_result.get("model_drift")
                     if isinstance(drift, list):
                         model_drift.extend(drift)
