@@ -348,7 +348,7 @@ describe("source occurrences", () => {
     expect(screen.getByText("Ch. 1")).toBeTruthy();
     expect(screen.getByText("segment 1")).toBeTruthy();
     expect(screen.getByText("La famille Lin arriva.")).toBeTruthy();
-    expect(screen.getByText("accepted")).toBeTruthy();
+    expect(screen.getByText("retained")).toBeTruthy();
     expect(screen.getByText("flagged")).toBeTruthy();
 
     const marks = Array.from(document.querySelectorAll("mark"));
@@ -438,8 +438,8 @@ describe("entity and gender filters", () => {
     ).toBe(true);
 
     expect(screen.getByText("Ghost")).toBeTruthy();
-    expect(screen.getByText("Place")).toBeTruthy();
-    expect(screen.getByText("Group")).toBeTruthy();
+    expect(screen.queryByText("Place")).toBeNull();
+    expect(screen.queryByText("Group")).toBeNull();
     expect(screen.queryByText("Lin")).toBeNull();
     expect(screen.queryByText("Sword")).toBeNull();
 
@@ -447,8 +447,9 @@ describe("entity and gender filters", () => {
     await waitFor(() =>
       expect(screen.getByTestId("url").textContent).toBe("gender=unknown"),
     );
+    expect(screen.getByText("Place")).toBeTruthy();
     expect(screen.getByText("Group")).toBeTruthy();
-    expect(screen.queryByText("Ghost")).toBeNull();
+    expect(screen.getByText("Ghost")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Undefined gender only" }));
     await waitFor(() => expect(screen.getByTestId("url").textContent).toBe(""));
