@@ -1110,19 +1110,25 @@ class JobManager:
         recovered: list[int] = []
         async with self._session_factory() as session:
             for job_id, _workflow_id, is_sequence, stage in pending:
-                row = await session.get(Job, job_id)
-                if row is None or row.status not in ACTIVE_STATUSES or row.id in self._tasks:
+                fresh = await session.get(Job, job_id)
+                if (
+                    fresh is None
+                    or fresh.status not in ACTIVE_STATUSES
+                    or fresh.id in self._tasks
+                ):
                     continue
-                if row.triggered_by == CLI_TRIGGERED_BY:
+                if fresh.triggered_by == CLI_TRIGGERED_BY:
                     continue
-                row.status = "failed"
+                fresh.status = "failed"
                 if is_sequence:
                     suffix = f" à l'étape `{stage}`" if stage else ""
-                    row.error = f"séquence interrompue{suffix} (redémarrage de l'application)"
+                    fresh.error = (
+                        f"séquence interrompue{suffix} (redémarrage de l'application)"
+                    )
                 else:
-                    row.error = "interrompu (redémarrage de l'application)"
-                row.finished_at = utcnow()
-                recovered.append(row.id)
+                    fresh.error = "interrompu (redémarrage de l'application)"
+                fresh.finished_at = utcnow()
+                recovered.append(fresh.id)
             await session.commit()
         return recovered
 
