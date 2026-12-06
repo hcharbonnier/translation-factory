@@ -52,8 +52,25 @@ function choiceValue(selection: ModelPlanSelection | null): string {
 function decodeChoice(value: string): ModelPlanSelection | null {
   if (!value) return null;
   const split = value.indexOf(":");
-  if (split === -1) return null;
   return { backend_id: value.slice(0, split), model: value.slice(split + 1) };
+}
+
+/** Corps projete, identique pour l'apercu et le PUT (cle d'apercu stable). */
+function planBody(
+  plan: ModelPlan,
+  selections: Record<string, ModelPlanSelection | null>,
+  overrides: Record<string, boolean>,
+): ModelPlanInput {
+  return {
+    slots: Object.fromEntries(
+      plan.slots.map((slot) => [slot.id, selections[slot.id] ?? null]),
+    ),
+    overrides: Object.fromEntries(
+      Object.entries(overrides)
+        .filter(([, value]) => value)
+        .sort(([left], [right]) => left.localeCompare(right)),
+    ),
+  };
 }
 
 function compatibilityTone(compat: ReasoningCompatibility): "ok" | "warn" | "danger" {
@@ -105,8 +122,12 @@ export function ModelPlanTab({
   const [applyResult, setApplyResult] = useState<ModelPlanApply | null>(null);
   // Apercu **non persistant** du plan projete : source de verite des
   // avertissements « live » (famille, toggle, conflits de role projetes) tant
-  // que les changements ne sont pas enregistres.
-  const [previewView, setPreviewView] = useState<ModelPlan | null>(null);
+  // que les changements ne sont pas enregistres. La signature du corps empeche
+  // d'afficher l'apercu d'un choix precedent pendant le debounce.
+  const [previewState, setPreviewState] = useState<{
+    signature: string;
+    view: ModelPlan;
+  } | null>(null);
   // Sequence de requete : une reponse tardive d'un ancien choix est ignoree.
   const previewSeq = useRef(0);
   // Erreurs du pre-vol d'impact (une par role refuse), affichees pres du bouton
@@ -138,28 +159,22 @@ export function ModelPlanTab({
     if (!plan.data) return;
     if (!dirty) {
       previewSeq.current += 1;
-      setPreviewView(null);
+      setPreviewState(null);
       return;
     }
-    const body: ModelPlanInput = {
-      slots: Object.fromEntries(
-        plan.data.slots.map((slot) => [slot.id, selections[slot.id] ?? null]),
-      ),
-      overrides: Object.fromEntries(
-        Object.entries(overrides).filter(([, value]) => value),
-      ),
-    };
+    const body = planBody(plan.data, selections, overrides);
+    const signature = JSON.stringify(body);
     const requestId = previewSeq.current + 1;
     previewSeq.current = requestId;
-    // Pas d'avertissement d'un choix precedent pendant le debounce.
-    setPreviewView(null);
     const timer = setTimeout(() => {
       void api<ModelPlan>("/llm/model-plan/preview", {
         method: "POST",
         body: JSON.stringify(body),
       })
         .then((data) => {
-          if (previewSeq.current === requestId) setPreviewView(data);
+          if (previewSeq.current === requestId) {
+            setPreviewState({ signature, view: data });
+          }
         })
         .catch((err) => {
           if (previewSeq.current === requestId) {
@@ -400,11 +415,17 @@ export function ModelPlanTab({
 
   // Tant que le plan local n'est pas enregistre, l'apercu (ou son repli local
   // instantane) fait foi ; une fois enregistre, la vue persistee suffit.
+  const previewSignature = plan.data
+    ? JSON.stringify(planBody(plan.data, selections, overrides))
+    : "";
+  const previewView =
+    dirty && previewState?.signature === previewSignature
+      ? previewState.view
+      : null;
   const activeWarnings: ModelPlanWarning[] = dirty
     ? mergeWarnings(previewView?.warnings ?? [], localToggleWarnings())
     : (plan.data?.warnings ?? []);
-  const displayView: ModelPlan | null =
-    (dirty && previewView ? previewView : plan.data) ?? null;
+  const displayView: ModelPlan | null = previewView ?? plan.data ?? null;
   const warningsBySlot = (slotId: string): ModelPlanWarning[] =>
     activeWarnings.filter((warning) => warning.slot_id === slotId);
   const globalWarnings: ModelPlanWarning[] = activeWarnings.filter(

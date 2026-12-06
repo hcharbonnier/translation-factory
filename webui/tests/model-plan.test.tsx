@@ -464,7 +464,18 @@ describe("Model plan tab", () => {
   });
 
   it("shows the on/off-only badge and warning on selection, before save", async () => {
-    const { calls } = mockApi(defaultState());
+    const preview = basePlan();
+    preview.warnings = [
+      {
+        code: "reasoning_toggle_unbounded",
+        severity: "warning",
+        slot_id: "translator",
+        role: null,
+        message: "backend toggle preview",
+        guidance: "backend guidance",
+      },
+    ];
+    const { calls } = mockApi(defaultState({ previewResponse: preview }));
     setup();
 
     await screen.findByText("Translation");
@@ -493,12 +504,19 @@ describe("Model plan tab", () => {
     expect(
       calls.some((call) => call.method === "PUT" && call.path === "/api/llm/model-plan"),
     ).toBe(false);
-    const preview = calls.find(
+    const previewCall = calls.find(
       (call) => call.method === "POST" && call.path === "/api/llm/model-plan/preview",
     );
-    expect(preview?.body?.slots).toMatchObject({
+    expect(previewCall?.body?.slots).toMatchObject({
       translator: { backend_id: "b1", model: "qwen/qwen3-toggle" },
     });
+
+    // Le toggle est fusionne avec l'avertissement backend (meme code + slot) :
+    // un seul avertissement, sans doublon local/backend.
+    expect(await screen.findByText("backend toggle preview")).toBeTruthy();
+    expect(
+      screen.getAllByText("on/off only: thinking ON is unbounded"),
+    ).toHaveLength(1);
 
     // Un modele budget affiche « hard bound » : le vocabulaire distingue les
     // trois natures de borne, jamais un toggle « borne ».

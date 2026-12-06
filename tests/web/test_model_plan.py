@@ -380,6 +380,37 @@ async def test_preview_surfaces_projected_role_conflicts_before_save(
         assert await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY) is None
 
 
+async def test_preview_reports_unavailable_selection_without_persisting(
+    client: httpx.AsyncClient, app: Any
+) -> None:
+    """Une selection supprimee est signalee en erreur par l'apercu, sans ecriture."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(client, headers, backend_id, "m/gone")
+    deleted = await client.delete(
+        f"/api/llm/backends/{backend_id}/models/m/gone", headers=headers
+    )
+    assert deleted.status_code == 200, deleted.text
+
+    preview = await _preview_plan(
+        client, headers, {"judge": _selection(backend_id, "m/gone")}
+    )
+    assert preview.status_code == 200, preview.text
+    unavailable = [
+        warning
+        for warning in preview.json()["warnings"]
+        if warning["code"] == "selection_unavailable"
+    ]
+    assert len(unavailable) == 1
+    assert unavailable[0]["severity"] == "error"
+    assert unavailable[0]["slot_id"] == "judge"
+
+    assert (await _plan(client, headers))["slots"][0]["selected"] is None
+    async with app.state.session_factory() as session:
+        assert await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY) is None
+
+
 async def test_preview_rejects_unknown_slot_or_override(client: httpx.AsyncClient) -> None:
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
