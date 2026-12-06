@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T15:31:11.786Z",
+  "generated_at": "2026-12-06T16:01:03.619Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3694,6 +3694,26 @@
     "review.empty": {
       "text": "No paragraph in this chapter.",
       "context": "Message shown in the table of the review screen when the selected chapter contains no paragraph.",
+      "help": "review"
+    },
+    "review.filter.flagged_only": {
+      "text": "Flagged only",
+      "context": "Label of the checkbox that filters the paragraph table of the review screen to flagged translations only.",
+      "help": "review"
+    },
+    "review.filter.flagged_count": {
+      "text": "{count} flagged",
+      "context": "Badge shown next to the flagged-only checkbox, giving the number of flagged paragraphs in the selected chapter.",
+      "help": "review"
+    },
+    "review.filter.empty": {
+      "text": "No flagged paragraph in this chapter.",
+      "context": "Message shown in the paragraph table of the review screen when the flagged-only filter is active but no paragraph of the selected chapter is flagged.",
+      "help": "review"
+    },
+    "review.filter.clear": {
+      "text": "Show all paragraphs",
+      "context": "Button in the empty filtered table of the review screen that clears the flagged-only filter and shows every paragraph again.",
       "help": "review"
     },
     "review.notes.title": {
