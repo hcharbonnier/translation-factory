@@ -388,11 +388,12 @@ vers le plan. Le plan ne remplace pas cet éditeur : il propage le couple backen
   `reasoning_toggle_unbounded` est **masqué** quand le slot force `thinking: off` (borne dure).
 - Contrat et tests dans `tests/unit/test_model_plan.py` (tri-état par défaut, projection
   Inherit/On/Off, borne Off), `tests/web/test_model_plan.py` (aperçu non persistant, conflits
-  projetés, apply Off/On/Inherit, héritage seconde chance, plan v1 toléré, bump unique), et
-  côté UI `webui/tests/model-plan.test.tsx` (tri-état persisté, aperçu live dont thinking seul,
-  badge `on/off only`, debounce/race) et `webui/tests/models-roles-advanced.test.tsx` (onglet
-  « Rôles » retiré, vue dédiée depuis le plan, édition par rôle) ; survol du jalon dans
-  `docs/CHECKLIST.md` §9.
+  projetés, apply Off/On/Inherit, héritage seconde chance, plans v1/v2 tolérés, mapping
+  `translator`→`main`, bump unique), et
+  côté UI `webui/tests/model-plan.test.tsx` (2 slots + seconde chance, tri-état persisté,
+  aperçu live dont thinking seul, badge `on/off only`, debounce/race) et
+  `webui/tests/models-roles-advanced.test.tsx` (onglet « Rôles » retiré, vue dédiée depuis
+  le plan, édition par rôle) ; survol du jalon dans `docs/CHECKLIST.md` §9.
 
 ## 9. Points d'attention
 
