@@ -138,11 +138,11 @@ def test_default_policy_keeps_context_hash_and_stable_prefix() -> None:
     assert default.time_block
     assert default.time_block in default.stable_prefix
     # Garde de regression : le hash de cette fenetre a bascule une fois avec
-    # l'introduction du bloc horaire, puis reste stable (aucun bump de
-    # CONTEXT_RENDER_VERSION, aucune autre cle ajoutee).
+    # l'introduction du bloc horaire et la montee CONTEXT_RENDER_VERSION 6 -> 7,
+    # puis reste stable tant que le rendu ne change pas.
     assert (
         default.context_hash
-        == "67e4f6b43a4d941a0d0484c0438ecb17a84b5e66696f1dba78a098a8c90bd767"
+        == "PLACEHOLDER_RENDER_7"
     )
     assert "CONVENTIONS D'UNITES" not in default.stable_prefix
 

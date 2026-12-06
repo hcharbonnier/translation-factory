@@ -250,12 +250,13 @@ def times_for(policy: Mapping[str, Any] | None) -> str:
     return normalize_times(normalize_policy(policy).get("times"))
 
 
-def resolve_time_format(policy: Mapping[str, Any] | None, target_language: str) -> str:
+def resolve_time_format(policy: Mapping[str, Any] | None, target_language: str | None) -> str:
     """Format horaire effectif : choix explicite, sinon profil de la cible.
 
     Le profil porte la convention par defaut de la langue cible (anglais :
     ``12h``, autres profils enregistres : ``24h``). Une valeur de profil
-    inattendue ou un profil inconnu retombe sur ``24h`` (repli sur).
+    inattendue, une langue cible absente/vide ou un profil inconnu retombe sur
+    ``24h`` (repli sur).
     """
     setting = times_for(policy)
     if setting != TimeFormat.AUTO.value:
@@ -413,7 +414,7 @@ def policy_payload(policy: Mapping[str, Any] | None) -> dict[str, str]:
 
 
 def time_policy_block(
-    policy: Mapping[str, Any] | None, target_language: str
+    policy: Mapping[str, Any] | None, target_language: str | None
 ) -> str:
     """Bloc de convention horaire, contraignant, injecte au traducteur.
 
@@ -424,15 +425,9 @@ def time_policy_block(
     setting = times_for(policy)
     resolved = resolve_time_format(policy, target_language)
     if resolved == TimeFormat.HOUR_12.value:
-        format_line = (
-            "format 12 heures avec AM/PM (par exemple 2:30 PM), chiffres "
-            "obligatoires"
-        )
+        format_line = "12 heures, chiffres avec AM/PM (par exemple 2:30 PM)"
     else:
-        format_line = (
-            "format 24 heures avec deux-points (par exemple 14:30), chiffres "
-            "obligatoires"
-        )
+        format_line = "24 heures, chiffres avec deux-points (par exemple 14:30)"
     origin = (
         "automatique, deduite du profil de la langue cible"
         if setting == TimeFormat.AUTO.value
@@ -441,10 +436,11 @@ def time_policy_block(
     return "\n".join(
         [
             "== CONVENTIONS HORAIRES (contraignantes pour cette oeuvre) ==",
-            f"Format des heures : {format_line} ({origin}).",
+            f"Format effectif : {format_line} ({origin}).",
             "Regles :",
             "1. Ecris toujours une heure avec des chiffres, jamais en toutes lettres.",
-            "2. Une heure du texte source ecrite en mots doit etre rendue en chiffres.",
+            "2. Une heure du texte source ecrite en mots (par exemple deux heures et "
+            "demie, midi) doit etre rendue en chiffres.",
             "3. Le guide de style et la typographie peuvent ajuster les espaces, "
             "mais les chiffres sont obligatoires.",
         ]

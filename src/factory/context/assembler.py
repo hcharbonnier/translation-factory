@@ -89,7 +89,11 @@ LAST_LINES_LIMIT = 3
 #   montent **cumulativement** dans cette version — la re-traduction est groupée
 #   en fin de campagne, aucun changement intermédiaire n'a besoin d'une clé
 #   distincte.
-CONTEXT_RENDER_VERSION = 6
+# : 7 = convention horaire (06/12) : bloc toujours injecté au traducteur (règle
+#   universelle des heures en chiffres), donc tout le préfixe stable change.
+#   Montée de rendu explicite en plus de la clé `times` du `context_hash` ;
+#   `scene_prefix` et le juge restent sans ce bloc.
+CONTEXT_RENDER_VERSION = 7
 
 #: Budget de base du résumé de l'œuvre dans le préfixe stable (caractères).
 #:
@@ -818,7 +822,8 @@ def _build_prefix_parts(
     """Préfixe stable sous **budget de tokens** (D-8) : dégradation visible.
 
     `budget_tokens` peut etre reduit pour reserver la place d'un bloc
-    contraignant ajoute au prefixe (conventions de mesures).
+    contraignant ajoute au prefixe (conventions de mesures et convention
+    horaire).
 
     Quatre composantes : guide de style (jamais dégradé), résumé de série,
     résumé de l'œuvre, noyau de bible. Au-delà de `PREFIX_BUDGET_TOKENS`, la

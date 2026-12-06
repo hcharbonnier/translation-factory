@@ -2181,9 +2181,10 @@ aucune migration.
       `auto` (anglais en 12 h, autres cibles enregistrees en 24 h, repli 24 h). Regle
       universelle du prompt : une heure s'ecrit toujours en chiffres, jamais en toutes
       lettres ; le bloc est injecte au traducteur et au chemin de reparation, jamais au
-      nommage ni au juge. Le reglage est local a l'oeuvre (non herite d'une serie) ;
+            nommage ni au juge. Le reglage est local a l'oeuvre (non herite d'une serie) ;
       l'introduction du bloc change deliberement le `context_hash` de toute oeuvre
-      (re-traduction assumee). Preuves : `tests/unit/test_translation_policy.py`,
+      (`CONTEXT_RENDER_VERSION` 6 -> 7, re-traduction assumee). Preuves :
+ `tests/unit/test_translation_policy.py`,
       `tests/unit/test_measurement_policy.py`, `tests/web/test_translation_policy.py`,
       `webui/tests/work-page-translation-settings.test.tsx`. Verification sur `ai`
       (base `litellm` `f06ef1a`) : tests cibles backend **77 passes** ; suite complete

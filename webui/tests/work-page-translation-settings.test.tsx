@@ -9,6 +9,8 @@ import { I18nProvider, SimpleModeProvider } from "../src/i18n";
 import {
   DEFAULT_TIME_FORMAT,
   timeFormatChanged,
+  timeFormatDraft,
+  timeFormatPayload,
 } from "../src/pages/timeFormat";
 import { WorkPage } from "../src/pages/WorkPage";
 
@@ -98,7 +100,10 @@ interface RecordedCall {
   body: unknown;
 }
 
-function setup(initial: WorkDetail): { calls: RecordedCall[]; work: WorkDetail } {
+function setup(
+  initial: WorkDetail,
+  { role = "admin" }: { role?: "admin" | "reader" } = {},
+): { calls: RecordedCall[]; work: WorkDetail } {
   const work = initial;
   const calls: RecordedCall[] = [];
   vi.stubGlobal(
@@ -116,7 +121,7 @@ function setup(initial: WorkDetail): { calls: RecordedCall[]; work: WorkDetail }
         return json({
           id: 1,
           username: "tester",
-          role: "admin",
+          role,
           is_active: true,
           must_change_password: false,
           created_at: "2026-01-01T00:00:00Z",
@@ -280,7 +285,12 @@ it("saves a 12-hour clock time choice and shows it in the summary", async () => 
   expect(await screen.findByText(/^12-hour$/i)).toBeTruthy();
 });
 
-it("detects an unsaved clock time change", () => {
+it("drafts, payloads and detects an unsaved clock time change", () => {
+  expect(timeFormatDraft(null)).toBe(DEFAULT_TIME_FORMAT);
+  expect(timeFormatDraft(undefined)).toBe(DEFAULT_TIME_FORMAT);
+  expect(timeFormatDraft(DEFAULT_POLICY)).toBe("auto");
+  expect(timeFormatDraft({ ...DEFAULT_POLICY, times: "12h" })).toBe("12h");
+  expect(timeFormatPayload("24h")).toEqual({ times: "24h" });
   expect(timeFormatChanged(DEFAULT_TIME_FORMAT, DEFAULT_POLICY)).toBe(false);
   expect(timeFormatChanged("12h", DEFAULT_POLICY)).toBe(true);
   expect(timeFormatChanged("24h", { ...DEFAULT_POLICY, times: "24h" })).toBe(false);
@@ -390,6 +400,13 @@ it("disables defining settings on an archived work", async () => {
   const button = screen.getByRole("button", { name: /Define translation settings/i });
   expect((button as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText(/Not configured/i)).toBeTruthy();
+});
+
+it("disables defining settings for a reader", async () => {
+  setup(makeWork(), { role: "reader" });
+  await screen.findByRole("heading", { name: /Translation settings/i });
+  const button = screen.getByRole("button", { name: /Define translation settings/i });
+  expect((button as HTMLButtonElement).disabled).toBe(true);
 });
 
 it("warns before redoing a finished prepass with its original settings", async () => {

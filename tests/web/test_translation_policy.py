@@ -332,6 +332,27 @@ async def test_legacy_policy_without_measurements_normalizes_safely(app_lifespan
         assert body["times"] == "auto"
 
 
+async def test_legacy_policy_with_unknown_times_normalizes_to_auto(app_lifespan) -> None:
+    """Une valeur stockee inconnue est lue comme ``auto`` (degradation sure)."""
+    await _seed_work(app_lifespan, "w1", policy={"characters": "keep", "times": "clock"})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/translation-policy")
+        assert response.status_code == 200
+        assert response.json()["times"] == "auto"
+        detail = await client.get("/api/works/w1")
+        assert detail.json()["translation_policy"]["times"] == "auto"
+        names_only = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=headers,
+            json={"characters": "auto", "organizations": "auto", "places": "auto"},
+        )
+        assert names_only.status_code == 200
+        assert names_only.json()["times"] == "auto"
+
+
 async def test_series_inheritance_copies_measurements_and_keeps_local_choice(
     session,
 ) -> None:
@@ -408,6 +429,40 @@ async def test_series_inheritance_does_not_copy_time_format(session) -> None:
     assert normalize_policy(child.translation_policy)["characters"] == "keep"
     assert normalize_policy(child.translation_policy)["times"] == "auto"
     assert child.translation_policy_origin == "parent"
+
+
+async def test_local_time_choice_blocks_series_inheritance(session) -> None:
+    """Un choix horaire local est explicite et n'est jamais ecrase."""
+    parent_policy = normalize_policy({"characters": "keep"})
+    session.add(
+        WorkRow(
+            id="parent",
+            title="Parent",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=parent_policy,
+        )
+    )
+    session.add(
+        WorkRow(
+            id="child",
+            title="Child",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=normalize_policy({"times": "12h"}),
+        )
+    )
+    await session.commit()
+
+    await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
+    await session.commit()
+
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    normalized = normalize_policy(child.translation_policy)
+    assert normalized["times"] == "12h"
+    assert normalized["characters"] == "auto"
+    assert child.translation_policy_origin is None
 
 
 async def test_series_inheritance_skips_parent_with_time_only_choice(session) -> None:
