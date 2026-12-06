@@ -542,6 +542,7 @@ export interface LlmProviderPreset {
 export interface ReasoningCompatibility {
   status: "compatible" | "indicative" | "incompatible";
   profile: string | null;
+  /** Borne dure historique (budget_tokens). Conserve pour retro-compatibilite. */
   hard_bound: boolean;
   can_disable: boolean;
   reason:
@@ -550,6 +551,14 @@ export interface ReasoningCompatibility {
     | "toggle"
     | "reasoning_mandatory"
     | "unknown";
+  /**
+   * Nature de la borne, vocabulaire unique backend/UI : `hard` (budget gradue),
+   * `indicative` (effort doux), `on_off` (bascule : pensee ON non plafonnee) ou
+   * `none`. Un modele `toggle` est `on_off`, jamais « borne ».
+   */
+  bound_kind: "hard" | "indicative" | "on_off" | "none";
+  /** Vrai uniquement pour une borne **graduee** (`hard`). */
+  can_bound_reasoning: boolean;
 }
 
 export interface LlmModelInfo {

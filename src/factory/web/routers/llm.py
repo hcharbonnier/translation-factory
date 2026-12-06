@@ -875,6 +875,21 @@ async def _plan_out(session: AsyncSession) -> ModelPlanOut:
     return ModelPlanOut(**(await model_plan_mod.plan_view(session)))
 
 
+def _plan_selections(
+    payload: ModelPlanSaveRequest,
+) -> dict[str, model_plan_mod.PlanSelection | None]:
+    return {
+        slot_id: (
+            model_plan_mod.PlanSelection(
+                backend_id=selection.backend_id, model=selection.model
+            )
+            if selection is not None
+            else None
+        )
+        for slot_id, selection in payload.slots.items()
+    }
+
+
 @router.get("/model-plan", response_model=ModelPlanOut)
 async def get_model_plan(auth: Viewer, session: DbSession) -> ModelPlanOut:
     """Plan guide par slots — **vide** tant que l'operateur n'a rien choisi.
@@ -888,6 +903,34 @@ async def get_model_plan(auth: Viewer, session: DbSession) -> ModelPlanOut:
     return await _plan_out(session)
 
 
+@router.post(
+    "/model-plan/preview",
+    response_model=ModelPlanOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def preview_model_plan(
+    payload: ModelPlanSaveRequest, auth: AdminUser, session: DbSession
+) -> ModelPlanOut:
+    """Apercu **non persistant** du plan projete (meme corps que le PUT).
+
+    Recalcule exactement la vue de sauvegarde (famille, seconde chance,
+    `toggle`, garde de raisonnement projetee) **sans ecrire** `app_settings`,
+    aucun role, ni `config_version` — et sans entree d'audit. C'est la source de
+    verite des avertissements « live » de l'UI : le navigateur peut la consulter
+    a chaque changement de selection avant tout Enregistrer.
+    """
+    del auth
+    try:
+        view = await model_plan_mod.preview_plan_view(
+            session,
+            selections=_plan_selections(payload),
+            overrides=payload.overrides,
+        )
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    return ModelPlanOut(**view)
+
+
 @router.put("/model-plan", response_model=ModelPlanOut, dependencies=[Depends(require_csrf)])
 async def save_model_plan(
     payload: ModelPlanSaveRequest, auth: AdminUser, session: DbSession
@@ -898,16 +941,7 @@ async def save_model_plan(
     aucun `config_version` n'est bumpe, donc aucune traduction invalidee. Le
     corps remplace le plan entier (slot absent = efface, surcharges levees).
     """
-    selections = {
-        slot_id: (
-            model_plan_mod.PlanSelection(
-                backend_id=selection.backend_id, model=selection.model
-            )
-            if selection is not None
-            else None
-        )
-        for slot_id, selection in payload.slots.items()
-    }
+    selections = _plan_selections(payload)
     try:
         await model_plan_mod.save_plan(
             session,
