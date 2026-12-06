@@ -23,12 +23,17 @@ ne change pas `config_version` (aucune traduction n'est invalidee). Seul
 validations et son journal de version).
 
 Garde-fous : les avertissements de famille et de seconde chance ne bloquent
-**jamais** ; ils signalent. En revanche, la garde de raisonnement D-J35
-(`reasoning_guard_blocks`) reste appliquee : `apply_plan` pre-valide chaque role
-cible et refuse l'application si le modele choisi ne peut pas honorer les
-reglages de raisonnement conserves du role. Les roles surcharges
+**jamais** ; ils signalent. Une famille inconnue (identifiant sans prefixe
+fournisseur) n'est jamais devinee : aucune comparaison de famille n'est alors
+possible, donc aucun avertissement de famille n'est emis. En revanche, la garde
+de raisonnement D-J35 (`reasoning_guard_blocks`) reste appliquee : `apply_plan`
+pre-valide chaque role cible et refuse l'application si le modele choisi ne peut
+pas honorer les reglages de raisonnement conserves du role. Les roles surcharges
 (`overrides[role] = true`) ne sont ni valides ni ecrits : c'est la porte de
-sortie d'un role regle a la main.
+sortie d'un role regle a la main. Une selection devenue indisponible (modele
+supprime ou retire de l'instance) est une **erreur de validation**, pas un
+avertissement souple : elle est signalee en lecture et refusee a l'application,
+comme toute selection invalide.
 """
 
 from __future__ import annotations
@@ -571,7 +576,13 @@ def _same_family(
 def _family_warnings(
     plan: ModelPlan, details: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Avertit sur les croisements de famille (jamais bloquant)."""
+    """Avertit sur les croisements de famille (jamais bloquant).
+
+    Une famille inconnue (identifiant sans prefixe fournisseur) ne peut pas etre
+    comparee : **aucun** avertissement de famille n'est alors emis, plutot qu'une
+    famille devinee a partir du nom du modele. Seule l'egalite exacte du modele
+    reste detectable dans ce cas.
+    """
     warnings: list[dict[str, Any]] = []
     translator = plan.slots.get("translator")
     judge = plan.slots.get("judge")
@@ -588,8 +599,8 @@ def _family_warnings(
                     slot_id="judge",
                     message=(
                         f"judge slot model `{judge.model}` is in the same family as "
-                        f"translator slot model `{translator.model}`; the judge "
-                        "guardrail expects another family."
+                        f"translator slot model `{translator.model}` (or identical); "
+                        "the judge guardrail expects another family."
                     ),
                 )
             )
@@ -604,8 +615,8 @@ def _family_warnings(
                     slot_id="naming",
                     message=(
                         f"naming slot model `{naming.model}` is in the same family as "
-                        f"judge slot model `{judge.model}`; reviewer and council run "
-                        "on the judge slot."
+                        f"judge slot model `{judge.model}` (or identical); reviewer and "
+                        "council run on the judge slot."
                     ),
                 )
             )

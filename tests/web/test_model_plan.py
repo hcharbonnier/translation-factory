@@ -11,9 +11,12 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from sqlalchemy import select
 
+from factory.db.orm import AppSetting, AuditLog
 from factory.llm import config_store as cs
-from tests.web.conftest import login
+from factory.llm import model_plan as mp
+from tests.web.conftest import login, make_user
 
 
 async def _new_backend(
@@ -406,3 +409,256 @@ async def test_apply_returns_invalidation_impact_and_is_idempotent(
         await client.get("/api/llm/versions", headers=headers)
     ).json()["current_version"]
     assert version_after_second == version_after_apply
+
+
+async def test_empty_plan_apply_is_a_safe_no_op(client: httpx.AsyncClient) -> None:
+    headers = await login(client, "admin", "admin")
+    before = (await client.get("/api/llm/versions", headers=headers)).json()[
+        "current_version"
+    ]
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    body = applied.json()
+    assert body["applied_roles"] == []
+    assert body["skipped_roles"] == []
+    assert body["impacts"] == []
+    after = (await client.get("/api/llm/versions", headers=headers)).json()[
+        "current_version"
+    ]
+    assert after == before
+
+
+async def test_partial_plan_only_touches_selected_slots(
+    client: httpx.AsyncClient,
+) -> None:
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    await _add_model(client, headers, backend["id"], "m/t")
+    saved = await _save_plan(
+        client, headers, {"translator": _selection(backend["id"], "m/t")}
+    )
+    assert saved.status_code == 200, saved.text
+
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    assert set(applied.json()["applied_roles"]) == {
+        "translator",
+        "second_chance_translator",
+    }
+    roles = await _roles(client, headers)
+    assigned = {role for role, row in roles.items() if row["assigned"]}
+    # Les slots non selectionnes ne touchent aucun role. La seconde chance
+    # non renseignee retombe sur le modele du slot traducteur.
+    assert assigned == {"translator", "second_chance_translator"}
+    assert roles["translator"]["model"] == "m/t"
+    assert roles["second_chance_translator"]["model"] == "m/t"
+    assert roles["judge"]["assigned"] is False
+
+
+async def test_apply_refuses_invalid_effort_ladder_before_any_write(
+    client: httpx.AsyncClient,
+) -> None:
+    """Atomicite : une echelle incompatible sur le juge annule tout l'apply."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(
+        client,
+        headers,
+        backend_id,
+        "m/effort",
+        {"type": "effort", "values": ["low", "high"]},
+    )
+    await _add_model(client, headers, backend_id, "m/toggle", {"type": "toggle"})
+    await _add_model(client, headers, backend_id, "m/old")
+
+    judge = await client.put(
+        "/api/llm/roles/judge",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/effort",
+            "thinking": True,
+            "effort_ladder": ["low", "high"],
+        },
+    )
+    assert judge.status_code == 200, judge.text
+    translator = await client.put(
+        "/api/llm/roles/translator",
+        headers=headers,
+        json={"backend_id": backend_id, "model": "m/old"},
+    )
+    assert translator.status_code == 200, translator.text
+
+    saved = await _save_plan(
+        client,
+        headers,
+        {
+            "translator": _selection(backend_id, "m/toggle"),
+            "judge": _selection(backend_id, "m/toggle"),
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    before_version = (
+        await client.get("/api/llm/versions", headers=headers)
+    ).json()["current_version"]
+
+    refused = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert refused.status_code == 400
+    detail = refused.json()["detail"]
+    assert "plan de modeles refuse" in detail
+    assert "judge" in detail
+    # Aucune ecriture partielle : le traducteur (valide) n'a pas bouge non plus.
+    roles = await _roles(client, headers)
+    assert roles["translator"]["model"] == "m/old"
+    assert roles["judge"]["model"] == "m/effort"
+    after_version = (
+        await client.get("/api/llm/versions", headers=headers)
+    ).json()["current_version"]
+    assert after_version == before_version
+
+
+async def test_overridden_role_with_unavailable_selection_is_skipped(
+    client: httpx.AsyncClient,
+) -> None:
+    """Un role surcharge n'est ni valide ni ecrit, meme si sa selection meurt."""
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    for model in ("m/t", "m/j"):
+        await _add_model(client, headers, backend_id, model)
+    saved = await _save_plan(
+        client,
+        headers,
+        {
+            "translator": _selection(backend_id, "m/t"),
+            "judge": _selection(backend_id, "m/j"),
+        },
+        overrides={"judge": True},
+    )
+    assert saved.status_code == 200, saved.text
+
+    deleted = await client.delete(
+        f"/api/llm/backends/{backend_id}/models/m/j", headers=headers
+    )
+    assert deleted.status_code == 200, deleted.text
+
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    body = applied.json()
+    assert body["skipped_roles"] == ["judge"]
+    assert "translator" in body["applied_roles"]
+    assert any(
+        warning["code"] == "selection_unavailable" and warning["slot_id"] == "judge"
+        for warning in body["warnings"]
+    )
+    roles = await _roles(client, headers)
+    assert roles["judge"]["assigned"] is False
+    assert roles["translator"]["model"] == "m/t"
+
+
+async def test_unknown_family_is_reported_but_never_guessed(
+    client: httpx.AsyncClient,
+) -> None:
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    for model in ("translator-a", "judge-b"):
+        await _add_model(client, headers, backend_id, model)
+    saved = await _save_plan(
+        client,
+        headers,
+        {
+            "translator": _selection(backend_id, "translator-a"),
+            "judge": _selection(backend_id, "judge-b"),
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    slots = {slot["id"]: slot for slot in body["slots"]}
+    assert slots["translator"]["selected"]["family"] is None
+    assert slots["judge"]["selected"]["family"] is None
+    # Famille inconnue : aucune comparaison possible, donc aucun faux positif.
+    assert all(
+        warning["code"] != "judge_family_matches_translator"
+        for warning in body["warnings"]
+    )
+
+
+async def test_plan_persistence_is_a_single_app_setting(
+    client: httpx.AsyncClient, app: Any
+) -> None:
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    await _add_model(client, headers, backend["id"], "qwen/qwen3-max")
+    saved = await _save_plan(
+        client, headers, {"translator": _selection(backend["id"], "qwen/qwen3-max")}
+    )
+    assert saved.status_code == 200, saved.text
+
+    assert mp.MODEL_PLAN_SETTING_KEY not in cs.SETTING_SCHEMAS
+    async with app.state.session_factory() as session:
+        row = await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY)
+        assert row is not None
+        assert row.value["version"] == mp.MODEL_PLAN_VERSION
+        assert row.value["slots"]["translator"]["model"] == "qwen/qwen3-max"
+    roles = await _roles(client, headers)
+    assert roles["translator"]["assigned"] is False
+    # Le registre des reglages reste inchange : `model_plan` n'y figure pas.
+    settings = (await client.get("/api/llm/settings", headers=headers)).json()
+    assert mp.MODEL_PLAN_SETTING_KEY not in {
+        entry["key"] for entry in settings["settings"]
+    }
+
+
+async def test_model_plan_permissions_csrf_and_audit(
+    client: httpx.AsyncClient, app: Any
+) -> None:
+    await make_user(app, "reader-plan", "readerpass1", "reader")
+    await make_user(app, "editor-plan", "editorpass1", "editor")
+    assert (await client.get("/api/llm/model-plan")).status_code == 401
+
+    reader = await login(client, "reader-plan", "readerpass1")
+    assert (await client.get("/api/llm/model-plan", headers=reader)).status_code == 200
+    assert (
+        await client.put(
+            "/api/llm/model-plan", headers=reader, json={"slots": {}, "overrides": {}}
+        )
+    ).status_code == 403
+    assert (
+        await client.post("/api/llm/model-plan/apply", headers=reader)
+    ).status_code == 403
+
+    editor = await login(client, "editor-plan", "editorpass1")
+    assert (
+        await client.put(
+            "/api/llm/model-plan", headers=editor, json={"slots": {}, "overrides": {}}
+        )
+    ).status_code == 403
+
+    admin = await login(client, "admin", "admin")
+    no_csrf = dict(admin)
+    no_csrf.pop("x-csrf-token", None)
+    assert (
+        await client.put(
+            "/api/llm/model-plan", headers=no_csrf, json={"slots": {}, "overrides": {}}
+        )
+    ).status_code == 403
+    assert (
+        await client.post("/api/llm/model-plan/apply", headers=no_csrf)
+    ).status_code == 403
+
+    backend = await _new_backend(client, admin)
+    await _add_model(client, admin, backend["id"], "m/t")
+    saved = await _save_plan(
+        client, admin, {"translator": _selection(backend["id"], "m/t")}
+    )
+    assert saved.status_code == 200, saved.text
+    applied = await client.post("/api/llm/model-plan/apply", headers=admin)
+    assert applied.status_code == 200, applied.text
+
+    async with app.state.session_factory() as session:
+        rows = list(await session.scalars(select(AuditLog)))
+    actions = {(row.action, row.entity_id) for row in rows}
+    assert ("llm.model_plan.saved", mp.MODEL_PLAN_SETTING_KEY) in actions
+    assert ("llm.model_plan.applied", mp.MODEL_PLAN_SETTING_KEY) in actions

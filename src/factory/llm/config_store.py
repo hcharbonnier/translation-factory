@@ -1930,6 +1930,11 @@ async def role_impact(
         role=role,
         model=target_model,
     )
+    # L'echelle projetee est validee comme a la sauvegarde : sans ce controle,
+    # l'apercu (et un apply de plan qui s'appuie dessus) accepterait une
+    # echelle que `save_role` refuserait pour le nouveau profil (ex. un role
+    # portant une echelle vers un modele `toggle`/`budget_tokens`).
+    _check_effort_ladder(role, projected_ladder, model_row)
     # Projection = **exactement** ce que `load_models_config` produira après
     # `save_role` : même constructeur `_resolve_role_config` (reasoning du rôle,
     # échelle filtrée D-M20, raisonnement effectif résolu). Toute règle
