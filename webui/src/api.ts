@@ -401,6 +401,12 @@ export interface SegmentInfo {
   original_qa: QaResultInfo[];
   /** Raisons du flag (vide hors statut `flagged`). */
   flag_reasons?: FlagReason[];
+  /**
+   * Niveau derive du flag : `blocking` (controle deterministe bloquant en
+   * echec, reparation autorisee) ou `warning` (juge consultatif, controle non
+   * calibre). `null` hors statut `flagged` ; le statut stocke reste binaire.
+   */
+  flag_severity?: "blocking" | "warning" | null;
 }
 
 /** État d'une proposition (brouillon) : évaluée ou en attente du juge. */

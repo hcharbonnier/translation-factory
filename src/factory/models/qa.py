@@ -6,7 +6,7 @@ import json
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 
@@ -45,6 +45,13 @@ class QaIssue(BaseModel):
     category: QaCategory
     severity: QaSeverity
     description: str
+    # Marque **structurelle** de défaut (hygiène de sortie du juge) : `True` par
+    # défaut pour rester compatible avec les charges antérieures qui ne portent
+    # pas le champ. Le juge ne doit émettre que des défauts (`is_defect: true`) ;
+    # une entrée `false` (« pas de défaut », point conforme) est retirée au
+    # parsing (`JudgeResult`, validateur ci-dessous) — jamais par correspondance
+    # de phrases naturelles dans une langue donnée.
+    is_defect: bool = True
     # Extrait fautif cité par le juge (lot B-1) — `None` si non fourni.
     quote: str | None = None
     # B-4 : plancher de conservation `critical` — un défaut signalé par une
@@ -97,6 +104,22 @@ class JudgeResult(BaseModel):
             except (json.JSONDecodeError, RecursionError) as exc:
                 raise ValueError(f"issues non exploitable : {exc}") from exc
         return value
+
+    @model_validator(mode="after")
+    def _drop_non_defects(self) -> JudgeResult:
+        """Retire défensivement les entrées `is_defect=false` (hygiène du juge).
+
+        Le prompt impose de n'émettre que des défauts, mais un modèle peut
+        renvoyer un constat « conforme » explicite. La marque est
+        **structurelle** (booléen), jamais déduite d'une phrase comme « pas de
+        défaut » : la même règle vaut pour toutes les langues de sortie. Les
+        charges antérieures sans le champ restent valides (`True` par défaut).
+        """
+        if any(not issue.is_defect for issue in self.issues):
+            return self.model_copy(
+                update={"issues": [issue for issue in self.issues if issue.is_defect]}
+            )
+        return self
 
 
 class RatioCalibration(BaseModel):

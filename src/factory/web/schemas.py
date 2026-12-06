@@ -549,6 +549,11 @@ class SegmentOut(BaseModel):
     original_qa: list[QaOut] = []
     #: Raisons du flag, deterministes et bornees (vide hors statut `flagged`).
     flag_reasons: list[FlagReasonOut] = []
+    #: Niveau derive du flag : `blocking` seulement si un controle deterministe
+    #: bloquant a echoue (reparation autorisee) ; `warning` sinon (juge
+    #: consultatif, controles non calibres). `None` hors statut `flagged` :
+    #: `translations.status` reste binaire (compatibilite).
+    flag_severity: str | None = None
 
 
 class ProposalStatusOut(BaseModel):

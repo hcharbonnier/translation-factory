@@ -45,7 +45,7 @@ from factory.qa import routing
 from factory.translation import pipeline as translation_pipeline
 from factory.web import audit as audit_log
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
-from factory.web.flag_reasons import build_flag_reasons
+from factory.web.flag_reasons import build_flag_reasons, derive_flag_severity
 from factory.web.routers.bible import bible_inputs
 from factory.web.schemas import (
     AiProposalOut,
@@ -164,11 +164,17 @@ def _translation_out(row: Translation, prompt_fingerprints: set[str] | None = No
 
 def _current_translation(rows: Sequence[Translation]) -> Translation | None:
     """Traduction courante : la proposition en attente (brouillon) si elle existe,
-    sinon la plus haute tentative finale, puis la plus récente.
+    sinon la plus haute tentative finale ; aucune ligne supplantée.
 
     Le brouillon est repêché où qu'il soit dans l'ordre : une finale insérée en
     parallèle (re-traduction, tentative plus haute) ne peut pas le rendre
     invisible et le laisser orphelin (invariant 9).
+
+    Une ligne `superseded` (tentative dépassée, proposition écartée) n'est
+    **jamais** courante : elle reste dans l'historique, mais ne porte ni le
+    statut affiché ni les raisons de flag du segment. Sans finale ouverte, il
+    n'y a donc pas de traduction courante — plutôt qu'un ancien flag présenté
+    comme actuel.
     """
     if not rows:
         return None
@@ -176,7 +182,7 @@ def _current_translation(rows: Sequence[Translation]) -> Translation | None:
     if draft is not None:
         return draft
     finals = [r for r in rows if r.status in FINAL_STATUSES]
-    return finals[0] if finals else rows[0]
+    return finals[0] if finals else None
 
 
 def _baseline_translation(rows: Sequence[Translation]) -> Translation | None:
@@ -219,7 +225,13 @@ def _segment_issues(out: QaOut, segment_id: str) -> QaOut:
     issues = out.checks.get("issues")
     if not isinstance(issues, list):
         return out
-    kept = [i for i in issues if isinstance(i, dict) and i.get("segment_id") == segment_id]
+    kept = [
+        i
+        for i in issues
+        if isinstance(i, dict)
+        and i.get("segment_id") == segment_id
+        and i.get("is_defect") is not False
+    ]
     return out.model_copy(update={"checks": {**out.checks, "issues": kept}})
 
 
@@ -262,6 +274,17 @@ async def _judge_qa_state(session: AsyncSession, row: Translation) -> str:
             continue
         if isinstance(out.checks, dict) and out.checks.get("unavailable"):
             return "unavailable"
+        if isinstance(out.checks, dict):
+            issues = out.checks.get("issues")
+            confidence = out.checks.get("confidence")
+            if (
+                not (isinstance(issues, list) and issues)
+                and isinstance(confidence, (int, float))
+                and not isinstance(confidence, bool)
+                and float(confidence) <= 0.0
+            ):
+                # Charge historique d'une passe vide : indisponible, pas propre.
+                return "unavailable"
         if out.verdict is not None:
             return "clean"
     return "absent"
@@ -347,6 +370,9 @@ async def list_segments(
                 qa=qa_rows,
                 original_qa=original_qa,
                 flag_reasons=build_flag_reasons(
+                    current.status if current is not None else None, qa_rows
+                ),
+                flag_severity=derive_flag_severity(
                     current.status if current is not None else None, qa_rows
                 ),
             )
@@ -1281,6 +1307,9 @@ async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
         qa=qa_rows,
         original_qa=original_qa,
         flag_reasons=build_flag_reasons(
+            current.status if current is not None else None, qa_rows
+        ),
+        flag_severity=derive_flag_severity(
             current.status if current is not None else None, qa_rows
         ),
     )
