@@ -402,11 +402,13 @@ it("disables defining settings on an archived work", async () => {
   expect(screen.getByText(/Not configured/i)).toBeTruthy();
 });
 
-it("disables defining settings for a reader", async () => {
+it("hides the settings button for a reader", async () => {
   setup(makeWork(), { role: "reader" });
   await screen.findByRole("heading", { name: /Translation settings/i });
-  const button = screen.getByRole("button", { name: /Define translation settings/i });
-  expect((button as HTMLButtonElement).disabled).toBe(true);
+  expect(
+    screen.queryByRole("button", { name: /Define translation settings/i }),
+  ).toBeNull();
+  expect(screen.getByText(/Not configured/i)).toBeTruthy();
 });
 
 it("warns before redoing a finished prepass with its original settings", async () => {
