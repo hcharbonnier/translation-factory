@@ -328,9 +328,9 @@ def check_ratio(
             continue
         if seg.char_count < floor:
             continue
-        if calibrated is not None and (
-            seg.type in ratio_rules.uncalibrated_types or seg.type not in calibrated
-        ):
+        if seg.type in ratio_rules.uncalibrated_types:
+            continue
+        if calibrated is not None and seg.type not in calibrated:
             continue
         if _looks_like_enumeration(
             seg.source_text,

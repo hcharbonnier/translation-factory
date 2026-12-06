@@ -457,6 +457,15 @@ def test_ratio_uncalibrated_type_is_disabled() -> None:
     assert check.calibration.samples == 0
 
 
+def test_ratio_uncalibrated_type_is_disabled_even_for_unknown_pair() -> None:
+    """Même sans paire calibrée, un poème n'est pas comparé à une borne."""
+    window = _window(1, _seg("s1", "a" * 100, SegmentType.POEM))
+    check = det.check_ratio(window, {"s1": "x"}, "xx", "yy")
+    assert check.passed
+    assert check.calibration is not None
+    assert check.calibration.samples == 0
+
+
 def test_ratio_compact_enumeration_is_not_prose() -> None:
     """Une énumération compacte ne porte pas de signal de ratio."""
     window = _window(
