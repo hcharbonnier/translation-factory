@@ -345,6 +345,20 @@ def test_gender_marker_agreeing_with_another_noun_is_excluded() -> None:
     assert check.passed
 
 
+def test_gender_elided_noun_agreement_is_excluded() -> None:
+    """« L'épée était éclairée » s'accorde avec un autre nom (élision)."""
+    bible = _female_bible(gender="masculine")
+    index = AliasIndex([("Lin Daiyu", "e1")])
+    check = det.check_gender_agreement(
+        _window(1, _seg("s1", "Lin Daiyu")),
+        {"s1": "Lin Daiyu entra. L'épée était éclairée."},
+        bible,
+        index,
+        "fr",
+    )
+    assert check.passed
+
+
 def test_gender_impersonal_idiom_is_excluded() -> None:
     """« Il était une fois » n'attribue pas le masculin à l'entité féminine."""
     bible = _female_bible()

@@ -27,6 +27,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Literal
 
 from factory.context.alias_index import AliasIndex, AliasMatch
@@ -496,12 +497,21 @@ def _digit_values(
     return values
 
 
-def _ideographic_pattern(rules: NumberQaRules) -> re.Pattern[str] | None:
-    """Motif des numéraux idéographiques déclarés par le profil (vide = aucun)."""
-    characters = rules.ideographic_digits | rules.ideographic_units
+@lru_cache(maxsize=8)
+def _ideographic_pattern_cached(
+    digits: frozenset[str], units: frozenset[str]
+) -> re.Pattern[str] | None:
+    characters = digits | units
     if not characters:
         return None
     return re.compile("[" + re.escape("".join(sorted(characters))) + "]+")
+
+
+def _ideographic_pattern(rules: NumberQaRules) -> re.Pattern[str] | None:
+    """Motif des numéraux idéographiques déclarés par le profil (vide = aucun)."""
+    return _ideographic_pattern_cached(
+        rules.ideographic_digits, rules.ideographic_units
+    )
 
 
 def _ideographic_values(
@@ -544,7 +554,6 @@ def _ideographic_values(
 def _unit_alternatives(
     text: str,
     rules: NumberQaRules,
-    source_ideographic: bool,
 ) -> dict[Decimal, set[Decimal]]:
     """Valeurs équivalentes d'un nombre porté par une unité du profil source.
 
@@ -559,7 +568,7 @@ def _unit_alternatives(
     def add(raw: Decimal, converted: Decimal) -> None:
         alternatives.setdefault(raw, set()).add(converted)
 
-    pattern = _ideographic_pattern(rules) if source_ideographic else None
+    pattern = _ideographic_pattern(rules)
     for unit, factor in rules.unit_factors.items():
         factor_dec = Decimal(str(factor))
         for match in re.finditer(
@@ -589,14 +598,19 @@ def _unit_alternatives(
     return alternatives
 
 
+@lru_cache(maxsize=8)
+def _word_number_pattern(keys: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(
+        r"(?<!\w)(" + "|".join(re.escape(word) for word in keys) + r")(?!\w)",
+        re.IGNORECASE,
+    )
+
+
 def _word_number_runs(text: str, words: dict[str, int]) -> list[list[int]]:
     """Valeurs des mots-nombres adjacents (une par occurrence, l'ordre du texte)."""
     if not words:
         return []
-    pattern = re.compile(
-        r"(?<!\w)(" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")(?!\w)",
-        re.IGNORECASE,
-    )
+    pattern = _word_number_pattern(tuple(sorted(words, key=len, reverse=True)))
     runs: list[list[int]] = []
     current: list[int] = []
     last_end = -1
@@ -699,8 +713,6 @@ def check_numbers(
     severity = (
         CheckSeverity.BLOCKING if number_rules.blocking else CheckSeverity.WARNING
     )
-    source_cjk = source_profile.script in ("han", "japanese")
-    target_cjk = target_profile.script in ("han", "japanese")
     source_separators = augment_number_separators(source_profile)
     target_separators = augment_number_separators(target_profile)
     source_decimal = _decimal_sep(source_profile)
@@ -718,18 +730,13 @@ def check_numbers(
             source_decimal,
             source_number_rules.skippable_markers,
         )
-        if source_cjk:
-            source_values |= _ideographic_values(
-                seg.source_text,
-                source_number_rules,
-                source_number_rules.skippable_markers,
-            )
+        source_values |= _ideographic_values(
+            seg.source_text,
+            source_number_rules,
+            source_number_rules.skippable_markers,
+        )
         alternatives = (
-            _unit_alternatives(
-                seg.source_text,
-                source_number_rules,
-                source_cjk,
-            )
+            _unit_alternatives(seg.source_text, source_number_rules)
             if source_number_rules.unit_factors
             else {}
         )
@@ -738,8 +745,7 @@ def check_numbers(
             target_values |= _composed_values(_word_number_runs(fr, word_table))
         if roman_numerals_for_target(target_language):
             target_values |= _roman_values(fr)
-        if target_cjk:
-            target_values |= _ideographic_values(fr, number_rules)
+        target_values |= _ideographic_values(fr, number_rules)
         missing = sorted(
             value
             for value in source_values
@@ -1185,18 +1191,21 @@ def _segment_gendered_entities(
         for alias in bible.aliases
         if not _alias_visible(alias, chapter_index)
     }
+    visible_matches = [
+        match
+        for match in alias_index.detect(segment.source_text)
+        if (match.entity_id, match.form) not in invisible_aliases
+        and (entity := entities.get(match.entity_id)) is not None
+        and _entity_visible(entity, chapter_index)
+    ]
     found: dict[str, str] = {}
-    for match in alias_index.detect(segment.source_text):
-        entity = entities.get(match.entity_id)
-        if entity is None or match.entity_id in found:
+    for entity_id in _outermost_matches(visible_matches):
+        entity = entities.get(entity_id)
+        if entity is None:
             continue
-        if not _entity_visible(entity, chapter_index):
-            continue
-        if (match.entity_id, match.form) in invisible_aliases:
-            continue
-        gender = genders.get(match.entity_id)
+        gender = genders.get(entity_id)
         if gender is not None and gender in _OPPOSITE_GENDER:
-            found[match.entity_id] = gender
+            found[entity_id] = gender
     return sorted(found.items())
 
 

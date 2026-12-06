@@ -211,9 +211,11 @@ _FR_GENDER_SUBJECT_PRONOUNS: dict[str, tuple[str, ...]] = {
 #: n'exclut que ce qu'il peut attribuer à un nom distinct de l'entité ; sans
 #: candidat, il reste conservateur (attribue à l'entité du segment).
 _FR_GENDER_NOUN_PHRASE_RE = re.compile(
-    r"\b(?:le|la|les|l['’]|un|une|des|du|de la|ce|cet|cette|ces|"
-    r"mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|leur|leurs)"
-    r"\s+[A-Za-zÀ-ÖØ-öø-ÿ'’\-]+\b",
+    r"\b(?:"
+    r"(?:le|la|les|un|une|des|du|de la|ce|cet|cette|ces|"
+    r"mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|leur|leurs)\s+"
+    r"|(?:l|d)['’]"
+    r")[A-Za-zÀ-ÖØ-öø-ÿ'’\-]+\b",
     re.IGNORECASE,
 )
 #: Tournures impersonnelles où « il » ne désigne aucune personne : jamais un
@@ -871,13 +873,15 @@ class NameQaRules:
 
 @dataclass(frozen=True)
 class NumberQaRules:
-    """Contrat du contrôle `numbers` (profil de langue **cible**).
+    """Contrat du contrôle `numbers` (profil source **et** cible).
 
     L'extraction générique compare des **valeurs numériques** (décimales,
-    chiffres Unicode, groupements du profil). Les nombres en toutes lettres ne
-    sont lus que si le profil fournit un lexique (``words`` ou
-    ``LanguageProfile.number_words``) ; sans lexique, ils sont **ignorés**
-    (jamais de faux positif sur une langue non outillée).
+    chiffres Unicode, groupements du profil). Les règles d'extraction
+    (approximations, unités, grammaire idéographique) sont lues sur le profil
+    **source** ; le lexique des mots et la sévérité sur le profil **cible**. Les
+    nombres en toutes lettres ne sont lus que si le profil cible fournit un
+    lexique (``words`` ou ``LanguageProfile.number_words``) ; sans lexique, ils
+    sont **ignorés** (jamais de faux positif sur une langue non outillée).
 
     - ``skippable_markers`` : marqueurs d'approximation/idiome du **source**
       (十几, 约三百, 九十年代) — le numéral n'est pas une quantité exacte ;
