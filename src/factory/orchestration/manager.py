@@ -1160,6 +1160,19 @@ class JobManager:
                     await self._stop_sequence_child(
                         coordinator_id, active_child, force=True
                     )
+                else:
+                    # `start()` a pu créer l'enfant puis échouer avant de le
+                    # rendre : tout job actif postérieur au coordinateur est un
+                    # enfant de cette séquence (les lancements manuels sont
+                    # refusés pendant la séquence).
+                    for row in await self.list_jobs(work_id):
+                        if (
+                            row.id > coordinator_id
+                            and row.status in ACTIVE_STATUSES
+                        ):
+                            await self._stop_sequence_child(
+                                coordinator_id, row.id, force=True
+                            )
             if current.status in ("canceled", STOPPING_STATUS):
                 return
             message = str(exc) or exc.__class__.__name__
