@@ -142,7 +142,7 @@ def test_default_policy_keeps_context_hash_and_stable_prefix() -> None:
     # puis reste stable tant que le rendu ne change pas.
     assert (
         default.context_hash
-        == "PLACEHOLDER_RENDER_7"
+        == "994c5714b33e55b68fc4a9f3bf950462e91ddb900ca742896aecabe58ac2d1ab"
     )
     assert "CONVENTIONS D'UNITES" not in default.stable_prefix
 
