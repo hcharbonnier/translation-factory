@@ -323,6 +323,42 @@ def test_historical_check_without_evidence_keeps_generic_reason() -> None:
     assert reasons[1].segment_id is None
 
 
+def test_evidence_for_another_segment_suppresses_generic_reason() -> None:
+    """Une preuve existe pour le controle mais pas pour ce segment : aucune raison generique."""
+    check = _det_evidence([_evidence("s2", "missing", "Bao Yu")])
+    reasons = build_flag_reasons(
+        "flagged", [_qa("deterministic", [check])], segment_id="s1"
+    )
+    assert _codes(reasons) == ["status_flagged"]
+    assert reasons[0].severity == "warning"
+
+
+def test_judge_quote_empty_or_absent_is_not_carried() -> None:
+    """Une citation vide, blanche ou non textuelle n'est jamais reprise."""
+    values: list[Any] = [None, "", "  \n\x00\t ", 42]
+    issues = [
+        {**_issue("major", segment_id=f"s{index}"), "quote": value}
+        for index, value in enumerate(values)
+    ]
+    reasons = build_flag_reasons(
+        "flagged",
+        [_qa("judge", {"issues": issues, "confidence": 0.9})],
+    )
+    judge_reasons = [reason for reason in reasons if reason.code == "judge_issue"]
+    assert len(judge_reasons) == len(issues)
+    assert all(reason.quote is None for reason in judge_reasons)
+
+
+def test_judge_issue_without_quote_field_is_not_carried() -> None:
+    issue = _issue("major")
+    issue.pop("quote")
+    reasons = build_flag_reasons(
+        "flagged", [_qa("judge", {"issues": [issue], "confidence": 0.9})]
+    )
+    judge = next(reason for reason in reasons if reason.code == "judge_issue")
+    assert judge.quote is None
+
+
 def test_judge_issue_carries_short_quote() -> None:
     quote = "  \u00c9lise  \u9edb\n\x00 !  "
     qa = [
@@ -413,3 +449,14 @@ def test_evidence_ignores_unknown_structure() -> None:
     )
     assert _codes(reasons) == ["status_flagged", "bible_name_missing"]
     assert reasons[1].expected is None
+
+    malformed_only = _det_evidence(
+        [
+            {"kind": "unknown"},
+            {"segment_id": 42, "kind": "missing"},
+        ]
+    )
+    fallback = build_flag_reasons(
+        "flagged", [_qa("deterministic", [malformed_only])], segment_id="s1"
+    )
+    assert _codes(fallback) == ["status_flagged", "deterministic_check_failed"]

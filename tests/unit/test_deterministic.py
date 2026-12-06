@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from factory.context.alias_index import AliasIndex, AliasMatch
@@ -9,6 +11,7 @@ from factory.context.assembler import Window
 from factory.languages import get_profile
 from factory.models.bible import AddressRule, Alias, Bible, Entity, EntityType, TermDecision
 from factory.models.ir import Segment, SegmentType
+from factory.models.qa import DeterministicCheck
 from factory.qa import deterministic as det
 
 
@@ -139,12 +142,12 @@ def test_names_evidence_missing_and_stray() -> None:
         aliases=[Alias(entity_id="w1.e1", alias_form="Daiyu")],
     )
     stray_check = det.check_names(
-        w, {"s1": "Lin Daiyu parla. — Daiyu ! cria-t-il."}, bible, _index()
+        w, {"s1": "Lin Daiyu parla. — Daiyu ! Daiyu ! cria-t-il."}, bible, _index()
     )
     assert not stray_check.passed
     assert stray_check.segment_ids == ["s1"]
     strays = [item for item in stray_check.evidence if item.kind == "stray"]
-    assert strays
+    assert len(strays) == 1, "deux occurrences du meme jeton sont dedupliquees"
     assert all(item.segment_id == "s1" for item in strays)
     assert all(item.expected == "Lin Daiyu" for item in strays)
     assert strays[0].found == "daiyu"
@@ -153,6 +156,26 @@ def test_names_evidence_missing_and_stray() -> None:
     passing = det.check_names(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
     assert passing.passed
     assert passing.evidence == []
+
+
+def test_names_evidence_round_trips_in_payload() -> None:
+    """La preuve survit a la serialisation QA (model_dump -> JSON -> validation)."""
+    w = _window(_seg("s1", "林黛玉说话。"))
+    check = det.check_names(w, {"s1": "Elle parla."}, _bible(), _index())
+    payload = json.loads(json.dumps([check.model_dump()]))
+    restored = DeterministicCheck.model_validate(payload[0])
+    assert restored.evidence == check.evidence
+    assert restored.evidence[0].segment_id == "s1"
+    assert restored.evidence[0].expected == "Lin Daiyu"
+
+
+def test_deterministic_check_without_evidence_defaults_empty() -> None:
+    """Une charge historique sans `evidence` reste valide (compatibilite)."""
+    restored = DeterministicCheck.model_validate(
+        {"name": "names", "passed": False, "segment_ids": ["s1"]}
+    )
+    assert restored.evidence == []
+    assert restored.segment_ids == ["s1"]
 
 
 def test_names_stray_from_known_alias_flagged() -> None:

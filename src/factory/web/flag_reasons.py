@@ -224,16 +224,14 @@ def build_flag_reasons(
                     continue
                 name = _safe_detail(check.get("name")) or "check"
                 severity = _safe_severity(check.get("severity"), "blocking")
-                evidence_items = list(_iter_evidence(check.get("evidence")))
-                if evidence_items:
-                    for item in evidence_items:
-                        kind = item.get("kind")
-                        if kind not in {"missing", "stray"}:
-                            continue
-                        raw_segment = item.get("segment_id")
-                        item_segment = (
-                            raw_segment if isinstance(raw_segment, str) else None
-                        )
+                parsed_evidence: list[tuple[str, str, dict[str, Any]]] = []
+                for item in _iter_evidence(check.get("evidence")):
+                    kind = item.get("kind")
+                    raw_segment = item.get("segment_id")
+                    if kind in {"missing", "stray"} and isinstance(raw_segment, str):
+                        parsed_evidence.append((kind, raw_segment, item))
+                if parsed_evidence:
+                    for kind, item_segment, item in parsed_evidence:
                         if segment_id is not None and item_segment != segment_id:
                             continue
                         expected = _safe_text(item.get("expected")) or None
