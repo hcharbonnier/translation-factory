@@ -150,6 +150,16 @@
       "context": "Error state when the model plan cannot be read.",
       "help": "models.plan"
     },
+    "models.plan.catalog_error": {
+      "text": "The model catalog or the backend list could not be loaded. Reload the page before choosing models: unavailable models and disabled backends cannot be selected.",
+      "context": "Warning shown when the catalog or backends query failed, so the picker may be incomplete.",
+      "help": "models.plan"
+    },
+    "models.plan.apply_blocked": {
+      "text": "Apply is blocked while the plan has errors (unavailable selection or incompatible reasoning). Fix the affected slots or override the affected roles, then save again.",
+      "context": "Explanation shown when error-severity warnings disable the Apply button.",
+      "help": "models.plan"
+    },
     "models.plan.roles_title": {
       "text": "Current roles versus the plan",
       "context": "Title of the table comparing current role assignments with the plan.",

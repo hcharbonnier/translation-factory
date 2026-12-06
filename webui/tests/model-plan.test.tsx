@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmProvider } from "../src/help";
@@ -216,6 +223,9 @@ interface ApiState {
     impacts: unknown[];
     warnings: unknown[];
   };
+  backends?: unknown[];
+  models?: unknown[];
+  saveError?: string;
 }
 
 interface RecordedCall {
@@ -233,10 +243,15 @@ function mockApi(state: ApiState) {
       typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     calls.push({ method, path, body });
     if (path === "/api/locales") return json({ locales: [] });
-    if (path === "/api/llm/backends" && method === "GET") return json(BACKENDS);
-    if (path === "/api/llm/catalog" && method === "GET") return json({ models: MODELS });
+    if (path === "/api/llm/backends" && method === "GET") {
+      return json(state.backends ?? BACKENDS);
+    }
+    if (path === "/api/llm/catalog" && method === "GET") {
+      return json({ models: state.models ?? MODELS });
+    }
     if (path === "/api/llm/model-plan" && method === "GET") return json(state.plan);
     if (path === "/api/llm/model-plan" && method === "PUT") {
+      if (state.saveError) return json({ detail: state.saveError }, 400);
       state.plan = state.saveResponse;
       return json(state.plan);
     }
@@ -264,7 +279,7 @@ function mockApi(state: ApiState) {
   return { calls, fetchMock };
 }
 
-function setup() {
+function setup(onError: (message: string | null) => void = () => {}) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -276,7 +291,7 @@ function setup() {
       <SimpleModeProvider>
         <I18nProvider>
           <ConfirmProvider>
-            <ModelPlanTab canWrite onError={() => {}} onOpenRoles={() => {}} />
+            <ModelPlanTab canWrite onError={onError} onOpenRoles={() => {}} />
           </ConfirmProvider>
         </I18nProvider>
       </SimpleModeProvider>
@@ -448,6 +463,11 @@ describe("Model plan tab", () => {
     expect(
       screen.getByText(/no reliable strength metric exists/i),
     ).toBeTruthy();
+    // Error-severity warnings block Apply; soft warnings do not.
+    expect(applyButton().disabled).toBe(true);
+    expect(
+      screen.getByText(/apply is blocked while the plan has errors/i),
+    ).toBeTruthy();
   });
 
   it("requires confirmation before applying a plan that invalidates cached work", async () => {
@@ -521,5 +541,175 @@ describe("Model plan tab", () => {
     expect(
       calls.some((call) => call.method === "PUT" && call.path.startsWith("/api/llm/roles/")),
     ).toBe(false);
+  });
+
+  it("shows an unavailable current model but never lets it be re-selected", async () => {
+    const plan = basePlan();
+    plan.slots = plan.slots.map((slot) =>
+      slot.id === "judge"
+        ? {
+            ...slot,
+            selected: {
+              ...SELECTED_QWEN,
+              model: "gone/model",
+              family: "gone",
+              available: false,
+            },
+          }
+        : slot,
+    );
+    plan.warnings = [
+      {
+        code: "selection_unavailable",
+        severity: "error",
+        slot_id: "judge",
+        role: null,
+        message: "slot judge: model gone/model is no longer registered.",
+        guidance: null,
+      },
+    ];
+    const disabledBackend = {
+      ...BACKENDS[0],
+      id: "b2",
+      name: "Disabled backend",
+      enabled: false,
+    };
+    const disabledModel = {
+      ...MODELS[0],
+      id: 4,
+      model_name: "qwen/hidden",
+      backend_id: "b2",
+    };
+    mockApi(
+      defaultState({
+        plan,
+        backends: [...BACKENDS, disabledBackend],
+        models: [...MODELS, disabledModel],
+      }),
+    );
+    setup();
+
+    const judge = (await screen.findByRole("combobox", {
+      name: /judge, review and council - model/i,
+    })) as HTMLSelectElement;
+    const stale = within(judge).getByRole("option", {
+      name: /gone\/model \(unavailable\)/i,
+    }) as HTMLOptionElement;
+    expect(stale.disabled).toBe(true);
+    // Models on a disabled backend are not offered at all.
+    expect(
+      within(judge).queryByRole("option", { name: /disabled backend - qwen\/hidden/i }),
+    ).toBeNull();
+    // A selection_unavailable error blocks apply.
+    expect(applyButton().disabled).toBe(true);
+  });
+
+  it("skips overridden roles when applying and reports them", async () => {
+    const plan = savedPlan();
+    plan.slots = plan.slots.map((slot) =>
+      slot.id === "translator" ? { ...slot, selected: SELECTED_QWEN } : slot,
+    );
+    plan.roles = plan.roles.map((role) =>
+      role.role === "translator"
+        ? {
+            ...role,
+            overridden: true,
+            planned_backend_id: "b1",
+            planned_model: "qwen/qwen3",
+            planned_slot_id: "translator",
+          }
+        : role,
+    );
+    plan.overrides = { translator: true };
+    const { calls } = mockApi(
+      defaultState({
+        plan,
+        applyResponse: {
+          applied_roles: [],
+          skipped_roles: ["translator"],
+          impacts: [],
+          warnings: [],
+        },
+      }),
+    );
+    setup();
+
+    await screen.findByText("Translation");
+    expect(screen.getAllByText("Overridden (skipped)").length).toBeGreaterThan(0);
+    fireEvent.click(applyButton());
+
+    await screen.findByText("Applied roles:");
+    expect(screen.getByText(/skipped roles \(overridden\):\s*translator/i)).toBeTruthy();
+    // Overridden roles are neither previewed nor planned for writing.
+    expect(
+      calls.some(
+        (call) => call.method === "GET" && call.path.includes("/impact"),
+      ),
+    ).toBe(false);
+  });
+
+  it("applies without confirmation when no role spec changes", async () => {
+    const plan = savedPlan();
+    plan.slots = plan.slots.map((slot) =>
+      slot.id === "translator" ? { ...slot, selected: SELECTED_QWEN } : slot,
+    );
+    // Current assignment already equals the plan: no cached work is invalidated.
+    plan.roles = plan.roles.map((role) =>
+      role.role === "translator"
+        ? { ...role, backend_id: "b1", model: "qwen/qwen3", matches_plan: true }
+        : role,
+    );
+    const { calls } = mockApi(
+      defaultState({
+        plan,
+        applyResponse: {
+          applied_roles: ["translator"],
+          skipped_roles: [],
+          impacts: [
+            {
+              role: "translator",
+              current_spec: "same",
+              new_spec: "same",
+              changed: false,
+              segments: 0,
+              chapters: 0,
+              global_impact: false,
+              message: "no change",
+            },
+          ],
+          warnings: [],
+        },
+      }),
+    );
+    setup();
+
+    await screen.findByText("Translation");
+    fireEvent.click(applyButton());
+
+    await screen.findByText("Applied roles:");
+    expect(screen.queryByText("Apply the model plan?")).toBeNull();
+    expect(
+      calls.some((call) => call.method === "GET" && call.path.includes("/impact")),
+    ).toBe(false);
+  });
+
+  it("surfaces backend validation errors from save", async () => {
+    const onError = vi.fn();
+    mockApi(
+      defaultState({
+        saveError: "modele non ajoute a l'instance : qwen/qwen3 - ajoutez-le d'abord",
+      }),
+    );
+    setup(onError);
+
+    await screen.findByText("Translation");
+    fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3" } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(
+        expect.stringContaining("modele non ajoute a l'instance"),
+      ),
+    );
   });
 });

@@ -155,17 +155,27 @@ export function ModelPlanTab({
     model ? `${backendName(backendId)} - ${model}` : t("models.plan.role.unassigned");
 
   const catalogModels: LlmCatalogModel[] = catalog.data?.models ?? [];
+  // Un modele n'est selectionnable que sur un backend actif connu. Tant que la
+  // liste des backends n'est pas chargee, on ne filtre pas (pas de faux vide).
+  const enabledBackendIds = backends.data
+    ? new Set(backends.data.filter((backend) => backend.enabled).map((backend) => backend.id))
+    : null;
+  const selectableModels = enabledBackendIds
+    ? catalogModels.filter((entry) => enabledBackendIds.has(entry.backend_id))
+    : catalogModels;
 
   function catalogEntry(selection: ModelPlanSelection | null): LlmCatalogModel | undefined {
     if (!selection) return undefined;
-    return catalogModels.find(
+    return selectableModels.find(
       (entry) =>
         entry.backend_id === selection.backend_id && entry.model_name === selection.model,
     );
   }
 
-  function slotChoices(selection: ModelPlanSelection | null): { value: string; label: string }[] {
-    const choices = catalogModels
+  function slotChoices(
+    selection: ModelPlanSelection | null,
+  ): { value: string; label: string; disabled?: boolean }[] {
+    const choices: { value: string; label: string; disabled?: boolean }[] = selectableModels
       .map((entry) => ({
         value: `${entry.backend_id}:${entry.model_name}`,
         label: `${backendName(entry.backend_id)} - ${entry.model_name}`,
@@ -173,11 +183,14 @@ export function ModelPlanTab({
       .sort((a, b) => a.label.localeCompare(b.label));
     const current = choiceValue(selection);
     if (current && !choices.some((choice) => choice.value === current) && selection) {
+      // Selection devenue indisponible : affichee pour ne pas perdre l'etat,
+      // mais **non re-selectionnable**.
       choices.unshift({
         value: current,
         label: t("models.plan.unavailable_option", {
           label: `${backendName(selection.backend_id)} - ${selection.model}`,
         }),
+        disabled: true,
       });
     }
     return choices;
@@ -301,6 +314,14 @@ export function ModelPlanTab({
   const hasSelection = (plan.data?.slots ?? []).some(
     (slot) => selections[slot.id] !== null && selections[slot.id] !== undefined,
   );
+  // Les erreurs du plan (selection indisponible, raisonnement incompatible)
+  // bloquent l'application, comme le fait le backend ; les avertissements
+  // souples, non.
+  const blockingWarnings = (plan.data?.warnings ?? []).filter(
+    (warning) => warning.severity === "error",
+  );
+  const applyBlocked = blockingWarnings.length > 0;
+  const catalogFailed = catalog.isError || backends.isError;
 
   if (plan.isLoading) {
     return <p className="text-sm text-ink-mute">{t("models.plan.loading")}</p>;
@@ -319,6 +340,12 @@ export function ModelPlanTab({
         <p>{t("models.plan.intro")}</p>
         <p className="mt-1">{t("models.plan.empty_note")}</p>
       </HelpNote>
+
+      {catalogFailed && (
+        <HelpNote tone="warning">
+          <p>{t("models.plan.catalog_error")}</p>
+        </HelpNote>
+      )}
 
       <Panel title={t("models.plan.slots_title")}>
         <div className="space-y-4">
@@ -372,14 +399,18 @@ export function ModelPlanTab({
                     hint={t("models.plan.select_hint")}
                   >
                     <Select
-                      aria-label={t("models.plan.select_label")}
+                      aria-label={`${t(slot.label_key)} - ${t("models.plan.select_label")}`}
                       value={choiceValue(local)}
                       disabled={!canWrite}
                       onChange={(event) => updateSelection(slot.id, event.target.value)}
                     >
                       <option value="">{t("models.plan.select_placeholder")}</option>
                       {slotChoices(local).map((choice) => (
-                        <option key={choice.value} value={choice.value}>
+                        <option
+                          key={choice.value}
+                          value={choice.value}
+                          disabled={choice.disabled}
+                        >
                           {choice.label}
                         </option>
                       ))}
@@ -402,8 +433,11 @@ export function ModelPlanTab({
                     )}
                   </div>
                 )}
-                {slotWarnings.map((warning) => (
-                  <WarningNote key={`${warning.code}-${warning.slot_id ?? ""}-${warning.role ?? ""}`} warning={warning} />
+                {slotWarnings.map((warning, index) => (
+                  <WarningNote
+                    key={`${warning.code}-${warning.role ?? ""}-${index}`}
+                    warning={warning}
+                  />
                 ))}
                 {slot.id === "second_chance" && plan.data.second_chance_guidance && (
                   <p className="mt-2 text-xs text-ink-mute">
@@ -421,8 +455,11 @@ export function ModelPlanTab({
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-mute">
               {t("models.plan.warnings_title")}
             </p>
-            {globalWarnings.map((warning) => (
-              <WarningNote key={`${warning.code}-${warning.message}`} warning={warning} />
+            {globalWarnings.map((warning, index) => (
+              <WarningNote
+                key={`${warning.code}-${warning.message}-${index}`}
+                warning={warning}
+              />
             ))}
           </div>
         )}
@@ -444,9 +481,15 @@ export function ModelPlanTab({
               type="button"
               variant="primary"
               busy={apply.isPending}
-              disabled={dirty || !hasSelection}
+              disabled={dirty || !hasSelection || applyBlocked}
               onClick={() => void submitApply()}
-              title={dirty ? t("models.plan.dirty_warning") : undefined}
+              title={
+                dirty
+                  ? t("models.plan.dirty_warning")
+                  : applyBlocked
+                    ? t("models.plan.apply_blocked")
+                    : undefined
+              }
             >
               {label("models.action.apply_plan")}
             </Button>
@@ -455,6 +498,9 @@ export function ModelPlanTab({
         <p className="mt-2 text-xs text-ink-mute">{t("models.plan.save_vs_apply")}</p>
         {dirty && (
           <p className="mt-1 text-xs text-warn">{t("models.plan.dirty_warning")}</p>
+        )}
+        {applyBlocked && (
+          <p className="mt-1 text-xs text-danger">{t("models.plan.apply_blocked")}</p>
         )}
         {saved && !dirty && (
           <p className="mt-1 text-xs text-ok">{t("models.plan.saved")}</p>
@@ -552,8 +598,11 @@ export function ModelPlanTab({
               </ul>
             )}
           </div>
-          {applyResult.warnings.map((warning) => (
-            <WarningNote key={`${warning.code}-${warning.slot_id ?? ""}-${warning.role ?? ""}`} warning={warning} />
+          {applyResult.warnings.map((warning, index) => (
+            <WarningNote
+              key={`${warning.code}-${warning.slot_id ?? ""}-${warning.role ?? ""}-${index}`}
+              warning={warning}
+            />
           ))}
         </Panel>
       )}

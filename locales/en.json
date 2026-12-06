@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T00:46:44.481Z",
+  "generated_at": "2026-12-06T00:55:58.308Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4982,6 +4982,16 @@
     "models.plan.load_error": {
       "text": "Could not load the model plan. Reload the page or check the server logs.",
       "context": "Error state when the model plan cannot be read.",
+      "help": "models.plan"
+    },
+    "models.plan.catalog_error": {
+      "text": "The model catalog or the backend list could not be loaded. Reload the page before choosing models: unavailable models and disabled backends cannot be selected.",
+      "context": "Warning shown when the catalog or backends query failed, so the picker may be incomplete.",
+      "help": "models.plan"
+    },
+    "models.plan.apply_blocked": {
+      "text": "Apply is blocked while the plan has errors (unavailable selection or incompatible reasoning). Fix the affected slots or override the affected roles, then save again.",
+      "context": "Explanation shown when error-severity warnings disable the Apply button.",
       "help": "models.plan"
     },
     "models.plan.roles_title": {
