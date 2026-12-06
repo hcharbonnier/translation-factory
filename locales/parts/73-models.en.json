@@ -65,6 +65,46 @@
       "context": "Hint under the per-slot model picker.",
       "help": "models.plan"
     },
+    "models.plan.thinking_label": {
+      "text": "Thinking",
+      "context": "Label of the per-slot tri-state thinking selector.",
+      "help": "models.thinking"
+    },
+    "models.plan.thinking_hint": {
+      "text": "Inherit keeps each role's stored thinking. On forces reasoning; Off is a hard bound and clears the role's effort or budget on apply.",
+      "context": "Hint under the per-slot tri-state thinking selector.",
+      "help": "models.thinking"
+    },
+    "models.plan.thinking.inherit": {
+      "text": "Inherit",
+      "context": "Per-slot thinking option: keep the role's stored thinking.",
+      "help": "models.thinking"
+    },
+    "models.plan.thinking.on": {
+      "text": "On",
+      "context": "Per-slot thinking option: force reasoning on.",
+      "help": "models.thinking"
+    },
+    "models.plan.thinking.off": {
+      "text": "Off",
+      "context": "Per-slot thinking option: force reasoning off (a hard bound).",
+      "help": "models.thinking"
+    },
+    "models.plan.thinking_status": {
+      "text": "Thinking: {mode}",
+      "context": "Status line showing the selected tri-state thinking of a slot or role; {mode} is Inherit, On or Off.",
+      "help": "models.thinking"
+    },
+    "models.plan.thinking_bound_off": {
+      "text": "Thinking off is a hard bound: effort and budget are cleared on apply.",
+      "context": "Note shown on a slot when thinking is forced off.",
+      "help": "models.thinking"
+    },
+    "models.plan.thinking_bound_on": {
+      "text": "On/off model: thinking ON is unbounded; OFF is a hard bound.",
+      "context": "Note shown on a toggle-reasoning slot when thinking is forced on.",
+      "help": "models.thinking"
+    },
     "models.plan.select_placeholder": {
       "text": "Select a model",
       "context": "Empty option of the per-slot model picker.",
@@ -242,7 +282,7 @@
     },
     "models.plan.open_role_editor": {
       "text": "Open the per-role editor",
-      "context": "Button opening the existing Roles tab for detailed role settings.",
+      "context": "Button opening the advanced per-role editor view from the model plan.",
       "help": "models.roles"
     },
     "models.plan.applied_title": {
@@ -898,6 +938,21 @@
     "models.roles.intro": {
       "text": "Each job gets the model that fits it. A guide card above each role explains what the job needs — the choice stays yours.",
       "context": "Introductory note of the roles tab.",
+      "help": "models.roles"
+    },
+    "models.roles.view_title": {
+      "text": "Per-role editor",
+      "context": "Title of the advanced per-role editor view opened from the model plan.",
+      "help": "models.roles"
+    },
+    "models.roles.view_intro": {
+      "text": "Fine-grained settings for every role: model, thinking, effort, budget, output mode and impact preview. The model plan is the normal path; come back to it when you are done.",
+      "context": "Introductory note of the advanced per-role editor view.",
+      "help": "models.roles"
+    },
+    "models.roles.back_to_plan": {
+      "text": "Back to the model plan",
+      "context": "Button leaving the advanced per-role editor view and returning to the model plan.",
       "help": "models.roles"
     },
     "models.roles.unassigned": {

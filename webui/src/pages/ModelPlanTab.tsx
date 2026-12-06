@@ -52,7 +52,25 @@ function choiceValue(selection: ModelPlanSelection | null): string {
 function decodeChoice(value: string): ModelPlanSelection | null {
   if (!value) return null;
   const split = value.indexOf(":");
-  return { backend_id: value.slice(0, split), model: value.slice(split + 1) };
+  return {
+    backend_id: value.slice(0, split),
+    model: value.slice(split + 1),
+    thinking: null,
+  };
+}
+
+/** Tri-etat `thinking` d'une selection : inherit / on / off. */
+type ThinkingChoice = "inherit" | "on" | "off";
+
+function thinkingValue(selection: ModelPlanSelection | null): ThinkingChoice {
+  if (!selection || selection.thinking === null) return "inherit";
+  return selection.thinking ? "on" : "off";
+}
+
+function decodeThinking(value: string): boolean | null {
+  if (value === "on") return true;
+  if (value === "off") return false;
+  return null;
 }
 
 /** Corps projete, identique pour l'apercu et le PUT (cle d'apercu stable). */
@@ -142,7 +160,11 @@ export function ModelPlanTab({
     const next: Record<string, ModelPlanSelection | null> = {};
     for (const slot of plan.data.slots) {
       next[slot.id] = slot.selected
-        ? { backend_id: slot.selected.backend_id, model: slot.selected.model }
+        ? {
+            backend_id: slot.selected.backend_id,
+            model: slot.selected.model,
+            thinking: slot.selected.thinking ?? null,
+          }
         : null;
     }
     setSelections(next);
@@ -280,6 +302,20 @@ export function ModelPlanTab({
     onError(null);
   }
 
+  function updateThinking(slotId: string, value: string) {
+    const current = selections[slotId];
+    if (!current) return;
+    setSelections({
+      ...selections,
+      [slotId]: { ...current, thinking: decodeThinking(value) },
+    });
+    setDirty(true);
+    setSaved(false);
+    setApplyResult(null);
+    setPreflightErrors([]);
+    onError(null);
+  }
+
   function updateOverride(role: string, checked: boolean) {
     setOverrides({ ...overrides, [role]: checked });
     setDirty(true);
@@ -291,15 +327,7 @@ export function ModelPlanTab({
 
   function submitSave() {
     if (!plan.data) return;
-    const body: ModelPlanInput = {
-      slots: Object.fromEntries(
-        plan.data.slots.map((slot) => [slot.id, selections[slot.id] ?? null]),
-      ),
-      overrides: Object.fromEntries(
-        Object.entries(overrides).filter(([, value]) => value),
-      ),
-    };
-    save.mutate(body);
+    save.mutate(planBody(plan.data, selections, overrides));
   }
 
   async function submitApply() {
@@ -377,6 +405,9 @@ export function ModelPlanTab({
     for (const slot of plan.data?.slots ?? []) {
       const selection = selections[slot.id];
       if (!selection) continue;
+      // `thinking: off` est une borne dure : l'avertissement « on/off only »
+      // ne concerne que la pensee laissee heritee ou forcee a ON.
+      if (selection.thinking === false) continue;
       const entry = catalogEntry(selection);
       if (!entry) continue;
       const compat =
@@ -543,7 +574,7 @@ export function ModelPlanTab({
                     ))}
                   </div>
                 </div>
-                <div className="mt-3 max-w-xl">
+                <div className="mt-3 grid max-w-2xl gap-3 sm:grid-cols-2">
                   <Field
                     label={t("models.plan.select_label")}
                     hint={t("models.plan.select_hint")}
@@ -566,7 +597,41 @@ export function ModelPlanTab({
                       ))}
                     </Select>
                   </Field>
+                  <Field
+                    label={t("models.plan.thinking_label")}
+                    hint={t("models.plan.thinking_hint")}
+                  >
+                    <Select
+                      aria-label={`${t(slot.label_key)} - ${t("models.plan.thinking_label")}`}
+                      value={thinkingValue(local)}
+                      disabled={!canWrite || !local}
+                      onChange={(event) => updateThinking(slot.id, event.target.value)}
+                    >
+                      <option value="inherit">{t("models.plan.thinking.inherit")}</option>
+                      <option value="on">{t("models.plan.thinking.on")}</option>
+                      <option value="off">{t("models.plan.thinking.off")}</option>
+                    </Select>
+                  </Field>
                 </div>
+                {local && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Chip tone={local.thinking === false ? "ok" : "neutral"}>
+                      {t("models.plan.thinking_status", {
+                        mode: t(`models.plan.thinking.${thinkingValue(local)}`),
+                      })}
+                    </Chip>
+                    {local.thinking === false && (
+                      <span className="text-xs text-ink-mute">
+                        {t("models.plan.thinking_bound_off")}
+                      </span>
+                    )}
+                    {local.thinking === true && compat && boundKind(compat) === "on_off" && (
+                      <span className="text-xs text-warn">
+                        {t("models.plan.thinking_bound_on")}
+                      </span>
+                    )}
+                  </div>
+                )}
                 {(info || entry) && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {info && (
@@ -794,14 +859,30 @@ function RoleRow({
   modelLabel: (backendId: string | null, model: string | null) => string;
 }) {
   const { t } = useI18n();
+  const thinkingLabel = (value: boolean | null): string | null =>
+    value === null
+      ? null
+      : t("models.plan.thinking_status", {
+          mode: t(`models.plan.thinking.${value ? "on" : "off"}`),
+        });
+  const currentThinking = thinkingLabel(role.thinking);
+  const plannedThinking = thinkingLabel(role.planned_thinking);
   return (
     <TR>
       <TD className="ui-mono text-xs font-medium">{role.role}</TD>
-      <TD className="text-xs">{modelLabel(role.backend_id, role.model)}</TD>
+      <TD className="text-xs">
+        {modelLabel(role.backend_id, role.model)}
+        {currentThinking && (
+          <span className="mt-0.5 block text-[11px] text-ink-mute">{currentThinking}</span>
+        )}
+      </TD>
       <TD className="text-xs">
         {role.planned_model
           ? modelLabel(role.planned_backend_id, role.planned_model)
           : t("models.plan.role.no_plan")}
+        {plannedThinking && (
+          <span className="mt-0.5 block text-[11px] text-ink-mute">{plannedThinking}</span>
+        )}
       </TD>
       <TD>
         {overridden ? (

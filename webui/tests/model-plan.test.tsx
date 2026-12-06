@@ -126,6 +126,7 @@ const MODELS = [
 const SELECTED_QWEN = {
   backend_id: "b1",
   model: "qwen/qwen3",
+  thinking: null,
   family: "qwen",
   available: true,
   reasoning_options: null,
@@ -183,8 +184,10 @@ function roleRow(role: string, slotId: string, model: string | null = null): Mod
     overridden: false,
     backend_id: model ? "b1" : null,
     model,
+    thinking: null,
     planned_backend_id: null,
     planned_model: null,
+    planned_thinking: null,
     planned_slot_id: null,
     matches_plan: false,
   };
@@ -354,7 +357,15 @@ function setup(
 }
 
 function selects(): HTMLSelectElement[] {
-  return screen.getAllByRole("combobox") as HTMLSelectElement[];
+  return screen
+    .getAllByRole("combobox")
+    .filter((element) => / - Model$/i.test(element.getAttribute("aria-label") ?? "")) as HTMLSelectElement[];
+}
+
+function thinkingSelects(): HTMLSelectElement[] {
+  return screen
+    .getAllByRole("combobox")
+    .filter((element) => / - Thinking$/i.test(element.getAttribute("aria-label") ?? "")) as HTMLSelectElement[];
 }
 
 function saveButton(): HTMLButtonElement {
@@ -987,5 +998,90 @@ describe("Model plan tab", () => {
         expect.stringContaining("modele non ajoute a l'instance"),
       ),
     );
+  });
+
+  it("carries tri-state thinking through preview and save", async () => {
+    const previewFor = (body: Record<string, unknown>): ModelPlan => {
+      const slots = (body.slots ?? {}) as Record<
+        string,
+        { model?: string; thinking?: boolean | null } | null
+      >;
+      const plan = basePlan();
+      const thinking = slots.translator?.thinking;
+      if (slots.translator?.model && thinking !== null && thinking !== undefined) {
+        plan.warnings = [
+          {
+            code: "judge_family_matches_translator",
+            severity: "warning",
+            slot_id: "translator",
+            role: null,
+            message: thinking ? "preview thinking on" : "preview thinking off",
+            guidance: null,
+          },
+        ];
+      }
+      return plan;
+    };
+    const { calls } = mockApi(defaultState({ previewResponse: previewFor }));
+    setup();
+
+    await screen.findByText("Translation");
+    fireEvent.change(selects()[0], { target: { value: "b1:deepseek/deepseek-chat" } });
+    // Inherit is the default: no thinking is forced.
+    expect(thinkingSelects()[0].value).toBe("inherit");
+
+    fireEvent.change(thinkingSelects()[0], { target: { value: "on" } });
+    expect(
+      await screen.findByText("preview thinking on", undefined, { timeout: 2000 }),
+    ).toBeTruthy();
+    expect(screen.getByText("Thinking: On")).toBeTruthy();
+    expect(
+      calls.some(
+        (call) =>
+          call.method === "POST" &&
+          call.path === "/api/llm/model-plan/preview" &&
+          ((call.body?.slots as Record<string, { thinking?: boolean | null }>)?.translator
+            ?.thinking ?? null) === true,
+      ),
+    ).toBe(true);
+
+    // A thinking-only change (same model) is projected live.
+    fireEvent.change(thinkingSelects()[0], { target: { value: "off" } });
+    expect(
+      await screen.findByText("preview thinking off", undefined, { timeout: 2000 }),
+    ).toBeTruthy();
+    expect(screen.getByText("Thinking: Off")).toBeTruthy();
+    expect(screen.getByText(/thinking off is a hard bound/i)).toBeTruthy();
+
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      const put = calls.find(
+        (call) => call.method === "PUT" && call.path === "/api/llm/model-plan",
+      );
+      expect(put?.body?.slots).toMatchObject({
+        translator: {
+          backend_id: "b1",
+          model: "deepseek/deepseek-chat",
+          thinking: false,
+        },
+      });
+    });
+  });
+
+  it("treats thinking off as a hard bound on a toggle model", async () => {
+    mockApi(defaultState());
+    setup();
+
+    await screen.findByText("Translation");
+    fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3-toggle" } });
+    expect(
+      await screen.findByText("on/off only: thinking ON is unbounded"),
+    ).toBeTruthy();
+
+    fireEvent.change(thinkingSelects()[0], { target: { value: "off" } });
+    await waitFor(() =>
+      expect(screen.queryByText("on/off only: thinking ON is unbounded")).toBeNull(),
+    );
+    expect(screen.getByText(/thinking off is a hard bound/i)).toBeTruthy();
   });
 });

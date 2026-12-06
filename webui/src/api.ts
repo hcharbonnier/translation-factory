@@ -687,12 +687,16 @@ export interface LlmRoleImpact {
 export interface ModelPlanSelection {
   backend_id: string;
   model: string;
+  /** Tri-etat : `null` = heriter, `true` = on, `false` = off. */
+  thinking: boolean | null;
 }
 
 /** Details d'une selection de slot (famille, disponibilite, raisonnement). */
 export interface ModelPlanSelectionInfo {
   backend_id: string;
   model: string;
+  /** Tri-etat : `null` = heriter, `true` = on, `false` = off. */
+  thinking: boolean | null;
   family: string | null;
   /** Le modele est-il encore enregistre et ajoute a l'instance ? */
   available: boolean;
@@ -731,8 +735,12 @@ export interface ModelPlanRole {
   overridden: boolean;
   backend_id: string | null;
   model: string | null;
+  /** Thinking actuellement stocke sur le role (`null` = aucun reglage). */
+  thinking: boolean | null;
   planned_backend_id: string | null;
   planned_model: string | null;
+  /** Thinking projete par le slot (`null` = heriter/ne pas changer). */
+  planned_thinking: boolean | null;
   planned_slot_id: string | null;
   matches_plan: boolean;
 }

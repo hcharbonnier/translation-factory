@@ -67,7 +67,7 @@ import {
   type TabItem,
 } from "../ui";
 
-type TabKey = "backends" | "models" | "roles" | "plan" | "settings";
+type TabKey = "backends" | "models" | "plan" | "settings";
 
 const PROTOCOLS = ["openai_chat", "openai_responses"];
 const OUTPUT_MODES = ["tool_call", "json_schema", "auto"];
@@ -103,6 +103,9 @@ export function ModelsPage() {
   const { hasRole } = useAuth();
   const canWrite = hasRole("admin");
   const [tab, setTab] = useState<TabKey>("backends");
+  // Editeur par role : vue dediee ouverte depuis l'action « Advanced » du plan.
+  // Il n'est plus un onglet principal (le plan est le chemin normal).
+  const [rolesView, setRolesView] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const config = useQuery({
@@ -118,10 +121,36 @@ export function ModelsPage() {
   const tabs: TabItem[] = [
     { key: "backends", label: label("models.tab.backends"), panelId: "models-panel-backends" },
     { key: "models", label: label("models.tab.models"), panelId: "models-panel-models" },
-    { key: "roles", label: label("models.tab.roles"), panelId: "models-panel-roles" },
     { key: "plan", label: label("models.tab.plan"), panelId: "models-panel-plan" },
     { key: "settings", label: label("models.tab.settings"), panelId: "models-panel-settings" },
   ];
+
+  if (rolesView) {
+    return (
+      <section>
+        <PageHeader title={t("models.roles.view_title")} />
+        <HelpNote topic="models.roles" className="mb-4">
+          <p>{t("models.roles.view_intro")}</p>
+        </HelpNote>
+        {error && <HelpNote tone="danger" className="mb-4"><p>{error}</p></HelpNote>}
+        <Toolbar className="mb-4">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              setRolesView(false);
+              setTab("plan");
+            }}
+          >
+            {t("models.roles.back_to_plan")}
+          </Button>
+        </Toolbar>
+        <div id="models-panel-roles">
+          <RolesTab canWrite={canWrite} onError={setError} />
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section>
@@ -160,17 +189,12 @@ export function ModelsPage() {
           <ModelsTab canWrite={canWrite} onError={setError} />
         </div>
       )}
-      {tab === "roles" && (
-        <div role="tabpanel" id="models-panel-roles" aria-labelledby="models-panel-roles-tab">
-          <RolesTab canWrite={canWrite} onError={setError} />
-        </div>
-      )}
       {tab === "plan" && (
         <div role="tabpanel" id="models-panel-plan" aria-labelledby="models-panel-plan-tab">
           <ModelPlanTab
             canWrite={canWrite}
             onError={setError}
-            onOpenRoles={() => setTab("roles")}
+            onOpenRoles={() => setRolesView(true)}
           />
         </div>
       )}
