@@ -162,7 +162,7 @@ describe("ReviewPage flagged-only filter", () => {
     await screen.findByText("Traduction acceptee");
     expect(screen.getByText("Traduction signalee")).toBeTruthy();
     expect(screen.getByText("Autre traduction")).toBeTruthy();
-    expect(flaggedOnlyCheckbox()).not.toBeChecked();
+    expect((flaggedOnlyCheckbox() as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByText("1 flagged")).toBeNull();
   });
 
@@ -206,6 +206,6 @@ describe("ReviewPage flagged-only filter", () => {
 
     await screen.findByText("Traduction acceptee");
     expect(screen.getByText("Autre traduction")).toBeTruthy();
-    expect(flaggedOnlyCheckbox()).not.toBeChecked();
+    expect((flaggedOnlyCheckbox() as HTMLInputElement).checked).toBe(false);
   });
 });
