@@ -94,6 +94,7 @@ def _call(index: int) -> dict[str, Any]:
         "elapsed_ms": index * 10,
         "thinking": bool(index % 2),
         "status": "running",
+        "llm_call_id": index,
     }
 
 
@@ -223,6 +224,7 @@ async def test_live_shape_counts_and_join(
     assert body["llm"]["calls"][0]["role"] == "translator"
     assert body["llm"]["calls"][0]["model"] == "m/0"
     assert body["llm"]["calls"][0]["status"] == "running"
+    assert body["llm"]["calls"][0]["llm_call_id"] == 0
 
     assert body["jobs"]["count"] == 2, "les jobs termines ne comptent pas"
     jobs = body["jobs"]["jobs"]
@@ -564,7 +566,12 @@ async def test_live_includes_completed_but_counts_only_inflight(harness: Harness
     assert completed[0]["status"] == "ok"
     assert completed[0]["role"] == "judge"
     assert completed[0]["elapsed_ms"] >= 0
+    assert completed[0]["llm_call_id"] == 52
     assert "request_payload" not in completed[0]
     assert "request_bytes" not in completed[0]
+
+    # Un appel encore en vol n'a pas forcement de ligne persistee : le champ
+    # reste present et vaut None, jamais absent.
+    assert body["llm"]["calls"][0]["llm_call_id"] is None
 
     inflight.end(running)

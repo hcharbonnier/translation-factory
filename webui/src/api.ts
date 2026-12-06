@@ -1109,6 +1109,11 @@ export interface LiveLlmCall {
   thinking: boolean | null;
   /** Phase en vol (`queued`, `rate_limited`, `running`) ou statut terminal. */
   status: string;
+  /**
+   * Identifiant persiste `llm_calls.id` quand il est connu : le detail reste
+   * resolvable via la table une fois l'entree evincee du registre process-local.
+   */
+  llm_call_id: number | null;
 }
 
 /**

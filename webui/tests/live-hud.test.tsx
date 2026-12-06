@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-route
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, SimpleModeProvider } from "../src/i18n";
 import { LiveHud } from "../src/components/LiveHud";
+import { tokenizeJson } from "../src/components/JsonBlock";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -33,6 +34,7 @@ const SNAPSHOT = {
         elapsed_ms: 1500,
         thinking: true,
         status: "running",
+        llm_call_id: null,
       },
       {
         id: "call-2",
@@ -44,6 +46,7 @@ const SNAPSHOT = {
         elapsed_ms: 300,
         thinking: false,
         status: "rate_limited",
+        llm_call_id: null,
       },
     ],
     completed: [],
@@ -106,6 +109,7 @@ const DETAIL = {
     model: "m/one",
     messages: [{ role: "user", content: "bonjour" }],
     temperature: 0,
+    stream: true,
   },
   request_bytes: 128,
   response_payload: null,
@@ -147,6 +151,7 @@ const ALL_STATUSES = {
         elapsed_ms: 100,
         thinking: false,
         status,
+        llm_call_id: null,
       }),
     ),
     completed: [],
@@ -172,6 +177,7 @@ const RUNNING_CALL = {
   elapsed_ms: 1500,
   thinking: true,
   status: "running",
+  llm_call_id: null,
 };
 
 function liveSnapshot(llm: {
@@ -783,5 +789,226 @@ describe("LiveHud", () => {
     await client.refetchQueries({ queryKey: ["live"] });
     await waitFor(() => expect(within(llmDialog()).getAllByText("running")).toHaveLength(7));
     expect(lookups()).toHaveLength(7);
+  });
+
+  it("ouvre un appel termine via son identifiant persiste, pas son UUID", async () => {
+    let body: unknown = liveSnapshot({
+      count: 1,
+      calls: [RUNNING_CALL],
+      completed: [],
+    });
+    const completed = {
+      ...RUNNING_CALL,
+      status: "ok",
+      elapsed_ms: 2000,
+      llm_call_id: 123,
+    };
+    const fetchMock = mockLive(
+      () => body,
+      DETAIL,
+      { "123": { ...DETAIL, id: "123", status: "ok" } },
+      ["call-1"],
+    );
+    const client = makeClient();
+    render(wrap(<LiveHud />, client));
+
+    fireEvent.click(await screen.findByRole("button", { name: /1 LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    body = liveSnapshot({ count: 0, calls: [], completed: [completed] });
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(within(llmDialog()).getByText("ok")).toBeTruthy());
+
+    // L'entree sort du cache borne : la ligne retenue doit garder l'identifiant
+    // persiste et rester cliquable.
+    body = liveSnapshot({ count: 0, calls: [], completed: [] });
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(within(llmDialog()).getByText("ok")).toBeTruthy());
+
+    fireEvent.click(within(llmDialog()).getByRole("button", { name: /Open LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM request" });
+
+    const paths = fetchMock.mock.calls.map(([input]) => pathOf(input));
+    expect(paths).toContain("/api/live/llm/123");
+    expect(paths).not.toContain("/api/live/llm/call-1");
+    // L'UUID est inconnu du backend mocke : seul l'identifiant persiste repond.
+    const detail = screen.getByRole("dialog", { name: "LLM request" });
+    expect(await within(detail).findByText("Request")).toBeTruthy();
+    expect(within(detail).queryByText("Unable to load the request.")).toBeNull();
+  });
+
+  it("colore les jetons JSON et retourne a la ligne dans les deux blocs", async () => {
+    const withResponse = {
+      ...DETAIL,
+      response_payload: { ok: true, message: "fine", count: 2, extra: null },
+      response_bytes: 32,
+    };
+    mockLive(SNAPSHOT, withResponse);
+    render(wrap(<LiveHud />));
+
+    fireEvent.click(await screen.findByRole("button", { name: /2 LLM request/ }));
+    const hud = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+    fireEvent.click(
+      within(hud).getByRole("button", {
+        name: /Open LLM request translator on m\/one/,
+      }),
+    );
+
+    const detail = await screen.findByRole("dialog", { name: "LLM request" });
+    await within(detail).findByText("Response");
+
+    const blocks = Array.from(detail.querySelectorAll("pre"));
+    expect(blocks).toHaveLength(2);
+    for (const block of blocks) {
+      // Retour a la ligne doux : pas de defilement horizontal force.
+      expect(block.className).toContain("whitespace-pre-wrap");
+      expect(block.className).toContain("[overflow-wrap:anywhere]");
+      expect(block.className).toContain("max-h-80");
+    }
+
+    const request = blocks[0];
+    expect(request.querySelectorAll('[data-json-token="key"]').length).toBeGreaterThan(0);
+    expect(request.querySelectorAll('[data-json-token="string"]').length).toBeGreaterThan(0);
+    expect(request.querySelectorAll('[data-json-token="number"]').length).toBeGreaterThan(0);
+    expect(request.querySelectorAll('[data-json-token="boolean"]').length).toBeGreaterThan(0);
+    expect(request.querySelectorAll('[data-json-token="punctuation"]').length).toBeGreaterThan(0);
+    expect(request.textContent).toContain('"content": "bonjour"');
+
+    const response = blocks[1];
+    expect(response.querySelectorAll('[data-json-token="key"]').length).toBeGreaterThan(0);
+    expect(response.querySelectorAll('[data-json-token="null"]').length).toBeGreaterThan(0);
+    expect(response.textContent).toContain('"message": "fine"');
+  });
+
+  it("resout une ligne evincee via son identifiant persiste dans la boucle de repli", async () => {
+    let body: unknown = liveSnapshot({
+      count: 1,
+      calls: [{ ...RUNNING_CALL, llm_call_id: 456 }],
+      completed: [],
+    });
+    const fetchMock = mockLive(() => body);
+    const client = makeClient();
+    render(wrap(<LiveHud />, client));
+
+    fireEvent.click(await screen.findByRole("button", { name: /1 LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    body = liveSnapshot({ count: 0, calls: [], completed: [] });
+    await client.refetchQueries({ queryKey: ["live"] });
+
+    const lookups = () =>
+      fetchMock.mock.calls
+        .map(([input]) => pathOf(input))
+        .filter((path) => path.startsWith("/api/live/llm/"));
+    await waitFor(() => expect(lookups()).toEqual(["/api/live/llm/456"]));
+  });
+
+  it("bascule du jeton en vol vers l'identifiant persiste entre deux ouvertures", async () => {
+    let body: unknown = liveSnapshot({
+      count: 1,
+      calls: [RUNNING_CALL],
+      completed: [],
+    });
+    const fetchMock = mockLive(() => body, DETAIL, {
+      "123": { ...DETAIL, status: "ok" },
+    });
+    const client = makeClient();
+    render(wrap(<LiveHud />, client));
+
+    fireEvent.click(await screen.findByRole("button", { name: /1 LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM requests in flight" });
+    fireEvent.click(within(llmDialog()).getByRole("button", { name: /Open LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM request" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "LLM request" })).toBeNull(),
+    );
+
+    const paths = () => fetchMock.mock.calls.map(([input]) => pathOf(input));
+    expect(paths()).toContain("/api/live/llm/call-1");
+
+    body = liveSnapshot({
+      count: 0,
+      calls: [],
+      completed: [{ ...RUNNING_CALL, status: "ok", llm_call_id: 123 }],
+    });
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(within(llmDialog()).getByText("ok")).toBeTruthy());
+
+    fireEvent.click(within(llmDialog()).getByRole("button", { name: /Open LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM request" });
+    await waitFor(() => expect(paths()).toContain("/api/live/llm/123"));
+  });
+
+  it("tokenise le JSON sans perdre ni dupliquer un caractere", () => {
+    const value = {
+      escaped: 'a"b\\c\nd\te',
+      unicode: "\u4e16\u754c",
+      numbers: [-12.5, 0, 1e30, -2e-7],
+      nested: { ok: true, missing: null, list: [1, "two", false, { deep: "x" }] },
+    };
+    const source = JSON.stringify(value, null, 2);
+    const tokens = tokenizeJson(source);
+    expect(tokens).not.toBeNull();
+
+    const list = tokens as NonNullable<typeof tokens>;
+    expect(list.map((token) => token.text).join("")).toBe(source);
+
+    const ofKind = (kind: string) => list.filter((token) => token.kind === kind);
+    expect(ofKind("key").length).toBeGreaterThan(0);
+    expect(ofKind("number").length).toBeGreaterThan(0);
+    expect(ofKind("boolean").length).toBeGreaterThan(0);
+    expect(ofKind("null").length).toBeGreaterThan(0);
+    expect(ofKind("punctuation").length).toBeGreaterThan(0);
+
+    // Une chaine echappee (guillemet, antislash, saut de ligne, tabulation)
+    // reste un seul jeton, byte pour byte identique a la source.
+    const strings = ofKind("string").map((token) => token.text);
+    expect(strings).toContain(JSON.stringify('a"b\\c\nd\te'));
+    expect(strings).toContain(JSON.stringify("\u4e16\u754c"));
+
+    // Cles et valeurs de chaine sont distinguees.
+    const keys = ofKind("key").map((token) => token.text);
+    expect(keys).toContain('"escaped"');
+    expect(strings).not.toContain('"escaped"');
+
+    // Nombres negatifs, zero et exposant sont conserves tels quels.
+    expect(ofKind("number").map((token) => token.text)).toEqual([
+      "-12.5",
+      "0",
+      "1e+30",
+      "-2e-7",
+      "1",
+    ]);
+  });
+
+  it("retombe en texte brut pour un JSON invalide ou au-dela de la borne", () => {
+    expect(tokenizeJson("not json {")).toBeNull();
+    const huge = JSON.stringify({ blob: "x".repeat(120_001) });
+    expect(tokenizeJson(huge)).toBeNull();
+  });
+
+  it("retourne a la ligne un payload non JSON sans defilement horizontal", async () => {
+    const plain = "not json at all: {broken";
+    mockLive(SNAPSHOT, { ...DETAIL, request_payload: plain });
+    render(wrap(<LiveHud />));
+
+    fireEvent.click(await screen.findByRole("button", { name: /2 LLM request/ }));
+    const hud = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+    fireEvent.click(
+      within(hud).getByRole("button", {
+        name: /Open LLM request translator on m\/one/,
+      }),
+    );
+
+    const detail = await screen.findByRole("dialog", { name: "LLM request" });
+    await within(detail).findByText("Request");
+    const block = detail.querySelector("pre") as HTMLElement;
+    expect(block.textContent).toBe(plain);
+    expect(block.querySelectorAll("[data-json-token]")).toHaveLength(0);
+    expect(block.className).toContain("whitespace-pre-wrap");
+    expect(block.className).toContain("[overflow-wrap:anywhere]");
+    expect(block.className).toContain("overflow-x-hidden");
+    expect(block.className).toContain("overflow-y-auto");
   });
 });

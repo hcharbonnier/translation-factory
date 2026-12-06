@@ -1670,6 +1670,10 @@ class LiveLlmCallOut(BaseModel):
     thinking: bool | None = None
     # Phase en vol (`queued`, `rate_limited`, `running`) ou statut terminal.
     status: str
+    #: Identifiant persiste `llm_calls.id` quand il est connu (termine, ou lie
+    #: apres `set_call`). Permet de rouvrir le detail via la table persistee une
+    #: fois l'entree evincee du cache process-local.
+    llm_call_id: int | None = None
 
 
 class LiveLlmOut(BaseModel):
