@@ -172,9 +172,9 @@ function wrap(node: ReactNode): ReactNode {
   );
 }
 
-function rowOf(label: string): HTMLElement {
-  const row = screen
-    .getAllByText(label)
+async function rowOf(label: string): Promise<HTMLElement> {
+  const nodes = await screen.findAllByText(label);
+  const row = nodes
     .map((node) => node.closest("tr"))
     .find((node): node is HTMLTableRowElement => node !== null);
   if (!row) throw new Error(`row not found for ${label}`);
@@ -207,12 +207,12 @@ describe("SystemPage locale coverage", () => {
     setup();
     render(wrap(<SystemPage />));
 
-    const es = rowOf("Español");
+    const es = await rowOf("Español");
     expect(within(es).getByText("2 / 4 keys")).toBeTruthy();
     expect(within(es).getByText("2 missing")).toBeTruthy();
     expect(within(es).getByText(/strings:new\.key/)).toBeTruthy();
 
-    const fr = rowOf("Français");
+    const fr = await rowOf("Français");
     expect(within(fr).getByText("source changed")).toBeTruthy();
   });
 
@@ -220,11 +220,11 @@ describe("SystemPage locale coverage", () => {
     setup();
     render(wrap(<SystemPage />));
 
-    const de = rowOf("Deutsch");
+    const de = await rowOf("Deutsch");
     expect(within(de).getByText("Up to date")).toBeTruthy();
     expect(within(de).queryByRole("button", { name: "Update" })).toBeNull();
 
-    const es = rowOf("Español");
+    const es = await rowOf("Español");
     expect(within(es).queryByRole("button", { name: "Update" })).toBeTruthy();
   });
 
@@ -232,7 +232,7 @@ describe("SystemPage locale coverage", () => {
     const fetchMock = setup();
     render(wrap(<SystemPage />));
 
-    const es = rowOf("Español");
+    const es = await rowOf("Español");
     fireEvent.click(within(es).getByRole("button", { name: "Update" }));
 
     await waitFor(() => {
