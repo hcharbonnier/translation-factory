@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T01:24:22.630Z",
+  "generated_at": "2026-12-06T01:54:16.479Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -883,6 +883,56 @@
     "system.languages_strings": {
       "text": "{count} strings",
       "context": "Number of translated interface strings of a language, in the languages table of the System page.",
+      "help": null
+    },
+    "system.languages_coverage_header": {
+      "text": "Coverage",
+      "context": "Column header of the languages table of the System page: how many source keys the language covers and whether it needs an update.",
+      "help": null
+    },
+    "system.languages_coverage": {
+      "text": "{translated} / {total} keys",
+      "context": "Coverage of a language in the languages table of the System page: translated keys out of the total number of source keys.",
+      "help": null
+    },
+    "system.languages_missing": {
+      "text": "{count} missing",
+      "context": "Number of source keys that have no translation in a language, in the languages table of the System page.",
+      "help": null
+    },
+    "system.languages_missing_sample": {
+      "text": "e.g. {keys}",
+      "context": "Short sample of missing key names (at most five), in the languages table of the System page. {keys} is a comma-separated list of technical key names.",
+      "help": null
+    },
+    "system.languages_source_changed": {
+      "text": "source changed",
+      "context": "Badge in the languages table of the System page: the English source bundle changed since the language was last translated.",
+      "help": null
+    },
+    "system.languages_up_to_date": {
+      "text": "Up to date",
+      "context": "Badge in the languages table of the System page: the language covers every source key and the source has not changed.",
+      "help": null
+    },
+    "system.languages_update": {
+      "text": "Update",
+      "context": "Button in a row of the languages table of the System page, translating the missing keys (or the whole bundle if the source changed) for that language.",
+      "help": null
+    },
+    "system.languages_update_banner": {
+      "text": "UI translations need update: {count} language(s).",
+      "context": "Warning banner above the languages table of the System page when at least one translated language is incomplete or stale. {count} is the number of languages to update.",
+      "help": null
+    },
+    "system.languages_update_note": {
+      "text": "Updating a language only translates the missing keys. If the English source changed, the whole bundle is re-translated because the changed keys cannot be identified individually.",
+      "context": "Note under the languages table of the System page explaining the cost of an update: incremental for missing keys, full re-translation when the source changed.",
+      "help": null
+    },
+    "system.languages_coverage_error": {
+      "text": "Language coverage is unavailable.",
+      "context": "Error note in the languages block of the System page when the per-language coverage cannot be loaded (for example, the source bundle is missing).",
       "help": null
     },
     "system.languages_model": {

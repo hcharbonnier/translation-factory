@@ -7,7 +7,9 @@ import {
   api,
   type Budget,
   type Health,
+  type LocaleCoverage,
   type LlmConfig,
+  type LocalesCoverage,
   type SessionInfo,
 } from "../api";
 import { useAuth } from "../auth";
@@ -136,6 +138,18 @@ export function SystemPage() {
     queryKey: ["locales"],
     queryFn: () => api<LocaleListOut>("/locales"),
   });
+  const coverage = useQuery({
+    queryKey: ["locales-coverage"],
+    queryFn: () => api<LocalesCoverage>("/locales/coverage"),
+  });
+
+  const coverageByCode = new Map<string, LocaleCoverage>(
+    (coverage.data?.locales ?? []).map((item) => [item.code, item]),
+  );
+  // La langue source est designee par son code, pas par le generateur : un
+  // bundle cible ancien sans generateur reste une traduction modifiable.
+  const sourceCode =
+    coverage.data?.default_locale ?? localeList.data?.default_locale ?? "en";
 
   // La liste du client peut être plus récente que celle connue du front.
   const availableLocales: LocaleInfoOut[] = (localeList.data?.locales ?? locales).map((item) => ({
@@ -232,21 +246,34 @@ export function SystemPage() {
     }
   }
 
-  async function startTranslation(event: FormEvent) {
-    event.preventDefault();
+  async function requestTranslation(code: string, label: string): Promise<boolean> {
     setLocaleError(null);
     try {
       const started = await api<LocaleProgressOut>("/locales", {
         method: "POST",
-        body: JSON.stringify({ code: newCode.trim(), label: newLabel.trim() }),
+        body: JSON.stringify({ code: code.trim(), label: label.trim() }),
       });
       setProgress(started);
+      void queryClient.invalidateQueries({ queryKey: ["locales-coverage"] });
+      return true;
+    } catch (err) {
+      setLocaleError(err instanceof Error ? err.message : t("common.error"));
+      return false;
+    }
+  }
+
+  async function startTranslation(event: FormEvent) {
+    event.preventDefault();
+    const started = await requestTranslation(newCode, newLabel);
+    if (started) {
       setAdding(false);
       setNewCode("");
       setNewLabel("");
-    } catch (err) {
-      setLocaleError(err instanceof Error ? err.message : t("common.error"));
     }
+  }
+
+  function updateTranslation(item: LocaleInfoOut) {
+    void requestTranslation(item.code, item.label);
   }
 
   async function deleteLocale(item: LocaleInfoOut) {
@@ -287,6 +314,7 @@ export function SystemPage() {
           setProgress(next);
           if (next.status === "done" || next.status === "error") {
             void queryClient.invalidateQueries({ queryKey: ["locales"] });
+            void queryClient.invalidateQueries({ queryKey: ["locales-coverage"] });
           }
         })
         .catch((err) => {
@@ -473,6 +501,18 @@ export function SystemPage() {
           </label>
         }
       >
+        {coverage.data && coverage.data.needs_update > 0 && (
+          <HelpNote tone="warning" className="mb-3">
+            {t("system.languages_update_banner", { count: coverage.data.needs_update })}
+          </HelpNote>
+        )}
+
+        {coverage.isError && (
+          <HelpNote tone="danger" className="mb-3">
+            {t("system.languages_coverage_error")}
+          </HelpNote>
+        )}
+
         {progress && progressKey && (
           <p className="mb-3 text-sm text-ink-soft">
             {t(progressKey)}
@@ -495,53 +535,99 @@ export function SystemPage() {
               <TH>{t("system.languages_language_header")}</TH>
               <TH>{t("system.languages_code_header")}</TH>
               <TH>{t("system.languages_origin_header")}</TH>
-              <TH>{t("system.languages_strings_header")}</TH>
+              <TH>{t("system.languages_coverage_header")}</TH>
               <TH />
             </tr>
           </thead>
           <tbody>
-            {availableLocales.map((item) => (
-              <TR key={item.code}>
-                <TD>
-                  <span className="flex items-center gap-2">
-                    <span className="font-medium">{item.label}</span>
-                    {item.code === locale && (
-                      <Chip tone="run">{t("system.languages_current")}</Chip>
-                    )}
-                  </span>
-                </TD>
-                <TD className="ui-mono">{item.code}</TD>
-                <TD className="text-xs text-ink-mute">
-                  {item.origin === "source"
-                    ? t("system.languages_origin_source")
-                    : t("system.languages_origin_translated")}
-                  {item.model && (
-                    <span className="ms-1">
-                      ({t("system.languages_model", { model: item.model })})
+            {availableLocales.map((item) => {
+              const cov = coverageByCode.get(item.code);
+              const isSource = item.code === sourceCode;
+              const upToDate = cov?.up_to_date ?? isSource;
+              const running =
+                progress?.code === item.code && progress.status === "running";
+              return (
+                <TR key={item.code}>
+                  <TD>
+                    <span className="flex items-center gap-2">
+                      <span className="font-medium">{item.label}</span>
+                      {item.code === locale && (
+                        <Chip tone="run">{t("system.languages_current")}</Chip>
+                      )}
                     </span>
-                  )}
-                </TD>
-                <TD className="text-xs text-ink-mute">
-                  {item.strings > 0 ? t("system.languages_strings", { count: item.strings }) : "—"}
-                </TD>
-                <TD>
-                  <Toolbar>
-                    {item.code !== locale && (
-                      <Button size="sm" onClick={() => setLocale(item.code)}>
-                        {t("system.languages_use")}
-                      </Button>
+                  </TD>
+                  <TD className="ui-mono">{item.code}</TD>
+                  <TD className="text-xs text-ink-mute">
+                    {isSource
+                      ? t("system.languages_origin_source")
+                      : t("system.languages_origin_translated")}
+                    {item.model && (
+                      <span className="ms-1">
+                        ({t("system.languages_model", { model: item.model })})
+                      </span>
                     )}
-                    {canAdmin && item.origin !== "source" && (
-                      <Button size="sm" variant="quiet" onClick={() => void deleteLocale(item)}>
-                        {t("system.languages_delete")}
-                      </Button>
+                  </TD>
+                  <TD className="text-xs text-ink-mute">
+                    {cov ? (
+                      <span className="flex flex-col gap-1">
+                        <span className="tabular-nums">
+                          {t("system.languages_coverage", {
+                            translated: cov.translated,
+                            total: cov.total,
+                          })}
+                        </span>
+                        {cov.missing > 0 && (
+                          <span>{t("system.languages_missing", { count: cov.missing })}</span>
+                        )}
+                        {cov.source_changed && (
+                          <Chip tone="warn">{t("system.languages_source_changed")}</Chip>
+                        )}
+                        {upToDate && <Chip tone="ok">{t("system.languages_up_to_date")}</Chip>}
+                        {cov.missing_keys.length > 0 && (
+                          <span className="ui-mono break-all">
+                            {t("system.languages_missing_sample", {
+                              keys: cov.missing_keys.join(", "),
+                            })}
+                          </span>
+                        )}
+                      </span>
+                    ) : item.strings > 0 ? (
+                      t("system.languages_strings", { count: item.strings })
+                    ) : (
+                      "—"
                     )}
-                  </Toolbar>
-                </TD>
-              </TR>
-            ))}
+                  </TD>
+                  <TD>
+                    <Toolbar>
+                      {canEdit && !isSource && cov && !upToDate && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={running}
+                          onClick={() => updateTranslation(item)}
+                        >
+                          {t("system.languages_update")}
+                        </Button>
+                      )}
+                      {item.code !== locale && (
+                        <Button size="sm" onClick={() => setLocale(item.code)}>
+                          {t("system.languages_use")}
+                        </Button>
+                      )}
+                      {canAdmin && !isSource && (
+                        <Button size="sm" variant="quiet" onClick={() => void deleteLocale(item)}>
+                          {t("system.languages_delete")}
+                        </Button>
+                      )}
+                    </Toolbar>
+                  </TD>
+                </TR>
+              );
+            })}
           </tbody>
         </Table>
+
+        <p className="mt-3 text-xs text-ink-mute">{t("system.languages_update_note")}</p>
 
         {canEdit && !adding && (
           <Button className="mt-3.5" onClick={() => setAdding(true)}>

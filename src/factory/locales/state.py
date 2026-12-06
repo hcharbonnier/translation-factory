@@ -8,6 +8,13 @@ lancée par `POST /api/locales`. Il est lu par l'endpoint d'avancement
 La lecture est **best-effort** : un fichier absent, illisible ou mal forme est
 ignore (l'appelant traite l'absence d'etat comme « inconnu »). Aucun contenu
 sensible n'y est stocke : code, avancement, modele et cout uniquement.
+
+Depuis la detection de couverture, l'etat porte aussi `source_digest`
+(empreinte de contenu du bundle source au lancement), `mode` (`full` ou
+`incremental`) et `missing` (nombre de cles manquantes traduites en mode
+incremental). `source_digest` sert de **baseline** : une langue sans empreinte
+(etat anterieur a cette evolution) n'est pas signalee comme perimee, et la
+premiere traduction lancee apres l'evolution etablit la reference.
 """
 
 from __future__ import annotations
