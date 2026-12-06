@@ -509,6 +509,36 @@ async def test_manual_stage_refused_during_sequence_and_own_child_allowed(
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
 
 
+async def test_parent_job_id_must_be_a_sequence_coordinator_of_the_same_work(
+    engine,
+) -> None:
+    """L'id parent interne ne permet pas de contourner un conflit inter-œuvres."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-parent")
+    await seed_work(session_factory, "w-other")
+    async with session_factory() as session:
+        other_coordinator = Job(
+            work_id="w-other",
+            stage="pipeline",
+            status="running",
+            params={SEQUENCE_MARKER: True},
+        )
+        plain_job = Job(work_id="w-parent", stage="prepass", status="running", params={})
+        session.add_all([other_coordinator, plain_job])
+        await session.commit()
+        other_id, plain_id = other_coordinator.id, plain_job.id
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+    manager = make_manager(
+        session_factory, named(("prepass", "translate", "audit", "export"), calls)
+    )
+    with pytest.raises(InvalidJobState):
+        await manager.start("w-parent", "translate", params={}, parent_job_id=other_id)
+    with pytest.raises(InvalidJobState):
+        await manager.start("w-parent", "translate", params={}, parent_job_id=plain_id)
+    assert calls == []
+
+
 async def test_stop_cancels_current_child_and_prevents_next(engine) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-stop")
@@ -619,10 +649,12 @@ class FakeTemporal:
 
     def __init__(self) -> None:
         self.params: dict[str, Any] | None = None
+        self.started: list[str] = []
         self.stopped: list[str] = []
 
     async def start(self, workflow_id: str, work_id: str, params: dict[str, Any]) -> None:
-        del workflow_id, work_id
+        del work_id
+        self.started.append(workflow_id)
         self.params = dict(params)
 
     async def pause(self, workflow_id: str) -> None:
@@ -819,6 +851,7 @@ async def test_sequence_accepts_temporal_translate_as_ordinary_child(engine) -> 
 
     assert done.status == "done"
     assert bridge.params == {"temporal": True}
+    assert bridge.started == ["book-w-temporal"]
     assert [name for name, _ in calls] == ["prepass", "audit", "export"]
     translate = next(
         child
@@ -827,6 +860,111 @@ async def test_sequence_accepts_temporal_translate_as_ordinary_child(engine) -> 
     )
     assert translate.status == "done"
     assert translate.params == {"temporal": True}
+
+
+async def test_temporal_runner_does_not_start_workflow_after_cancel(engine) -> None:
+    """Une ligne déjà annulée ne peut pas lancer un workflow Temporal."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-temp-cancel")
+    async with session_factory() as session:
+        job = Job(
+            work_id="w-temp-cancel",
+            stage="translate",
+            status="canceled",
+            params={"temporal": True},
+            workflow_id="book-w-temp-cancel",
+        )
+        session.add(job)
+        await session.commit()
+        job_id = job.id
+
+    bridge = FakeTemporal()
+    manager = make_manager(
+        session_factory, named(("translate",), []), temporal=bridge
+    )
+    await manager._run_temporal(job_id)
+
+    assert bridge.started == []
+    assert (await manager.get(job_id)).status == "canceled"
+
+
+async def test_sequence_failure_stops_active_child(engine, monkeypatch) -> None:
+    """Une erreur de la séquence ferme l'enfant actif (aucun orphelin)."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-seq-boom")
+    calls: list[tuple[str, dict[str, Any]]] = []
+    manager = make_manager(
+        session_factory, named(("prepass", "translate", "audit", "export"), calls)
+    )
+
+    async def boom(child_id: int) -> Job:
+        raise RuntimeError(f"panne de veille ({child_id})")
+
+    monkeypatch.setattr(manager, "_wait_child_final", boom)
+    job = await manager.start_sequence("w-seq-boom", params={})
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    failed = await manager.get(job.id)
+
+    assert failed.status == "failed"
+    assert "panne de veille" in (failed.error or "")
+    children = await sequence_children(manager, job.id)
+    assert len(children) == 1
+    assert children[0].status == "canceled"
+    assert not [
+        row
+        for row in await manager.list_jobs("w-seq-boom")
+        if row.status in ("pending", "running", "paused", "stopping")
+    ]
+
+
+async def test_stop_sequence_does_not_overwrite_completed_coordinator(engine) -> None:
+    """Un arrêt tardif ne réécrit jamais un coordinateur `done` en `canceled`."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-seq-done-stop")
+    async with session_factory() as session:
+        job = Job(
+            work_id="w-seq-done-stop",
+            stage="pipeline",
+            status="done",
+            params={SEQUENCE_MARKER: True},
+            result={"steps": 0, "completed": ""},
+        )
+        session.add(job)
+        await session.commit()
+        job_id = job.id
+
+    manager = make_manager(
+        session_factory, named(("prepass", "translate", "audit", "export"), [])
+    )
+    with pytest.raises(InvalidJobState):
+        await manager.stop(job_id)
+
+    final = await manager.get(job_id)
+    assert final.status == "done"
+    assert final.result == {"steps": 0, "completed": ""}
+
+
+async def test_paused_before_start_does_not_run_stage(engine) -> None:
+    """Un job mis en pause avant le démarrage de sa tâche ne s'exécute pas."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-paused-start")
+    calls: list[tuple[str, dict[str, Any]]] = []
+    manager = make_manager(session_factory, named(("prepass",), calls))
+    async with session_factory() as session:
+        job = Job(
+            work_id="w-paused-start",
+            stage="prepass",
+            status="paused",
+            params={},
+        )
+        session.add(job)
+        await session.commit()
+        job_id = job.id
+
+    await manager._run_local(job_id)
+
+    assert calls == []
+    assert (await manager.get(job_id)).status == "paused"
 
 
 async def test_pipeline_plan_accepts_temporal_while_in_process_runner_refuses(

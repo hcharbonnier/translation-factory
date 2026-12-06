@@ -366,6 +366,21 @@ class JobManager:
                 .scalars()
                 .all()
             )
+            # L'id parent est **interne** : il doit désigner le coordinateur de
+            # séquence de cette œuvre. Un appelant ne peut pas s'en servir pour
+            # contourner un conflit avec un autre job.
+            if parent_job_id is not None:
+                parent = await session.get(Job, parent_job_id)
+                if (
+                    parent is None
+                    or parent.work_id != work_id
+                    or parent.stage != SEQUENCE_STAGE
+                    or not self._is_sequence_job(parent)
+                ):
+                    raise InvalidJobState(
+                        "parent_job_id doit désigner le coordinateur de séquence "
+                        f"de l'œuvre `{work_id}`"
+                    )
             conflicts = self._lock_conflicts(stage, list(active), ignore_job_id=parent_job_id)
             if conflicts:
                 self._raise_locked(stage, conflicts)
@@ -535,8 +550,13 @@ class JobManager:
             await self._transition_status(job_id, "paused", expected=("running",))
             child_id = await self._sequence_current_child(job_id)
             if child_id is not None:
-                with contextlib.suppress(InvalidJobState):
-                    await self.pause(child_id)
+                await self._pause_sequence_child(child_id)
+                # Une reprise concurrente peut avoir remis le coordinateur
+                # `running` entre-temps : ne laisse pas l'enfant en pause
+                # derrière un coordinateur actif.
+                if (await self.get(job_id)).status == "running":
+                    with contextlib.suppress(InvalidJobState):
+                        await self.resume(child_id)
             await self._emit(
                 job.work_id, {"kind": "job.paused", "job_id": job_id, "stage": job.stage}
             )
@@ -544,9 +564,13 @@ class JobManager:
         # Transition conditionnelle : si `done` a été commité entre la lecture et
         # cette requête, la pause échoue au lieu de réouvrir un job terminé. Dans
         # l'autre sens, `_finish_done` ne peut plus écraser ce `paused` (BF-07).
-        job = await self._transition_status(job_id, "paused", expected=("running",))
+        # `pending` est accepté : une pause demandée avant le démarrage de
+        # l'exécuteur empêche ce démarrage (voir `_mark_running`).
+        job = await self._transition_status(job_id, "paused", expected=("pending", "running"))
         if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
-            await self._temporal.pause(self._workflow_id(job))
+            if job.workflow_id is not None:
+                await self._temporal.pause(self._workflow_id(job))
+            # Sinon le workflow n'a jamais été lancé : la pause bloque son départ.
         await self._emit(job.work_id, {"kind": "job.paused", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
@@ -565,6 +589,10 @@ class JobManager:
             if child_id is not None:
                 with contextlib.suppress(InvalidJobState):
                     await self.resume(child_id)
+                # Une pause concurrente peut avoir remis le coordinateur
+                # `paused` : l'enfant doit suivre, pas courir seul.
+                if (await self.get(job_id)).status == "paused":
+                    await self._pause_sequence_child(child_id)
             await self._emit(
                 job.work_id, {"kind": "job.resumed", "job_id": job_id, "stage": job.stage}
             )
@@ -573,7 +601,42 @@ class JobManager:
         # concurrentes ne doivent jamais lancer deux tâches locales.
         job = await self._transition_status(job_id, "running", expected=("paused",))
         if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
-            await self._temporal.resume(self._workflow_id(job))
+            stashed = await self._clear_completed_result(job_id)
+            if stashed is not None:
+                # Workflow terminé pendant la pause : poser `done` sans le
+                # relancer (un `start` sur le même workflow échouerait).
+                finished = await self._finish_done(job_id, stashed)
+                if finished is None:
+                    # Une pause/annulation concurrente a gagné : remettre le
+                    # bilan pour la prochaine reprise.
+                    await self._stash_completed_result(job_id, stashed)
+                    return await self.get(job_id)
+                await self._emit(
+                    job.work_id,
+                    {
+                        "kind": "job.done",
+                        "job_id": job_id,
+                        "stage": job.stage,
+                        "result": stashed,
+                    },
+                )
+                return await self.get(job_id)
+            if job.workflow_id is None:
+                # Workflow jamais lancé (pause avant `start`) : relancer la
+                # veille s'il n'en reste aucune. Une veille encore vivante
+                # observera l'état `running` par son propre retry.
+                if job_id not in self._tasks:
+                    task = asyncio.create_task(self._run_temporal(job_id))
+                    self._tasks[job_id] = task
+            elif job_id in self._tasks:
+                await self._temporal.resume(self._workflow_id(job))
+            else:
+                # Workflow lancé mais veille absente : attendre son résultat
+                # sans relancer un workflow déjà démarré.
+                task = asyncio.create_task(
+                    self._run_temporal(job_id, start_workflow=False)
+                )
+                self._tasks[job_id] = task
         elif job_id not in self._tasks:
             # L'étape s'est terminée pendant la pause (fin de la dernière unité,
             # BF-07) : la reprise relance l'étape — idempotente, elle ne refait
@@ -620,6 +683,11 @@ class JobManager:
             raise InvalidJobState(f"job {job_id} déjà terminé ({job.status})")
         if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
             await self._update(job_id, status="canceled")
+            # Annuler aussi la tâche de veille locale : elle empêche un
+            # `temporal.start` encore en attente de ressusciter la ligne.
+            task = self._tasks.get(job_id)
+            if task is not None and not task.done():
+                task.cancel()
             await self._temporal.stop(self._workflow_id(job))
         else:
             task = self._tasks.get(job_id)
@@ -661,6 +729,17 @@ class JobManager:
         except (TypeError, ValueError):
             return None
 
+    async def _pause_sequence_child(self, child_id: int) -> None:
+        """Pause l'enfant courant, y compris s'il n'a pas encore démarré.
+
+        `pause` accepte `pending` : l'exécuteur ne démarre pas (ou ne lance pas
+        son workflow) tant que la ligne reste `paused`. Une course avec une
+        reprise concurrente est rattrapée par les contrôles d'état de
+        `_run_local`/`_run_temporal`.
+        """
+        with contextlib.suppress(InvalidJobState):
+            await self.pause(child_id)
+
     async def _stop_sequence(self, job: Job, *, force: bool) -> Job:
         """Arrêt d'une séquence : arrête l'enfant courant, interdit le suivant.
 
@@ -684,27 +763,95 @@ class JobManager:
             return await self.get(coordinator_id)
         if job.status not in ACTIVE_STATUSES:
             raise InvalidJobState(f"job {coordinator_id} déjà terminé ({job.status})")
+        # 1) Fermer le coordinateur **d'abord**, conditionnellement : la tâche
+        #    de séquence ne peut plus démarrer l'étape suivante et un `done`
+        #    concurrent n'est jamais écrasé en `canceled`.
+        canceled = await self._cancel_sequence(coordinator_id)
+        if not canceled:
+            current = await self.get(coordinator_id)
+            if current.status in FINAL_STATUSES:
+                raise InvalidJobState(
+                    f"job {coordinator_id} déjà terminé ({current.status})"
+                )
+        # 2) Arrêter l'enfant courant au mieux : un échec d'arrêt ne doit pas
+        #    empêcher le coordinateur d'être fermé, mais l'enfant ne doit pas
+        #    rester actif (fermeture de secours + annulation de la tâche locale).
         child_id = await self._sequence_current_child(coordinator_id)
         if child_id is not None:
-            # Enfant déjà terminé entre l'instantané et l'arrêt : rien à faire.
-            with contextlib.suppress(InvalidJobState):
-                await self.stop(child_id, force=force)
-        await self._update(coordinator_id, status="canceled", finished=True)
+            await self._stop_sequence_child(coordinator_id, child_id, force=force)
         await self._emit(
             job.work_id,
             {"kind": "job.stopped", "job_id": coordinator_id, "stage": SEQUENCE_STAGE},
         )
         return await self.get(coordinator_id)
 
-    async def _begin_sequence(self, coordinator_id: int) -> bool:
-        """Passe le coordinateur `pending → running` (transition atomique)."""
+    async def _cancel_sequence(self, coordinator_id: int) -> bool:
+        """Ferme un coordinateur actif en `canceled` (transition atomique)."""
         async with self._session_factory() as session:
             changed = cast(
                 "CursorResult[Any]",
                 await session.execute(
                     update(Job)
-                    .where(Job.id == coordinator_id, Job.status == "pending")
-                    .values(status="running", started_at=utcnow())
+                    .where(
+                        Job.id == coordinator_id,
+                        Job.status.in_(ACTIVE_STATUSES),
+                    )
+                    .values(status="canceled", finished_at=utcnow())
+                ),
+            )
+            await session.commit()
+        return changed.rowcount == 1
+
+    async def _stop_sequence_child(
+        self, coordinator_id: int, child_id: int, *, force: bool
+    ) -> None:
+        """Arrêt au mieux de l'enfant courant, sans bloquer la fermeture."""
+        try:
+            await self.stop(child_id, force=force)
+            return
+        except InvalidJobState:
+            return
+        except Exception as exc:  # noqa: BLE001 — l'arrêt ne doit pas masquer l'état
+            logger.warning(
+                "séquence %s : arrêt de l'enfant %s impossible : %s: %s",
+                coordinator_id,
+                child_id,
+                type(exc).__name__,
+                str(exc)[:200],
+            )
+        # Fermeture de secours : la ligne enfant ne doit pas rester active.
+        with contextlib.suppress(Exception):
+            current = await self.get(child_id)
+            if current.status in ACTIVE_STATUSES:
+                await self._update(child_id, status="canceled", finished=True)
+        task = self._tasks.get(child_id)
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _begin_sequence(self, coordinator_id: int) -> bool:
+        """Passe le coordinateur `pending → running` (transition atomique)."""
+        return await self._mark_running(coordinator_id, allowed=("pending",))
+
+    async def _mark_running(
+        self, job_id: int, *, allowed: tuple[str, ...] = ("pending", "running")
+    ) -> bool:
+        """Passe un job à `running` seulement s'il est encore dans `allowed`.
+
+        La course avec `pause`/`stop` est tranchée par la base : un job déjà
+        `paused`/`canceled`/`stopping` ne peut pas être « ressuscité » par le
+        démarrage de son exécuteur (ni par un `_run_temporal` qui allait lancer
+        un workflow). `started_at` est posé une seule fois (reprise incluse).
+        """
+        async with self._session_factory() as session:
+            changed = cast(
+                "CursorResult[Any]",
+                await session.execute(
+                    update(Job)
+                    .where(Job.id == job_id, Job.status.in_(allowed))
+                    .values(
+                        status="running",
+                        started_at=func.coalesce(Job.started_at, utcnow()),
+                    )
                 ),
             )
             await session.commit()
@@ -776,16 +923,27 @@ class JobManager:
 
     async def _wait_child_final(self, child_id: int) -> Job:
         """Attend l'état final de l'enfant (tâche locale ou durable)."""
+        missing_polls = 0
         while True:
             job = await self.get(child_id)
             if job.status in FINAL_STATUSES:
                 return job
             if child_id in self._tasks:
+                missing_polls = 0
                 await self.wait(child_id)
-            else:
-                # Enfant en pause terminée par sa dernière unité (BF-07) : sa
-                # reprise relancera une tâche ; on attend sans consommer de CPU.
+                continue
+            # Pas de tâche locale : un enfant en pause attend une reprise (on
+            # patiente sans consommer de CPU) ; un enfant `running` sans tâche
+            # est une exécution perdue — inutile de bloquer la séquence.
+            if job.status == "paused":
                 await asyncio.sleep(self._poll_interval)
+                continue
+            missing_polls += 1
+            if missing_polls >= 20:
+                raise RuntimeError(
+                    f"tâche de l'enfant {child_id} perdue (état {job.status})"
+                )
+            await asyncio.sleep(self._poll_interval)
 
     async def _run_sequence(self, coordinator_id: int) -> None:
         """Exécute la séquence : un job ordinaire par étape, strictement en série.
@@ -805,6 +963,8 @@ class JobManager:
         skipped: list[str] = []
         children: dict[str, int] = {}
         results: dict[str, dict[str, Any]] = {}
+        model_switches = 0
+        model_drift: list[Any] = []
         index = 0
         try:
             plan = await pipeline_plan(self._session_factory, work_id, params)
@@ -892,18 +1052,29 @@ class JobManager:
                 # met en pause **l'enfant qui vient d'être créé**.
                 coordinator = await self.get(coordinator_id)
                 if coordinator.status in ("canceled", STOPPING_STATUS):
-                    with contextlib.suppress(InvalidJobState):
-                        await self.stop(child.id, force=True)
+                    await self._stop_sequence_child(coordinator_id, child.id, force=True)
                     return
                 if coordinator.status == "paused":
-                    with contextlib.suppress(InvalidJobState):
-                        await self.pause(child.id)
+                    await self._pause_sequence_child(child.id)
+                    # Une reprise concurrente peut avoir remis le coordinateur
+                    # `running` : l'enfant ne doit pas rester en pause.
+                    if (await self.get(coordinator_id)).status == "running":
+                        with contextlib.suppress(InvalidJobState):
+                            await self.resume(child.id)
                 final_child = await self._wait_child_final(child.id)
                 self._sequence_children.pop(coordinator_id, None)
                 if final_child.status == "done":
                     executed.append(stage)
                     children[stage] = final_child.id
                     results[stage] = {"job_id": final_child.id, "status": "done"}
+                    child_result = final_child.result or {}
+                    try:
+                        model_switches += int(child_result.get("model_switches") or 0)
+                    except (TypeError, ValueError):
+                        pass
+                    drift = child_result.get("model_drift")
+                    if isinstance(drift, list):
+                        model_drift.extend(drift)
                     index += 1
                     await self._write_sequence_progress(
                         coordinator_id,
@@ -949,7 +1120,10 @@ class JobManager:
                 "sequence": True,
                 "results": results,
                 "children": dict(children),
+                "model_switches": model_switches,
             }
+            if model_drift:
+                summary["model_drift"] = model_drift
             if executed:
                 summary["completed"] = " → ".join(executed)
             if skipped:
@@ -975,6 +1149,14 @@ class JobManager:
             raise
         except Exception as exc:  # noqa: BLE001 — une séquence en échec est tracée
             current = await self.get(coordinator_id)
+            # Une erreur pendant l'attente ne doit pas laisser l'enfant actif
+            # derrière un coordinateur fermé (œuvre verrouillée).
+            with contextlib.suppress(Exception):
+                active_child = await self._sequence_current_child(coordinator_id)
+                if active_child is not None:
+                    await self._stop_sequence_child(
+                        coordinator_id, active_child, force=True
+                    )
             if current.status in ("canceled", STOPPING_STATUS):
                 return
             message = str(exc) or exc.__class__.__name__
@@ -989,7 +1171,8 @@ class JobManager:
                 },
             )
         finally:
-            self._tasks.pop(coordinator_id, None)
+            if self._tasks.get(coordinator_id) is asyncio.current_task():
+                self._tasks.pop(coordinator_id, None)
             self._sequence_children.pop(coordinator_id, None)
 
     async def rerun(
@@ -1168,7 +1351,14 @@ class JobManager:
         work_id = job.work_id
         params = dict(job.params or {})
         try:
-            await self._update(job_id, status="running", started=True)
+            started = await self._mark_running(job_id)
+            if not started and (await self.get(job_id)).status == "running":
+                # Une reprise a pu courir entre l'échec et maintenant : réessayer.
+                started = await self._mark_running(job_id)
+            if not started:
+                # Arrêt/pause commité avant le démarrage : l'exécuteur ne
+                # ressuscite pas la ligne (BF-07).
+                return
             await self._emit(
                 work_id, {"kind": "job.started", "job_id": job_id, "stage": stage}
             )
@@ -1242,9 +1432,10 @@ class JobManager:
                 {"kind": "job.failed", "job_id": job_id, "stage": stage, "error": message},
             )
         finally:
-            self._tasks.pop(job_id, None)
+            if self._tasks.get(job_id) is asyncio.current_task():
+                self._tasks.pop(job_id, None)
 
-    async def _run_temporal(self, job_id: int) -> None:
+    async def _run_temporal(self, job_id: int, *, start_workflow: bool = True) -> None:
         job = await self.get(job_id)
         work_id = job.work_id
         stage = job.stage
@@ -1253,17 +1444,34 @@ class JobManager:
             return
         workflow_id = self._workflow_id(job)
         try:
-            await self._update(job_id, status="running", started=True, workflow_id=workflow_id)
-            await self._emit(
-                work_id,
-                {
-                    "kind": "job.started",
-                    "job_id": job_id,
-                    "stage": stage,
-                    "workflow_id": workflow_id,
-                },
-            )
-            await self._temporal.start(workflow_id, work_id, dict(job.params or {}))
+            if start_workflow:
+                # La course avec pause/arrêt est tranchée avant de lancer le
+                # workflow : une ligne déjà `paused`/`canceled` ne doit jamais
+                # démarrer (ni ressusciter) un workflow Temporal.
+                started = await self._mark_running(job_id)
+                if not started and (await self.get(job_id)).status == "running":
+                    started = await self._mark_running(job_id)
+                if not started:
+                    return
+                if not await self._set_workflow_id(job_id, workflow_id):
+                    return
+                await self._emit(
+                    work_id,
+                    {
+                        "kind": "job.started",
+                        "job_id": job_id,
+                        "stage": stage,
+                        "workflow_id": workflow_id,
+                    },
+                )
+                # Dernier contrôle avant l'effet irréversible.
+                if (await self.get(job_id)).status != "running":
+                    return
+                await self._temporal.start(workflow_id, work_id, dict(job.params or {}))
+            elif (await self.get(job_id)).status != "running":
+                # Reprise d'un workflow déjà lancé : seule une ligne running
+                # peut attendre son résultat.
+                return
             # Progression du mode durable (W6 fine) : le workflow n'émet pas
             # d'événements `progress` — la boucle relit l'avancement en base et
             # le persiste sur le job (comme la voie locale).
@@ -1281,6 +1489,11 @@ class JobManager:
                 watcher.cancel()
             finished = await self._finish_done(job_id, summary)
             if finished is None:
+                # Pause arrivée alors que la dernière unité se terminait : le
+                # résultat est conservé pour que `resume` pose `done` sans
+                # relancer un workflow déjà terminé.
+                if (await self.get(job_id)).status == "paused":
+                    await self._stash_completed_result(job_id, summary)
                 return
             await self._emit(
                 work_id,
@@ -1302,7 +1515,8 @@ class JobManager:
                 {"kind": "job.failed", "job_id": job_id, "stage": stage, "error": message},
             )
         finally:
-            self._tasks.pop(job_id, None)
+            if self._tasks.get(job_id) is asyncio.current_task():
+                self._tasks.pop(job_id, None)
 
     async def _translated_chapters(self, work_id: str) -> tuple[int, int]:
         """(chapitres finalisés, chapitres total) — relecture de la source de vérité.
@@ -1410,6 +1624,47 @@ class JobManager:
             if changed.rowcount != 1:
                 return None
         return await self.get(job_id)
+
+    async def _set_workflow_id(self, job_id: int, workflow_id: str) -> bool:
+        """Enregistre l'identifiant du workflow seulement si la ligne est `running`."""
+        async with self._session_factory() as session:
+            changed = cast(
+                "CursorResult[Any]",
+                await session.execute(
+                    update(Job)
+                    .where(Job.id == job_id, Job.status == "running")
+                    .values(workflow_id=workflow_id)
+                ),
+            )
+            await session.commit()
+        return changed.rowcount == 1
+
+    async def _stash_completed_result(
+        self, job_id: int, result: dict[str, Any]
+    ) -> None:
+        """Conserve le bilan d'un workflow terminé pendant une pause."""
+        async with self._session_factory() as session:
+            job = await session.get(Job, job_id)
+            if job is None:
+                return
+            progress = dict(job.progress or {})
+            progress["completed_result"] = result
+            job.progress = progress
+            await session.commit()
+
+    async def _clear_completed_result(self, job_id: int) -> dict[str, Any] | None:
+        """Retire et rend le bilan conservé (reprise d'un workflow déjà terminé)."""
+        async with self._session_factory() as session:
+            job = await session.get(Job, job_id)
+            if job is None:
+                return None
+            progress = dict(job.progress or {})
+            if "completed_result" not in progress:
+                return None
+            result = progress.pop("completed_result")
+            job.progress = progress
+            await session.commit()
+        return result if isinstance(result, dict) else None
 
     async def _update(
         self,
