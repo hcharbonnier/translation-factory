@@ -21,6 +21,7 @@ EXPECTED_KEYS = {
     "status",
     "started_at",
     "elapsed_ms",
+    "llm_call_id",
 }
 
 
@@ -59,6 +60,7 @@ def test_completed_snapshot_terminal_status_and_frozen_elapsed(
     assert row["thinking"] is True
     assert row["status"] == "ok"
     assert row["elapsed_ms"] == 1250
+    assert row["llm_call_id"] == 42
     assert set(row) == EXPECTED_KEYS
 
     # La duree est figee : une lecture plus tardive ne la fait pas grandir.
@@ -86,6 +88,8 @@ def test_completed_snapshot_preserves_error_and_canceled(
     assert rows[tokens["error"]]["status"] == "error"
     assert rows[tokens["canceled"]]["status"] == "canceled"
     assert rows[tokens["error"]]["elapsed_ms"] == 250
+    assert rows[tokens["error"]]["llm_call_id"] is None
+    assert rows[tokens["canceled"]]["llm_call_id"] is None
 
 
 def test_completed_snapshot_is_bounded_and_most_recent_first(
@@ -123,6 +127,7 @@ def test_completed_snapshot_has_no_payload_or_secret() -> None:
     rows = inflight.completed_snapshot()
     assert len(rows) == 1
     assert set(rows[0]) == EXPECTED_KEYS
+    assert rows[0]["llm_call_id"] == 7
     assert "request_payload" not in rows[0]
     assert "request_bytes" not in rows[0]
     assert "should-never-leak" not in str(rows[0])
