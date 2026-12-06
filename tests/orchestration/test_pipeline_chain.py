@@ -166,8 +166,11 @@ def named(stages: dict[str, Any], calls: list[tuple[str, dict[str, Any]]]) -> di
 
 
 async def sequence_children(manager: JobManager, coordinator_id: int) -> list[Job]:
+    """Jobs créés par la séquence (ids postérieurs au coordinateur)."""
     jobs = await manager.list_jobs((await manager.get(coordinator_id)).work_id)
-    return [job for job in jobs if job.id != coordinator_id and job.stage != "pipeline"]
+    return [
+        job for job in jobs if job.id > coordinator_id and job.stage != "pipeline"
+    ]
 
 
 async def test_sequence_creates_ordinary_child_jobs_in_order_with_per_stage_params(
