@@ -142,7 +142,7 @@ def test_default_policy_keeps_context_hash_and_stable_prefix() -> None:
     # CONTEXT_RENDER_VERSION, aucune autre cle ajoutee).
     assert (
         default.context_hash
-        == "PLACEHOLDER_TIME_HASH"
+        == "67e4f6b43a4d941a0d0484c0438ecb17a84b5e66696f1dba78a098a8c90bd767"
     )
     assert "CONVENTIONS D'UNITES" not in default.stable_prefix
 
