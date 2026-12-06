@@ -32,7 +32,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
-from factory.db.orm import TermDecision
+from factory.db.orm import LlmCall, TermDecision
 from factory.languages import get_profile
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key, thinking_replay
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
@@ -187,8 +187,13 @@ def _policy_reasons(
     Une politique explicite rend la décision mesurable : `keep` exige la
     stratégie nue `keep` **et** la forme source comme forme cible (choix tracé,
     invariant 2) ; `translate` exige une stratégie `translate` ou `hybrid`
-    (`keep` et `transliterate` contredisent le choix). `meaningful` et `auto`
-    ne contraignent rien au routage.
+    (`keep` et `transliterate` contredisent le choix). `meaningful` exige un
+    arbitrage dès que la décision ne tranche pas le sens : une translittération,
+    un hybride ou une conservation sur une catégorie contraignable (personnages,
+    organisations, lieux) laisse ouverte la question « le nom porte-t-il un
+    sens ? » — c'est un jugement, le conseil tranche. Une décision déjà
+    `translate` n'a rien à arbitrer ; `auto` ne contraint rien. Les types hors
+    des trois catégories restent sans politique (`value_for_entity` rend `auto`).
     """
     value = value_for_entity(policy, decision.entity.type)
     strategy = bare_strategy(decision.strategie)
@@ -197,6 +202,8 @@ def _policy_reasons(
             return ["politique de noms : conservation exigée"]
     elif value is PolicyValue.TRANSLATE and strategy not in {"translate", "hybrid"}:
         return ["politique de noms : traduction exigée"]
+    elif value is PolicyValue.MEANINGFUL and strategy in {"keep", "transliterate", "hybrid"}:
+        return ["politique de noms : sens du nom à arbitrer"]
     return []
 
 
@@ -293,6 +300,27 @@ class Correction:
     target_form: str
     justification: str
     auteur: str
+
+
+@dataclass(frozen=True)
+class DecisionReview:
+    """Verdict **rapport seul** sur une décision (aperçu webui, D-N8).
+
+    Aucune décision n'est écrite : le relecteur (et le conseil s'il est saisi)
+    ne produisent qu'un avis. `council_target_form`/`council_justification`
+    restent `None` quand le conseil n'est pas saisi ou ne tranche pas.
+    `reviewer_model`/`llm_call_id` portent la provenance de la relecture.
+    """
+
+    entity_id: str
+    agree: bool
+    proposed_target_form: str | None
+    reason: str | None
+    confirm_keep: bool
+    council_target_form: str | None
+    council_justification: str | None
+    reviewer_model: str
+    llm_call_id: int | None
 
 
 @dataclass(frozen=True)
@@ -434,6 +462,26 @@ def _composite_digest(issues: list[composition.CompositeIssue]) -> str:
             "v": composition.COMPOSITE_INPUT_VERSION,
             "issues": composition.issues_payload(issues),
         },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _collisions_digest(collisions: list[Collision]) -> str:
+    """Empreinte de la table de collisions injectée au relecteur.
+
+    Les collisions sont calculées sur **toutes** les décisions relues, pas
+    seulement sur le lot courant : elles entrent donc dans la clé d'idempotence
+    pour qu'un changement de collision (ou une table partielle en aperçu)
+    rejoue la relecture au lieu de servir un verdict rendu dans un autre
+    contexte (invariant 6).
+    """
+    payload = json.dumps(
+        [
+            {"target_form": collision.target_form, "entity_ids": collision.entity_ids}
+            for collision in collisions
+        ],
         ensure_ascii=False,
         sort_keys=True,
     )
@@ -773,7 +821,8 @@ async def _review(
         key = idempotency_key(
             "review-judge",
             work.id,
-            f"b{lot}.{_decisions_digest(work.id, chunk)}.{_composite_digest(chunk_issues)}",
+            f"b{lot}.{_decisions_digest(work.id, chunk)}.{_collisions_digest(collisions)}."
+            f"{_composite_digest(chunk_issues)}",
             prompt_version,
             model,
             policy_print,
@@ -879,6 +928,192 @@ async def _council_batch(
         replays=[thinking_replay(plan)],
     )
     return {d.entity_id: d for d in batch.decisions}
+
+
+async def _review_single(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    work: Work,
+    decision: NomenclatureDecision,
+    collisions: list[Collision],
+    composite_issues: list[composition.CompositeIssue],
+    prompt_version: str,
+    model: str,
+    *,
+    role: str = "judge",
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+) -> tuple[ReviewVerdict, LlmCall]:
+    """Relit **une** décision avec la même mécanique qu'un lot de `_review`.
+
+    Le rendu, le prompt et la clé d'idempotence sont identiques à la relecture
+    par lots (`b0` d'un lot d'une décision) **à table de collisions égale** :
+    un verdict rendu dans un autre contexte de collision n'est jamais servi.
+    Retourne le verdict de l'entité (ou un accord neutre si le relecteur
+    l'omet, même dégradation sûre que la revue complète) et la ligne
+    `llm_calls` de l'appel.
+    """
+    eid = entity_id(work.id, decision.entity.canonical_form)
+    policy = normalize_policy(work.translation_policy)
+    judge_prompt = _judge_system_prompt(
+        work.source_language, work.target_language, policy
+    )
+    payload = _decisions_payload(work.id, [decision])
+    chunk_issues = [
+        issue
+        for issue in composite_issues
+        if issue.entity_long == eid or issue.entity_short == eid
+    ]
+    sections = [
+        "Collisions détectées : "
+        + json.dumps(
+            [{"forme_cible": c.target_form, "entites": c.entity_ids} for c in collisions],
+            ensure_ascii=False,
+        )
+    ]
+    if chunk_issues:
+        sections.append(
+            "Incohérences d'entités composées détectées : "
+            + json.dumps(composition.issues_payload(chunk_issues), ensure_ascii=False)
+        )
+    user = (
+        "\n".join(sections)
+        + "\n"
+        + f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
+    )
+    key = idempotency_key(
+        "review-judge",
+        work.id,
+        f"b0.{_decisions_digest(work.id, [decision])}.{_collisions_digest(collisions)}."
+        f"{_composite_digest(chunk_issues)}",
+        prompt_version,
+        model,
+        name_policy_fingerprint(policy),
+    )
+    plan = CallPlan(
+        role=role,
+        messages=[
+            {"role": "system", "content": judge_prompt},
+            {"role": "user", "content": user},
+        ],
+        key=key,
+    )
+    async with unit_session(session_factory, session) as s:
+        result, call = await gateway.complete_resilient(
+            session=s,
+            plan=plan,
+            schema=ReviewResult,
+            prompt_version=prompt_version,
+            replays=[thinking_replay(plan)],
+        )
+        await s.commit()
+    verdict = next(
+        (v for v in result.verdicts if v.entity_id == eid),
+        ReviewVerdict(entity_id=eid, agree=True),
+    )
+    return verdict, call
+
+
+async def review_decision(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    work: Work,
+    decision: NomenclatureDecision,
+    *,
+    all_decisions: list[NomenclatureDecision] | None = None,
+    prompt_version: str,
+    reviewer_model: str,
+    council_model: str | None = None,
+    reviewer_role: str = "judge",
+    confidence_threshold: float | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+) -> DecisionReview:
+    """Relecture **rapport seul** d'une décision modifiée (aperçu webui, D-N8).
+
+    Même relecteur et même routage par risque que `review_decisions`, mais :
+    - aucune correction n'est persistée (jamais `persist_corrections`) : une
+      édition humaine n'est pas re-décidée par la machine ;
+    - `all_decisions` porte **toute** la table des formes cibles courantes de la
+      bible : la collision est détectée contre la bible entière, pas seulement
+      contre la décision transmise (la revue ciblée du re-nommage ne voit que
+      son lot) ;
+    - le verdict borné inclut la décision du conseil quand il est saisi.
+    """
+    eid = entity_id(work.id, decision.entity.canonical_form)
+    # Table complète de la bible, la décision relue remplaçant sa version
+    # courante (une collision avec elle-même n'existe pas).
+    targets = [
+        d
+        for d in (all_decisions or [])
+        if entity_id(work.id, d.entity.canonical_form) != eid
+    ]
+    targets.append(decision)
+    by_eid = {entity_id(work.id, d.entity.canonical_form): d for d in targets}
+    collisions = detect_collisions(work.id, targets)
+    links = composition.find_composites(
+        _bible_aliases(by_eid), source_language=work.source_language
+    )
+    issues = composition.check_composite_consistency(
+        links,
+        {key: d.target_form for key, d in by_eid.items()},
+        target_language=work.target_language,
+    )
+    collision_eids = {x for collision in collisions for x in collision.entity_ids}
+    composite_eids = {issue.entity_long for issue in issues}
+
+    verdict, call = await _review_single(
+        gateway,
+        session,
+        work,
+        decision,
+        collisions,
+        issues,
+        prompt_version,
+        reviewer_model,
+        role=reviewer_role,
+        session_factory=session_factory,
+    )
+
+    threshold = _resolved_threshold(confidence_threshold)
+    policy = normalize_policy(work.translation_policy)
+    reasons = _council_reasons(
+        verdict,
+        decision,
+        in_collision=eid in collision_eids,
+        threshold=threshold,
+        in_composite=eid in composite_eids,
+        policy=policy,
+    )
+    council_target: str | None = None
+    council_justification: str | None = None
+    if reasons and council_model is not None:
+        arbitration = Arbitration(
+            verdict,
+            decision,
+            reasons,
+            _collision_with_forms(collisions, by_eid).get(eid, []),
+            _composite_with_forms(issues, by_eid).get(eid, []),
+        )
+        async with unit_session(session_factory, session) as s:
+            council = await _council_batch(
+                gateway, s, work, [arbitration], prompt_version, council_model
+            )
+            await s.commit()
+        decided = council.get(eid)
+        if decided is not None and decided.target_form.strip():
+            council_target = decided.target_form.strip()
+            council_justification = decided.justification
+
+    return DecisionReview(
+        entity_id=eid,
+        agree=verdict.agree,
+        proposed_target_form=verdict.proposed_target_form,
+        reason=verdict.reason,
+        confirm_keep=verdict.confirm_keep,
+        council_target_form=council_target,
+        council_justification=council_justification,
+        reviewer_model=reviewer_model,
+        llm_call_id=call.id,
+    )
 
 
 async def persist_corrections(

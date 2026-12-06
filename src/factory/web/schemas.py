@@ -350,6 +350,75 @@ class EntityDetailOut(EntityOut):
     address_rules: list[AddressRuleOut] = []
 
 
+class EntityOccurrenceOut(BaseModel):
+    """Une occurrence source d'une entité, ancrée dans un extrait (lecture seule).
+
+    `excerpt[match_start:match_end] == form` : les ancres sont relatives à
+    l'extrait, pas au segment (le texte narratif reste borné).
+    """
+
+    segment_id: str
+    chapter_index: int
+    chapter_title: str | None = None
+    segment_index: int
+    form: str
+    excerpt: str
+    match_start: int
+    match_end: int
+    translation_text: str | None = None
+    translation_status: str | None = None
+
+
+class EntityOccurrencesOut(BaseModel):
+    """Page d'exemples d'usage source d'une entité (W3/W6, lecture seule).
+
+    `total` est plafonné (`truncated` signale la borne atteinte) ; les résultats
+    sont paginés et plafonnés par chapitre.
+    """
+
+    entity_id: str
+    canonical_form: str
+    total: int
+    truncated: bool = False
+    limit: int
+    offset: int
+    items: list[EntityOccurrenceOut] = []
+
+
+class TermReviewRequest(BaseModel):
+    """Décision modifiée à soumettre au relecteur (aperçu, **sans écriture**).
+
+    Chaque champ absent garde la valeur de la décision courante. Le relecteur
+    (et le conseil) ne produisent qu'un avis : aucune décision n'est écrite
+    (D-N8, une édition humaine n'est pas re-décidée par la machine). Les dates
+    de validité ne sont pas relues : le verdict porte sur la forme, la stratégie
+    et la justification.
+    """
+
+    target_form: str | None = Field(default=None, min_length=1, max_length=512)
+    strategie: str | None = Field(default=None, max_length=256)
+    justification: str | None = Field(default=None, max_length=4000)
+
+
+class TermReviewOut(BaseModel):
+    """Verdict borné du relecteur sur une décision (rapport seul, D-N8).
+
+    `council_target_form`/`council_justification` ne sont renseignés que si le
+    conseil a été saisi et a tranché. `llm_call_id`/`reviewer_model` portent la
+    provenance de la relecture (invariant 9).
+    """
+
+    entity_id: str
+    agree: bool
+    proposed_target_form: str | None = None
+    reason: str | None = None
+    confirm_keep: bool = False
+    council_target_form: str | None = None
+    council_justification: str | None = None
+    reviewer_model: str
+    llm_call_id: int | None = None
+
+
 class BibleOut(BaseModel):
     work_id: str
     version: int
