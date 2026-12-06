@@ -2185,7 +2185,9 @@ aucune migration.
       l'introduction du bloc change deliberement le `context_hash` de toute oeuvre
       (re-traduction assumee). Preuves : `tests/unit/test_translation_policy.py`,
       `tests/unit/test_measurement_policy.py`, `tests/web/test_translation_policy.py`,
-      `webui/tests/work-page-translation-settings.test.tsx`.
+      `webui/tests/work-page-translation-settings.test.tsx`. Verification sur `ai` :
+      suite backend **2897 passes, 2 skips** ; `ruff` et `mypy` propres sur les modules
+      touches ; webui **21 fichiers / 150 tests**, `i18n:check` et `tsc --noEmit` verts.
 
 - [x] **Vérification du 06/12/2026** : suite backend **2886 passés, 2 skips, 5 warnings** ;
       `ruff` propre sur les fichiers modifiés et `mypy` **198 fichiers** ; webui **21
