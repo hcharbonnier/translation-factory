@@ -1384,6 +1384,27 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       Off/On/Inherit, seconde chance, plan v1 toléré, bump unique, conflits projetés),
       `webui/tests/model-plan.test.tsx` (tri-état persisté, aperçu, borne Off) et
       `webui/tests/models-roles-advanced.test.tsx` (onglet retiré, vue dédiée, édition par rôle).
+- [x] **Plan de modèles : structure équilibrée 2 slots + seconde chance (06/12/2026)** :
+      le plan passe de 5 slots à la structure **équilibrée** choisie par l'opérateur —
+      `main` → `translator`, `extractor`, `summarizer`, `analyst`, `chapter_rule_generator`,
+      `namer`, `reviewer`, `council` (un modèle pour traduction + utilitaires + nommage/
+      relecture/conseil) ; `judge` → `judge` (famille différente de `main`, avertissement
+      **non bloquant**) ; `second_chance` (optionnel) → `second_chance_translator`, repli sur
+      le modèle de `main` s'il est vide (avertissement non bloquant si identique/même
+      famille). Sélection **manuelle** conservée (aucun preset), thinking tri-état par slot,
+      aperçu live, surcharges par rôle et éditeur avancé inchangés. Les avertissements de
+      famille comparent désormais juge/`main` et seconde chance/`main` ; un avertissement
+      **non bloquant** `main_shared_naming_review_independence` documente le compromis du
+      mode équilibré (`main` sert aussi `namer`/`reviewer`/`council`, indépendance réduite au
+      regard de D-J35), et disparaît dès que moins de deux de ces rôles restent servis par
+      `main`. Persistance `model_plan` **v3** : lecture **tolérante** des anciens plans
+      (v1/v2) sans migration —
+      `main` lu depuis l'ancien slot `translator`, `judge`/`second_chance` inchangés,
+      `naming`/`utility` **ignorés** (les rôles gardent leur modèle courant jusqu'à
+      l'application) ; réécriture en v3 au prochain *Enregistrer*. Preuves :
+      `tests/unit/test_model_plan.py`, `tests/web/test_model_plan.py` (mapping, apply,
+      surcharges, avertissements, repli, tri-état, aperçu, tolérance ancien plan, plan vide),
+      `webui/tests/model-plan.test.tsx`. **Non déployé** (branche `feat/model-plan-balanced-slots`).
 - [!] **Non déployé (06/12/2026)** : le thinking tri-état par slot et la vue avancée de
       l'éditeur par rôle sont fusionnés dans `litellm` à HEAD `9aa2427` mais **ne sont pas
       déployés** ; le conteneur `tf-web` tourne `translation-factory:litellm-ece22c9`, qui

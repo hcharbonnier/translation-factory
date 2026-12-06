@@ -136,44 +136,37 @@ const SELECTED_QWEN = {
 
 const SLOT_DEFS: Array<[string, string, string[], string[], boolean, string | null]> = [
   [
-    "translator",
-    "models.plan.slot.translator",
-    ["translation_quality", "source_fidelity", "long_form_consistency"],
-    ["translator"],
+    "main",
+    "models.plan.slot.main",
+    ["translation_quality", "structured_output", "long_context", "cost_volume"],
+    [
+      "translator",
+      "extractor",
+      "summarizer",
+      "analyst",
+      "chapter_rule_generator",
+      "namer",
+      "reviewer",
+      "council",
+    ],
     false,
     null,
   ],
   [
     "judge",
     "models.plan.slot.judge",
-    ["independent_family_from_translator", "mqm_scoring", "review_council"],
-    ["judge", "reviewer", "council"],
-    false,
-    null,
-  ],
-  [
-    "naming",
-    "models.plan.slot.naming",
-    ["editorial_naming", "independent_family_from_judge"],
-    ["namer"],
-    false,
-    null,
-  ],
-  [
-    "utility",
-    "models.plan.slot.utility",
-    ["structured_extraction", "summaries", "high_throughput"],
-    ["extractor", "summarizer", "analyst", "chapter_rule_generator"],
+    ["independent_family_from_main", "reasoning_structured_output", "calibration"],
+    ["judge"],
     false,
     null,
   ],
   [
     "second_chance",
     "models.plan.slot.second_chance",
-    ["stronger_than_translator", "distinct_model_or_family"],
+    ["stronger_than_main", "distinct_model_or_family"],
     ["second_chance_translator"],
     true,
-    "translator",
+    "main",
   ],
 ];
 
@@ -206,15 +199,15 @@ function basePlan(): ModelPlan {
     })) satisfies ModelPlanSlot[],
     overrides: {},
     roles: [
-      roleRow("translator", "translator", "legacy/base"),
+      roleRow("translator", "main", "legacy/base"),
+      roleRow("extractor", "main", "qwen/qwen3"),
+      roleRow("summarizer", "main", "qwen/qwen3"),
+      roleRow("analyst", "main", "qwen/qwen3"),
+      roleRow("chapter_rule_generator", "main", "qwen/qwen3"),
+      roleRow("namer", "main"),
+      roleRow("reviewer", "main", "google/gemini-3"),
+      roleRow("council", "main"),
       roleRow("judge", "judge", "google/gemini-3"),
-      roleRow("reviewer", "judge", "google/gemini-3"),
-      roleRow("council", "judge"),
-      roleRow("namer", "naming"),
-      roleRow("extractor", "utility", "qwen/qwen3"),
-      roleRow("summarizer", "utility", "qwen/qwen3"),
-      roleRow("analyst", "utility", "qwen/qwen3"),
-      roleRow("chapter_rule_generator", "utility", "qwen/qwen3"),
       roleRow("second_chance_translator", "second_chance"),
     ],
     warnings: [],
@@ -226,7 +219,7 @@ function basePlan(): ModelPlan {
 function savedPlan(): ModelPlan {
   const plan = basePlan();
   plan.slots = plan.slots.map((slot) =>
-    slot.id === "translator" ? { ...slot, selected: SELECTED_QWEN } : slot,
+    slot.id === "main" ? { ...slot, selected: SELECTED_QWEN } : slot,
   );
   plan.roles = plan.roles.map((role) =>
     role.role === "translator"
@@ -234,7 +227,7 @@ function savedPlan(): ModelPlan {
           ...role,
           planned_backend_id: "b1",
           planned_model: "qwen/qwen3",
-          planned_slot_id: "translator",
+          planned_slot_id: "main",
         }
       : role,
   );
@@ -291,8 +284,8 @@ function mockApi(state: ApiState) {
           ? state.previewResponse(body ?? {})
           : state.previewResponse ?? state.plan;
       const slots = (body?.slots ?? {}) as Record<string, { model?: string } | null>;
-      const delay = slots.translator?.model
-        ? state.previewDelayByModel?.[slots.translator.model] ?? 0
+      const delay = slots.main?.model
+        ? state.previewDelayByModel?.[slots.main.model] ?? 0
         : 0;
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
       return json(preview);
@@ -411,28 +404,27 @@ afterEach(() => {
 });
 
 describe("Model plan tab", () => {
-  it("renders the four slots plus the optional second chance, starting empty", async () => {
+  it("renders the two slots plus the optional second chance, starting empty", async () => {
     mockApi(defaultState());
     setup();
 
-    expect(await screen.findByText("Translation")).toBeTruthy();
-    expect(screen.getByText("Judge, review and council")).toBeTruthy();
-    expect(screen.getByText("Naming")).toBeTruthy();
-    expect(screen.getByText("Utility")).toBeTruthy();
+    expect(await screen.findByText("Main")).toBeTruthy();
+    expect(screen.getByText("Judge")).toBeTruthy();
     expect(screen.getByText("Second chance")).toBeTruthy();
 
     expect(screen.getByText("Translation quality")).toBeTruthy();
-    expect(screen.getByText("Serves roles: translator")).toBeTruthy();
-    expect(screen.getByText(/falls back to the translation slot/i)).toBeTruthy();
+    expect(screen.getByText("Long context")).toBeTruthy();
+    expect(screen.getByText(/Serves roles: translator, extractor/)).toBeTruthy();
+    expect(screen.getByText(/falls back to the main slot/i)).toBeTruthy();
 
     // No auto-selection from the current roles: every picker is empty.
     const pickers = selects();
-    expect(pickers).toHaveLength(5);
+    expect(pickers).toHaveLength(3);
     for (const picker of pickers) expect(picker.value).toBe("");
     // Thinking cannot be chosen before a model: every tri-state is disabled
     // and defaults to Inherit.
     const thinking = thinkingSelects();
-    expect(thinking).toHaveLength(5);
+    expect(thinking).toHaveLength(3);
     for (const picker of thinking) {
       expect(picker.value).toBe("inherit");
       expect(picker.disabled).toBe(true);
@@ -445,7 +437,7 @@ describe("Model plan tab", () => {
     const { calls } = mockApi(defaultState());
     setup();
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3" } });
 
     expect(selects()[0].value).toBe("b1:qwen/qwen3");
@@ -463,10 +455,8 @@ describe("Model plan tab", () => {
       );
       expect(put).toBeTruthy();
       expect(put?.body?.slots).toMatchObject({
-        translator: { backend_id: "b1", model: "qwen/qwen3" },
+        main: { backend_id: "b1", model: "qwen/qwen3" },
         judge: null,
-        naming: null,
-        utility: null,
         second_chance: null,
       });
       expect(put?.body?.overrides).toEqual({});
@@ -490,7 +480,7 @@ describe("Model plan tab", () => {
       {
         code: "reasoning_toggle_unbounded",
         severity: "warning",
-        slot_id: "translator",
+        slot_id: "main",
         role: null,
         message: "backend toggle preview",
         guidance: "backend guidance",
@@ -499,7 +489,7 @@ describe("Model plan tab", () => {
     const { calls } = mockApi(defaultState({ previewResponse: preview }));
     setup();
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3-toggle" } });
 
     // Badge + avertissement derives localement : visibles sans Enregistrer.
@@ -529,7 +519,7 @@ describe("Model plan tab", () => {
       (call) => call.method === "POST" && call.path === "/api/llm/model-plan/preview",
     );
     expect(previewCall?.body?.slots).toMatchObject({
-      translator: { backend_id: "b1", model: "qwen/qwen3-toggle" },
+      main: { backend_id: "b1", model: "qwen/qwen3-toggle" },
     });
 
     // Le toggle est fusionne avec l'avertissement backend (meme code + slot) :
@@ -552,7 +542,7 @@ describe("Model plan tab", () => {
       {
         code: "reasoning_incompatible",
         severity: "error",
-        slot_id: "judge",
+        slot_id: "main",
         role: "reviewer",
         message: "role reviewer: model toggle refuses stored effort",
         guidance: null,
@@ -561,8 +551,8 @@ describe("Model plan tab", () => {
     const { calls } = mockApi(defaultState({ previewResponse: preview }));
     setup();
 
-    await screen.findByText("Translation");
-    fireEvent.change(selects()[1], { target: { value: "b1:qwen/qwen3-toggle" } });
+    await screen.findByText("Main");
+    fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3-toggle" } });
 
     // Conflit projete : affiche et bloquant, avant tout Enregistrer.
     expect(
@@ -582,7 +572,7 @@ describe("Model plan tab", () => {
   it("debounces previews and ignores a stale response", async () => {
     const previewFor = (body: Record<string, unknown>): ModelPlan => {
       const slots = (body.slots ?? {}) as Record<string, { model?: string } | null>;
-      const model = slots.translator?.model;
+      const model = slots.main?.model;
       const plan = basePlan();
       plan.warnings =
         model === "qwen/qwen3-toggle"
@@ -590,7 +580,7 @@ describe("Model plan tab", () => {
               {
                 code: "reasoning_toggle_unbounded",
                 severity: "warning",
-                slot_id: "translator",
+                slot_id: "main",
                 role: null,
                 message: "stale toggle preview",
                 guidance: null,
@@ -600,7 +590,7 @@ describe("Model plan tab", () => {
               {
                 code: "selection_unavailable",
                 severity: "error",
-                slot_id: "translator",
+                slot_id: "main",
                 role: null,
                 message: "fresh gemini preview",
                 guidance: null,
@@ -619,7 +609,7 @@ describe("Model plan tab", () => {
     );
     setup();
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3-toggle" } });
 
     // Attendre que le premier apercu soit parti (debounce 400 ms), puis
@@ -658,7 +648,7 @@ describe("Model plan tab", () => {
     );
     expect(previews).toHaveLength(2);
     expect(previews[previews.length - 1]?.body?.slots).toMatchObject({
-      translator: { backend_id: "b1", model: "google/gemini-3" },
+      main: { backend_id: "b1", model: "google/gemini-3" },
     });
   });
 
@@ -681,9 +671,9 @@ describe("Model plan tab", () => {
       {
         code: "reasoning_toggle_unbounded",
         severity: "warning",
-        slot_id: "translator",
+        slot_id: "main",
         role: null,
-        message: "slot translator: model qwen/qwen3 uses a toggle reasoning profile.",
+        message: "slot main: model qwen/qwen3 uses a toggle reasoning profile.",
         guidance: "Toggle models expose on/off only.",
       },
       {
@@ -697,13 +687,13 @@ describe("Model plan tab", () => {
       {
         code: "reasoning_incompatible",
         severity: "error",
-        slot_id: "utility",
+        slot_id: "main",
         role: "extractor",
         message: "role extractor: model qwen/qwen3 forces reasoning.",
         guidance: null,
       },
       {
-        code: "judge_family_matches_translator",
+        code: "judge_family_matches_main",
         severity: "warning",
         slot_id: "judge",
         role: null,
@@ -722,7 +712,7 @@ describe("Model plan tab", () => {
     expect(
       screen.getAllByText("Reasoning incompatible with this role").length,
     ).toBeGreaterThan(0);
-    expect(screen.getByText("Judge family close to the translator")).toBeTruthy();
+    expect(screen.getByText("Judge family close to the main model")).toBeTruthy();
     // The blocking errors are repeated inline next to the Apply button.
     expect(screen.getByText("Errors blocking apply")).toBeTruthy();
     expect(screen.getAllByText("Warning").length).toBeGreaterThan(0);
@@ -737,11 +727,38 @@ describe("Model plan tab", () => {
     ).toBeTruthy();
   });
 
+  it("shows the main independence warning without blocking apply", async () => {
+    const plan = savedPlan();
+    plan.warnings = [
+      {
+        code: "main_shared_naming_review_independence",
+        severity: "warning",
+        slot_id: "main",
+        role: null,
+        message:
+          "the main slot drives namer, reviewer, council with the same model; independence is reduced.",
+        guidance:
+          "This is the balanced trade-off. Override a role to keep an independent model.",
+      },
+    ];
+    mockApi(defaultState({ plan }));
+    setup();
+
+    await screen.findByText("Main");
+    expect(screen.getByText("Naming and review share the main model")).toBeTruthy();
+    expect(screen.getByText(/drives namer, reviewer, council/i)).toBeTruthy();
+    expect(
+      screen.getByText(/this is the balanced trade-off/i),
+    ).toBeTruthy();
+    // Advisory only: Apply stays enabled.
+    expect(applyButton().disabled).toBe(false);
+  });
+
   it("requires confirmation before applying a plan that invalidates cached work", async () => {
     const { calls } = mockApi(defaultState());
     setup();
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3" } });
     fireEvent.click(saveButton());
     await screen.findByText(/plan saved\. no role was written/i);
@@ -792,7 +809,7 @@ describe("Model plan tab", () => {
     );
     setup(onError);
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.click(applyButton());
 
     // Inline near the Apply button: role name + conflict, not only the banner.
@@ -815,7 +832,7 @@ describe("Model plan tab", () => {
     const onOpenRoles = vi.fn();
     setup(() => {}, onOpenRoles);
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.click(screen.getByRole("button", { name: /advanced settings/i }));
     const checkbox = screen.getByRole("checkbox", { name: "translator" }) as HTMLInputElement;
     fireEvent.click(checkbox);
@@ -886,7 +903,7 @@ describe("Model plan tab", () => {
     setup();
 
     const judge = (await screen.findByRole("combobox", {
-      name: /judge, review and council - model/i,
+      name: /judge - model/i,
     })) as HTMLSelectElement;
     const stale = within(judge).getByRole("option", {
       name: /gone\/model \(unavailable\)/i,
@@ -903,7 +920,7 @@ describe("Model plan tab", () => {
   it("skips overridden roles when applying and reports them", async () => {
     const plan = savedPlan();
     plan.slots = plan.slots.map((slot) =>
-      slot.id === "translator" ? { ...slot, selected: SELECTED_QWEN } : slot,
+      slot.id === "main" ? { ...slot, selected: SELECTED_QWEN } : slot,
     );
     plan.roles = plan.roles.map((role) =>
       role.role === "translator"
@@ -912,7 +929,7 @@ describe("Model plan tab", () => {
             overridden: true,
             planned_backend_id: "b1",
             planned_model: "qwen/qwen3",
-            planned_slot_id: "translator",
+            planned_slot_id: "main",
           }
         : role,
     );
@@ -930,7 +947,7 @@ describe("Model plan tab", () => {
     );
     setup();
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     expect(screen.getAllByText("Overridden (skipped)").length).toBeGreaterThan(0);
     fireEvent.click(applyButton());
 
@@ -948,7 +965,7 @@ describe("Model plan tab", () => {
   it("applies without confirmation when no role spec changes", async () => {
     const plan = savedPlan();
     plan.slots = plan.slots.map((slot) =>
-      slot.id === "translator" ? { ...slot, selected: SELECTED_QWEN } : slot,
+      slot.id === "main" ? { ...slot, selected: SELECTED_QWEN } : slot,
     );
     // Current assignment already equals the plan: no cached work is invalidated.
     plan.roles = plan.roles.map((role) =>
@@ -980,7 +997,7 @@ describe("Model plan tab", () => {
     );
     setup();
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.click(applyButton());
 
     await screen.findByText("Applied roles:");
@@ -999,7 +1016,7 @@ describe("Model plan tab", () => {
     );
     setup(onError);
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3" } });
     fireEvent.click(saveButton());
 
@@ -1013,7 +1030,7 @@ describe("Model plan tab", () => {
   it("reflects the persisted tri-state, treating a missing thinking as Inherit", async () => {
     const plan = basePlan();
     plan.slots = plan.slots.map((slot) => {
-      if (slot.id === "translator") {
+      if (slot.id === "main") {
         return { ...slot, selected: { ...SELECTED_QWEN, thinking: false } };
       }
       if (slot.id === "judge") {
@@ -1027,7 +1044,7 @@ describe("Model plan tab", () => {
           },
         };
       }
-      if (slot.id === "naming") {
+      if (slot.id === "second_chance") {
         // v1 plan (or a backend that omits the field): no forced thinking.
         return { ...slot, selected: { ...SELECTED_QWEN, thinking: null } };
       }
@@ -1036,7 +1053,7 @@ describe("Model plan tab", () => {
     mockApi(defaultState({ plan }));
     setup();
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     expect(thinkingSelects()[0].value).toBe("off");
     expect(thinkingSelects()[1].value).toBe("on");
     expect(thinkingSelects()[2].value).toBe("inherit");
@@ -1053,13 +1070,13 @@ describe("Model plan tab", () => {
         { model?: string; thinking?: boolean | null } | null
       >;
       const plan = basePlan();
-      const thinking = slots.translator?.thinking;
-      if (slots.translator?.model && thinking !== null && thinking !== undefined) {
+      const thinking = slots.main?.thinking;
+      if (slots.main?.model && thinking !== null && thinking !== undefined) {
         plan.warnings = [
           {
-            code: "judge_family_matches_translator",
+            code: "judge_family_matches_main",
             severity: "warning",
-            slot_id: "translator",
+            slot_id: "main",
             role: null,
             message: thinking ? "preview thinking on" : "preview thinking off",
             guidance: null,
@@ -1071,7 +1088,7 @@ describe("Model plan tab", () => {
     const { calls } = mockApi(defaultState({ previewResponse: previewFor }));
     setup();
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.change(selects()[0], { target: { value: "b1:deepseek/deepseek-chat" } });
     // Inherit is the default: no thinking is forced.
     expect(thinkingSelects()[0].value).toBe("inherit");
@@ -1086,7 +1103,7 @@ describe("Model plan tab", () => {
         (call) =>
           call.method === "POST" &&
           call.path === "/api/llm/model-plan/preview" &&
-          ((call.body?.slots as Record<string, { thinking?: boolean | null }>)?.translator
+          ((call.body?.slots as Record<string, { thinking?: boolean | null }>)?.main
             ?.thinking ?? null) === true,
       ),
     ).toBe(true);
@@ -1111,7 +1128,7 @@ describe("Model plan tab", () => {
         (call) => call.method === "PUT" && call.path === "/api/llm/model-plan",
       );
       expect(put?.body?.slots).toMatchObject({
-        translator: {
+        main: {
           backend_id: "b1",
           model: "deepseek/deepseek-chat",
           thinking: false,
@@ -1128,7 +1145,7 @@ describe("Model plan tab", () => {
       {
         code: "reasoning_toggle_unbounded",
         severity: "warning",
-        slot_id: "translator",
+        slot_id: "main",
         role: null,
         message: "backend toggle preview",
         guidance: "backend guidance",
@@ -1137,7 +1154,7 @@ describe("Model plan tab", () => {
     mockApi(defaultState({ previewResponse: preview }));
     setup();
 
-    await screen.findByText("Translation");
+    await screen.findByText("Main");
     fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3-toggle" } });
     expect(
       await screen.findByText("on/off only: thinking ON is unbounded"),

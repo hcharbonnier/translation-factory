@@ -21,15 +21,17 @@ def test_model_family_uses_the_vendor_prefix_only() -> None:
 
 def test_slot_definitions_map_the_operator_role_sets() -> None:
     roles = {slot.id: slot.roles for slot in mp.SLOT_DEFINITIONS}
-    assert roles["translator"] == ("translator",)
-    assert roles["judge"] == ("judge", "reviewer", "council")
-    assert roles["naming"] == ("namer",)
-    assert roles["utility"] == (
+    assert roles["main"] == (
+        "translator",
         "extractor",
         "summarizer",
         "analyst",
         "chapter_rule_generator",
+        "namer",
+        "reviewer",
+        "council",
     )
+    assert roles["judge"] == ("judge",)
     assert roles["second_chance"] == ("second_chance_translator",)
     assert set(mp.PLAN_ROLES) == {
         "translator",
@@ -45,18 +47,18 @@ def test_slot_definitions_map_the_operator_role_sets() -> None:
     }
     second = mp.SLOT_BY_ID["second_chance"]
     assert second.optional is True
-    assert second.fallback_slot == "translator"
+    assert second.fallback_slot == "main"
 
 
-def test_targets_fall_back_to_the_translator_slot_for_second_chance() -> None:
+def test_targets_fall_back_to_the_main_slot_for_second_chance() -> None:
     selection = mp.PlanSelection(backend_id="bk_1", model="qwen/qwen3-max")
-    plan = mp.ModelPlan(slots={"translator": selection}, overrides={})
+    plan = mp.ModelPlan(slots={"main": selection}, overrides={})
     targets = {target.role: target for target in mp.resolve_targets(plan)}
     second = targets["second_chance_translator"]
     assert second.slot_id == "second_chance"
-    assert second.source_slot_id == "translator"
+    assert second.source_slot_id == "main"
     assert second.selection == selection
-    assert targets["translator"].source_slot_id == "translator"
+    assert targets["translator"].source_slot_id == "main"
 
 
 def test_targets_mark_overrides_and_unselected_slots() -> None:
@@ -65,7 +67,10 @@ def test_targets_mark_overrides_and_unselected_slots() -> None:
     targets = {target.role: target for target in mp.resolve_targets(plan)}
     assert targets["judge"].selection == judge
     assert targets["judge"].overridden is False
+    assert targets["judge"].slot_id == "judge"
+    # `council` now belongs to the `main` slot, which is unselected.
     assert targets["council"].overridden is True
+    assert targets["council"].selection is None
     assert targets["reviewer"].overridden is False
     # Slot sans selection et sans repli : aucune cible planifiee.
     assert targets["translator"].selection is None

@@ -713,7 +713,7 @@ export interface ModelPlanSlot {
   qualities: string[];
   roles: string[];
   optional: boolean;
-  /** Slot de repli (seconde chance non renseignee -> translator). */
+  /** Slot de repli (seconde chance non renseignee -> main). */
   fallback_slot: string | null;
   selected: ModelPlanSelectionInfo | null;
 }
