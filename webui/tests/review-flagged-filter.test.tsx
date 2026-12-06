@@ -161,7 +161,7 @@ function setup(byChapter: SegmentsByChapter, options: { deferChapter?: number } 
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { release };
+  return { release, fetchMock };
 }
 
 function flaggedOnlyCheckbox() {
@@ -243,9 +243,17 @@ describe("ReviewPage flagged-only filter", () => {
   });
 
   it("does not flash an empty state while segments are loading", async () => {
-    const { release } = setup({ 1: [FLAGGED] }, { deferChapter: 1 });
+    const { release, fetchMock } = setup({ 1: [FLAGGED] }, { deferChapter: 1 });
 
-    fireEvent.click(flaggedOnlyCheckbox());
+    const checkbox = await screen.findByRole("checkbox", { name: /Flagged only/i });
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) =>
+          String(input).includes("/works/w1/chapters/1/segments"),
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(checkbox);
 
     expect(screen.queryByText("1 flagged")).toBeNull();
     expect(screen.queryByText("No paragraph in this chapter.")).toBeNull();
