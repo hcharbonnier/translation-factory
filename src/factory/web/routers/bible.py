@@ -8,6 +8,7 @@ version `auteur="human"`, append-only + `invalidate_stale`).
 
 from __future__ import annotations
 
+import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -123,6 +124,9 @@ async def _synonym_targets(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="aucun modele actif sur un backend disponible",
             )
+        # Ordre stable de l'affichage et des tests, y compris quand deux backends
+        # servent le même nom de modèle (l'id de ligne départage).
+        targets.sort(key=lambda target: (target.backend_name, target.model_name, target.model_id))
         return targets
     wanted = list(dict.fromkeys(model_ids))
     if not wanted:
@@ -726,7 +730,11 @@ async def propose_synonyms_multi(
         prompt_version=prompt_version,
         bible_version=bible_version,
         concurrency=settings.llm_phase_concurrency,
-        run_id=f"synonyms-multi-{work_id}",
+        # Run propre à la requête : le budget est un plafond **par run**, donc un
+        # run stable par œuvre ferait s'accumuler tous les clics passés jusqu'à
+        # bloquer l'assistant. Les modèles d'un même clic partagent ce run (le
+        # plafond couvre l'ensemble des appels de l'action).
+        run_id=f"synonyms-multi-{work_id}-{uuid.uuid4().hex[:8]}",
         session_factory=request.app.state.session_factory,
     )
     successes = [p for p in proposals if p.error is None]

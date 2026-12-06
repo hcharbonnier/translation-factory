@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import LlmCall
@@ -203,6 +204,24 @@ async def suggest_synonyms(
     )
 
 
+async def _latest_call_id(session: AsyncSession, key: str) -> int | None:
+    """Dernière ligne `llm_calls` de la clé (succès ou échec), pour l'audit.
+
+    Best-effort : l'échec LLM est déjà rapporté dans la proposition ; une panne
+    de cette lecture de provenance ne doit pas masquer le résultat.
+    """
+    try:
+        value = await session.scalar(
+            select(LlmCall.id)
+            .where(LlmCall.idempotency_key == key)
+            .order_by(LlmCall.id.desc())
+            .limit(1)
+        )
+    except Exception:  # noqa: BLE001 — provenance best-effort, jamais un second échec
+        return None
+    return None if value is None else int(value)
+
+
 async def suggest_synonyms_multi(
     session: AsyncSession,
     *,
@@ -237,6 +256,7 @@ async def suggest_synonyms_multi(
 
     async def _one(target: SynonymModelTarget) -> SynonymProposal:
         async with unit_session(session_factory, session) as unit:
+            key: str | None = None
             try:
                 cfg, _fallback, _note = await build_proposal_config(
                     unit,
@@ -299,7 +319,9 @@ async def suggest_synonyms_multi(
                 raise
             except Exception as exc:  # noqa: BLE001 — isolation par modèle
                 # La passerelle a déjà journalisé et commité sa ligne `error`
-                # (invariant 9) : l'échec est rapporté, jamais avalé.
+                # (invariant 9) : l'échec est rapporté, jamais avalé. On récupère
+                # son id pour que l'audit porte la provenance même en échec.
+                call_id = None if key is None else await _latest_call_id(unit, key)
                 return SynonymProposal(
                     model_id=target.model_id,
                     model_name=target.model_name,
@@ -310,6 +332,7 @@ async def suggest_synonyms_multi(
                     latency_ms=0,
                     cached=False,
                     error=f"{type(exc).__name__}: {exc}",
+                    llm_call_id=call_id,
                 )
 
     return await fan_out(list(targets), _one, limit=unit_limit(session_factory, concurrency))

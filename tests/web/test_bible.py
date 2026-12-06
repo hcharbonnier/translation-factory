@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -10,6 +11,7 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from factory.bible.synonyms import synonyms_idempotency_key
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import AuditLog, Job, LlmBackend, LlmCall, Translation
@@ -17,7 +19,9 @@ from factory.db.orm import Entity as EntityRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.llm import config_store as cs
 from factory.llm.budget import Budget, BudgetExceeded
-from factory.llm.client import LlmTruncatedError
+from factory.llm.client import LlmTruncatedError, prompt_fingerprint
+from factory.llm.proposals import build_proposal_config
+from factory.llm.roles import RoleConfig
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
@@ -200,6 +204,76 @@ async def _post_multi(
             headers=headers,
             json=payload,
         )
+
+
+def test_synonyms_key_single_endpoint_is_legacy() -> None:
+    """Sans `model_spec`, la clé reste byte-identique à l'ancien contrat."""
+    entity_id, decision_version, prompt_version = "e1", 3, "v5"
+    context, prompt_text = "contexte", "prompt"
+    expected = (
+        f"synonyms:{entity_id}:v{decision_version}:{prompt_version}:"
+        f"{hashlib.sha256(context.encode('utf-8')).hexdigest()[:16]}:"
+        f"{prompt_fingerprint(prompt_text)[:16]}"
+    )
+    assert (
+        synonyms_idempotency_key(
+            entity_id, decision_version, prompt_version, context, prompt_text
+        )
+        == expected
+    )
+
+
+def test_synonyms_key_model_spec_is_distinct_and_bounded() -> None:
+    """Le hash du modèle effectif est présent, borne la clé et évite les collisions."""
+    first = synonyms_idempotency_key(
+        "e1", 1, "v5", "ctx", "prompt", model_spec="bk_a:m/one"
+    )
+    second = synonyms_idempotency_key(
+        "e1", 1, "v5", "ctx", "prompt", model_spec="bk_b:m/one"
+    )
+    assert first != second
+    assert first.endswith(hashlib.sha256(b"bk_a:m/one").hexdigest()[:16])
+    assert len(first) <= 128 and len(second) <= 128
+
+    long_entity = "e" * 200
+    bounded_a = synonyms_idempotency_key(
+        long_entity, 1, "v5", "ctx", "prompt", model_spec="bk_a:m/one"
+    )
+    bounded_b = synonyms_idempotency_key(
+        long_entity, 1, "v5", "ctx", "prompt", model_spec="bk_b:m/one"
+    )
+    assert bounded_a != bounded_b
+    assert bounded_a.startswith("synonyms-multi:")
+    assert len(bounded_a) <= 128 and len(bounded_b) <= 128
+
+
+async def test_build_proposal_config_applies_effective_reasoning(harness: BibleHarness) -> None:
+    """Les règles D-J35 puis le résolveur effectif bornent l'effort du modèle cible."""
+    backend_id = await _first_backend_id(harness)
+    async with harness.session_factory() as session:
+        row = await cs.upsert_model(
+            session,
+            backend_id,
+            model_name="m/effort",
+            active=True,
+            reasoning_options={"type": "effort", "values": ["high", "low"]},
+            context_window=128_000,
+            bump=False,
+        )
+        await session.commit()
+        cfg, fallback, note = await build_proposal_config(
+            session,
+            RoleConfig(model="m/analyst", backend_id=backend_id, thinking=True),
+            model=row.model_name,
+            backend_id=backend_id,
+            reasoning_options=row.reasoning_options,
+        )
+    assert cfg.model == "m/effort"
+    assert cfg.backend_id == backend_id
+    assert cfg.thinking is True
+    assert cfg.reasoning_effort == "low"
+    assert fallback is False
+    assert note is None
 
 
 async def test_bible_read_endpoint(harness: BibleHarness) -> None:
@@ -396,11 +470,25 @@ async def test_synonyms_multi_one_call_per_active_model(harness: BibleHarness) -
 
     async with harness.session_factory() as session:
         calls = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+        jobs = (await session.execute(select(Job))).scalars().all()
+        audits = (
+            await session.execute(
+                select(AuditLog).where(AuditLog.action == "bible.synonyms_multi")
+            )
+        ).scalars().all()
     assert [c.role for c in calls] == ["analyst", "analyst"]
     assert sorted(c.model for c in calls) == ["m/one", "m/two"]
     assert {c.backend_id for c in calls} == {backend_id}
     assert len({c.idempotency_key for c in calls}) == 2
     assert all(c.idempotency_key and len(c.idempotency_key) <= 128 for c in calls)
+    # Aucun job n'est créé : l'action est une proposition éphémère directe.
+    assert jobs == []
+    assert len(audits) == 1
+    detail = audits[0].detail
+    assert {model["model_name"] for model in detail["models"]} == {"m/one", "m/two"}
+    assert len(detail["llm_call_ids"]) == 2
+    assert detail["ok"] == 2
+    assert detail["errors"] == 0
 
 
 async def test_synonyms_multi_explicit_selection_and_cache(harness: BibleHarness) -> None:
@@ -419,9 +507,36 @@ async def test_synonyms_multi_explicit_selection_and_cache(harness: BibleHarness
     assert all(p["cached"] is True for p in again.json()["proposals"])
     assert [p["model_id"] for p in again.json()["proposals"]] == [id_two]
 
+    # Un id répété est dédupliqué : un seul appel, une seule proposition.
+    deduped = await _post_multi(harness, model_ids=[id_two, id_two])
+    assert deduped.status_code == 200, deduped.text
+    assert [p["model_id"] for p in deduped.json()["proposals"]] == [id_two]
+
     async with harness.session_factory() as session:
         calls = (await session.execute(select(LlmCall))).scalars().all()
     assert len(calls) == 1
+
+
+async def test_synonyms_multi_duplicate_model_across_backends(harness: BibleHarness) -> None:
+    """Deux backends servant le même nom restent deux appels et deux clés."""
+    first_backend = await _first_backend_id(harness)
+    second_backend = await _seed_backend(harness, "second-backend")
+    await _seed_model(harness, "m/same", backend_id=first_backend)
+    await _seed_model(harness, "m/same", backend_id=second_backend)
+
+    response = await _post_multi(harness)
+    assert response.status_code == 200, response.text
+    proposals = response.json()["proposals"]
+    assert {
+        (p["model_name"], p["backend_id"]) for p in proposals
+    } == {("m/same", first_backend), ("m/same", second_backend)}
+    assert len({p["model_id"] for p in proposals}) == 2
+
+    async with harness.session_factory() as session:
+        calls = (await session.execute(select(LlmCall))).scalars().all()
+    assert len(calls) == 2
+    assert {c.backend_id for c in calls} == {first_backend, second_backend}
+    assert len({c.idempotency_key for c in calls}) == 2
 
 
 async def test_synonyms_multi_excludes_inactive_and_disabled(harness: BibleHarness) -> None:
@@ -470,8 +585,19 @@ async def test_synonyms_multi_partial_failure_is_isolated(harness: BibleHarness,
 
     async with harness.session_factory() as session:
         calls = (await session.execute(select(LlmCall))).scalars().all()
+        audits = (
+            await session.execute(
+                select(AuditLog).where(AuditLog.action == "bible.synonyms_multi")
+            )
+        ).scalars().all()
     statuses = {c.model: c.status for c in calls}
     assert statuses == {"m/good": "ok", "m/bad": "error"}
+    # L'audit porte la provenance des deux appels, y compris la ligne `error`.
+    assert len(audits) == 1
+    assert audits[0].detail["ok"] == 1
+    assert audits[0].detail["errors"] == 1
+    assert len(audits[0].detail["llm_call_ids"]) == 2
+    assert set(audits[0].detail["llm_call_ids"]) == {c.id for c in calls}
 
 
 async def test_synonyms_multi_truncation_is_isolated(harness: BibleHarness, tmp_path: Any) -> None:
