@@ -619,7 +619,7 @@ class FakeTemporal:
 
     def __init__(self) -> None:
         self.params: dict[str, Any] | None = None
-        self.stopped = False
+        self.stopped: list[str] = []
 
     async def start(self, workflow_id: str, work_id: str, params: dict[str, Any]) -> None:
         del workflow_id, work_id
@@ -632,14 +632,168 @@ class FakeTemporal:
         del workflow_id
 
     async def stop(self, workflow_id: str) -> None:
-        del workflow_id
-        self.stopped = True
+        self.stopped.append(workflow_id)
 
     async def result(self, workflow_id: str) -> dict[str, Any]:
         return {"work_id": workflow_id, "temporal": True}
 
     async def probe(self) -> Any:
         return None
+
+
+async def test_recovery_cancels_temporal_child_workflow(engine) -> None:
+    """Un enfant durable ne doit pas survivre au redémarrage sous une ligne failed."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-rec-temp")
+    async with session_factory() as session:
+        coordinator = Job(
+            work_id="w-rec-temp",
+            stage="pipeline",
+            status="running",
+            triggered_by="admin",
+            params={SEQUENCE_MARKER: True},
+            progress={"sequence": {"current_stage": "translate"}},
+        )
+        child = Job(
+            work_id="w-rec-temp",
+            stage="translate",
+            status="running",
+            triggered_by="admin",
+            params={"temporal": True},
+            workflow_id="book-w-rec-temp",
+        )
+        session.add_all([coordinator, child])
+        await session.commit()
+        coordinator_id, child_id = coordinator.id, child.id
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+    bridge = FakeTemporal()
+    manager = make_manager(
+        session_factory,
+        named(("prepass", "translate", "audit", "export"), calls),
+        temporal=bridge,
+    )
+
+    recovered = await manager.recover()
+    assert set(recovered) == {coordinator_id, child_id}
+    # Le workflow Temporal est annulé **avant** la fermeture de la ligne.
+    assert bridge.stopped == ["book-w-rec-temp"]
+    assert (await manager.get(coordinator_id)).status == "failed"
+    assert (await manager.get(child_id)).status == "failed"
+    assert not [
+        job
+        for job in await manager.list_jobs("w-rec-temp")
+        if job.status in ("pending", "running", "paused", "stopping")
+    ]
+
+    # L'œuvre reste immédiatement re-lançable (l'ancien enfant est fermé).
+    job = await manager.start_sequence(
+        "w-rec-temp", params={"translate": {"force": True}}
+    )
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    assert (await manager.get(job.id)).status == "done"
+
+
+async def test_stop_during_in_flight_child_creation_cancels_the_child(
+    engine, monkeypatch
+) -> None:
+    """Un arrêt commité pendant `start()` ferme l'enfant créé : aucun orphelin."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-race-start")
+    calls: list[tuple[str, dict[str, Any]]] = []
+    held, release = asyncio.Event(), asyncio.Event()
+    manager = make_manager(
+        session_factory,
+        {
+            **named(("translate", "audit", "export"), calls),
+            "prepass": make_stage("prepass", calls, hold_at="prepass", held=held, release=release),
+        },
+    )
+    real_start = manager.start
+    raced = False
+
+    async def racing_start(work_id: str, stage: str, **kwargs: Any) -> Job:
+        nonlocal raced
+        child = await real_start(work_id, stage, **kwargs)
+        parent = kwargs.get("parent_job_id")
+        if parent is not None and not raced:
+            raced = True
+            # Simule l'arrêt du coordinateur commité pendant l'attente de `start()`.
+            await manager._update(parent, status="canceled", finished=True)
+        return child
+
+    monkeypatch.setattr(manager, "start", racing_start)
+    job = await manager.start_sequence("w-race-start", params={})
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    release.set()
+
+    assert (await manager.get(job.id)).status == "canceled"
+    children = await sequence_children(manager, job.id)
+    assert [child.stage for child in children] == ["prepass"]
+    assert children[0].status == "canceled"
+
+
+def make_direct_ctx(
+    session_factory: Any,
+    work_id: str,
+    params: dict[str, Any],
+    runners: dict[str, Any],
+    tmp_path: Any,
+) -> StageContext:
+    async def gateway_factory(run_id: str) -> Any:
+        raise AssertionError(f"passerelle non utilisée : {run_id}")
+
+    return StageContext(
+        work_id=work_id,
+        params=params,
+        session_factory=session_factory,
+        settings=Settings(artifacts_dir=str(tmp_path)),
+        gateway_factory=gateway_factory,
+        runners=runners,
+    )
+
+
+async def test_in_process_runner_keeps_skip_semantics(engine, tmp_path) -> None:
+    """Les appelants directs de `run_pipeline_stage` gardent les mêmes sauts."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_translated_chapter(session_factory, "w-direct-done")
+    await seed_frozen_prepass(session_factory, "w-direct-done")
+    async with session_factory() as session:
+        audit_stamp = await _work_inputs_stamp(session, "w-direct-done")
+        export_stamp = await _work_inputs_stamp(
+            session, "w-direct-done", params_key=_export_params_key({})
+        )
+    await seed_done_job(session_factory, "w-direct-done", "audit", {"inputs": audit_stamp})
+    await seed_done_job(session_factory, "w-direct-done", "export", {"inputs": export_stamp})
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+    runners = named(("ingest", "prepass", "translate", "audit", "export"), calls)
+    summary = await run_pipeline_stage(
+        make_direct_ctx(session_factory, "w-direct-done", {}, runners, tmp_path)
+    )
+
+    assert calls == []
+    assert summary["steps"] == 0
+    assert summary["skipped"] == "ingest, prepass, translate, audit, export"
+    assert "completed" not in summary
+
+
+async def test_in_process_runner_keeps_fail_fast_semantics(engine, tmp_path) -> None:
+    """Les appelants directs gardent l'arrêt à la première étape en échec."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-direct-fail")
+    calls: list[tuple[str, dict[str, Any]]] = []
+    runners = {
+        **named(("translate", "audit", "export"), calls),
+        "prepass": make_stage("prepass", calls, fail=True),
+    }
+
+    with pytest.raises(RuntimeError, match="prepass"):
+        await run_pipeline_stage(
+            make_direct_ctx(session_factory, "w-direct-fail", {}, runners, tmp_path)
+        )
+
+    assert [name for name, _ in calls] == ["prepass"]
 
 
 async def test_sequence_accepts_temporal_translate_as_ordinary_child(engine) -> None:

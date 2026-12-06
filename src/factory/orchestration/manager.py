@@ -1060,12 +1060,22 @@ class JobManager:
         être en cours. Un job actif dont plus personne ne s'occupe (exécuteur
         local mort sans `stop`) reste visible et arrêtable depuis la webui.
 
+        Un job **durable** (Temporal) est un cas à part : sa tâche locale a
+        disparu avec le processus, mais le workflow continue de tourner dans le
+        serveur Temporal. Le marquer en échec sans l'annuler laisserait une
+        exécution active écrire après le redémarrage et bloquer la reprise ;
+        chaque workflow orphelin est donc **annulé** avant la fermeture des
+        lignes (les échecs d'annulation sont journalisés, jamais ignorés, et la
+        ligne est tout de même fermée pour ne pas bloquer l'œuvre).
+
         Une séquence interrompue est marquée en échec avec son étape courante et
         ses enfants actifs sont **aussi** fermés (ils sont dans la même liste) :
         aucun enfant orphelin ne reste actif, et l'œuvre est immédiatement
         re-lançable (les étapes déjà terminées restent sautées par le plan).
         """
-        recovered: list[int] = []
+        # 1) Instantané des lignes actives dont ce processus n'a pas la tâche.
+        #    Les jobs CLI restent hors périmètre (un autre processus peut vivre).
+        pending: list[tuple[int, str | None, bool, str | None]] = []
         async with self._session_factory() as session:
             rows = (
                 (await session.execute(select(Job).where(Job.status.in_(ACTIVE_STATUSES))))
@@ -1073,14 +1083,40 @@ class JobManager:
                 .all()
             )
             for row in rows:
-                if row.id in self._tasks:
+                if row.id in self._tasks or row.triggered_by == CLI_TRIGGERED_BY:
+                    continue
+                seq = (row.progress or {}).get("sequence") or {}
+                pending.append(
+                    (row.id, row.workflow_id, self._is_sequence_job(row), seq.get("current_stage"))
+                )
+
+        # 2) Annulation des workflows durables **hors transaction** (appel réseau).
+        if self._temporal is not None:
+            for job_id, workflow_id, _is_sequence, _stage in pending:
+                if not workflow_id:
+                    continue
+                try:
+                    await self._temporal.stop(str(workflow_id))
+                except Exception as exc:  # noqa: BLE001 — la reprise ne doit pas échouer
+                    logger.warning(
+                        "recover: annulation du workflow %s (job %s) impossible : %s: %s",
+                        workflow_id,
+                        job_id,
+                        type(exc).__name__,
+                        str(exc)[:200],
+                    )
+
+        # 3) Fermeture des lignes (relecture : l'état a pu bouger entre-temps).
+        recovered: list[int] = []
+        async with self._session_factory() as session:
+            for job_id, _workflow_id, is_sequence, stage in pending:
+                row = await session.get(Job, job_id)
+                if row is None or row.status not in ACTIVE_STATUSES or row.id in self._tasks:
                     continue
                 if row.triggered_by == CLI_TRIGGERED_BY:
                     continue
                 row.status = "failed"
-                if self._is_sequence_job(row):
-                    seq = (row.progress or {}).get("sequence") or {}
-                    stage = seq.get("current_stage")
+                if is_sequence:
                     suffix = f" à l'étape `{stage}`" if stage else ""
                     row.error = f"séquence interrompue{suffix} (redémarrage de l'application)"
                 else:

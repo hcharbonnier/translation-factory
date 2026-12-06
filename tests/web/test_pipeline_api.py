@@ -230,12 +230,16 @@ async def test_sequence_stop_proxies_to_child_and_manual_stage_is_refused(
         await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
 
         jobs = (await client.get("/api/works/w1/jobs")).json()
+        coordinator = next(j for j in jobs if j["id"] == coordinator_id)
         child = next(
             j
             for j in jobs
             if j["id"] != coordinator_id and j["stage"] == "prepass"
         )
         assert child["status"] == "running"
+        # Le coordinateur expose l'étape/enfant courant dans sa progression.
+        assert coordinator["progress"]["sequence"]["current_stage"] == "prepass"
+        assert coordinator["progress"]["sequence"]["current_child"] == child["id"]
 
         refused = await client.post(
             "/api/works/w1/jobs", headers=headers, json={"stage": "translate", "params": {}}
