@@ -28,6 +28,7 @@ from factory.llm import config_store as cs
 from factory.llm.config_store import effective_models
 from factory.llm.roles import RoleConfig, RoleConfigError
 from factory.models.bible import Bible
+from factory.orchestration.errors import JobCanceled
 from factory.orchestration.manager import ACTIVE_STATUSES
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
@@ -713,30 +714,38 @@ async def propose_synonyms_multi(
     await session.commit()
 
     manager = request.app.state.orchestrator
-    proposals = await synonyms_mod.suggest_synonyms_multi(
-        session,
-        gateway_factory=manager.gateway,
-        targets=targets,
-        analyst_cfg=analyst_cfg,
-        entity_id=entity_id,
-        canonical_form=canonical_form,
-        entity_type=entity_type,
-        aliases=alias_forms,
-        target_form=target_form,
-        strategie=strategie,
-        decision_version=decision_version,
-        context=payload.context,
-        prompts_dir=settings.prompts_dir,
-        prompt_version=prompt_version,
-        bible_version=bible_version,
-        concurrency=settings.llm_phase_concurrency,
-        # Run propre à la requête : le budget est un plafond **par run**, donc un
-        # run stable par œuvre ferait s'accumuler tous les clics passés jusqu'à
-        # bloquer l'assistant. Les modèles d'un même clic partagent ce run (le
-        # plafond couvre l'ensemble des appels de l'action).
-        run_id=f"synonyms-multi-{work_id}-{uuid.uuid4().hex[:8]}",
-        session_factory=request.app.state.session_factory,
-    )
+    try:
+        proposals = await synonyms_mod.suggest_synonyms_multi(
+            session,
+            gateway_factory=manager.gateway,
+            targets=targets,
+            analyst_cfg=analyst_cfg,
+            entity_id=entity_id,
+            canonical_form=canonical_form,
+            entity_type=entity_type,
+            aliases=alias_forms,
+            target_form=target_form,
+            strategie=strategie,
+            decision_version=decision_version,
+            context=payload.context,
+            prompts_dir=settings.prompts_dir,
+            prompt_version=prompt_version,
+            bible_version=bible_version,
+            concurrency=settings.llm_phase_concurrency,
+            # Run propre à la requête : le budget est un plafond **par run**, donc un
+            # run stable par œuvre ferait s'accumuler tous les clics passés jusqu'à
+            # bloquer l'assistant. Les modèles d'un même clic partagent ce run (le
+            # plafond couvre l'ensemble des appels de l'action).
+            run_id=f"synonyms-multi-{work_id}-{uuid.uuid4().hex[:8]}",
+            session_factory=request.app.state.session_factory,
+        )
+    except JobCanceled:
+        raise
+    except Exception as exc:  # noqa: BLE001 — erreur hors isolation (prompt, fan-out)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"assistant synonymes indisponible : {exc}",
+        ) from exc
     successes = [p for p in proposals if p.error is None]
     audit.record(
         session,

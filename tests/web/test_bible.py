@@ -527,6 +527,10 @@ async def test_synonyms_multi_one_call_per_active_model(harness: BibleHarness) -
     assert {c.backend_id for c in calls} == {backend_id}
     assert len({c.idempotency_key for c in calls}) == 2
     assert all(c.idempotency_key and len(c.idempotency_key) <= 128 for c in calls)
+    # Un seul run pour l'action (budget partagé entre ses modèles), mais propre
+    # à la requête (pas d'accumulation d'un clic à l'autre).
+    assert len({c.run_id for c in calls}) == 1
+    assert all(c.run_id and c.run_id.startswith("synonyms-multi-w1-") for c in calls)
     # Aucun job n'est créé : l'action est une proposition éphémère directe.
     assert jobs == []
     assert len(audits) == 1

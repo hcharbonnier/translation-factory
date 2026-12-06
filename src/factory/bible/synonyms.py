@@ -204,22 +204,25 @@ async def suggest_synonyms(
     )
 
 
-async def _latest_call_id(session: AsyncSession, key: str) -> int | None:
-    """Dernière ligne `llm_calls` de la clé (succès ou échec), pour l'audit.
+async def _latest_call(
+    session: AsyncSession, key: str, *, after_id: int
+) -> LlmCall | None:
+    """Dernière ligne `llm_calls` **créée par cet appel** (id > `after_id`).
 
-    Best-effort : l'échec LLM est déjà rapporté dans la proposition ; une panne
-    de cette lecture de provenance ne doit pas masquer le résultat.
+    Le filtre d'id évite d'attribuer à un échec courant une ancienne ligne
+    d'erreur de la même clé (budget refusé avant tout journal). Best-effort :
+    l'échec LLM est déjà rapporté dans la proposition ; une panne de cette
+    lecture de provenance ne doit pas masquer le résultat.
     """
     try:
-        value = await session.scalar(
-            select(LlmCall.id)
-            .where(LlmCall.idempotency_key == key)
+        return await session.scalar(
+            select(LlmCall)
+            .where(LlmCall.idempotency_key == key, LlmCall.id > after_id)
             .order_by(LlmCall.id.desc())
             .limit(1)
         )
     except Exception:  # noqa: BLE001 — provenance best-effort, jamais un second échec
         return None
-    return None if value is None else int(value)
 
 
 async def suggest_synonyms_multi(
@@ -257,6 +260,7 @@ async def suggest_synonyms_multi(
     async def _one(target: SynonymModelTarget) -> SynonymProposal:
         async with unit_session(session_factory, session) as unit:
             key: str | None = None
+            before_id = 0
             try:
                 cfg, _fallback, _note = await build_proposal_config(
                     unit,
@@ -274,6 +278,7 @@ async def suggest_synonyms_multi(
                     model_spec=cfg.spec,
                 )
                 existing = await find_llm_call(unit, key)
+                before_id = existing.id if existing is not None else 0
                 cached = (
                     existing is not None
                     and existing.status == "ok"
@@ -320,19 +325,23 @@ async def suggest_synonyms_multi(
             except Exception as exc:  # noqa: BLE001 — isolation par modèle
                 # La passerelle a déjà journalisé et commité sa ligne `error`
                 # (invariant 9) : l'échec est rapporté, jamais avalé. On récupère
-                # son id pour que l'audit porte la provenance même en échec.
-                call_id = None if key is None else await _latest_call_id(unit, key)
+                # sa provenance (id, coût, latence) même en échec.
+                failed = (
+                    None
+                    if key is None
+                    else await _latest_call(unit, key, after_id=before_id)
+                )
                 return SynonymProposal(
                     model_id=target.model_id,
                     model_name=target.model_name,
                     backend_id=target.backend_id,
                     backend_name=target.backend_name,
                     candidates=[],
-                    cost_usd=0.0,
-                    latency_ms=0,
+                    cost_usd=failed.cost_usd if failed is not None else 0.0,
+                    latency_ms=failed.latency_ms if failed is not None else 0,
                     cached=False,
                     error=f"{type(exc).__name__}: {exc}",
-                    llm_call_id=call_id,
+                    llm_call_id=failed.id if failed is not None else None,
                 )
 
     return await fan_out(list(targets), _one, limit=unit_limit(session_factory, concurrency))
