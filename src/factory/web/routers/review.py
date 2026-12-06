@@ -164,7 +164,7 @@ def _translation_out(row: Translation, prompt_fingerprints: set[str] | None = No
 
 def _current_translation(rows: Sequence[Translation]) -> Translation | None:
     """Traduction courante : la proposition en attente (brouillon) si elle existe,
-    sinon la plus haute tentative finale ; aucune ligne supplantée.
+    sinon la plus haute tentative finale, sinon la dernière ligne `stale`.
 
     Le brouillon est repêché où qu'il soit dans l'ordre : une finale insérée en
     parallèle (re-traduction, tentative plus haute) ne peut pas le rendre
@@ -172,8 +172,10 @@ def _current_translation(rows: Sequence[Translation]) -> Translation | None:
 
     Une ligne `superseded` (tentative dépassée, proposition écartée) n'est
     **jamais** courante : elle reste dans l'historique, mais ne porte ni le
-    statut affiché ni les raisons de flag du segment. Sans finale ouverte, il
-    n'y a donc pas de traduction courante — plutôt qu'un ancien flag présenté
+    statut affiché ni les raisons de flag du segment. Une ligne `stale` reste
+    affichable (texte invalidé à re-traduire, statut visible), sans flag
+    courant : `build_flag_reasons("stale", …)` est vide. Sans ligne affichable,
+    il n'y a pas de traduction courante — plutôt qu'un ancien flag présenté
     comme actuel.
     """
     if not rows:
@@ -182,7 +184,10 @@ def _current_translation(rows: Sequence[Translation]) -> Translation | None:
     if draft is not None:
         return draft
     finals = [r for r in rows if r.status in FINAL_STATUSES]
-    return finals[0] if finals else None
+    if finals:
+        return finals[0]
+    stale = [r for r in rows if r.status == "stale"]
+    return stale[0] if stale else None
 
 
 def _baseline_translation(rows: Sequence[Translation]) -> Translation | None:
