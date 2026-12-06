@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T13:09:50.179Z",
+  "generated_at": "2026-12-06T13:20:23.151Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -5297,6 +5297,11 @@
     "models.plan.warning.second_chance_family_matches_main": {
       "text": "Second chance is in the main model family",
       "context": "Title of the warning telling that the second-chance model shares the main family.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.main_shared_naming_review_independence": {
+      "text": "Naming and review share the main model",
+      "context": "Title of the advisory warning telling that the main slot also drives namer, reviewer and council, reducing their independence.",
       "help": "models.plan"
     },
     "models.plan.warning.reasoning_toggle_unbounded": {

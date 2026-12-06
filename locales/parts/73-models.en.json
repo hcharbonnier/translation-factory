@@ -415,6 +415,11 @@
       "context": "Title of the warning telling that the second-chance model shares the main family.",
       "help": "models.plan"
     },
+    "models.plan.warning.main_shared_naming_review_independence": {
+      "text": "Naming and review share the main model",
+      "context": "Title of the advisory warning telling that the main slot also drives namer, reviewer and council, reducing their independence.",
+      "help": "models.plan"
+    },
     "models.plan.warning.reasoning_toggle_unbounded": {
       "text": "on/off only: thinking ON is unbounded",
       "context": "Title of the warning for a toggle-reasoning model: thinking OFF is a hard bound, thinking ON is unbounded.",

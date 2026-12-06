@@ -334,6 +334,13 @@ vers le plan. Le plan ne remplace pas cet éditeur : il propage le couple backen
 | `judge` | `judge` | famille différente du modèle principal, raisonnement et sortie structurée, calibrage MQM |
 | `second_chance` (optionnel) | `second_chance_translator` | strictement plus fort que le modèle principal, autre modèle/famille ; repli sur le slot `main` s'il est vide |
 
+Compromis assumé du mode équilibré : `main` sert aussi `namer`, `reviewer` et `council` avec
+le **même** modèle, ce qui réduit l'indépendance attendue par D-J35 (nommage vs
+relecture/conseil, anti-auto-préférence). L'UI émet un avertissement **non bloquant**
+`main_shared_naming_review_independence` ; une surcharge de rôle (`Advanced settings`) rend
+un modèle distinct et fait disparaître l'avertissement dès que moins de deux de ces rôles
+sont encore servis par `main`.
+
 - **Deux actions distinctes** : *Enregistrer* persiste le plan sans écrire aucun rôle
   (`PUT /api/llm/model-plan`, inerte, `config_version` inchangé) ; *Appliquer*
   (`POST /api/llm/model-plan/apply`) écrit les rôles de façon **atomique** après validation de
@@ -379,7 +386,8 @@ vers le plan. Le plan ne remplace pas cet éditeur : il propage le couple backen
   (modèle, thinking tri-état, effort, budget, max_token, température, échelle d'effort,
   output_mode, test, aperçu d'impact). Les sélections devenues indisponibles sont désactivées.
 - **Avertissements** non bloquants (famille juge/`main`, seconde chance identique ou de même
-  famille que `main`, raisonnement `toggle` on/off seulement) ; bloquent l'application
+  famille que `main`, raisonnement `toggle` on/off seulement, et **indépendance réduite** du
+  nommage/relecture/conseil) ; bloquent l'application
   les erreurs `reasoning_incompatible` et `selection_unavailable`. `reasoning_incompatible`
   couvre les réglages **projetés** du rôle (profil publié incompatible — ex. `toggle` +
   `reasoning_effort` — et échelle d'effort refusée), exactement ceux que `role_impact` et
