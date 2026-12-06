@@ -7,11 +7,16 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from factory.bible.synonyms import synonyms_idempotency_key
+from factory.bible.synonyms import (
+    SynonymModelTarget,
+    suggest_synonyms_multi,
+    synonyms_idempotency_key,
+)
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import AuditLog, Job, LlmBackend, LlmCall, Translation
@@ -23,6 +28,7 @@ from factory.llm.client import LlmTruncatedError, prompt_fingerprint
 from factory.llm.proposals import build_proposal_config
 from factory.llm.roles import RoleConfig
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
+from factory.orchestration.errors import JobCanceled
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
 from tests.helpers import build_stub_gateway, make_transport
@@ -274,6 +280,46 @@ async def test_build_proposal_config_applies_effective_reasoning(harness: BibleH
     assert cfg.reasoning_effort == "low"
     assert fallback is False
     assert note is None
+
+
+async def test_suggest_synonyms_multi_reraises_job_canceled(harness: BibleHarness) -> None:
+    """L'annulation coopérative n'est jamais convertie en proposition `error`."""
+    backend_id = await _first_backend_id(harness)
+    model_id = await _seed_model(harness, "m/cancel", backend_id=backend_id)
+    settings = harness.app.state.orchestrator.settings
+
+    async def factory(run_id: str) -> Any:
+        raise JobCanceled("stop")
+
+    async with harness.session_factory() as session:
+        with pytest.raises(JobCanceled):
+            await suggest_synonyms_multi(
+                session,
+                gateway_factory=factory,
+                targets=[
+                    SynonymModelTarget(
+                        model_id=model_id,
+                        model_name="m/cancel",
+                        backend_id=backend_id,
+                        backend_name="test-backend",
+                    )
+                ],
+                analyst_cfg=RoleConfig(model="m/analyst", backend_id=backend_id),
+                entity_id="e1",
+                canonical_form="林黛玉",
+                entity_type="character",
+                aliases=["林黛玉"],
+                target_form="Lin Daiyu",
+                strategie="transcription",
+                decision_version=1,
+                context="ctx",
+                prompts_dir=settings.prompts_dir,
+                prompt_version=settings.prompts_version,
+                bible_version=1,
+                concurrency=4,
+                run_id="test",
+                session_factory=harness.session_factory,
+            )
 
 
 async def test_bible_read_endpoint(harness: BibleHarness) -> None:
