@@ -320,6 +320,73 @@ async def test_reasoning_guardrail_is_surfaced_and_blocks_apply(
     assert (await _roles(client, headers))["judge"]["model"] == "m/budget"
 
 
+async def test_toggle_plan_conflicting_with_a_stored_effort_is_surfaced_and_blocks_apply(
+    client: httpx.AsyncClient,
+) -> None:
+    """Un role du slot juge garde `reasoning_effort` : un modele `toggle` le refuse.
+
+    La vue du plan doit remonter l'erreur (role + slot) exactement comme
+    `role_impact`, et l'application doit refuser sans ecrire aucun role.
+    """
+    headers = await login(client, "admin", "admin")
+    backend = await _new_backend(client, headers)
+    backend_id = backend["id"]
+    await _add_model(
+        client,
+        headers,
+        backend_id,
+        "m/effort",
+        {"type": "effort", "values": ["low", "high"]},
+    )
+    await _add_model(client, headers, backend_id, "m/toggle", {"type": "toggle"})
+
+    # Le reviewer (slot juge) porte un effort stocke, valide sur un modele effort.
+    assigned = await client.put(
+        "/api/llm/roles/reviewer",
+        headers=headers,
+        json={
+            "backend_id": backend_id,
+            "model": "m/effort",
+            "thinking": True,
+            "reasoning_effort": "low",
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    saved = await _save_plan(
+        client, headers, {"judge": _selection(backend_id, "m/toggle")}
+    )
+    assert saved.status_code == 200, saved.text
+    conflicts = [
+        warning
+        for warning in saved.json()["warnings"]
+        if warning["code"] == "reasoning_incompatible"
+    ]
+    reviewer = next(
+        (warning for warning in conflicts if warning["role"] == "reviewer"), None
+    )
+    assert reviewer is not None
+    assert reviewer["severity"] == "error"
+    assert reviewer["slot_id"] == "judge"
+
+    before_version = (
+        await client.get("/api/llm/versions", headers=headers)
+    ).json()["current_version"]
+    blocked = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert blocked.status_code == 400
+    assert "plan de modeles refuse" in blocked.json()["detail"]
+    assert "reviewer" in blocked.json()["detail"]
+
+    # Aucune ecriture : le reviewer conserve son modele et son effort.
+    roles = await _roles(client, headers)
+    assert roles["reviewer"]["model"] == "m/effort"
+    assert roles["reviewer"]["reasoning_effort"] == "low"
+    after_version = (
+        await client.get("/api/llm/versions", headers=headers)
+    ).json()["current_version"]
+    assert after_version == before_version
+
+
 async def test_selection_validation_never_invents_a_model(
     client: httpx.AsyncClient, app: Any
 ) -> None:
@@ -499,6 +566,15 @@ async def test_apply_refuses_invalid_effort_ladder_before_any_write(
         },
     )
     assert saved.status_code == 200, saved.text
+    # La vue du plan remonte aussi l'echelle refusee (meme helper que l'apply).
+    ladder_errors = [
+        warning
+        for warning in saved.json()["warnings"]
+        if warning["code"] == "reasoning_incompatible" and warning["role"] == "judge"
+    ]
+    assert ladder_errors
+    assert ladder_errors[0]["severity"] == "error"
+    assert ladder_errors[0]["slot_id"] == "judge"
     before_version = (
         await client.get("/api/llm/versions", headers=headers)
     ).json()["current_version"]

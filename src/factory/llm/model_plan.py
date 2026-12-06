@@ -25,10 +25,12 @@ validations et son journal de version).
 Garde-fous : les avertissements de famille et de seconde chance ne bloquent
 **jamais** ; ils signalent. Une famille inconnue (identifiant sans prefixe
 fournisseur) n'est jamais devinee : aucune comparaison de famille n'est alors
-possible, donc aucun avertissement de famille n'est emis. En revanche, la garde
-de raisonnement D-J35 (`reasoning_guard_blocks`) reste appliquee : `apply_plan`
-pre-valide chaque role cible et refuse l'application si le modele choisi ne peut
-pas honorer les reglages de raisonnement conserves du role. Les roles surcharges
+possible, donc aucun avertissement de famille n'est emis. En revanche, la
+validation projetee partagee (`config_store.validate_role_projection` : profil
+publie, garde de raisonnement D-J35 et echelle d'effort) reste appliquee :
+`plan_view` remonte chaque conflit en **erreur bloquante** (role + slot) et
+`apply_plan` pre-valide exactement la meme projection, donc la vue et
+l'application ne peuvent pas diverger. Les roles surcharges
 (`overrides[role] = true`) ne sont ni valides ni ecrits : c'est la porte de
 sortie d'un role regle a la main. Une selection devenue indisponible (modele
 supprime ou retire de l'instance) est une **erreur de validation**, pas un
@@ -47,10 +49,7 @@ from factory.db.orm import AppSetting, utcnow
 from factory.llm import config_store as cs
 from factory.llm.roles import (
     DEFAULT_OUTPUT_MODE,
-    REASONING_REASON_MANDATORY,
-    ReasoningCompatibility,
     reasoning_compatibility,
-    reasoning_guard_blocks,
 )
 
 #: Cle `app_settings` du plan (valeur JSON unique, pas de table dediee).
@@ -320,13 +319,20 @@ async def plan_view(
     """Vue complete consommee par l'API (slots, roles, surcharges, avertissements).
 
     Les avertissements sont recalcules a chaque lecture : famille, seconde
-    chance, profil `toggle`, selection devenue indisponible et garde de
-    raisonnement par role non surcharge. Aucun n'est bloquant ici (la garde
-    bloquante est appliquee par `apply_plan`).
+    chance, profil `toggle`, selection devenue indisponible et validation
+    projetee de chaque role non surcharge. Les conflits projetes (profil publie
+    incompatible, ex. `toggle` + `reasoning_effort`, ou echelle refusee) et les
+    selections indisponibles sont des **erreurs** qui bloquent l'application ;
+    les autres restent des avertissements souples. La validation projetee est
+    celle de `apply_plan` (`validate_role_projection`), donc la vue ne peut pas
+    annoncer applicables des roles que l'application refuserait.
     """
     current = plan if plan is not None else await load_plan(session)
     stored = await cs.load_roles(session)
     details: dict[str, dict[str, Any]] = {}
+    # Row de modele par couple backend/modele : une seule lecture par selection,
+    # réutilisée pour les details et la validation projetee de chaque role.
+    model_rows: dict[tuple[str, str], Any] = {}
     slots_out: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
 
@@ -334,7 +340,15 @@ async def plan_view(
         selection = current.slots.get(slot.id)
         detail = None
         if selection is not None:
-            detail = await _selection_details(session, selection)
+            key = (selection.backend_id, selection.model)
+            if key in model_rows:
+                model_row = model_rows[key]
+            else:
+                model_row = await cs.get_model(
+                    session, selection.backend_id, selection.model
+                )
+                model_rows[key] = model_row
+            detail = _selection_details(selection, model_row)
             details[slot.id] = detail
             if not detail["available"]:
                 warnings.append(
@@ -412,17 +426,34 @@ async def plan_view(
         detail = details.get(target.source_slot_id or "")
         if detail is None or not detail["available"]:
             continue
-        message = _reasoning_block_message(
-            target.role, selection.model, row, detail["compatibility"]
-        )
-        if message is not None:
+        model_row = model_rows.get((selection.backend_id, selection.model))
+        try:
+            cs.validate_role_projection(
+                target.role,
+                selection.model,
+                model_row,
+                thinking=row.thinking if row is not None else None,
+                reasoning_effort=row.reasoning_effort if row is not None else None,
+                reasoning_budget=row.reasoning_budget if row is not None else None,
+                effort_ladder=(
+                    list(row.effort_ladder)
+                    if row is not None and row.effort_ladder
+                    else None
+                ),
+            )
+        except cs.ConfigError as exc:
             warnings.append(
                 _warning(
                     WARNING_REASONING_INCOMPATIBLE,
                     SEVERITY_ERROR,
                     slot_id=target.slot_id,
                     role=target.role,
-                    message=message,
+                    message=str(exc),
+                    guidance=(
+                        "Clear the conflicting role setting (reasoning effort, "
+                        "budget or effort ladder), choose a model that publishes "
+                        "the matching profile, or override this role."
+                    ),
                 )
             )
 
@@ -441,14 +472,16 @@ async def apply_plan(
     """Ecrit les roles des slots selectionnes, en respectant les surcharges.
 
     Pre-validation **avant toute ecriture** : selections existantes, puis
-    rayon d'invalidation et garde de raisonnement de chaque role non surcharge
-    (`config_store.role_impact`, qui applique aussi la garde D-J35). Une erreur
-    sur un role annule l'application entiere (aucune ecriture partielle) ; la
-    surcharge du role est la porte de sortie. Les autres parametres du role
-    (thinking, effort, budget, max_token, temperature, output_mode, echelle)
-    sont conserves : seul le couple backend/modele change. Un seul bump de
-    `config_version` cloture l'application quand au moins un `spec` change
-    (une application idempotente n'invalide rien).
+    validation projetee de chaque role non surcharge
+    (`config_store.validate_role_projection` — la **meme** que `plan_view` :
+    profil publie, garde D-J35 et echelle d'effort), puis rayon d'invalidation
+    (`config_store.role_impact`). Une erreur sur un role annule l'application
+    entiere (aucune ecriture partielle) ; la surcharge du role est la porte de
+    sortie. Les autres parametres du role (thinking, effort, budget, max_token,
+    temperature, output_mode, echelle) sont conserves : seul le couple
+    backend/modele change. Un seul bump de `config_version` cloture
+    l'application quand au moins un `spec` change (une application idempotente
+    n'invalide rien).
 
     Les ecritures sont enveloppees dans un point de sauvegarde : meme une erreur
     de validation qui echapperait a la pre-validation ne laisse aucune ecriture
@@ -476,7 +509,25 @@ async def apply_plan(
     for target in to_apply:
         selection = target.selection
         assert selection is not None
+        row = stored.get(target.role)
+        model_row = await cs.get_model(session, selection.backend_id, selection.model)
         try:
+            # Même validation projetée que `plan_view` : si la vue a signalé une
+            # erreur, l'application la refuse ; si elle n'a rien signalé, rien
+            # n'est refusé ici pour un conflit de réglages.
+            cs.validate_role_projection(
+                target.role,
+                selection.model,
+                model_row,
+                thinking=row.thinking if row is not None else None,
+                reasoning_effort=row.reasoning_effort if row is not None else None,
+                reasoning_budget=row.reasoning_budget if row is not None else None,
+                effort_ladder=(
+                    list(row.effort_ladder)
+                    if row is not None and row.effort_ladder
+                    else None
+                ),
+            )
             impact = await cs.role_impact(
                 session,
                 target.role,
@@ -538,11 +589,10 @@ async def apply_plan(
     }
 
 
-async def _selection_details(
-    session: AsyncSession, selection: PlanSelection
+def _selection_details(
+    selection: PlanSelection, row: Any
 ) -> dict[str, Any]:
     """Details d'une selection : famille, profil publie, borne, disponibilite."""
-    row = await cs.get_model(session, selection.backend_id, selection.model)
     options = row.reasoning_options if row is not None else None
     compat = reasoning_compatibility(options)
     profile_type = options.get("type") if isinstance(options, dict) else None
@@ -555,7 +605,6 @@ async def _selection_details(
         "reasoning_compatibility": compat.as_dict(),
         "can_bound_reasoning": compat.hard_bound,
         "profile_type": profile_type,
-        "compatibility": compat,
     }
 
 
@@ -661,35 +710,6 @@ def _family_warnings(
                 )
             )
     return warnings
-
-
-def _reasoning_block_message(
-    role: str,
-    model: str,
-    row: Any,
-    compat: ReasoningCompatibility,
-) -> str | None:
-    """La garde D-J35 bloquerait-elle ce role avec ses reglages conserves ?"""
-    if row is None:
-        return None
-    blocked = reasoning_guard_blocks(
-        compat,
-        thinking=row.thinking,
-        reasoning_effort=row.reasoning_effort,
-        reasoning_budget=row.reasoning_budget,
-    )
-    if not blocked:
-        return None
-    if compat.reason == REASONING_REASON_MANDATORY:
-        return (
-            f"role `{role}`: model `{model}` forces reasoning and ignores "
-            "`thinking: false`; override this role or choose a bounded model."
-        )
-    return (
-        f"role `{role}`: model `{model}` publishes no bounded reasoning profile "
-        "while the role requests reasoning; override this role or choose a "
-        "`budget_tokens`/`effort` model."
-    )
 
 
 def _warning(

@@ -341,8 +341,11 @@ courants, un plan neuf est **vide**. Le plan ne remplace pas l'**éditeur par r�
 - **Réglages avancés** : surcharge par rôle (le plan saute le rôle) et bouton vers l'éditeur
   par rôle pour les réglages fins ; les sélections devenues indisponibles sont désactivées.
 - **Avertissements** non bloquants (familles juge/traducteur et nommage/juge, seconde chance
-  identique ou de même famille, raisonnement `toggle` non bornable) ; seules
-  `reasoning_incompatible` et `selection_unavailable` bloquent l'application. La famille est
+  identique ou de même famille, raisonnement `toggle` non bornable) ; bloquent l'application
+  les erreurs `reasoning_incompatible` et `selection_unavailable`. `reasoning_incompatible`
+  couvre les réglages **projetés** du rôle (profil publié incompatible — ex. `toggle` +
+  `reasoning_effort` — et échelle d'effort refusée), exactement ceux que `role_impact` et
+  `save_role` refusent : la vue et l'application partagent la même validation. La famille est
   dérivée du préfixe fournisseur, jamais devinée.
 - Contrat et tests dans `tests/web/test_model_plan.py` et
   `webui/tests/model-plan.test.tsx` ; survol du jalon dans `docs/CHECKLIST.md` §9.

@@ -1327,7 +1327,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `llm.model_plan.saved` / `llm.model_plan.applied`. Avertissements **non bloquants**
       (famille juge/traducteur, nommage/juge, seconde chance identique ou même famille +
       conseil statique, `reasoning_toggle_unbounded`) sauf erreurs bloquantes
-      `reasoning_incompatible` et `selection_unavailable` ; famille dérivée du préfixe
+      `reasoning_incompatible` (réglages **projetés** du rôle : profil publié incompatible,
+      ex. `toggle` + `reasoning_effort`, et échelle d'effort refusée — même validation que
+      `role_impact`/`save_role`) et `selection_unavailable` ; famille dérivée du préfixe
       fournisseur, jamais devinée (famille inconnue = aucun avertissement de famille). Webui :
       onglet « Plan de modèles » de l'écran admin Modèles (sélecteurs alimentés par le
       catalogue des backends activés, rôles courants vs plan, avertissements, Enregistrer vs
@@ -1338,10 +1340,11 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       **116 tests webui** verts, build/i18n OK. Ne pas confondre avec l'éditeur par rôle
       existant : le plan ne remplace pas les réglages fins, il ne propage que le couple
       backend/modèle.
-- [!] **Non déployé (06/12/2026)** : le plan de modèles est fusionné dans `litellm` à HEAD
-      `6774e0b` mais **n'est pas déployé** ; le conteneur `tf-web` tourne
-      `translation-factory:litellm-562a510`, et HEAD `6774e0b` n'est pas sur `ai`. Aucune
-      migration, aucun changement de configuration de production.
+- [x] **Déployé (06/12/2026, constat corrigé)** : le plan de modèles est fusionné dans
+      `litellm` et le conteneur `tf-web` tourne désormais
+      `translation-factory:litellm-98aab1e`, qui l'inclut. Aucune migration : le plan reste
+      une valeur `app_settings` (`model_plan`), donc aucun changement de configuration de
+      production.
 - [!] **Non déployé (constat 05/12/2026, historique)** : les trois changements ci-dessus sont
       fusionnés dans `litellm` à HEAD `9aedb16` mais **ne sont pas déployés** ; le conteneur
       `tf-web` tournait alors l'image précédente `translation-factory:litellm-f602ea3` (qui
