@@ -454,6 +454,11 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         "delta_sweep_failures": len(result.delta_sweep_failures),
         "delta_sweep_skipped": result.delta_sweep_skipped,
         "delta_invalidated_chapters": result.delta_invalidated_chapters,
+        # Re-traduction delta (une passe bornee) : chapitres effectivement
+        # re-traduits et segments couverts. Les totaux accepted/flagged portent
+        # les lignes finales, pas le cumul des deux passes.
+        "delta_retranslated_chapters": result.delta_retranslated_chapters,
+        "delta_retranslation_segments": result.delta_retranslation_segments,
     }
 
 

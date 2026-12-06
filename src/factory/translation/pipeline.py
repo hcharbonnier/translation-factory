@@ -37,6 +37,7 @@ from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.db.qa_payload import decode_qa_payload, encode_qa_payload
 from factory.languages import fallback_language_codes, get_profile, translate_rule_blocks
+from factory.llm.budget import BudgetExceeded
 from factory.llm.client import (
     CallContext,
     LlmGateway,
@@ -58,6 +59,7 @@ from factory.models.ir import Arc, Chapter, Work
 from factory.models.ir import Segment as IrSegment
 from factory.models.qa import DeterministicCheck, JudgeResult, QaIssue, RoutingDecision
 from factory.models.translation import SceneAnalysis
+from factory.orchestration.errors import JobCanceled
 from factory.orchestration.progress import counter, enrich, progress_event
 from factory.prepass.delta import (
     DeltaObservation,
@@ -354,6 +356,13 @@ class TranslationResult:
     delta_sweep_failures: list[tuple[int, str]] = field(default_factory=list)
     delta_sweep_skipped: bool = False
     delta_invalidated_chapters: list[int] = field(default_factory=list)
+    #: Chapitres du run re-traduits **une fois** apres l'invalidation delta, dans
+    #: l'ordre canonique, et nombre de segments couverts par cette passe. Les
+    #: totaux `total_accepted` / `total_flagged` portent les lignes finales
+    #: (premiere passe comprise pour les chapitres non re-traduits), jamais le
+    #: cumul des deux passes.
+    delta_retranslated_chapters: list[int] = field(default_factory=list)
+    delta_retranslation_segments: int = 0
 
     @property
     def total_segments(self) -> int:
@@ -2483,6 +2492,134 @@ async def _run_second_chance_phase(
             )
 
 
+async def _retranslate_delta_chapters(
+    session_factory: async_sessionmaker[AsyncSession],
+    work: Work,
+    chapters: Sequence[Chapter],
+    chapter_indices: Sequence[int],
+    *,
+    gateway: LlmGateway,
+    settings: Settings,
+    prompt_version: str,
+    analyst_model: str,
+    analyst_model_plain: str | None,
+    translator_cfg: RoleConfig,
+    judge_model: str,
+    scene_prompt: str,
+    translate_prompt: str,
+    judge_prompt: str,
+    judge_confirm_prompt: str | None,
+    repair_prompt: str,
+    translator_limits: ModelWindowLimits,
+    job_id: int | None,
+    progress: Callable[[dict[str, Any]], Awaitable[None]] | None,
+    overall: Callable[[], dict[str, Any]],
+    checkpoint: Callable[[], Awaitable[None]] | None,
+) -> list[ChapterResult]:
+    """Re-traduit une seule fois les chapitres invalides par la phase delta.
+
+    Passe **bornee** (aucune recursion, aucun nouveau delta, aucune nouvelle
+    invalidation) sur les seuls chapitres du run effectivement invalides, dans
+    l'ordre canonique. Le chemin est celui de la passe initiale
+    (`_translate_chapter` : memes modeles, prompts, budget et debit). La bible
+    est rechargee apres le delta : les entites et alias decouverts doivent
+    entrer dans le contexte, sinon la re-traduction rejouerait l'ancien hash et
+    n'appliquerait pas la decouverte.
+
+    La seconde chance differee reste une phase pre-delta : cette passe ne
+    collecte aucun candidat (une seule passe, pas de ping-pong). Les lignes
+    `stale` restent dans l'historique (append-only) ; `sync_chapter_status`
+    refixe le chapitre sur ses lignes finales. Un echec de re-traduction
+    propage une erreur claire : le job ne doit jamais se terminer en succes
+    avec des chapitres `stale`. Budget et annulation sont re-leves tels quels.
+    """
+    by_index = {chapter.index: chapter for chapter in chapters}
+    targets = sorted({int(index) for index in chapter_indices if int(index) in by_index})
+    if not targets:
+        return []
+    async with session_factory() as load_session:
+        bible = await persist.load_bible(load_session, work.id)
+    if bible is None:
+        raise RuntimeError(
+            f"re-traduction apres delta impossible : bible introuvable pour {work.id}"
+        )
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+    results: list[ChapterResult] = []
+    total = len(targets)
+    for position, chapter_index in enumerate(targets, start=1):
+        if checkpoint is not None:
+            await checkpoint()
+        chapter = by_index[chapter_index]
+
+        async def _sub(
+            phase: str,
+            message: str,
+            task: dict[str, Any] | None = None,
+            *,
+            _position: int = position,
+            _chapter_index: int = chapter_index,
+        ) -> None:
+            if progress is None:
+                return
+            await progress(
+                progress_event(
+                    "re_translation",
+                    _position,
+                    total,
+                    f"chapitre {_chapter_index} - {message}",
+                    overall=overall(),
+                    task=task
+                    or counter(_position, total, "chapters", "re_translation"),
+                )
+            )
+
+        async with session_factory() as chapter_session:
+            try:
+                chapter_result = await _translate_chapter(
+                    chapter_session,
+                    work,
+                    bible,
+                    alias_index,
+                    chapter,
+                    gateway=gateway,
+                    settings=settings,
+                    prompt_version=prompt_version,
+                    analyst_model=analyst_model,
+                    analyst_model_plain=analyst_model_plain,
+                    translator_cfg=translator_cfg,
+                    judge_model=judge_model,
+                    scene_prompt=scene_prompt,
+                    translate_prompt=translate_prompt,
+                    judge_prompt=judge_prompt,
+                    judge_confirm_prompt=judge_confirm_prompt,
+                    repair_prompt=repair_prompt,
+                    second_chance_cfg=None,
+                    sc_queue=None,
+                    session_factory=session_factory,
+                    sub=_sub,
+                    translator_limits=translator_limits,
+                    job_id=job_id,
+                )
+            except (BudgetExceeded, JobCanceled):
+                raise
+            except Exception as exc:
+                await chapter_session.rollback()
+                raise RuntimeError(
+                    "re-traduction apres delta echouee pour le chapitre "
+                    f"{chapter_index}: {exc}"
+                ) from exc
+            await chapter_session.commit()
+            status = await sync_chapter_status(chapter_session, work.id, chapter_index)
+            await chapter_session.commit()
+        if status not in ("translated", "flagged"):
+            raise RuntimeError(
+                "re-traduction apres delta : chapitre "
+                f"{chapter_index} non final (statut {status})"
+            )
+        results.append(chapter_result)
+    return results
+
+
 async def run_translation(
     session: AsyncSession,
     session_factory: async_sessionmaker[AsyncSession],
@@ -2506,7 +2643,9 @@ async def run_translation(
     phases émises : `traduction` (un palier par chapitre traduit), puis
     `couture` (stabilisation M4, un palier par chapitre vérifié, œuvres
     multi-arcs uniquement), puis `qa` (seconde chance différée, un palier par
-    candidat traité), puis `delta` (D-9, un palier par chapitre balayé).
+    candidat traité), puis `delta` (D-9, un palier par chapitre balayé), puis
+    `re_translation` (une seule passe sur les chapitres invalides par le delta,
+    si le delta en a signalé).
     Progression fine intra-chapitre : `traduction`
     (scène, passe, finalisation) et `qa` (juge, réparation, verdict) — le
     message porte le chapitre et la sous-étape, l'échelle reste les chapitres.
@@ -2794,6 +2933,52 @@ async def run_translation(
         result.delta_invalidated_chapters = delta_result.invalidated_chapters
     else:
         result.delta_sweep_skipped = True
+
+    # D-9 : une invalidation delta laisse des chapitres `stale` alors que la
+    # passe initiale les avait finalises. Le job doit se terminer sur des lignes
+    # finales (`accepted` / `flagged`), sinon l'audit n'a aucune entree. Une
+    # seule passe bornee, sur les chapitres du run invalides, dans l'ordre
+    # canonique ; la phase delta n'est jamais rejouee. Un echec echoue le job
+    # (jamais un succes silencieux avec des chapitres `stale`).
+    if result.delta_invalidated_chapters:
+        retranslated = await _retranslate_delta_chapters(
+            session_factory,
+            work,
+            chapters,
+            result.delta_invalidated_chapters,
+            gateway=gateway,
+            settings=settings,
+            prompt_version=prompt_version,
+            analyst_model=analyst_model,
+            analyst_model_plain=analyst_model_plain,
+            translator_cfg=translator_cfg,
+            judge_model=judge_model,
+            scene_prompt=scene_prompt,
+            translate_prompt=translate_prompt,
+            judge_prompt=judge_prompt,
+            judge_confirm_prompt=judge_confirm_prompt,
+            repair_prompt=repair_prompt,
+            translator_limits=translator_limits,
+            job_id=job_id,
+            progress=progress,
+            overall=_overall,
+            checkpoint=checkpoint,
+        )
+        for chapter_result in retranslated:
+            previous = by_index.get(chapter_result.chapter_index)
+            # Reprise idempotente : une fenetre deja finalisee sous le nouveau
+            # contexte (saut, zero appel) ne remplace pas les compteurs de la
+            # passe initiale (elle ne doit pas les remettre a zero).
+            if previous is not None and chapter_result.skipped:
+                continue
+            if previous is not None:
+                # Les tentatives de seconde chance de la passe pre-delta restent
+                # comptees pour l'ablation ; `second_chance_used` decrit le texte
+                # publie, qui vient desormais de cette re-traduction.
+                chapter_result.second_chance_attempts += previous.second_chance_attempts
+            by_index[chapter_result.chapter_index] = chapter_result
+            result.delta_retranslated_chapters.append(chapter_result.chapter_index)
+            result.delta_retranslation_segments += chapter_result.segment_count
 
     result.chapters.extend(by_index[index] for index in sorted(by_index))
     return result
