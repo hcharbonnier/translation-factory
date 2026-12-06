@@ -6,7 +6,11 @@ import json
 from typing import Any
 
 from factory.qa import routing
-from factory.web.flag_reasons import MAX_FLAG_REASONS, build_flag_reasons
+from factory.web.flag_reasons import (
+    MAX_FLAG_REASONS,
+    build_flag_reasons,
+    derive_flag_severity,
+)
 from factory.web.schemas import QaOut
 
 
@@ -43,9 +47,54 @@ def test_deterministic_blocking_failure() -> None:
     reasons = build_flag_reasons("flagged", [_qa("deterministic", [_det_failed("numbers")])])
     assert _codes(reasons) == ["status_flagged", "deterministic_check_failed"]
     assert reasons[0].detail == "quality checks"
+    assert reasons[0].severity == "blocking"
     assert reasons[1].severity == "blocking"
     assert reasons[1].detail == "numbers"
     assert all("raw story" not in (reason.detail or "") for reason in reasons)
+
+
+def test_flag_severity_distinguishes_warning_from_blocking() -> None:
+    """`blocking` seulement pour un contrôle déterministe bloquant en échec.
+
+    Le juge est consultatif : ses issues `critical`/`major` restent `warning`.
+    """
+    judge_major = _qa(
+        "judge", {"issues": [_issue("major")], "confidence": 0.9}, verdict="flagged"
+    )
+    assert derive_flag_severity("accepted", [judge_major]) is None
+    assert derive_flag_severity("flagged", [judge_major]) == "warning"
+
+    judge_critical = _qa(
+        "judge", {"issues": [_issue("critical")], "confidence": 0.9}, verdict="flagged"
+    )
+    assert derive_flag_severity("flagged", [judge_critical]) == "warning", "juge consultatif"
+
+    warning_check = _qa("deterministic", [_det_failed("ratio", "warning")])
+    assert derive_flag_severity("flagged", [warning_check, judge_major]) == "warning"
+
+    blocking_check = _qa("deterministic", [_det_failed("names", "blocking")])
+    assert derive_flag_severity("flagged", [blocking_check, judge_major]) == "blocking"
+
+
+def test_explicit_non_defect_issues_are_ignored() -> None:
+    """`is_defect=false` n'est jamais une raison, même dans une charge historique."""
+    no_defect = {**_issue("major"), "is_defect": False}
+    reasons = build_flag_reasons(
+        "flagged",
+        [_qa("judge", {"issues": [no_defect, _issue("minor")], "confidence": 0.9})],
+    )
+    assert _codes(reasons) == ["status_flagged"]
+    assert reasons[0].severity == "warning"
+
+
+def test_empty_judge_pass_reads_as_unavailable() -> None:
+    """Confiance 0.0 + aucune issue = échec de passe, jamais un verdict propre."""
+    reasons = build_flag_reasons(
+        "flagged",
+        [_qa("judge", {"issues": [], "confidence": 0.0}, verdict="flagged")],
+    )
+    assert _codes(reasons) == ["status_flagged", "judge_unavailable"]
+    assert reasons[1].detail == "empty"
 
 
 def test_judge_critical_and_major_issues() -> None:

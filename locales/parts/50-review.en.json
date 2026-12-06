@@ -222,8 +222,18 @@
     },
     "review.flag_reason.judge_unavailable": {
       "text": "Judge unavailable: {reason}",
-      "context": "Flag reason when the advisory judge could not produce a usable result (truncation, schema, response). Parameter: bounded reason code such as truncated.",
+      "context": "Flag reason when the advisory judge could not produce a usable result (truncation, schema, response, empty pass). Parameter: bounded reason code such as truncated.",
       "help": "review.qa"
+    },
+    "review.flag_reason.level.blocking": {
+      "text": "blocking flag",
+      "context": "Chip qualifying a flagged translation whose flag authorizes repair: a blocking deterministic check failed.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.level.warning": {
+      "text": "warning flag",
+      "context": "Chip qualifying a flagged translation with warning-only signals: advisory judge issues, uncalibrated checks, low confidence — no repair.",
+      "help": "review.flag"
     },
     "review.flag_reason.severity.critical": {
       "text": "critical",

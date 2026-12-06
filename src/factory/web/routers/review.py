@@ -45,7 +45,7 @@ from factory.qa import routing
 from factory.translation import pipeline as translation_pipeline
 from factory.web import audit as audit_log
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
-from factory.web.flag_reasons import build_flag_reasons
+from factory.web.flag_reasons import build_flag_reasons, derive_flag_severity
 from factory.web.routers.bible import bible_inputs
 from factory.web.schemas import (
     AiProposalOut,
@@ -164,11 +164,19 @@ def _translation_out(row: Translation, prompt_fingerprints: set[str] | None = No
 
 def _current_translation(rows: Sequence[Translation]) -> Translation | None:
     """Traduction courante : la proposition en attente (brouillon) si elle existe,
-    sinon la plus haute tentative finale, puis la plus récente.
+    sinon la plus haute tentative finale, sinon la dernière ligne `stale`.
 
     Le brouillon est repêché où qu'il soit dans l'ordre : une finale insérée en
     parallèle (re-traduction, tentative plus haute) ne peut pas le rendre
     invisible et le laisser orphelin (invariant 9).
+
+    Une ligne `superseded` (tentative dépassée, proposition écartée) n'est
+    **jamais** courante : elle reste dans l'historique, mais ne porte ni le
+    statut affiché ni les raisons de flag du segment. Une ligne `stale` reste
+    affichable (texte invalidé à re-traduire, statut visible), sans flag
+    courant : `build_flag_reasons("stale", …)` est vide. Sans ligne affichable,
+    il n'y a pas de traduction courante — plutôt qu'un ancien flag présenté
+    comme actuel.
     """
     if not rows:
         return None
@@ -176,7 +184,10 @@ def _current_translation(rows: Sequence[Translation]) -> Translation | None:
     if draft is not None:
         return draft
     finals = [r for r in rows if r.status in FINAL_STATUSES]
-    return finals[0] if finals else rows[0]
+    if finals:
+        return finals[0]
+    stale = [r for r in rows if r.status == "stale"]
+    return stale[0] if stale else None
 
 
 def _baseline_translation(rows: Sequence[Translation]) -> Translation | None:
@@ -205,11 +216,48 @@ async def _qa_outs(
     localisées sur ce segment — « ses propres issues », **en plus** de la QA
     partagée (contrôles déterministes, score, verdict de fenêtre) qui reste
     entière.
+
+    Une charge juge historique à `confidence <= 0.0` sans issue (passe vide
+    persistée avant la règle d'indisponibilité) est normalisée en
+    `unavailable="empty"` : l'interface et les raisons de flag la lisent comme
+    une évaluation absente, jamais comme un verdict propre avec un score 0.
     """
-    outs = [QaOut.model_validate(q) for q in await _qa_rows_for_translation(session, row)]
+    outs = [
+        _normalize_judge_unavailable(QaOut.model_validate(q))
+        for q in await _qa_rows_for_translation(session, row)
+    ]
     if segment_id is None:
         return outs
     return [_segment_issues(out, segment_id) for out in outs]
+
+
+def _normalize_judge_unavailable(out: QaOut) -> QaOut:
+    """Marque une passe juge vide historique comme indisponible (`empty`)."""
+    if out.kind != "judge" or not isinstance(out.checks, dict):
+        return out
+    if out.checks.get("unavailable"):
+        return out
+    issues = out.checks.get("issues")
+    confidence = out.checks.get("confidence")
+    real_issues = (
+        [
+            issue
+            for issue in issues
+            if isinstance(issue, dict) and issue.get("is_defect") is not False
+        ]
+        if isinstance(issues, list)
+        else []
+    )
+    if (
+        not real_issues
+        and isinstance(confidence, (int, float))
+        and not isinstance(confidence, bool)
+        and float(confidence) <= 0.0
+    ):
+        return out.model_copy(
+            update={"checks": {**out.checks, "unavailable": "empty"}}
+        )
+    return out
 
 
 def _segment_issues(out: QaOut, segment_id: str) -> QaOut:
@@ -219,7 +267,13 @@ def _segment_issues(out: QaOut, segment_id: str) -> QaOut:
     issues = out.checks.get("issues")
     if not isinstance(issues, list):
         return out
-    kept = [i for i in issues if isinstance(i, dict) and i.get("segment_id") == segment_id]
+    kept = [
+        i
+        for i in issues
+        if isinstance(i, dict)
+        and i.get("segment_id") == segment_id
+        and i.get("is_defect") is not False
+    ]
     return out.model_copy(update={"checks": {**out.checks, "issues": kept}})
 
 
@@ -252,10 +306,11 @@ async def _original_qa_out(
 async def _judge_qa_state(session: AsyncSession, row: Translation) -> str:
     """État de l'évaluation juge : `clean`, `unavailable` ou `absent`.
 
-    Un juge **indisponible** (marque bornée `unavailable` dans la charge QA) est
-    distinct d'un verdict propre : il compte comme évaluation effectuée (le
-    brouillon reste promouvable) mais l'interface doit l'afficher comme tel —
-    jamais comme un score `1.0` ou une absence d'issue.
+    Un juge **indisponible** (marque bornée `unavailable` dans la charge QA,
+    y compris la passe vide historique normalisée en `empty`) est distinct d'un
+    verdict propre : il compte comme évaluation effectuée (le brouillon reste
+    promouvable) mais l'interface doit l'afficher comme tel — jamais comme un
+    score `1.0` ou une absence d'issue.
     """
     for out in await _qa_outs(session, row):
         if out.kind != "judge":
@@ -347,6 +402,9 @@ async def list_segments(
                 qa=qa_rows,
                 original_qa=original_qa,
                 flag_reasons=build_flag_reasons(
+                    current.status if current is not None else None, qa_rows
+                ),
+                flag_severity=derive_flag_severity(
                     current.status if current is not None else None, qa_rows
                 ),
             )
@@ -1281,6 +1339,9 @@ async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
         qa=qa_rows,
         original_qa=original_qa,
         flag_reasons=build_flag_reasons(
+            current.status if current is not None else None, qa_rows
+        ),
+        flag_severity=derive_flag_severity(
             current.status if current is not None else None, qa_rows
         ),
     )

@@ -21,6 +21,7 @@ from factory.context.assembler import (
 )
 from factory.db.orm import LlmCall
 from factory.llm.client import CallContext, LlmSchemaError, LlmTruncatedError
+from factory.llm.structured import strict_json_schema
 from factory.models.bible import Bible, Summary
 from factory.models.ir import Arc, Segment
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
@@ -161,6 +162,108 @@ def test_judge_result_rejects_deep_nesting_as_validation_error() -> None:
     division du lot), jamais en erreur d'infrastructure (`LlmError`)."""
     with pytest.raises(ValidationError):
         JudgeResult.model_validate({"issues": "[" * 5000 + "]" * 5000, "confidence": 0.1})
+
+
+def test_judge_result_drops_explicit_non_defects() -> None:
+    """Hygiène structurelle : `is_defect=false` est retiré, jamais par phrase.
+
+    Compatibilité : une charge antérieure sans le champ reste un défaut
+    (`True` par défaut) ; un `true` explicite est conservé ; un mélange ne garde
+    que les vrais défauts — quelle que soit la langue de la description.
+    """
+    legacy = JudgeResult.model_validate(
+        {"issues": [_issue_payload("legacy omission")], "confidence": 0.7}
+    )
+    assert [i.description for i in legacy.issues] == ["legacy omission"]
+    assert legacy.issues[0].is_defect is True
+
+    explicit_true = JudgeResult.model_validate(
+        {"issues": [{**_issue_payload("vrai défaut"), "is_defect": True}], "confidence": 0.7}
+    )
+    assert [i.description for i in explicit_true.issues] == ["vrai défaut"]
+
+    dropped = JudgeResult.model_validate(
+        {
+            "issues": [
+                {**_issue_payload("Pas de défaut, acceptable"), "is_defect": False},
+                {**_issue_payload("omission réelle"), "is_defect": True},
+            ],
+            "confidence": 0.8,
+        }
+    )
+    assert [i.description for i in dropped.issues] == ["omission réelle"]
+
+
+def test_judge_strict_schema_exposes_is_defect_with_default() -> None:
+    """Le schéma strict du juge porte `is_defect` avec défaut `True`.
+
+    Les schémas de ce dépôt forcent toutes les propriétés en `required` (contrat
+    des décodeurs guidés) : une passe v5 émet donc toujours le champ. La
+    compatibilité des **charges historiques** qui l'omet est assurée au parsing
+    par le défaut (`missing -> True`, testé ci-dessus), pas par le schéma.
+    """
+    issue_schema = strict_json_schema(JudgeResult)["properties"]["issues"]["items"]
+    assert issue_schema["properties"]["is_defect"]["default"] is True
+    assert "is_defect" in issue_schema["required"]
+
+
+async def test_judge_window_empty_pass_is_unavailable_not_clean(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une passe confiance 0.0 sans issue ne vote pas et ne tire pas la confiance.
+
+    Elle est marquée `unavailable="empty"` dans la provenance ; l'agrégation ne
+    retient que les passes exploitables (médiane sur celles-ci).
+    """
+
+    def handler(model: str, body: dict) -> str:
+        del model
+        user = body["messages"][1]["content"]
+        if "(passe 2/3)" in user:
+            return json.dumps({"issues": [], "confidence": 0.0, "notes": "vide"})
+        return json.dumps(
+            {"issues": [_issue_payload("omission de X")], "confidence": 0.8, "notes": "ok"}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+    )
+    assert [p.unavailable for p in outcome.passes] == [None, "empty", None]
+    assert len(outcome.result.issues) == 1, "la passe vide n'empêche pas la majorité"
+    assert outcome.result.confidence == pytest.approx(0.8), "médiane des passes disponibles"
+
+
+async def test_judge_window_all_empty_passes_is_unavailable(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Toutes les passes vides : indisponible borné, jamais un « zéro défaut »."""
+    gateway = build_stub_gateway(
+        session,
+        make_transport(lambda m, b: json.dumps({"issues": [], "confidence": 0.0})),
+        tmp_path,
+    )
+    with pytest.raises(judge_mod.JudgeUnavailableError) as excinfo:
+        await judge_mod.judge_window(
+            gateway,
+            session,
+            _context(),
+            {"w1.c0002.p00001": "trad"},
+            judge_prompt="PROMPT",
+            confirm_prompt="CONFIRM",
+            prompt_version="v1",
+            judge_model="m/judge",
+            passes=3,
+        )
+    assert excinfo.value.reason == "empty"
 
 
 def test_aggregate_majority_and_median() -> None:
@@ -1029,6 +1132,7 @@ def _pass(
     keys: tuple[tuple[str, str, str], ...] | None,
     *,
     batch_index: int = 0,
+    unavailable: str | None = None,
 ) -> judge_mod.JudgePass:
     return judge_mod.JudgePass(
         index=index,
@@ -1038,6 +1142,7 @@ def _pass(
         issue_count=len(keys or ()),
         batch_index=batch_index,
         issue_keys=keys,
+        unavailable=unavailable,
     )
 
 
@@ -1098,6 +1203,17 @@ def test_interpass_disagreement_single_pass_batch() -> None:
     assert (
         judge_mod.interpass_disagreement([_pass(0, (("s1", "accuracy", "major"),))]) == 0.0
     )
+
+
+def test_interpass_disagreement_ignores_unavailable_pass() -> None:
+    """Une passe vide (`unavailable`) ne vote ni pour ni contre un défaut."""
+    key = ("s1", "accuracy", "major")
+    passes = [
+        _pass(0, (key,)),
+        _pass(1, (key,)),
+        _pass(2, (), unavailable="empty"),
+    ]
+    assert judge_mod.interpass_disagreement(passes) == 0.0
 
 
 # --- B-7 : contexte étendu (arc, continuité, scène compacte) ------------------

@@ -1143,9 +1143,10 @@ async def _persist_qa(
 
     `judge_result` (relecture) enrichit la charge avec les issues agrégées du
     juge : sans elles, l'humain ne peut pas évaluer la qualité d'une proposition.
-    `judge_unavailable` (code borné `truncated`/`schema`/`response`) marque une
-    évaluation **indisponible** — distincte d'un verdict propre : le score reste
-    `None`, jamais un `1.0` fabriqué.
+    `judge_unavailable` (code borné `truncated`/`schema`/`response`/`empty`)
+    marque une évaluation **indisponible** — distincte d'un verdict propre : le
+    score reste `None`, jamais un `1.0` fabriqué. `empty` = passe vide (aucune
+    issue, confiance 0.0), écartée de l'agrégation.
     `score_version` (`qa/routing.SCORE_VERSION`, migration `0021`) marque le
     protocole du `score` : jamais de comparaison entre deux versions.
     `threshold_set` (`qa/thresholds.ThresholdSet.id`, migration `0022`) marque

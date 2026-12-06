@@ -146,18 +146,29 @@ function flagReasonTone(severity: string | null | undefined): "danger" | "warn" 
 }
 
 /** Raison du flag : puces compactes + details depliables (segment, confiance, compte). */
-export function FlagReasons({ reasons }: { reasons: FlagReason[] }) {
+export function FlagReasons({
+  reasons,
+  level,
+}: {
+  reasons: FlagReason[];
+  level?: "blocking" | "warning" | null;
+}) {
   const { t } = useI18n();
   if (reasons.length === 0) {
     return <span className="text-ink-mute">-</span>;
   }
   return (
     <div className="mb-2 rounded-control border border-warn/30 bg-warn-soft/40 px-2.5 py-1.5">
-      <p className="text-xs font-semibold text-warn">
+      <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-warn">
         {t("review.flag_reason.title")}{" "}
         <span className="font-normal text-ink-soft">
           {t("review.flag_reason.count", { count: reasons.length })}
         </span>
+        {level && (
+          <Chip tone={level === "blocking" ? "danger" : "warn"}>
+            {t(`review.flag_reason.level.${level}`)}
+          </Chip>
+        )}
       </p>
       <div className="mt-1 flex flex-wrap gap-1">
         {reasons.map((reason, index) => (
@@ -671,7 +682,12 @@ export function SegmentRow({
                 {windowQa ? t("review.qa.window_note") : t("review.qa.segment_note")}
               </p>
             </div>
-            {flagged && <FlagReasons reasons={segment.flag_reasons ?? []} />}
+            {flagged && (
+              <FlagReasons
+                reasons={segment.flag_reasons ?? []}
+                level={segment.flag_severity ?? null}
+              />
+            )}
             {segment.qa.map((q, i) => {
               const unavailable =
                 q.kind === "judge" &&

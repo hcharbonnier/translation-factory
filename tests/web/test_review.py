@@ -315,8 +315,13 @@ async def test_flagged_segment_exposes_readable_flag_reasons(harness: ReviewHarn
         segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
 
     reasons = segment["flag_reasons"]
+    assert segment["flag_severity"] == "blocking"
     assert reasons[0]["source"] == "status"
     assert reasons[0]["code"] == "status_flagged"
+    assert reasons[0]["severity"] == "blocking"
+    async with harness.session_factory() as session:
+        view = await review_router.segment_view(session, SEGMENTS[0])
+    assert view.flag_severity == "blocking", "même niveau sur la vue de segment"
     deterministic_reason = next(
         reason for reason in reasons if reason["code"] == "deterministic_check_failed"
     )
@@ -331,6 +336,190 @@ async def test_flagged_segment_exposes_readable_flag_reasons(harness: ReviewHarn
     )
     assert confidence_reason["confidence"] == 0.3
     assert all("raw story" not in (reason["detail"] or "") for reason in reasons)
+
+
+async def test_warning_only_flag_is_not_blocking(harness: ReviewHarness) -> None:
+    """Un flag porté par un contrôle `warning`/le juge reste `warning`, jamais `blocking`."""
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(select(Translation).where(Translation.segment_id == SEGMENTS[0]))
+        ).scalar_one()
+        translation.status = "flagged"
+        deterministic = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "deterministic",
+                )
+            )
+        ).scalar_one()
+        deterministic.checks = json.dumps(
+            [{"name": "ratio", "passed": False, "severity": "warning"}]
+        )
+        deterministic.verdict = "flagged"
+        judge = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "judge",
+                )
+            )
+        ).scalar_one()
+        judge.checks = json.dumps(
+            {
+                "issues": [
+                    {
+                        "segment_id": SEGMENTS[0],
+                        "category": "style",
+                        "severity": "major",
+                        "description": "registre",
+                    }
+                ],
+                "confidence": 0.9,
+                "notes": None,
+            }
+        )
+        judge.verdict = "flagged"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+
+    assert segment["flag_severity"] == "warning"
+    assert segment["flag_reasons"][0]["severity"] == "warning"
+    async with harness.session_factory() as session:
+        view = await review_router.segment_view(session, SEGMENTS[0])
+    assert view.flag_severity == "warning", "même niveau sur la vue de segment"
+
+
+async def test_superseded_flagged_attempt_is_not_current(harness: ReviewHarness) -> None:
+    """Une tentative supplantée ne porte ni le statut courant ni les raisons de flag.
+
+    L'historique la conserve (invariant 9), mais seule la tentative courante
+    alimente l'affichage : un ancien flag ne peut pas être présenté comme actuel.
+    """
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(select(Translation).where(Translation.segment_id == SEGMENTS[0]))
+        ).scalar_one()
+        translation.status = "superseded"
+        judge = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "judge",
+                )
+            )
+        ).scalar_one()
+        judge.checks = json.dumps(
+            {
+                "issues": [
+                    {
+                        "segment_id": SEGMENTS[0],
+                        "category": "accuracy",
+                        "severity": "major",
+                        "description": "ancien défaut",
+                    }
+                ],
+                "confidence": 0.3,
+                "notes": None,
+            }
+        )
+        judge.verdict = "flagged"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+
+    assert segment["translation"] is None, "aucune tentative courante"
+    assert segment["flag_reasons"] == []
+    assert segment["flag_severity"] is None
+    assert len(segment["history"]) == 1, "l'historique est conservé"
+    async with harness.session_factory() as session:
+        view = await review_router.segment_view(session, SEGMENTS[0])
+    assert view.translation is None
+    assert view.flag_reasons == []
+    assert view.flag_severity is None
+
+
+async def test_stale_text_is_visible_but_carries_no_current_flag(harness: ReviewHarness) -> None:
+    """Une ligne `stale` garde son texte et son statut, jamais un flag courant."""
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(select(Translation).where(Translation.segment_id == SEGMENTS[0]))
+        ).scalar_one()
+        translation.status = "stale"
+        judge = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "judge",
+                )
+            )
+        ).scalar_one()
+        judge.checks = json.dumps(
+            {
+                "issues": [
+                    {
+                        "segment_id": SEGMENTS[0],
+                        "category": "accuracy",
+                        "severity": "major",
+                        "description": "défaut avant invalidation",
+                    }
+                ],
+                "confidence": 0.3,
+                "notes": None,
+            }
+        )
+        judge.verdict = "flagged"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+
+    assert segment["translation"] is not None
+    assert segment["translation"]["status"] == "stale", "texte invalidé toujours visible"
+    assert segment["flag_reasons"] == []
+    assert segment["flag_severity"] is None
+    assert len(segment["history"]) == 1
+
+
+async def test_historical_empty_judge_pass_reads_as_unavailable(harness: ReviewHarness) -> None:
+    """Charge 0.0 / aucune issue : normalisée `unavailable=empty` au read model.
+
+    Une passe persistée avant la règle d'indisponibilité ne doit pas être lue
+    comme un verdict propre (ni affichée avec une confiance 0.00).
+    """
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(select(Translation).where(Translation.segment_id == SEGMENTS[0]))
+        ).scalar_one()
+        judge = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "judge",
+                )
+            )
+        ).scalar_one()
+        judge.checks = json.dumps({"issues": [], "confidence": 0.0, "notes": None})
+        judge.verdict = "accepted"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+
+    judge_qa = next(q for q in segment["qa"] if q["kind"] == "judge")
+    assert judge_qa["checks"]["unavailable"] == "empty"
+    assert segment["flag_severity"] is None
 
 
 async def test_judge_unavailable_is_distinct_from_clean(harness: ReviewHarness) -> None:

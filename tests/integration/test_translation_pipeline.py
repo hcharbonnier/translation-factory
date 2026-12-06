@@ -80,6 +80,9 @@ def _handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
+    # --- Traduction (M2) ---
+    if "correcteur bilingue" in system:
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
     if "guide de style" in system and "traducteur littéraire" not in system:
         return json.dumps(
             {
@@ -99,9 +102,6 @@ def _handler(model: str, body: dict) -> str:
         return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
-    # --- Traduction (M2) ---
-    if "correcteur bilingue" in system:
-        return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
     if "Réparation ciblée" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
         return json.dumps(
@@ -269,6 +269,60 @@ async def test_judge_truncation_is_non_blocking_and_marks_unavailable(
             assert payload.get("unavailable") == "truncated"
             assert payload.get("issues") == []
             assert row.score is None, "aucun score fabriqué pour un juge indisponible"
+            assert row.verdict is not None
+
+
+async def test_judge_empty_pass_is_non_blocking_and_marks_unavailable(
+    file_engine, tmp_path: Path
+) -> None:
+    """Passe vide (0.0, aucune issue) : indisponible borné, jamais un score 1.0.
+
+    Le run continue, les segments sont publiés sur les seuls contrôles
+    déterministes, et la QA juge porte `unavailable="empty"` avec `score=None`.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    def empty_judge(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "correcteur bilingue" in system:
+            return json.dumps({"issues": [], "confidence": 0.0, "notes": None})
+        return _handler(model, body)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session,
+            make_transport(empty_judge),
+            tmp_path / "art",
+            run_id="translate-w1",
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+        assert result.total_segments == 6
+        final = [
+            t
+            for t in (await session.execute(select(Translation))).scalars().all()
+            if t.status in ("accepted", "flagged")
+        ]
+        assert len(final) == 6
+        judge_rows = [
+            q
+            for q in (await session.execute(select(QaResult))).scalars().all()
+            if q.kind == "judge"
+        ]
+        assert judge_rows
+        for row in judge_rows:
+            payload = decode_qa_payload(row.checks)
+            assert isinstance(payload, dict)
+            assert payload.get("unavailable") == "empty"
+            assert payload.get("issues") == []
+            assert payload.get("confidence") is None
+            assert row.score is None, "aucun score fabriqué pour une passe vide"
             assert row.verdict is not None
 
 

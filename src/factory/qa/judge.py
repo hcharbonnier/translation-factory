@@ -599,6 +599,12 @@ class JudgePass:
     #: Trace de provenance des votes par passe (B-4 : `needs_confirmation` se
     #: décide sur les votes de niveau) et matière de la sonde `judge_agreement`.
     issue_keys: tuple[tuple[str, str, str], ...] | None = None
+    #: Code borné d'indisponibilité **de la passe** (`empty`), ou `None` pour une
+    #: passe exploitable. Une passe sans issue et de confiance 0.0 est un échec
+    #: de génération, pas un verdict propre : elle ne vote pas et ne tire pas la
+    #: confiance agrégée vers le bas (jamais de score fabriqué). `None` est omis
+    #: de `to_dict` pour ne pas changer la provenance des lignes antérieures.
+    unavailable: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         data = asdict(self)
@@ -610,7 +616,29 @@ class JudgePass:
             data.pop("issue_keys", None)
         else:
             data["issue_keys"] = [list(key) for key in self.issue_keys]
+        if self.unavailable is None:
+            data.pop("unavailable", None)
         return data
+
+
+#: Code borné d'une passe **vide** (aucune issue, confiance 0.0) : le modèle
+#: n'a pas répondu, ce n'est pas un « zéro défaut » confiant. Un tel résultat
+#: est écarté de l'agrégation ; si toutes les passes d'un lot sont vides, le
+#: lot est déclaré indisponible (`JudgeUnavailableError`) sans score inventé.
+EMPTY_PASS_REASON = "empty"
+
+
+def unavailable_reason(result: JudgeResult) -> str | None:
+    """Code borné d'indisponibilité d'une passe de juge, ou `None`.
+
+    Test **structurel** et agnostique à la langue : une passe qui ne signale
+    aucune issue *et* déclare `confidence == 0.0` est un échec de génération
+    (sortie vide acceptée par le schéma), jamais un verdict propre. Une passe
+    vide de confiance positive reste un « aucun défaut » légitime.
+    """
+    if not result.issues and result.confidence <= 0.0:
+        return EMPTY_PASS_REASON
+    return None
 
 
 def pass_issue_keys(issues: Sequence[QaIssue]) -> tuple[tuple[str, str, str], ...]:
@@ -647,10 +675,14 @@ def interpass_disagreement(passes: Sequence[JudgePass]) -> float:
     Matière première : `JudgePass.issue_keys` (V-8a) — jamais la confiance
     auto-déclarée (H9 non tranchée). Un lot dont une passe est antérieure à
     V-8a (`issue_keys is None`) rend `0.0` pour ce lot : désaccord non
-    calculable, jamais supposé.
+    calculable, jamais supposé. Une passe **indisponible** (`unavailable`) ne
+    vote ni pour ni contre un défaut : elle est exclue du lot pour ce calcul,
+    comme elle l'est de l'agrégation.
     """
     by_batch: dict[int, list[JudgePass]] = {}
     for p in passes:
+        if p.unavailable is not None:
+            continue
         by_batch.setdefault(p.batch_index, []).append(p)
     worst = 0.0
     for batch_passes in by_batch.values():
@@ -767,8 +799,9 @@ class JudgeUnavailableError(RuntimeError):
 
     Le juge est **consultatif** (D-J30/D-J33) : son indisponibilité ne bloque ni
     la traduction ni la publication. `reason` est un code borné — `truncated`,
-    `schema` ou `response` — jamais le texte brut du modèle (invariant 9 :
-    aucune donnée narrative hors des artefacts contrôlés).
+    `schema`, `response` ou `empty` (passe vide, confiance 0.0 sans issue) —
+    jamais le texte brut du modèle (invariant 9 : aucune donnée narrative hors
+    des artefacts contrôlés).
     """
 
     def __init__(self, reason: str) -> None:
@@ -1189,6 +1222,12 @@ async def judge_window(
     bloquant. Les succès du balayage courant sont conservés par le cache
     d'idempotence, sans relancer les lots inchangés.
 
+    Une passe **vide** (aucune issue, `confidence == 0.0`) est un échec de
+    génération : elle est écartée de l'agrégation (elle ne vote pas, ne tire pas
+    la confiance) et sa provenance porte `unavailable="empty"`. Si toutes les
+    passes d'un lot sont vides, le lot est indisponible (`empty`) — jamais un
+    score `1.0` fabriqué.
+
     `scene` (B-7) : analyse de scène de la fenêtre — le juge la reçoit en
     version **compacte** (locuteurs du lot, registre) dans chaque passe ; `None`
     (ou une scène muette) n'ajoute aucun bloc. L'empreinte du bloc entre dans
@@ -1347,6 +1386,7 @@ async def judge_window(
             batching_version=JUDGE_WINDOWING_VERSION if plan is not None else None,
             batching_key=batching_key,
             issue_keys=pass_issue_keys(bounded.issues),
+            unavailable=unavailable_reason(bounded),
         )
 
     # Les succès du balayage courant sont conservés par (passe, composition) :
@@ -1401,8 +1441,19 @@ async def judge_window(
     # segment défectueux serait accepté faute d'issue.
     by_batch: dict[int, list[JudgeResult]] = {}
     for result, p in outcomes:
+        # Une passe vide (confiance 0.0, aucune issue) est indisponible : elle ne
+        # vote ni ne tire la confiance agrégée. Elle reste dans la provenance.
+        if p.unavailable is not None:
+            continue
         by_batch.setdefault(p.batch_index, []).append(result)
-    aggregated = [aggregate_judge_results(by_batch[i]) for i in range(len(batches))]
+    aggregated: list[JudgeResult] = []
+    for batch_index in range(len(batches)):
+        available = by_batch.get(batch_index)
+        if not available:
+            # Aucune passe exploitable pour ce lot : verdict absent, borné —
+            # jamais un « zéro défaut » fabriqué avec une confiance nulle.
+            raise JudgeUnavailableError(EMPTY_PASS_REASON)
+        aggregated.append(aggregate_judge_results(available))
     merged = await _confirm_pending(
         gateway,
         session,

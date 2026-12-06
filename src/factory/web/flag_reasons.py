@@ -81,6 +81,42 @@ def _judge_payload(payload: object) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _is_non_defect(issue: dict[str, Any]) -> bool:
+    """Entrée explicitement marquée non-défaut (`is_defect: false`).
+
+    L'hygiène du juge est **structurelle** : la marque booléenne est filtrée au
+    parsing du verdict et ignorée à la lecture des charges historiques — jamais
+    une correspondance de phrases (« pas de défaut ») dépendante de la langue.
+    """
+    return issue.get("is_defect") is False
+
+
+def _flag_level(reasons: list[FlagReasonOut]) -> str:
+    """Niveau du flag : `blocking` seulement si un contrôle déterministe bloquant a échoué.
+
+    Le juge est consultatif (D-J30) : ses `critical`/`major` ne rendent jamais un
+    flag bloquant. Seul un échec `blocking` déterministe autorise une réparation
+    ciblée — c'est ce niveau que la relecture doit montrer.
+    """
+    if any(r.source == "deterministic" and r.severity == "blocking" for r in reasons):
+        return "blocking"
+    return "warning"
+
+
+def derive_flag_severity(status: str | None, qa: Sequence[QaOut]) -> str | None:
+    """`blocking` / `warning` d'un statut `flagged`, ou `None` hors flag.
+
+    Lecture pure : seuls les contrôles déterministes **bloquants** en échec
+    produisent `blocking` ; tout le reste (contrôles `warning`, issues du juge,
+    confiance basse, compte de mineurs, juge indisponible) est `warning`. Le
+    statut binaire `translations.status` reste inchangé (compatibilité) : la
+    distinction est derivée pour la relecture, jamais persistée.
+    """
+    if status != "flagged":
+        return None
+    return _flag_level(build_flag_reasons(status, qa))
+
+
 def _reason_order(reason: FlagReasonOut) -> tuple[int, int, str, str, str]:
     source_rank = (
         _VERDICT_SOURCE_RANK
@@ -172,10 +208,35 @@ def build_flag_reasons(
             )
             continue
         issues = judge.get("issues")
-        issue_items = issues if isinstance(issues, list) else []
+        issue_items = (
+            [
+                issue
+                for issue in issues
+                if isinstance(issue, dict) and not _is_non_defect(issue)
+            ]
+            if isinstance(issues, list)
+            else []
+        )
+        confidence = judge.get("confidence")
+        if (
+            isinstance(confidence, (int, float))
+            and not isinstance(confidence, bool)
+            and float(confidence) <= 0.0
+            and not issue_items
+        ):
+            # Passe vide historique (confiance 0.0, aucune issue) : échec de
+            # génération, pas un verdict propre — même lecture qu'une
+            # indisponibilité explicite, sans score fabriqué.
+            reasons.append(
+                FlagReasonOut(
+                    source="judge",
+                    code="judge_unavailable",
+                    severity="warning",
+                    detail="empty",
+                )
+            )
+            continue
         for issue in issue_items:
-            if not isinstance(issue, dict):
-                continue
             severity = _safe_detail(issue.get("severity")).lower()
             if severity not in {"critical", "major"}:
                 continue
@@ -188,7 +249,6 @@ def build_flag_reasons(
                     detail=_safe_detail(issue.get("category")) or "issue",
                 )
             )
-        confidence = judge.get("confidence")
         if (
             isinstance(confidence, (int, float))
             and not isinstance(confidence, bool)
@@ -244,11 +304,11 @@ def build_flag_reasons(
         FlagReasonOut(
             source="status",
             code="status_flagged",
-            severity="warning",
+            severity=_flag_level(reasons),
             detail="quality checks" if reasons else "reason not recorded",
         ),
     )
     return _dedupe_sort_cap(reasons)
 
 
-__all__ = ["MAX_FLAG_REASONS", "build_flag_reasons"]
+__all__ = ["MAX_FLAG_REASONS", "build_flag_reasons", "derive_flag_severity"]

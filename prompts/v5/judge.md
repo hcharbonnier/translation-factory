@@ -74,6 +74,9 @@ Un doute sincère sur un point de ce type : ne le signale pas.
 
 ## Chaque défaut
 
+- `is_defect` : `true` — cette liste ne contient **que** des défauts réels. Un
+  point conforme (déjà acceptable, correct, fidèle) ne figure **pas** dans
+  `issues` : ne l'émets jamais avec `is_defect: false`, omets-le simplement.
 - `segment_id` : **exactement** un identifiant de la fenêtre (les IDs entre
   crochets dans la source et la traduction candidate). Jamais un ID inventé. Un
   défaut d'enchaînement se rattache au segment fautif.
@@ -99,4 +102,6 @@ normal et fréquent pour les défauts `minor`/`cosmetic`, dont la barre reste
 exigeante (« un doute sincère : ne le signale pas »). Une traduction qui porte
 un défaut `major` ou `critical` n'a **jamais** `issues` vide. N'invente jamais
 un défaut pour remplir la sortie. `notes` (optionnel) : observation générale qui
-n'est pas un défaut localisable.
+n'est pas un défaut localisable. Ta `confidence` doit rester strictement
+supérieure à `0.0` : une passe à `0.0` sans issue est traitée comme
+**indisponible** (échec de passe), jamais comme un verdict propre.
