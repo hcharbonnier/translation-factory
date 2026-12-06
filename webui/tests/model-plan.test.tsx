@@ -482,6 +482,8 @@ describe("Model plan tab", () => {
       screen.getAllByText("Reasoning incompatible with this role").length,
     ).toBeGreaterThan(0);
     expect(screen.getByText("Judge family close to the translator")).toBeTruthy();
+    // The blocking errors are repeated inline next to the Apply button.
+    expect(screen.getByText("Errors blocking apply")).toBeTruthy();
     expect(screen.getAllByText("Warning").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Error").length).toBeGreaterThan(0);
     expect(

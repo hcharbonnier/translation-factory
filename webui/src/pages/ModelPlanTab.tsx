@@ -117,6 +117,8 @@ export function ModelPlanTab({
     setSelections(next);
     setOverrides({ ...plan.data.overrides });
     setDirty(false);
+    // Un refetch du plan (extern edit, save, apply) invalide un ancien pre-vol.
+    setPreflightErrors([]);
   }, [plan.data]);
 
   const invalidateAfterApply = () => {

@@ -340,10 +340,14 @@ async def plan_view(
         selection = current.slots.get(slot.id)
         detail = None
         if selection is not None:
-            model_row = await cs.get_model(
-                session, selection.backend_id, selection.model
-            )
-            model_rows[(selection.backend_id, selection.model)] = model_row
+            key = (selection.backend_id, selection.model)
+            if key in model_rows:
+                model_row = model_rows[key]
+            else:
+                model_row = await cs.get_model(
+                    session, selection.backend_id, selection.model
+                )
+                model_rows[key] = model_row
             detail = _selection_details(selection, model_row)
             details[slot.id] = detail
             if not detail["available"]:

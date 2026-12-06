@@ -362,7 +362,10 @@ async def test_toggle_plan_conflicting_with_a_stored_effort_is_surfaced_and_bloc
         for warning in saved.json()["warnings"]
         if warning["code"] == "reasoning_incompatible"
     ]
-    reviewer = next(warning for warning in conflicts if warning["role"] == "reviewer")
+    reviewer = next(
+        (warning for warning in conflicts if warning["role"] == "reviewer"), None
+    )
+    assert reviewer is not None
     assert reviewer["severity"] == "error"
     assert reviewer["slot_id"] == "judge"
 
@@ -563,6 +566,15 @@ async def test_apply_refuses_invalid_effort_ladder_before_any_write(
         },
     )
     assert saved.status_code == 200, saved.text
+    # La vue du plan remonte aussi l'echelle refusee (meme helper que l'apply).
+    ladder_errors = [
+        warning
+        for warning in saved.json()["warnings"]
+        if warning["code"] == "reasoning_incompatible" and warning["role"] == "judge"
+    ]
+    assert ladder_errors
+    assert ladder_errors[0]["severity"] == "error"
+    assert ladder_errors[0]["slot_id"] == "judge"
     before_version = (
         await client.get("/api/llm/versions", headers=headers)
     ).json()["current_version"]
