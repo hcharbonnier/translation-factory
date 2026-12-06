@@ -236,7 +236,7 @@ describe("Models advanced role editor", () => {
     ]) {
       expect(screen.getByText(label)).toBeTruthy();
     }
-    expect(screen.getByRole("button", { name: /^test$/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /try it/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^save$/i })).toBeTruthy();
 
     // The advanced view is dedicated: the main tab bar is gone and a clear way
