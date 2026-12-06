@@ -727,30 +727,17 @@ describe("Model plan tab", () => {
     ).toBeTruthy();
   });
 
-  it("shows the main independence warning without blocking apply", async () => {
+  it("does not render a main independence warning in balanced mode", async () => {
     const plan = savedPlan();
-    plan.warnings = [
-      {
-        code: "main_shared_naming_review_independence",
-        severity: "warning",
-        slot_id: "main",
-        role: null,
-        message:
-          "the main slot drives namer, reviewer, council with the same model; independence is reduced.",
-        guidance:
-          "This is the balanced trade-off. Override a role to keep an independent model.",
-      },
-    ];
+    plan.warnings = [];
     mockApi(defaultState({ plan }));
     setup();
 
     await screen.findByText("Main");
-    expect(screen.getByText("Naming and review share the main model")).toBeTruthy();
-    expect(screen.getByText(/drives namer, reviewer, council/i)).toBeTruthy();
     expect(
-      screen.getByText(/this is the balanced trade-off/i),
-    ).toBeTruthy();
-    // Advisory only: Apply stays enabled.
+      screen.queryByText("Naming and review share the main model"),
+    ).toBeNull();
+    // No warning means Apply stays enabled.
     expect(applyButton().disabled).toBe(false);
   });
 

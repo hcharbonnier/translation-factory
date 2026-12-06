@@ -110,3 +110,21 @@ def test_projected_reasoning_on_sets_explicit_true() -> None:
     selection = mp.PlanSelection(backend_id="bk_1", model="m/x", thinking=True)
     row = _row(thinking=False)
     assert mp.projected_reasoning(selection, row) == (True, None, None)
+
+
+def test_independence_warning_is_removed_while_family_warnings_remain() -> None:
+    """Le mode equilibre ne produit plus d'avertissement d'independance.
+
+    `main` sert aussi `namer`/`reviewer`/`council` : compromis assume, sans
+    avertissement. Les avertissements de famille restent, eux, inchanges.
+    """
+    selection = mp.PlanSelection(backend_id="bk_1", model="qwen/qwen3-max")
+    plan = mp.ModelPlan(
+        slots={"main": selection, "judge": selection, "second_chance": selection},
+        overrides={},
+    )
+    codes = [warning["code"] for warning in mp._family_warnings(plan, {})]
+    assert "judge_family_matches_main" in codes
+    assert "second_chance_matches_main" in codes
+    assert not hasattr(mp, "WARNING_MAIN_SHARED_INDEPENDENCE")
+    assert not hasattr(mp, "_independence_warnings")
