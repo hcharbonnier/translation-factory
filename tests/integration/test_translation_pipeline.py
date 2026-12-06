@@ -19,19 +19,24 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from factory.audit.invalidation import find_stale_chapters, invalidate_stale
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
+from factory.db.orm import Alias as AliasRow
 from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Base, Job, LlmCall, QaResult, Segment, SegmentRisk, Translation
 from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import Entity as EntityRow
 from factory.db.qa_payload import decode_qa_payload
 from factory.ingestion import pipeline
 from factory.llm.client import LlmError, LlmTruncatedError, Usage, idempotency_key
 from factory.llm.roles import ModelsConfig, RoleConfig, escalate_effort, without_thinking
 from factory.models.qa import DeterministicCheck, QaCategory, QaIssue, QaSeverity
 from factory.models.translation import SceneAnalysis
+from factory.orchestration.stages import _filter_chapters
 from factory.prepass import pipeline as prepass_pipeline
+from factory.prepass.delta import DeltaObservation, DeltaPhaseResult, persist_delta_entities
 from factory.qa import judge as judge_mod
 from factory.translation import pipeline as translation_pipeline
 from factory.translation import repair as repair_mod
@@ -722,6 +727,471 @@ async def test_translation_resume_replays_segments_marked_stale(
     assert rows_after == rows_before
     assert stale == 0, "le segment stale doit etre republie avec une ligne finale"
     assert finals == 3, "une ligne finale courante par segment du chapitre 1"
+
+
+async def _empty_delta(
+    session,
+    session_factory,
+    work,
+    chapters,
+    *,
+    speaker_observations,
+    gateway,
+    settings,
+    models,
+    progress=None,
+):
+    """Phase delta sans decouverte : aucun chapitre invalide."""
+    return DeltaPhaseResult(work_id=work.id)
+
+
+async def _delta_alias_invalidation(
+    session,
+    session_factory,
+    work,
+    chapters,
+    *,
+    speaker_observations,
+    gateway,
+    settings,
+    models,
+    progress=None,
+):
+    """Simule une decouverte delta : alias nouveau puis invalidation reelle.
+
+    L'alias est rattache a une entite connue et present dans le texte des deux
+    chapitres : les fenetres changent reellement de `context_hash`, comme apres
+    une decouverte delta (les entites non decidees entrent dans la ref d'alias).
+    """
+    entity_id = (
+        await session.execute(
+            select(EntityRow.id).where(
+                EntityRow.work_id == work.id,
+                EntityRow.canonical_form == "\u6797\u9edb\u7389",
+            )
+        )
+    ).scalar_one()
+    session.add(
+        AliasRow(
+            entity_id=entity_id,
+            alias_form="\u9edb\u7389",
+            from_chapter=1,
+            to_chapter=None,
+            frequency=len(work.chapters),
+            version=1,
+            auteur="delta",
+        )
+    )
+    await session.commit()
+    bible = await persist.load_bible(session, work.id)
+    assert bible is not None
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+    invalidated = await invalidate_stale(
+        session,
+        work.id,
+        bible,
+        alias_index,
+        models.get("translator"),
+        settings.prompts_version,
+    )
+    await session.commit()
+    return DeltaPhaseResult(work_id=work.id, invalidated_chapters=invalidated)
+
+
+async def _delta_new_entity_chapter1(
+    session,
+    session_factory,
+    work,
+    chapters,
+    *,
+    speaker_observations,
+    gateway,
+    settings,
+    models,
+    progress=None,
+):
+    """Decouverte delta d'une entite presente seulement dans le chapitre 1.
+
+    La forme `\u9192\u6765` (titre du chapitre 1) n'existe pas au chapitre 2 : seule
+    la fenetre du chapitre 1 change de `context_hash`. Ce cas isole la cascade de
+    continuite : re-traduire le chapitre 1 change son verbatim final, donc le
+    contexte du chapitre 2, sans que le chapitre 2 soit invalide par le delta.
+    """
+    await persist_delta_entities(
+        session,
+        work,
+        [DeltaObservation(form="\u9192\u6765", chapter=1)],
+    )
+    await session.commit()
+    bible = await persist.load_bible(session, work.id)
+    assert bible is not None
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+    invalidated = await invalidate_stale(
+        session,
+        work.id,
+        bible,
+        alias_index,
+        models.get("translator"),
+        settings.prompts_version,
+    )
+    await session.commit()
+    return DeltaPhaseResult(work_id=work.id, invalidated_chapters=invalidated)
+
+
+async def test_delta_invalidated_chapters_are_retranslated_once(
+    file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le delta invalide des chapitres : une seule re-traduction, sans stale final.
+
+    La passe initiale publie des lignes finales, puis la phase delta decouvre un
+    alias et marque les fenetres `stale`. Le job re-traduit exactement ces
+    chapitres une fois (memes chapitres, ordre canonique), les lignes finales ne
+    sont plus `stale` et les chapitres repassent `translated` / `flagged` : les
+    prerequis de l'audit (`accepted` / `flagged`) sont satisfaits.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    original = translation_pipeline._translate_chapter
+    calls: list[int] = []
+
+    async def counting_translate_chapter(session, work, bible, alias_index, chapter, **kwargs):
+        calls.append(chapter.index)
+        return await original(session, work, bible, alias_index, chapter, **kwargs)
+
+    monkeypatch.setattr(translation_pipeline, "_translate_chapter", counting_translate_chapter)
+    monkeypatch.setattr(
+        translation_pipeline, "run_delta_phase", _delta_alias_invalidation
+    )
+
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(event)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.run_translation(
+            session,
+            session_factory,
+            work,
+            gateway,
+            _settings(),
+            default_models(),
+            progress=collect,
+        )
+        await session.commit()
+
+    # Passe initiale (2 chapitres) + une re-traduction par chapitre invalide.
+    assert calls == [1, 2, 1, 2], "une seule re-traduction par chapitre invalide"
+    assert result.delta_invalidated_chapters == [1, 2]
+    assert result.delta_retranslated_chapters == [1, 2]
+    assert result.delta_retranslation_segments == 6
+    # Les totaux portent les lignes finales, jamais le cumul des deux passes.
+    assert result.total_segments == 6
+    assert result.total_accepted + result.total_flagged == 6
+    assert [e["phase"] for e in events if e["phase"] == "re_translation"], (
+        "la re-traduction delta doit etre visible en progression"
+    )
+
+    async with session_factory() as session:
+        statuses = dict(
+            (await session.execute(select(ChapterRow.index, ChapterRow.status))).all()
+        )
+        assert set(statuses) == {1, 2}
+        assert set(statuses.values()) <= {"translated", "flagged"}, (
+            "aucun chapitre ne doit rester stale apres la re-traduction"
+        )
+        finals = (
+            await session.execute(
+                select(func.count(Translation.id)).where(
+                    Translation.status.in_(("accepted", "flagged"))
+                )
+            )
+        ).scalar_one()
+        # L'historique stale reste consultable (append-only), mais chaque
+        # segment a une ligne finale courante : l'audit voit le corpus complet.
+        assert finals == 6
+        stale_rows = (
+            await session.execute(
+                select(func.count(Translation.id)).where(Translation.status == "stale")
+            )
+        ).scalar_one()
+        assert stale_rows == 6, "la re-traduction delta publie un nouveau hash"
+
+    # Reprise : un delta sans decouverte ne rejoue rien. Les lignes `stale`
+    # d'historique ne trompent pas `_is_finalized` et aucune ligne finale n'est
+    # dupliquee.
+    monkeypatch.setattr(translation_pipeline, "run_delta_phase", _empty_delta)
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session,
+            make_transport(_handler),
+            tmp_path / "art",
+            run_id="translate-w1-retry",
+        )
+        retry = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+    assert all(c.skipped for c in retry.chapters), (
+        "reprise a jour : chaque chapitre est saute, aucun appel LLM"
+    )
+    assert retry.delta_invalidated_chapters == []
+    assert retry.delta_retranslated_chapters == []
+    async with session_factory() as session:
+        finals = (
+            await session.execute(
+                select(func.count(Translation.id)).where(
+                    Translation.status.in_(("accepted", "flagged"))
+                )
+            )
+        ).scalar_one()
+        total_rows = (
+            await session.execute(select(func.count(Translation.id)))
+        ).scalar_one()
+    assert finals == 6
+    assert total_rows == 12, "6 lignes stale d'historique + 6 lignes finales"
+
+
+async def test_delta_without_invalidation_adds_no_retranslation(
+    file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Delta sans invalidation : aucune passe supplementaire (comportement inchange)."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    original = translation_pipeline._translate_chapter
+    calls: list[int] = []
+
+    async def counting_translate_chapter(session, work, bible, alias_index, chapter, **kwargs):
+        calls.append(chapter.index)
+        return await original(session, work, bible, alias_index, chapter, **kwargs)
+
+    monkeypatch.setattr(translation_pipeline, "_translate_chapter", counting_translate_chapter)
+    monkeypatch.setattr(translation_pipeline, "run_delta_phase", _empty_delta)
+
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(event)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.run_translation(
+            session,
+            session_factory,
+            work,
+            gateway,
+            _settings(),
+            default_models(),
+            progress=collect,
+        )
+        await session.commit()
+
+    assert calls == [1, 2], "aucune seconde passe quand le delta n'invalide rien"
+    assert result.delta_invalidated_chapters == []
+    assert result.delta_retranslated_chapters == []
+    assert result.delta_retranslation_segments == 0
+    assert not [e for e in events if e["phase"] == "re_translation"]
+    assert result.total_accepted + result.total_flagged == 6
+
+
+async def test_delta_retranslation_failure_fails_the_job(
+    file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un echec de re-traduction echoue le job, jamais un succes avec du stale."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    original = translation_pipeline._translate_chapter
+    calls: list[int] = []
+
+    async def failing_translate_chapter(session, work, bible, alias_index, chapter, **kwargs):
+        calls.append(chapter.index)
+        if chapter.index == 1 and calls.count(1) == 2:
+            raise RuntimeError("panne simulee")
+        return await original(session, work, bible, alias_index, chapter, **kwargs)
+
+    monkeypatch.setattr(translation_pipeline, "_translate_chapter", failing_translate_chapter)
+    monkeypatch.setattr(
+        translation_pipeline, "run_delta_phase", _delta_alias_invalidation
+    )
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        with pytest.raises(RuntimeError, match="re-traduction apres delta echouee"):
+            await translation_pipeline.run_translation(
+                session, session_factory, work, gateway, _settings(), default_models()
+            )
+    assert calls.count(1) == 2, "la re-traduction du chapitre 1 a bien ete tentee"
+
+
+async def test_delta_subset_invalidation_does_not_cascade(
+    file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Une invalidation partielle reste bornee : pas de cascade dans la passe.
+
+    Le delta ne decouvre une entite que dans le chapitre 1. La re-traduction
+    change le verbatim final du chapitre 1, donc le `context_hash` du chapitre 2
+    (continuite) n'est plus reproductible. La passe bornee ne re-traduit pas le
+    chapitre 2 : il reste `translated` / `flagged` (l'audit le voit) et une
+    invalidation ulterieure le signalera. Ce test fige ce comportement assume.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    original = translation_pipeline._translate_chapter
+    calls: list[int] = []
+
+    async def counting_translate_chapter(session, work, bible, alias_index, chapter, **kwargs):
+        calls.append(chapter.index)
+        return await original(session, work, bible, alias_index, chapter, **kwargs)
+
+    monkeypatch.setattr(translation_pipeline, "_translate_chapter", counting_translate_chapter)
+    monkeypatch.setattr(
+        translation_pipeline, "run_delta_phase", _delta_new_entity_chapter1
+    )
+
+    translation_calls: dict[int, int] = {}
+
+    def changing_handler(model: str, body: dict) -> str:
+        out = _handler(model, body)
+        if "traducteur littéraire" not in body["messages"][0]["content"]:
+            return out
+        user = body["messages"][1]["content"]
+        match = re.search(r"\[w1\.c(\d+)\.p", user)
+        if match is None:
+            return out
+        chapter = int(match.group(1))
+        translation_calls[chapter] = translation_calls.get(chapter, 0) + 1
+        if chapter == 1 and translation_calls[chapter] >= 2:
+            payload = json.loads(out)
+            for item in payload["translations"]:
+                item["target"] = f"{item['target']} Encore."
+            return json.dumps(payload, ensure_ascii=False)
+        return out
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(changing_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+    assert calls == [1, 2, 1], "seul le chapitre invalide est re-traduit"
+    assert result.delta_invalidated_chapters == [1]
+    assert result.delta_retranslated_chapters == [1]
+    assert result.delta_retranslation_segments == 3
+    assert result.total_accepted + result.total_flagged == 6
+
+    async with session_factory() as session:
+        statuses = dict(
+            (await session.execute(select(ChapterRow.index, ChapterRow.status))).all()
+        )
+        assert set(statuses.values()) <= {"translated", "flagged"}
+        bible = await persist.load_bible(session, "w1")
+        assert bible is not None
+        alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        stale = await find_stale_chapters(
+            session,
+            "w1",
+            bible,
+            alias_index,
+            default_models().get("translator"),
+            _settings().prompts_version,
+        )
+    assert stale == [2], (
+        "la cascade de continuite est signalee par l'invalidation, pas rattrapee "
+        "dans la passe bornee"
+    )
+
+
+async def test_out_of_run_invalidated_chapters_stay_stale(
+    file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un run borne ne re-traduit pas les chapitres invalides hors de son perimetre.
+
+    Le premier run finalise les deux chapitres. Le second est restreint au
+    chapitre 1 ; le delta invalide les deux (alias visible partout). La passe
+    bornee re-traduit le chapitre 1 (dans le run) et laisse le chapitre 2
+    `stale` : il figure dans `delta_invalidated_chapters`, pas dans
+    `delta_retranslated_chapters`.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    monkeypatch.setattr(translation_pipeline, "run_delta_phase", _empty_delta)
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+    monkeypatch.setattr(
+        translation_pipeline, "run_delta_phase", _delta_alias_invalidation
+    )
+    async with session_factory() as session:
+        full = await persist.load_work(session, "w1")
+        assert full is not None
+        work = _filter_chapters(full, {1})
+        gateway = build_stub_gateway(
+            session,
+            make_transport(_handler),
+            tmp_path / "art",
+            run_id="translate-w1-scoped",
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+    assert result.delta_invalidated_chapters == [1, 2]
+    assert result.delta_retranslated_chapters == [1]
+    assert result.delta_retranslation_segments == 3
+    assert result.total_accepted + result.total_flagged == 3
+
+    async with session_factory() as session:
+        statuses = dict(
+            (await session.execute(select(ChapterRow.index, ChapterRow.status))).all()
+        )
+        assert statuses[1] in ("translated", "flagged")
+        assert statuses[2] == "stale", "hors perimetre du run : jamais re-traduit ici"
+        finals = dict(
+            (
+                await session.execute(
+                    select(ChapterRow.index, func.count(Translation.id))
+                    .join(Segment, Segment.chapter_id == ChapterRow.id)
+                    .join(Translation, Translation.segment_id == Segment.id)
+                    .where(Translation.status.in_(("accepted", "flagged")))
+                    .group_by(ChapterRow.index)
+                )
+            ).all()
+        )
+    assert finals == {1: 3}, "l'audit ne voit que les lignes finales du run"
 
 
 async def test_stop_keeps_finalized_chapters_and_reuses_paid_calls(
