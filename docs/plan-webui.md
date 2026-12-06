@@ -318,6 +318,35 @@ par le modèle configuré.
   lecture des bundles publiques (l'écran de connexion choisit sa langue avant
   toute authentification), écriture réservée aux éditeurs+.
 
+### W10 — Plan de modèles guidé par slots (06/12/2026)
+
+Ajout **additif** à l'espace admin « Modèles » : un onglet **« Plan de modèles »** propose
+un plan **manuel** par *slots de capacité* — aucun preset, aucune dérivation depuis les rôles
+courants, un plan neuf est **vide**. Le plan ne remplace pas l'**éditeur par rôle** (onglet
+« Rôles ») : il ne propage que le couple backend/modèle aux rôles du slot.
+
+| Slot | Rôles servis | Qualités attendues |
+|---|---|---|
+| `translator` | `translator` | qualité de traduction, fidélité à la source, cohérence longue |
+| `judge` | `judge`, `reviewer`, `council` | famille indépendante du traducteur, notation MQM, relecture/conseil |
+| `naming` | `namer` | nommage éditorial, famille indépendante du juge |
+| `utility` | `extractor`, `summarizer`, `analyst`, `chapter_rule_generator` | extraction structurée, résumés, haut débit |
+| `second_chance` (optionnel) | `second_chance_translator` | strictement plus fort que le traducteur, autre modèle/famille ; repli sur le slot `translator` s'il est vide |
+
+- **Deux actions distinctes** : *Enregistrer* persiste le plan sans écrire aucun rôle
+  (`PUT /api/llm/model-plan`, inerte, `config_version` inchangé) ; *Appliquer*
+  (`POST /api/llm/model-plan/apply`) écrit les rôles de façon **atomique** après validation de
+  la garde de raisonnement D-J35 et de l'échelle d'effort, ignore les rôles surchargés,
+  conserve les autres paramètres du rôle et confirme le rayon d'invalidation avant écriture.
+- **Réglages avancés** : surcharge par rôle (le plan saute le rôle) et bouton vers l'éditeur
+  par rôle pour les réglages fins ; les sélections devenues indisponibles sont désactivées.
+- **Avertissements** non bloquants (familles juge/traducteur et nommage/juge, seconde chance
+  identique ou de même famille, raisonnement `toggle` non bornable) ; seules
+  `reasoning_incompatible` et `selection_unavailable` bloquent l'application. La famille est
+  dérivée du préfixe fournisseur, jamais devinée.
+- Contrat et tests dans `tests/web/test_model_plan.py` et
+  `webui/tests/model-plan.test.tsx` ; survol du jalon dans `docs/CHECKLIST.md` §9.
+
 ## 9. Points d'attention
 
 - **Concurrence d'édition** sur la bible : verrou optimiste (numéro de version en précondition sur `PATCH`) pour éviter les pertes entre deux éditeurs.

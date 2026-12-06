@@ -1312,11 +1312,41 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `test_routing.py`, `test_flag_reasons.py`, `tests/web/test_review.py`,
       `tests/integration/test_translation_pipeline.py`,
       `webui/tests/review-flag-reasons.test.tsx`.
-- [!] **Non déployé (05/12/2026)** : les trois changements ci-dessus sont fusionnés
-      dans `litellm` à HEAD `9aedb16` mais **ne sont pas déployés** ; le conteneur
-      `tf-web` tourne toujours l'image précédente
-      `translation-factory:litellm-f602ea3` (qui contient les quatre correctifs
-      antérieurs). Aucune migration, aucun changement de configuration de production.
+- [x] **Plan de modèles guidé par slots de capacité (06/12/2026)** : choix **manuel**, sans
+      preset ni dérivation depuis les rôles courants — un plan neuf est **vide**. 4 slots +
+      seconde chance optionnelle : `translator` → `translator` ; `judge` → `judge`,
+      `reviewer`, `council` ; `naming` → `namer` ; `utility` → `extractor`, `summarizer`,
+      `analyst`, `chapter_rule_generator` ; `second_chance` → `second_chance_translator`
+      (repli sur le slot `translator` s'il est vide). Persistance : **une valeur JSON** dans
+      `app_settings` (clé `model_plan`, version 1), **aucune migration**. API :
+      `GET/PUT /api/llm/model-plan` (le PUT est **inerte** : aucun rôle écrit,
+      `config_version` inchangé) et `POST /api/llm/model-plan/apply` (**atomique** :
+      `role_impact`/garde D-J35 et échelle d'effort validées **avant toute écriture**, rôles
+      surchargés ignorés, autres paramètres du rôle conservés, un seul bump de
+      `config_version` si un `spec` change, plan vide = no-op) ; entrées d'audit
+      `llm.model_plan.saved` / `llm.model_plan.applied`. Avertissements **non bloquants**
+      (famille juge/traducteur, nommage/juge, seconde chance identique ou même famille +
+      conseil statique, `reasoning_toggle_unbounded`) sauf erreurs bloquantes
+      `reasoning_incompatible` et `selection_unavailable` ; famille dérivée du préfixe
+      fournisseur, jamais devinée (famille inconnue = aucun avertissement de famille). Webui :
+      onglet « Plan de modèles » de l'écran admin Modèles (sélecteurs alimentés par le
+      catalogue des backends activés, rôles courants vs plan, avertissements, Enregistrer vs
+      Appliquer avec confirmation d'invalidation, réglages avancés = surcharges par rôle +
+      lien vers l'éditeur par rôle, sélections indisponibles désactivées, i18n). Preuves :
+      `tests/unit/test_model_plan.py`, `tests/web/test_model_plan.py` (40 tests ciblés),
+      `webui/tests/model-plan.test.tsx` ; suite complète **2728 tests backend** et
+      **116 tests webui** verts, build/i18n OK. Ne pas confondre avec l'éditeur par rôle
+      existant : le plan ne remplace pas les réglages fins, il ne propage que le couple
+      backend/modèle.
+- [!] **Non déployé (06/12/2026)** : le plan de modèles est fusionné dans `litellm` à HEAD
+      `6774e0b` mais **n'est pas déployé** ; le conteneur `tf-web` tourne
+      `translation-factory:litellm-562a510`, et HEAD `6774e0b` n'est pas sur `ai`. Aucune
+      migration, aucun changement de configuration de production.
+- [!] **Non déployé (constat 05/12/2026, historique)** : les trois changements ci-dessus sont
+      fusionnés dans `litellm` à HEAD `9aedb16` mais **ne sont pas déployés** ; le conteneur
+      `tf-web` tournait alors l'image précédente `translation-factory:litellm-f602ea3` (qui
+      contient les quatre correctifs antérieurs). Aucune migration, aucun changement de
+      configuration de production. *(Image live depuis remplacée — voir le constat du 06/12.)*
 
 ## 10. Étapes opérateur / hors code (un seul endroit)
 
