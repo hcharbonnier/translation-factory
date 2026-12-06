@@ -914,6 +914,89 @@ class RoleImpactOut(BaseModel):
     message: str
 
 
+class ModelPlanSelectionIn(BaseModel):
+    """Modele choisi pour un slot du plan (backend + identifiant fournisseur)."""
+
+    backend_id: str = Field(min_length=1, max_length=64)
+    model: str = Field(min_length=1, max_length=256)
+
+
+class ModelPlanSaveRequest(BaseModel):
+    """Corps de `PUT /api/llm/model-plan` — inerte (aucun role ecrit).
+
+    Le corps est autoritaire : un slot absent (ou `null`) efface sa selection,
+    et les surcharges omises sont levees. Un slot ou un role inconnu est refuse
+    (400), jamais ignore silencieusement.
+    """
+
+    slots: dict[str, ModelPlanSelectionIn | None] = Field(default_factory=dict)
+    overrides: dict[str, bool] = Field(default_factory=dict)
+
+
+class ModelPlanSelectionOut(BaseModel):
+    backend_id: str
+    model: str
+    family: str | None = None
+    #: Le modele est-il encore enregistre et ajoute a l'instance ?
+    available: bool = True
+    reasoning_options: dict[str, Any] | None = None
+    reasoning_compatibility: ReasoningCompatibilityOut | None = None
+    #: Borne **dure** du raisonnement (budget_tokens) ; faux pour `toggle` et
+    #: `effort` — l'UI affiche « raisonnement non bornable » sur `toggle`.
+    can_bound_reasoning: bool = False
+
+
+class ModelPlanSlotOut(BaseModel):
+    id: str
+    label_key: str
+    qualities: list[str] = []
+    roles: list[str] = []
+    optional: bool = False
+    #: Slot de repli (seconde chance non renseignee -> `translator`).
+    fallback_slot: str | None = None
+    selected: ModelPlanSelectionOut | None = None
+
+
+class ModelPlanWarningOut(BaseModel):
+    """Avertissement ou erreur de plan ; `code` est stable et traduit par l'UI."""
+
+    code: str
+    severity: Literal["warning", "error"] = "warning"
+    slot_id: str | None = None
+    role: str | None = None
+    message: str
+    guidance: str | None = None
+
+
+class ModelPlanRoleOut(BaseModel):
+    """Etat d'un role vis-a-vis du plan (lecture seule)."""
+
+    role: str
+    slot_id: str
+    overridden: bool = False
+    backend_id: str | None = None
+    model: str | None = None
+    planned_backend_id: str | None = None
+    planned_model: str | None = None
+    planned_slot_id: str | None = None
+    matches_plan: bool = False
+
+
+class ModelPlanOut(BaseModel):
+    slots: list[ModelPlanSlotOut] = []
+    overrides: dict[str, bool] = {}
+    roles: list[ModelPlanRoleOut] = []
+    warnings: list[ModelPlanWarningOut] = []
+    second_chance_guidance: str = ""
+
+
+class ModelPlanApplyOut(BaseModel):
+    applied_roles: list[str] = []
+    skipped_roles: list[str] = []
+    impacts: list[RoleImpactOut] = []
+    warnings: list[ModelPlanWarningOut] = []
+
+
 class SettingSchemaOut(BaseModel):
     """Métadonnées d'un réglage — le formulaire admin est généré depuis ça."""
 
