@@ -815,6 +815,12 @@ describe("LiveHud", () => {
     await client.refetchQueries({ queryKey: ["live"] });
     await waitFor(() => expect(within(llmDialog()).getByText("ok")).toBeTruthy());
 
+    // L'entree sort du cache borne : la ligne retenue doit garder l'identifiant
+    // persiste et rester cliquable.
+    body = liveSnapshot({ count: 0, calls: [], completed: [] });
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(within(llmDialog()).getByText("ok")).toBeTruthy());
+
     fireEvent.click(within(llmDialog()).getByRole("button", { name: /Open LLM request/ }));
     await screen.findByRole("dialog", { name: "LLM request" });
 
