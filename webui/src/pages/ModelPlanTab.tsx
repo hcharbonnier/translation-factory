@@ -411,7 +411,8 @@ export function ModelPlanTab({
   const activeWarnings: ModelPlanWarning[] = dirty
     ? mergeWarnings(previewView?.warnings ?? [], localToggleWarnings())
     : (plan.data?.warnings ?? []);
-  const displayView: ModelPlan | null = dirty && previewView ? previewView : plan.data;
+  const displayView: ModelPlan | null =
+    (dirty && previewView ? previewView : plan.data) ?? null;
   const warningsBySlot = (slotId: string): ModelPlanWarning[] =>
     activeWarnings.filter((warning) => warning.slot_id === slotId);
   const globalWarnings: ModelPlanWarning[] = activeWarnings.filter(
