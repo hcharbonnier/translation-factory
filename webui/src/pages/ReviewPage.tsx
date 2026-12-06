@@ -23,6 +23,7 @@ import { ErrorNote, HelpNote, HelpTip, Term, useConfirm } from "../help";
 import { useI18n } from "../i18n";
 import {
   Button,
+  Checkbox,
   Chip,
   Panel,
   Select,
@@ -1078,6 +1079,9 @@ export function ReviewPage() {
   // Sélection explicite de l'utilisateur, sinon le premier chapitre à relire
   // (flaggué), sinon le chapitre 1.
   const [chapterIndex, setChapterIndex] = useState<number | null>(null);
+  // Filtre "signales seulement" : etat local conserve quand on change de
+  // chapitre, pour comparer les chapitres sans re-cocher a chaque fois.
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
 
   const chapters = useQuery({
     queryKey: ["chapters", workId],
@@ -1121,6 +1125,12 @@ export function ReviewPage() {
     }
   }, [proposals.data, queryClient, workId, activeChapter]);
 
+  const allSegments = segments.data ?? [];
+  const flaggedCount = allSegments.filter((s) => s.translation?.status === "flagged").length;
+  const visibleSegments = flaggedOnly
+    ? allSegments.filter((s) => s.translation?.status === "flagged")
+    : allSegments;
+
   return (
     <WorkLayout>
       <HelpNote topic="review" className="mb-5">
@@ -1132,27 +1142,39 @@ export function ReviewPage() {
       <Panel
         title={t("review.title")}
         actions={
-          <label className="flex items-center gap-2 text-sm text-ink-soft">
-            <span className="flex items-center gap-1">
-              {t("review.chapter_label")}
-              <HelpTip topic="term.chapter" />
-            </span>
-            <Select
-              className="w-64"
-              value={activeChapter}
-              onChange={(e) => setChapterIndex(Number(e.target.value))}
-            >
-              {chapters.data?.map((c) => (
-                <option key={c.index} value={c.index}>
-                  {t("review.chapter_option", {
-                    index: c.index,
-                    status: c.status,
-                    paragraphs: c.segment_count,
-                  })}
-                </option>
-              ))}
-            </Select>
-          </label>
+          <>
+            <label className="flex items-center gap-2 text-sm text-ink-soft">
+              <span className="flex items-center gap-1">
+                {t("review.chapter_label")}
+                <HelpTip topic="term.chapter" />
+              </span>
+              <Select
+                className="w-64"
+                value={activeChapter}
+                onChange={(e) => setChapterIndex(Number(e.target.value))}
+              >
+                {chapters.data?.map((c) => (
+                  <option key={c.index} value={c.index}>
+                    {t("review.chapter_option", {
+                      index: c.index,
+                      status: c.status,
+                      paragraphs: c.segment_count,
+                    })}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                label={t("review.filter.flagged_only")}
+                checked={flaggedOnly}
+                onChange={(e) => setFlaggedOnly(e.target.checked)}
+              />
+              {flaggedOnly && (
+                <Chip tone="warn">{t("review.filter.flagged_count", { count: flaggedCount })}</Chip>
+              )}
+            </div>
+          </>
         }
       >
         <Table>
@@ -1186,7 +1208,7 @@ export function ReviewPage() {
             </tr>
           </thead>
           <tbody>
-            {segments.data?.map((s) => (
+            {visibleSegments.map((s) => (
               <SegmentRow
                 key={s.id}
                 workId={workId}
@@ -1196,7 +1218,17 @@ export function ReviewPage() {
                 canEdit={canEdit}
               />
             ))}
-            {segments.data?.length === 0 && <TEmpty colSpan={5}>{t("review.empty")}</TEmpty>}
+            {allSegments.length === 0 && <TEmpty colSpan={5}>{t("review.empty")}</TEmpty>}
+            {flaggedOnly && allSegments.length > 0 && flaggedCount === 0 && (
+              <TEmpty colSpan={5}>
+                <span className="flex flex-col items-center gap-2">
+                  <span>{t("review.filter.empty")}</span>
+                  <Button size="sm" variant="ghost" onClick={() => setFlaggedOnly(false)}>
+                    {t("review.filter.clear")}
+                  </Button>
+                </span>
+              </TEmpty>
+            )}
           </tbody>
         </Table>
       </Panel>
