@@ -245,6 +245,31 @@
       "context": "Flag reason when the advisory judge could not produce a usable result (truncation, schema, response, empty pass). Parameter: bounded reason code such as truncated.",
       "help": "review.qa"
     },
+    "review.flag_reason.bible_missing": {
+      "text": "Bible name missing",
+      "context": "Flag reason when the translation never uses the target form of a bible name decided for the source expression. The expected form is appended when the server provides it.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.bible_stray": {
+      "text": "Bible name stray",
+      "context": "Flag reason when the translation contains a form of a bible name that should have been replaced by the decided target form. The expected form is appended when the server provides it.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.expected": {
+      "text": "Expected: {form}",
+      "context": "Target form a translation should have used for a bible non-compliance flag. Parameter: expected name or expression.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.evidence_hint": {
+      "text": "Flag evidence",
+      "context": "Compact note under a translation while a flag reason is active, naming the quoted excerpt or the expected form concerned by the flag.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.evidence_not_found": {
+      "text": "Quote not found in the translation",
+      "context": "Note under a translation when the active flag reason quotes an excerpt that cannot be located in the translation, so no word can be highlighted.",
+      "help": "review.flag"
+    },
     "review.flag_reason.level.blocking": {
       "text": "blocking flag",
       "context": "Chip qualifying a flagged translation whose flag authorizes repair: a blocking deterministic check failed.",
@@ -284,6 +309,11 @@
       "text": "segment {id}",
       "context": "Segment reference shown in the expanded details of a flag reason. Parameter: stable segment ID.",
       "help": "term.segment"
+    },
+    "review.flag_reason.detail.quote": {
+      "text": "quote: {quote}",
+      "context": "Exact excerpt of the translation concerned by a flag reason, shown in the expanded details. Parameter: short quoted text.",
+      "help": "review.flag"
     },
     "review.flag_reason.detail.confidence": {
       "text": "confidence {value}",
