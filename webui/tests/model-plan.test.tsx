@@ -429,6 +429,14 @@ describe("Model plan tab", () => {
     const pickers = selects();
     expect(pickers).toHaveLength(5);
     for (const picker of pickers) expect(picker.value).toBe("");
+    // Thinking cannot be chosen before a model: every tri-state is disabled
+    // and defaults to Inherit.
+    const thinking = thinkingSelects();
+    expect(thinking).toHaveLength(5);
+    for (const picker of thinking) {
+      expect(picker.value).toBe("inherit");
+      expect(picker.disabled).toBe(true);
+    }
     expect(saveButton().disabled).toBe(true);
     expect(applyButton().disabled).toBe(true);
   });
@@ -441,6 +449,8 @@ describe("Model plan tab", () => {
     fireEvent.change(selects()[0], { target: { value: "b1:qwen/qwen3" } });
 
     expect(selects()[0].value).toBe("b1:qwen/qwen3");
+    expect(thinkingSelects()[0].disabled).toBe(false);
+    expect(thinkingSelects()[0].value).toBe("inherit");
     expect(saveButton().disabled).toBe(false);
     expect(applyButton().disabled).toBe(true);
     expect(screen.getByText(/unsaved changes/i)).toBeTruthy();
@@ -1000,6 +1010,42 @@ describe("Model plan tab", () => {
     );
   });
 
+  it("reflects the persisted tri-state, treating a missing thinking as Inherit", async () => {
+    const plan = basePlan();
+    plan.slots = plan.slots.map((slot) => {
+      if (slot.id === "translator") {
+        return { ...slot, selected: { ...SELECTED_QWEN, thinking: false } };
+      }
+      if (slot.id === "judge") {
+        return {
+          ...slot,
+          selected: {
+            ...SELECTED_QWEN,
+            model: "deepseek/deepseek-chat",
+            family: "deepseek",
+            thinking: true,
+          },
+        };
+      }
+      if (slot.id === "naming") {
+        // v1 plan (or a backend that omits the field): no forced thinking.
+        return { ...slot, selected: { ...SELECTED_QWEN, thinking: null } };
+      }
+      return slot;
+    });
+    mockApi(defaultState({ plan }));
+    setup();
+
+    await screen.findByText("Translation");
+    expect(thinkingSelects()[0].value).toBe("off");
+    expect(thinkingSelects()[1].value).toBe("on");
+    expect(thinkingSelects()[2].value).toBe("inherit");
+    expect(thinkingSelects()[0].disabled).toBe(false);
+    expect(screen.getByText("Thinking: Off")).toBeTruthy();
+    expect(screen.getByText("Thinking: On")).toBeTruthy();
+    expect(screen.getByText("Thinking: Inherit")).toBeTruthy();
+  });
+
   it("carries tri-state thinking through preview and save", async () => {
     const previewFor = (body: Record<string, unknown>): ModelPlan => {
       const slots = (body.slots ?? {}) as Record<
@@ -1052,6 +1098,12 @@ describe("Model plan tab", () => {
     ).toBeTruthy();
     expect(screen.getByText("Thinking: Off")).toBeTruthy();
     expect(screen.getByText(/thinking off is a hard bound/i)).toBeTruthy();
+    // A thinking-only change is unsaved: apply stays disabled and nothing is
+    // written to the persisted plan until Save.
+    expect(applyButton().disabled).toBe(true);
+    expect(
+      calls.some((call) => call.method === "POST" && call.path.endsWith("/apply")),
+    ).toBe(false);
 
     fireEvent.click(saveButton());
     await waitFor(() => {
@@ -1069,7 +1121,20 @@ describe("Model plan tab", () => {
   });
 
   it("treats thinking off as a hard bound on a toggle model", async () => {
-    mockApi(defaultState());
+    const preview = basePlan();
+    // The backend emits the toggle warning from the profile alone; the UI must
+    // hide it once thinking is forced off (a hard bound).
+    preview.warnings = [
+      {
+        code: "reasoning_toggle_unbounded",
+        severity: "warning",
+        slot_id: "translator",
+        role: null,
+        message: "backend toggle preview",
+        guidance: "backend guidance",
+      },
+    ];
+    mockApi(defaultState({ previewResponse: preview }));
     setup();
 
     await screen.findByText("Translation");
@@ -1077,11 +1142,18 @@ describe("Model plan tab", () => {
     expect(
       await screen.findByText("on/off only: thinking ON is unbounded"),
     ).toBeTruthy();
+    expect(await screen.findByText("backend toggle preview")).toBeTruthy();
+
+    // Forced ON on an on/off profile keeps the unbounded warning.
+    fireEvent.change(thinkingSelects()[0], { target: { value: "on" } });
+    expect(screen.getByText("Thinking: On")).toBeTruthy();
+    expect(screen.getByText("on/off only: thinking ON is unbounded")).toBeTruthy();
 
     fireEvent.change(thinkingSelects()[0], { target: { value: "off" } });
     await waitFor(() =>
       expect(screen.queryByText("on/off only: thinking ON is unbounded")).toBeNull(),
     );
+    await waitFor(() => expect(screen.queryByText("backend toggle preview")).toBeNull());
     expect(screen.getByText(/thinking off is a hard bound/i)).toBeTruthy();
   });
 });

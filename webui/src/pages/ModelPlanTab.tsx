@@ -294,7 +294,13 @@ export function ModelPlanTab({
   }
 
   function updateSelection(slotId: string, value: string) {
-    setSelections({ ...selections, [slotId]: decodeChoice(value) });
+    const previous = selections[slotId];
+    const decoded = decodeChoice(value);
+    // Le thinking est un reglage independant du modele : changer de modele ne
+    // doit pas reinitialiser silencieusement un On/Off explicite.
+    const next =
+      decoded && previous ? { ...decoded, thinking: previous.thinking } : decoded;
+    setSelections({ ...selections, [slotId]: next });
     setDirty(true);
     setSaved(false);
     setApplyResult(null);
@@ -456,10 +462,24 @@ export function ModelPlanTab({
   const activeWarnings: ModelPlanWarning[] = dirty
     ? mergeWarnings(previewView?.warnings ?? [], localToggleWarnings())
     : (plan.data?.warnings ?? []);
+  // Un thinking `off` est une borne dure : l'avertissement « on/off only »
+  // (emis par le backend des que le profil est toggle, sans regarder le
+  // tri-etat) ne s'applique plus. On le masque pour ne pas contredire l'etat.
+  const thinkingOff = (slotId: string | null): boolean => {
+    if (!slotId) return false;
+    const local = selections[slotId];
+    if (local) return local.thinking === false;
+    const persisted = plan.data?.slots.find((slot) => slot.id === slotId)?.selected;
+    return persisted?.thinking === false;
+  };
+  const visibleWarnings: ModelPlanWarning[] = activeWarnings.filter(
+    (warning) =>
+      !(warning.code === "reasoning_toggle_unbounded" && thinkingOff(warning.slot_id)),
+  );
   const displayView: ModelPlan | null = previewView ?? plan.data ?? null;
   const warningsBySlot = (slotId: string): ModelPlanWarning[] =>
-    activeWarnings.filter((warning) => warning.slot_id === slotId);
-  const globalWarnings: ModelPlanWarning[] = activeWarnings.filter(
+    visibleWarnings.filter((warning) => warning.slot_id === slotId);
+  const globalWarnings: ModelPlanWarning[] = visibleWarnings.filter(
     (warning) => warning.slot_id === null,
   );
 
@@ -493,7 +513,7 @@ export function ModelPlanTab({
   // bloquent l'application, comme le fait le backend ; les avertissements
   // souples, non. Tant que le plan local n'est pas enregistre, l'apercu live
   // fait foi : un conflit projete bloque deja avant le Save.
-  const blockingWarnings = activeWarnings.filter(
+  const blockingWarnings = visibleWarnings.filter(
     (warning) => warning.severity === "error",
   );
   const applyBlocked = blockingWarnings.length > 0;
@@ -625,11 +645,16 @@ export function ModelPlanTab({
                         {t("models.plan.thinking_bound_off")}
                       </span>
                     )}
-                    {local.thinking === true && compat && boundKind(compat) === "on_off" && (
-                      <span className="text-xs text-warn">
-                        {t("models.plan.thinking_bound_on")}
-                      </span>
-                    )}
+                    {local.thinking === true &&
+                      compat &&
+                      boundKind(compat) === "on_off" &&
+                      !slotWarnings.some(
+                        (warning) => warning.code === "reasoning_toggle_unbounded",
+                      ) && (
+                        <span className="text-xs text-warn">
+                          {t("models.plan.thinking_bound_on")}
+                        </span>
+                      )}
                   </div>
                 )}
                 {(info || entry) && (

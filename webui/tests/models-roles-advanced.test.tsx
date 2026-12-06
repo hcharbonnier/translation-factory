@@ -224,6 +224,20 @@ describe("Models advanced role editor", () => {
 
     await openPlan();
     await openRoleEditor();
+    await screen.findByText("judge");
+
+    // All per-role fields remain available in the advanced view.
+    for (const label of [
+      "Output cap (tokens)",
+      "Temperature",
+      "Effort ladder",
+      "Structured output",
+      "Thinking",
+    ]) {
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+    expect(screen.getByRole("button", { name: /^test$/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^save$/i })).toBeTruthy();
 
     // The advanced view is dedicated: the main tab bar is gone and a clear way
     // back to the plan is offered.
