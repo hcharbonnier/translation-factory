@@ -53,7 +53,7 @@ from factory.db.orm import WorkRelation as WorkRelationRow
 from factory.models.bible import AddressRule, Bible, EntityRelation
 from factory.models.relations import SEQUENCE_KINDS, RelationKind, WorkRelation
 from factory.prepass.reduce import entity_id as mint_entity_id
-from factory.translation_policy import is_explicit, normalize_policy
+from factory.translation_policy import default_times, is_explicit, normalize_policy
 
 #: Convention « déjà révélé avant cette œuvre » (D4) : index de chapitre `0`.
 #: `_facts_a_date` et `_evidence_a_date` filtrent `révélé <= chapitre courant` :
@@ -312,9 +312,13 @@ async def inherit_translation_policy(
 
     - la nature de la relation doit autoriser l'heritage (`PROFILES[kind].policy`) ;
     - une politique locale **explicite** (au moins une categorie de noms non
-      ``auto`` ou une mesure non ``original``) n'est jamais ecrasee ;
+      ``auto``, une mesure non ``original`` ou une convention horaire non
+      ``auto``) n'est jamais ecrasee ;
     - un parent sans politique explicite ne transmet rien (pas d'``origin``
       trompeur) ;
+    - la convention horaire est **locale a l'oeuvre** : elle n'est jamais
+      heritee (l'enfant repart sur ``auto`` et resout depuis sa propre langue
+      cible), comme le choix horaire est un reglage de lecture de l'oeuvre ;
     - quand la copie a lieu, ``translation_policy_origin`` porte l'id du parent.
 
     Retourne ``True`` si la politique enfant a ete ecrite, ``False`` sinon.
@@ -329,7 +333,14 @@ async def inherit_translation_policy(
         return False
     if not is_explicit(parent.translation_policy):
         return False
-    child.translation_policy = normalize_policy(parent.translation_policy)
+    inherited = normalize_policy(parent.translation_policy)
+    # Reglage local : la convention horaire n'est jamais copiee depuis la
+    # serie. Un parent dont le seul choix explicite est horaire ne transmet
+    # donc rien (pas d'origin trompeur).
+    inherited["times"] = default_times()
+    if not is_explicit(inherited):
+        return False
+    child.translation_policy = inherited
     child.translation_policy_origin = parent.id
     # La confirmation explicite (`translation_policy_confirmed_at`) n'est
     # jamais copiee : l'enfant demarre non confirme pour que l'utilisateur

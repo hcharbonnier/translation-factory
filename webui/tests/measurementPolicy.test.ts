@@ -20,6 +20,7 @@ const POLICY: TranslationPolicy = {
     speed: "original",
     temperature: "original",
   },
+  times: "auto",
   origin: null,
   origin_title: null,
   confirmed_at: null,

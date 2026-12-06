@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-06T16:01:03.619Z",
+  "generated_at": "2026-12-06T16:27:09.108Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -1942,11 +1942,11 @@
     },
     "work.translation_settings.title": {
       "text": "Translation settings",
-      "context": "Title of the single card on the work pipeline page that groups proper-name and measurement choices.",
+      "context": "Title of the single card on the work pipeline page that groups proper-name, measurement and clock-time choices.",
       "help": "stage.prepass"
     },
     "work.translation_settings.intro": {
-      "text": "Review and confirm the proper-name and measurement choices before the prepass. Saving is the explicit confirmation.",
+      "text": "Review and confirm the proper-name, measurement and clock-time choices before the prepass. Saving is the explicit confirmation.",
       "context": "Short description under the translation settings card title.",
       "help": "stage.prepass"
     },
@@ -1978,6 +1978,11 @@
     "work.translation_settings.measurements_label": {
       "text": "Measurements",
       "context": "Label of the compact measurement summary in the translation settings card.",
+      "help": "stage.translate"
+    },
+    "work.translation_settings.times_label": {
+      "text": "Clock times",
+      "context": "Label of the compact clock-time summary in the translation settings card.",
       "help": "stage.translate"
     },
     "work.translation_settings.unconfirmed_hint": {
@@ -2083,6 +2088,41 @@
     "work.measurement_policy.warning": {
       "text": "Set this policy before the translation. A change invalidates the affected translations on the next translation run; a default policy leaves existing translations valid.",
       "context": "Warning displayed in the measurements and units panel.",
+      "help": "stage.translate"
+    },
+    "work.time_format.title": {
+      "text": "Clock times",
+      "context": "Title of the panel on the work page that sets how clock times are written in the translation.",
+      "help": "stage.translate"
+    },
+    "work.time_format.intro": {
+      "text": "Clock times are always written with digits, never spelled out. Automatic resolves the format from the target language: English uses 12-hour, other registered targets use 24-hour.",
+      "context": "Short description under the clock times panel title.",
+      "help": "stage.translate"
+    },
+    "work.time_format.label": {
+      "text": "Format",
+      "context": "Label of the clock-time format select in the translation settings dialog.",
+      "help": "stage.translate"
+    },
+    "work.time_format.value.auto": {
+      "text": "Automatic",
+      "context": "Clock-time format value: resolve from the target language (English 12-hour, other registered targets 24-hour).",
+      "help": "stage.translate"
+    },
+    "work.time_format.value.12h": {
+      "text": "12-hour",
+      "context": "Clock-time format value: digits with AM/PM, for example 2:30 PM.",
+      "help": "stage.translate"
+    },
+    "work.time_format.value.24h": {
+      "text": "24-hour",
+      "context": "Clock-time format value: digits with a colon, for example 14:30.",
+      "help": "stage.translate"
+    },
+    "work.time_format.warning": {
+      "text": "Set this before the translation. Clock times are always written with digits. The setting is local to this work and is not inherited from a series.",
+      "context": "Warning displayed in the clock times panel.",
       "help": "stage.translate"
     },
     "work.series.title": {

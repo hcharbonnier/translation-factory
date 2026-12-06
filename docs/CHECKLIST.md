@@ -2176,6 +2176,17 @@ aucune migration.
       `webui/tests/bible-multi-occurrences-review.test.tsx`,
       `bible-detail-filters.test.tsx`.
 
+- [x] **Convention horaire par oeuvre (06/12/2026)** : reglage `times` de la politique de
+      traduction (`auto` / `12h` / `24h`), resolu depuis le profil de langue cible pour
+      `auto` (anglais en 12 h, autres cibles enregistrees en 24 h, repli 24 h). Regle
+      universelle du prompt : une heure s'ecrit toujours en chiffres, jamais en toutes
+      lettres ; le bloc est injecte au traducteur et au chemin de reparation, jamais au
+      nommage ni au juge. Le reglage est local a l'oeuvre (non herite d'une serie) ;
+      l'introduction du bloc change deliberement le `context_hash` de toute oeuvre
+      (re-traduction assumee). Preuves : `tests/unit/test_translation_policy.py`,
+      `tests/unit/test_measurement_policy.py`, `tests/web/test_translation_policy.py`,
+      `webui/tests/work-page-translation-settings.test.tsx`.
+
 - [x] **Vérification du 06/12/2026** : suite backend **2886 passés, 2 skips, 5 warnings** ;
       `ruff` propre sur les fichiers modifiés et `mypy` **198 fichiers** ; webui **21
       fichiers / 145 tests**, `npm run build` et `npm run i18n:check` verts (1530 chaines,

@@ -56,6 +56,9 @@ from factory.translation_policy import (
     has_measurement_policy,
     measurement_policy_block,
     measurements_for,
+    resolve_time_format,
+    time_policy_block,
+    times_for,
 )
 
 CORE_DECISION_LIMIT = 50
@@ -255,6 +258,11 @@ class AssembledContext:
     #: Vide quand toutes les dimensions valent ``original`` (aucun changement de
     #: prefixe ni de `context_hash` pour les oeuvres existantes).
     measurement_block: str = ""
+    #: Convention horaire de l'oeuvre (toujours injectee : la regle "une heure
+    #: s'ecrit en chiffres" est universelle). Bloc contraignant du prefixe
+    #: stable, transmis au traducteur et au chemin de reparation ; absent du
+    #: prompt du namer et de l'analyse de scene.
+    time_block: str = ""
 
     @property
     def stable_prefix(self) -> str:
@@ -1169,6 +1177,7 @@ def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> Asse
         # entières, jamais sur un lot).
         scene_hash=context.scene_hash,
         measurement_block=context.measurement_block,
+        time_block=context.time_block,
     )
 
 
@@ -1240,6 +1249,7 @@ def _context_hashes(
     core_lines: Sequence[str],
     voice_tense_block: str,
     measurements: Mapping[str, str] | None = None,
+    times: Mapping[str, str] | None = None,
 ) -> tuple[str, str]:
     """Empreintes du contexte : `(context_hash, scene_hash)`.
 
@@ -1442,6 +1452,9 @@ def _context_hashes(
         # par defaut ; une oeuvre sans choix explicite garde exactement le hash
         # historique (invariant 6), un changement de dimension l'invalide.
         **({"measurements": dict(measurements)} if measurements is not None else {}),
+        # Convention horaire : la cle existe toujours (bloc toujours injecte) —
+        # un changement de format explicite ou de profil cible l'invalide.
+        **({"times": dict(times)} if times is not None else {}),
         "bible_version": bible_version,
         "prompt_version": prompt_version,
         "translator_model": translator_model,
@@ -1498,7 +1511,10 @@ def assemble_context(
     `translation_policy` : politique de l'oeuvre. Ses conventions de mesures
     n'entrent dans le prefixe stable et dans le `context_hash` que si au moins
     une dimension n'est pas ``original`` ; une politique par defaut (ou absente)
-    reproduit exactement le prefixe et le hash historiques.
+    reproduit exactement le prefixe et le hash historiques. La convention
+    horaire, elle, est **toujours** injectee (regle universelle des heures en
+    chiffres) : introduire ce bloc change deliberement le prefixe et le
+    `context_hash` de toute oeuvre, donc re-traduit l'existant.
     """
     present = _present_entities_at_date(alias_index, window, bible)
     decisions = _decision_by_entity(bible, window.chapter_index)
@@ -1518,12 +1534,23 @@ def assemble_context(
         else ""
     )
     measurements = measurements_for(translation_policy) if measurement_block else None
+    # Convention horaire : toujours presente (regle universelle des chiffres).
+    # Le format effectif resolu entre dans le hash avec le choix stocke.
+    time_block = time_policy_block(translation_policy, target_language)
+    times = {
+        "setting": times_for(translation_policy),
+        "format": resolve_time_format(translation_policy, target_language),
+    }
     parts = _build_prefix_parts(
         bible,
         work_sum,
         core_limit=core_limit,
         chapter_index=window.chapter_index,
-        budget_tokens=PREFIX_BUDGET_TOKENS - estimate_tokens(measurement_block),
+        budget_tokens=(
+            PREFIX_BUDGET_TOKENS
+            - estimate_tokens(measurement_block)
+            - estimate_tokens(time_block)
+        ),
     )
     prior_sum = (
         WorkSummary(
@@ -1553,6 +1580,8 @@ def assemble_context(
     prefix = _render_prefix_parts(parts, with_style=True)
     if measurement_block:
         prefix = f"{prefix}\n\n{measurement_block}"
+    if time_block:
+        prefix = f"{prefix}\n\n{time_block}"
 
     blocks = [
         prefix,
@@ -1592,6 +1621,7 @@ def assemble_context(
         target_language=target_language,
         voice_tense_block=voice_tense,
         measurements=measurements,
+        times=times,
     )
     return AssembledContext(
         work_id=window.work_id,
@@ -1613,4 +1643,5 @@ def assemble_context(
         ),
         scene_hash=scene_hash,
         measurement_block=measurement_block,
+        time_block=time_block,
     )

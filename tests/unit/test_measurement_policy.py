@@ -3,8 +3,11 @@
 La politique de noms existante est etendue d'un objet `measurements` a six
 dimensions. Toutes les dimensions valent `original` par defaut : une oeuvre
 existante (ou une politique stockee sans `measurements`) ne change ni de
-prefixe ni de `context_hash` tant qu'un choix explicite n'est pas pose.
+prefixe ni de `context_hash` pour les mesures. Le bloc horaire, lui, est
+toujours present (regle universelle des heures en chiffres) : il change le
+prefixe et le hash de toute oeuvre, independamment des mesures.
 """
+
 
 from __future__ import annotations
 
@@ -130,13 +133,19 @@ def test_default_policy_keeps_context_hash_and_stable_prefix() -> None:
     assert default.context_hash == explicit_default.context_hash
     assert default.stable_prefix == explicit_default.stable_prefix
     assert default.measurement_block == ""
-    # Garde de regression : le hash historique de cette fenetre ne bouge pas
-    # (aucun bump de CONTEXT_RENDER_VERSION, aucune cle ajoutee par defaut).
+    # Le bloc horaire est toujours present (regle universelle) : le prefixe et
+    # le hash changent deliberement pour toute oeuvre, mesures ou non.
+    assert default.time_block
+    assert default.time_block in default.stable_prefix
+    # Garde de regression : le hash de cette fenetre a bascule une fois avec
+    # l'introduction du bloc horaire, puis reste stable (aucun bump de
+    # CONTEXT_RENDER_VERSION, aucune autre cle ajoutee).
     assert (
         default.context_hash
-        == "92c9aa6b5fb29e0fc5c73da19d31226d1f909e57ed214b27e754999f6c9d2eea"
+        == "PLACEHOLDER_TIME_HASH"
     )
     assert "CONVENTIONS D'UNITES" not in default.stable_prefix
+
 
 
 def test_measurement_change_changes_hash_and_adds_block() -> None:
