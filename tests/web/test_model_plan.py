@@ -281,14 +281,13 @@ async def test_family_second_chance_and_toggle_warnings(client: httpx.AsyncClien
     assert second["guidance"] == body["second_chance_guidance"]
 
 
-async def test_main_slot_warns_about_shared_naming_and_review_independence(
+async def test_main_slot_does_not_warn_about_shared_naming_and_review_independence(
     client: httpx.AsyncClient,
 ) -> None:
-    """Le slot `main` partage le modele avec namer/reviewer/council (souple).
+    """Le mode equilibre ne remonte plus d'avertissement d'independance.
 
-    C'est le compromis assume de la structure equilibree : l'avertissement est
-    non bloquant, et les surcharges de role le font disparaitre (moins de deux
-    roles encore servis par `main`).
+    `main` sert aussi `namer`/`reviewer`/`council` : c'est un compromis assume,
+    documente sans avertissement. L'application reste possible.
     """
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
@@ -299,35 +298,15 @@ async def test_main_slot_warns_about_shared_naming_and_review_independence(
         client, headers, {"main": _selection(backend_id, "qwen/qwen3-max")}
     )
     assert saved.status_code == 200, saved.text
-    shared = [
-        warning
-        for warning in saved.json()["warnings"]
-        if warning["code"] == "main_shared_naming_review_independence"
-    ]
-    assert len(shared) == 1
-    assert shared[0]["severity"] == "warning"
-    assert shared[0]["slot_id"] == "main"
-    for role in ("namer", "reviewer", "council"):
-        assert role in shared[0]["message"]
-    assert shared[0]["guidance"]
-
-    # Avertissement souple : l'application passe.
-    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
-    assert applied.status_code == 200, applied.text
-
-    # Surcharger deux des trois roles supprime le partage effectif.
-    saved = await _save_plan(
-        client,
-        headers,
-        {"main": _selection(backend_id, "qwen/qwen3-max")},
-        overrides={"reviewer": True, "council": True},
-    )
-    assert saved.status_code == 200, saved.text
     assert not [
         warning
         for warning in saved.json()["warnings"]
         if warning["code"] == "main_shared_naming_review_independence"
     ]
+
+    # Aucun blocage : l'application passe.
+    applied = await client.post("/api/llm/model-plan/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
 
 
 async def test_preview_returns_live_warnings_without_persisting(

@@ -344,10 +344,9 @@ vers le plan. Le plan ne remplace pas cet éditeur : il propage le couple backen
 
 Compromis assumé du mode équilibré : `main` sert aussi `namer`, `reviewer` et `council` avec
 le **même** modèle, ce qui réduit l'indépendance attendue par D-J35 (nommage vs
-relecture/conseil, anti-auto-préférence). L'UI émet un avertissement **non bloquant**
-`main_shared_naming_review_independence` ; une surcharge de rôle (`Advanced settings`) rend
-un modèle distinct et fait disparaître l'avertissement dès que moins de deux de ces rôles
-sont encore servis par `main`.
+relecture/conseil, anti-auto-préférence). C'est un **choix opérateur explicite**, documenté
+ici **sans avertissement** dans l'UI ; une surcharge de rôle (`Advanced settings`) permet de
+donner à un rôle un modèle distinct.
 
 - **Deux actions distinctes** : *Enregistrer* persiste le plan sans écrire aucun rôle
   (`PUT /api/llm/model-plan`, inerte, `config_version` inchangé) ; *Appliquer*

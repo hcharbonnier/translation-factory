@@ -1395,11 +1395,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       le modèle de `main` s'il est vide (avertissement non bloquant si identique/même
       famille). Sélection **manuelle** conservée (aucun preset), thinking tri-état par slot,
       aperçu live, surcharges par rôle et éditeur avancé inchangés. Les avertissements de
-      famille comparent désormais juge/`main` et seconde chance/`main` ; un avertissement
-      **non bloquant** `main_shared_naming_review_independence` documente le compromis du
+      famille comparent désormais juge/`main` et seconde chance/`main` ; le compromis du
       mode équilibré (`main` sert aussi `namer`/`reviewer`/`council`, indépendance réduite au
-      regard de D-J35), et disparaît dès que moins de deux de ces rôles restent servis par
-      `main`. Persistance `model_plan` **v3** : lecture **tolérante** des anciens plans
+      regard de D-J35) est un **choix opérateur assumé, documenté sans avertissement**.
+      Persistance `model_plan` **v3** : lecture **tolérante** des anciens plans
       (v1/v2) sans migration —
       `main` lu depuis l'ancien slot `translator`, `judge`/`second_chance` inchangés,
       `naming`/`utility` **ignorés** (les rôles gardent leur modèle courant jusqu'à
@@ -2120,8 +2119,8 @@ aucune migration.
 - [x] **Plan de modèles équilibré (06/12/2026)** : voir le détail §9 — structure
       `main`/`judge`/`second_chance`, sélection manuelle, plan vide, tri-état de thinking,
       aperçu live, surcharges par rôle et éditeur avancé, Save vs Apply, persistance **v3**
-      avec tolérance v1/v2, avertissements de famille et
-      `main_shared_naming_review_independence`. **Non déployé** (l'image live contient le
+      avec tolérance v1/v2, avertissements de famille (compromis du mode équilibré assumé
+      sans avertissement). **Non déployé** (l'image live contient le
       plan v2, pas la structure équilibrée).
 
 - [x] **QA déterministe multilingue (06/12/2026)** : les règles QA vivent dans les profils

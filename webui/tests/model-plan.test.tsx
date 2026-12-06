@@ -727,30 +727,28 @@ describe("Model plan tab", () => {
     ).toBeTruthy();
   });
 
-  it("shows the main independence warning without blocking apply", async () => {
+  it("does not render a main independence warning in balanced mode", async () => {
     const plan = savedPlan();
     plan.warnings = [
       {
-        code: "main_shared_naming_review_independence",
+        code: "judge_family_matches_main",
         severity: "warning",
-        slot_id: "main",
+        slot_id: "judge",
         role: null,
-        message:
-          "the main slot drives namer, reviewer, council with the same model; independence is reduced.",
-        guidance:
-          "This is the balanced trade-off. Override a role to keep an independent model.",
+        message: "slot judge: model google/gemini-3 is close to the translator family.",
+        guidance: "Prefer a model from another family.",
       },
     ];
     mockApi(defaultState({ plan }));
     setup();
 
     await screen.findByText("Main");
-    expect(screen.getByText("Naming and review share the main model")).toBeTruthy();
-    expect(screen.getByText(/drives namer, reviewer, council/i)).toBeTruthy();
+    // Other warnings still render generically.
+    expect(screen.getByText("Judge family close to the main model")).toBeTruthy();
     expect(
-      screen.getByText(/this is the balanced trade-off/i),
-    ).toBeTruthy();
-    // Advisory only: Apply stays enabled.
+      screen.queryByText("Naming and review share the main model"),
+    ).toBeNull();
+    // No blocking warning means Apply stays enabled.
     expect(applyButton().disabled).toBe(false);
   });
 

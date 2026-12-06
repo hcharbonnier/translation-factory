@@ -158,15 +158,9 @@ PLAN_ROLES: tuple[str, ...] = tuple(
 WARNING_JUDGE_FAMILY = "judge_family_matches_main"
 WARNING_SECOND_CHANCE_IDENTICAL = "second_chance_matches_main"
 WARNING_SECOND_CHANCE_FAMILY = "second_chance_family_matches_main"
-#: Le slot `main` sert aussi le nommage et la relecture/conseil : l'independance
-#: attendue par D-J35 est reduite. Avertissement **souple** (choix equilibre).
-WARNING_MAIN_SHARED_INDEPENDENCE = "main_shared_naming_review_independence"
 WARNING_TOGGLE_UNBOUNDED = "reasoning_toggle_unbounded"
 WARNING_REASONING_INCOMPATIBLE = "reasoning_incompatible"
 WARNING_SELECTION_UNAVAILABLE = "selection_unavailable"
-
-#: Roles dont l'independance est reduite quand ils partagent le slot `main`.
-SHARED_MAIN_ROLES: tuple[str, ...] = ("namer", "reviewer", "council")
 
 SEVERITY_WARNING = "warning"
 SEVERITY_ERROR = "error"
@@ -525,7 +519,6 @@ async def plan_view(
         )
 
     warnings.extend(_family_warnings(current, details))
-    warnings.extend(_independence_warnings(current))
 
     targets = resolve_targets(current)
     roles_out: list[dict[str, Any]] = []
@@ -859,41 +852,6 @@ def _family_warnings(
                 )
             )
     return warnings
-
-
-def _independence_warnings(plan: ModelPlan) -> list[dict[str, Any]]:
-    """Signale la perte d'independance du nommage/relecture/conseil.
-
-    La structure equilibree est un choix operateur **explicite** : un seul
-    modele `main` sert le nommage (`namer`) et la relecture/conseil (`reviewer`,
-    `council`), alors que D-J35 attend un relecteur d'une autre famille pour
-    eviter l'auto-preference. L'avertissement ne bloque **jamais** ; il documente
-    le compromis. Une surcharge de role reste la porte de sortie : le slot ne
-    fait plus partager le modele aux roles surcharges, donc l'avertissement
-    disparait quand moins de deux de ces roles sont encore servis par `main`.
-    """
-    if plan.slots.get("main") is None:
-        return []
-    shared = [role for role in SHARED_MAIN_ROLES if not plan.overrides.get(role)]
-    if len(shared) < 2:
-        return []
-    roles = ", ".join(shared)
-    return [
-        _warning(
-            WARNING_MAIN_SHARED_INDEPENDENCE,
-            SEVERITY_WARNING,
-            slot_id="main",
-            message=(
-                f"the main slot drives {roles} with the same model; editorial "
-                "naming and review/council independence is reduced (D-J35 "
-                "expects a distinct reviewer family)."
-            ),
-            guidance=(
-                "This is the balanced trade-off. Override namer, reviewer or "
-                "council in Advanced settings to keep an independent model."
-            ),
-        )
-    ]
 
 
 def _warning(
