@@ -206,6 +206,7 @@ describe("SystemPage locale coverage", () => {
     expect(
       await screen.findByText(/UI translations need update: 2 language/),
     ).toBeTruthy();
+    expect(screen.getByText(/whole bundle is re-translated/)).toBeTruthy();
   });
 
   it("shows per-language coverage, missing keys and source-changed flags", async () => {

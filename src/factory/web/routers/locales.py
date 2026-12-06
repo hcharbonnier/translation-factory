@@ -562,6 +562,7 @@ async def _run_translation(
                     # Source changée pendant la tâche : la cible est déjà
                     # complète, rien à traduire.
                     bundle = target
+                    state["missing"] = 0
                 else:
                     subset, missing = coverage_mod.incremental_source(source, target)
                     translated, calls = await _translate(subset)
@@ -569,6 +570,10 @@ async def _run_translation(
                         target, translated, missing, source=source
                     )
             else:
+                # La cible a disparu entre le lancement et la tâche : on
+                # retombe sur une traduction complète, et l'état le reflète.
+                state["mode"] = "full"
+                state["missing"] = 0
                 bundle, calls = await _translate(source)
         else:
             bundle, calls = await _translate(source)

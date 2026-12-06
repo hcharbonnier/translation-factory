@@ -133,6 +133,13 @@ def incremental_source(source: Bundle, target: Bundle) -> tuple[Bundle, dict[str
     le modele dispose de leur contexte, meme s'ils existent deja dans la cible.
     Seules les cles manquantes seront fusionnees apres traduction : les sujets
     d'aide de contexte ne sont donc pas ecrases.
+
+    Le sous-bundle est deterministe pour une cible donnee : les cles
+    d'idempotence de `translate_bundle` (langue cible + empreinte du sous-bundle
+    + version de prompt + index de lot) restent donc stables d'une reprise a
+    l'autre. Elles different d'une traduction complete, qui utilise l'empreinte
+    du bundle source entier : un lot incremental ne rejoue pas le cache d'un lot
+    complet et inversement.
     """
     missing = missing_keys(source, target)
     help_keys = set(missing["help"])
