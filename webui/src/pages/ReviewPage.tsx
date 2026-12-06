@@ -161,9 +161,11 @@ function flagReasonTone(severity: string | null | undefined): "danger" | "warn" 
 /** Nombre maximal d'occurrences surlignees (borne anti-boucle pathologique). */
 const MAX_QUOTE_HIGHLIGHTS = 20;
 
+type QuoteRange = { start: number; end: number };
+
 /** Occurrences exactes de `quote` dans `text`, par `indexOf` (aucune regex). */
-function exactQuoteRanges(text: string, quote: string): Array<{ start: number; end: number }> {
-  const ranges: Array<{ start: number; end: number }> = [];
+function exactQuoteRanges(text: string, quote: string): QuoteRange[] {
+  const ranges: QuoteRange[] = [];
   if (!quote) return ranges;
   let from = 0;
   while (ranges.length < MAX_QUOTE_HIGHLIGHTS && from <= text.length - quote.length) {
@@ -175,58 +177,99 @@ function exactQuoteRanges(text: string, quote: string): Array<{ start: number; e
   return ranges;
 }
 
-/** Repli : espaces normalises et casse ignoree, avec table de correspondance. */
-function normalizedQuoteRanges(text: string, quote: string): Array<{ start: number; end: number }> {
-  const needle = quote.trim().split(/\s+/).join(" ").toLowerCase();
+/**
+ * Pliage de casse commun aux deux cotes de la recherche. Le repli par point de
+ * code evite le decalage des plages, et le sigma final est ramene a sigma pour
+ * que « ΣΟΦΟΣ » et « σοφος » se rencontrent.
+ */
+function foldForSearch(char: string): string {
+  return char.toLowerCase().split("\u03C2").join("\u03C3");
+}
+
+/**
+ * Repli : espaces normalises et casse ignoree.
+ *
+ * La correspondance est construite par point de code, et chaque unite de la
+ * forme minuscule est liee a la plage d'origine du point de code entier. Une
+ * minuscule qui s'allonge (`I` turc, par exemple) ne decale donc jamais la
+ * plage rendue : le debut et la fin pointent toujours sur l'original.
+ */
+function normalizedQuoteRanges(text: string, quote: string): QuoteRange[] {
+  const needle = Array.from(quote.trim().split(/\s+/).join(" "))
+    .map(foldForSearch)
+    .join("");
   if (!needle) return [];
   const chars: string[] = [];
-  const origin: number[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
   let pendingSpace = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
-    if (/\s/.test(char)) {
+  let offset = 0;
+  for (const char of Array.from(text)) {
+    const size = char.length;
+    if (/\s/u.test(char)) {
       pendingSpace = chars.length > 0;
+      offset += size;
       continue;
     }
     if (pendingSpace) {
       chars.push(" ");
-      origin.push(i);
+      starts.push(offset);
+      ends.push(offset);
       pendingSpace = false;
     }
-    chars.push(char.toLowerCase());
-    origin.push(i);
+    const lowered = foldForSearch(char);
+    for (let index = 0; index < lowered.length; index += 1) {
+      chars.push(lowered[index]);
+      starts.push(offset);
+      ends.push(offset + size);
+    }
+    offset += size;
   }
   const haystack = chars.join("");
-  const ranges: Array<{ start: number; end: number }> = [];
+  const ranges: QuoteRange[] = [];
   let from = 0;
   while (ranges.length < MAX_QUOTE_HIGHLIGHTS && from <= haystack.length - needle.length) {
     const at = haystack.indexOf(needle, from);
     if (at === -1) break;
-    ranges.push({ start: origin[at], end: origin[at + needle.length - 1] + 1 });
+    ranges.push({ start: starts[at], end: ends[at + needle.length - 1] });
     from = at + needle.length;
   }
   return ranges;
 }
 
 /** Exact d'abord, puis repli insensible a la casse et aux espaces. */
-function quoteRanges(text: string, quote: string): Array<{ start: number; end: number }> {
+function quoteRanges(text: string, quote: string): QuoteRange[] {
   const exact = exactQuoteRanges(text, quote);
   return exact.length > 0 ? exact : normalizedQuoteRanges(text, quote);
 }
 
+/** Ranges triees, bornees et non chevauchantes, plafonnees avant rendu. */
+function sanitizeQuoteRanges(ranges: QuoteRange[], length: number): QuoteRange[] {
+  const sorted = ranges
+    .map((range) => ({
+      start: Math.max(0, Math.min(range.start, length)),
+      end: Math.max(0, Math.min(range.end, length)),
+    }))
+    .filter((range) => range.end > range.start)
+    .sort((left, right) => left.start - right.start || left.end - right.end);
+  const kept: QuoteRange[] = [];
+  for (const range of sorted) {
+    if (kept.length >= MAX_QUOTE_HIGHLIGHTS) break;
+    if (range.start >= (kept[kept.length - 1]?.end ?? 0)) kept.push(range);
+  }
+  return kept;
+}
+
 /** Traduction avec chaque occurrence de `quote` enveloppee dans `<mark>`. */
 function HighlightedQuote({ text, quote }: { text: string; quote: string | null }) {
-  const ranges = quote ? quoteRanges(text, quote) : [];
+  const ranges = quote ? sanitizeQuoteRanges(quoteRanges(text, quote), text.length) : [];
   if (ranges.length === 0) return <>{text}</>;
   const nodes: ReactNode[] = [];
   let cursor = 0;
   ranges.forEach((range, index) => {
     if (range.start > cursor) nodes.push(text.slice(cursor, range.start));
     nodes.push(
-      <mark
-        key={`quote-mark-${index}`}
-        className="rounded-sm bg-warn-soft px-0.5 text-ink"
-      >
+      <mark key={`quote-mark-${index}`} className="rounded-sm bg-warn-soft px-0.5 text-ink">
         {text.slice(range.start, range.end)}
       </mark>,
     );
@@ -274,13 +317,19 @@ const REASON_CHIP_TONE: Record<"danger" | "warn" | "neutral", string> = {
 function ReasonChip({
   reason,
   active,
-  onActivate,
-  onClear,
+  onHover,
+  onHoverEnd,
+  onFocus,
+  onBlur,
+  onDismiss,
 }: {
   reason: FlagReason;
   active: boolean;
-  onActivate: () => void;
-  onClear: () => void;
+  onHover: () => void;
+  onHoverEnd: () => void;
+  onFocus: () => void;
+  onBlur: () => void;
+  onDismiss: () => void;
 }) {
   const { t } = useI18n();
   return (
@@ -292,18 +341,16 @@ function ReasonChip({
         // Un tap doit activer, pas basculer : le focus precede le clic et
         // pourrait deja avoir active la preuve.
         event.currentTarget.focus();
-        onActivate();
+        onFocus();
       }}
-      onMouseEnter={onActivate}
-      onMouseLeave={(event) => {
-        if (document.activeElement !== event.currentTarget) onClear();
-      }}
-      onFocus={onActivate}
-      onBlur={onClear}
+      onMouseEnter={onHover}
+      onMouseLeave={onHoverEnd}
+      onFocus={onFocus}
+      onBlur={onBlur}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
-          onClear();
+          onDismiss();
         }
       }}
       className={cn(
@@ -322,14 +369,16 @@ export function FlagReasons({
   reasons,
   level,
   activeIndex = null,
-  onActivate,
-  onClear,
+  onHoverChange,
+  onFocusChange,
+  onDismiss,
 }: {
   reasons: FlagReason[];
   level?: "blocking" | "warning" | null;
   activeIndex?: number | null;
-  onActivate?: (index: number) => void;
-  onClear?: () => void;
+  onHoverChange?: (index: number | null) => void;
+  onFocusChange?: (index: number | null) => void;
+  onDismiss?: () => void;
 }) {
   const { t } = useI18n();
   if (reasons.length === 0) {
@@ -354,8 +403,11 @@ export function FlagReasons({
             key={`${reason.code}:${index}`}
             reason={reason}
             active={activeIndex === index}
-            onActivate={() => onActivate?.(index)}
-            onClear={() => onClear?.()}
+            onHover={() => onHoverChange?.(index)}
+            onHoverEnd={() => onHoverChange?.(null)}
+            onFocus={() => onFocusChange?.(index)}
+            onBlur={() => onFocusChange?.(null)}
+            onDismiss={() => onDismiss?.()}
           />
         ))}
       </div>
@@ -571,9 +623,11 @@ export function SegmentRow({
   // l'editeur ; l'utilisateur clique ensuite sur Propose pour soumettre au juge.
   const [proposalModel, setProposalModel] = useState<number | null>(null);
   const [proposalNote, setProposalNote] = useState<string | null>(null);
-  // Preuve active (surlignage/forme attendue) : une puce de raison a le focus,
-  // est survolee ou a ete activee au clic. Index dans la liste filtree.
-  const [activeReasonIndex, setActiveReasonIndex] = useState<number | null>(null);
+  // Preuve active (surlignage/forme attendue) : survol et focus sont suivis
+  // separement. Quitter une puce survolee rend donc la main a la puce qui a
+  // encore le focus, au lieu d'effacer toute preuve.
+  const [hoveredReasonIndex, setHoveredReasonIndex] = useState<number | null>(null);
+  const [focusedReasonIndex, setFocusedReasonIndex] = useState<number | null>(null);
 
   // Synchronisation (BF-12) : après une re-traduction ou une édition
   // concurrente, l'éditeur fermé montre la ligne courante — jamais l'ancien
@@ -749,6 +803,7 @@ export function SegmentRow({
   const flagReasons = (segment.flag_reasons ?? []).filter(
     (candidate) => !candidate.segment_id || candidate.segment_id === segment.id,
   );
+  const activeReasonIndex = hoveredReasonIndex ?? focusedReasonIndex;
   const activeReason =
     activeReasonIndex === null ? null : (flagReasons[activeReasonIndex] ?? null);
   const activeQuote = activeReason?.quote?.trim() || null;
@@ -889,8 +944,12 @@ export function SegmentRow({
                 reasons={flagReasons}
                 level={segment.flag_severity ?? null}
                 activeIndex={activeReasonIndex}
-                onActivate={setActiveReasonIndex}
-                onClear={() => setActiveReasonIndex(null)}
+                onHoverChange={setHoveredReasonIndex}
+                onFocusChange={setFocusedReasonIndex}
+                onDismiss={() => {
+                  setHoveredReasonIndex(null);
+                  setFocusedReasonIndex(null);
+                }}
               />
             )}
             {segment.qa.map((q, i) => {

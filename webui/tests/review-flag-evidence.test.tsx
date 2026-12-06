@@ -84,6 +84,18 @@ function marks(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>("mark"));
 }
 
+function translationParagraph(sourceText = "Source text"): HTMLElement {
+  const sourceCell = screen.getByText(sourceText).closest("td");
+  const translationCell = sourceCell?.nextElementSibling;
+  const paragraph = translationCell?.querySelector<HTMLElement>("p");
+  if (!paragraph) throw new Error("translation paragraph not found");
+  return paragraph;
+}
+
+function assertTranslationIntact(text: string, sourceText = "Source text") {
+  expect(translationParagraph(sourceText).textContent).toBe(text);
+}
+
 beforeEach(() => {
   localStorage.setItem("ui_locale", "en");
   vi.stubGlobal(
@@ -118,6 +130,63 @@ describe("ReviewPage flag evidence", () => {
       "master",
       "master",
     ]);
+    assertTranslationIntact("master and master and master");
+  });
+
+  it("keeps overlapping candidate occurrences sorted and non-overlapping", () => {
+    renderRow(segmentWith([reason({ quote: "aa" })], "aaaaa"));
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    expect(marks().map((mark) => mark.textContent)).toEqual(["aa", "aa"]);
+    assertTranslationIntact("aaaaa");
+  });
+
+  it("caps the highlights at 20 without dropping text", () => {
+    const text = Array.from({ length: 25 }, () => "token").join(" ");
+    renderRow(segmentWith([reason({ quote: "token" })], text));
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    expect(marks()).toHaveLength(20);
+    assertTranslationIntact(text);
+  });
+
+  it("handles special characters literally, without HTML injection", () => {
+    const text = 'Tom & "Jerry" <tag> (a+b)*c [x]';
+    renderRow(segmentWith([reason({ quote: "<tag> (a+b)*c" })], text));
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    expect(marks().map((mark) => mark.textContent)).toEqual(["<tag> (a+b)*c"]);
+    assertTranslationIntact(text);
+    expect(document.querySelector("tag")).toBeNull();
+  });
+
+  it("ignores an empty or whitespace-only quote", () => {
+    renderRow(segmentWith([reason({ quote: "   " })]));
+    const chip = evidenceChip(/Judge issue \(major\): accuracy/);
+    fireEvent.click(chip);
+
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(marks()).toEqual([]);
+    expect(screen.queryByText("Flag evidence")).toBeNull();
+    expect(screen.queryByText(/Quote not found in the translation/)).toBeNull();
+  });
+
+  it("reports a quote longer than the whole translation as not found", () => {
+    renderRow(segmentWith([reason({ quote: "this quote is longer than the translation" })]));
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    expect(marks()).toEqual([]);
+    expect(screen.getByText(/Quote not found in the translation/)).toBeTruthy();
+    assertTranslationIntact(TRANSLATION);
+  });
+
+  it("keeps original ranges when Unicode lowercasing expands", () => {
+    const text = "\u0130stanbul old master";
+    renderRow(segmentWith([reason({ quote: "\u0130STANBUL old master" })], text));
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    expect(marks().map((mark) => mark.textContent)).toEqual([text]);
+    assertTranslationIntact(text);
   });
 
   it("falls back to a case-insensitive match", () => {
@@ -134,6 +203,35 @@ describe("ReviewPage flag evidence", () => {
 
     expect(marks().map((mark) => mark.textContent)).toEqual(["old master"]);
     expect(screen.queryByText(/Quote not found in the translation/)).toBeNull();
+  });
+
+  it("handles several normalized occurrences and keeps original ranges", () => {
+    const text = "Alpha   beta and ALPHA\tBETA";
+    renderRow(segmentWith([reason({ quote: "alpha beta" })], text));
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    expect(marks().map((mark) => mark.textContent)).toEqual(["Alpha   beta", "ALPHA\tBETA"]);
+    assertTranslationIntact(text);
+  });
+
+  it("caps normalized occurrences at 20 without dropping text", () => {
+    const text = Array.from({ length: 25 }, () => "Alpha   beta").join(" | ");
+    renderRow(segmentWith([reason({ quote: "alpha beta" })], text));
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    expect(marks()).toHaveLength(20);
+    assertTranslationIntact(text);
+  });
+
+  it("matches Greek final sigma case-insensitively", () => {
+    const text = "\u03A3\u039F\u03A6\u039F\u03A3 arrived.";
+    renderRow(segmentWith([reason({ quote: "\u03C3\u03BF\u03C6\u03BF\u03C2" })], text));
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    expect(marks().map((mark) => mark.textContent)).toEqual([
+      "\u03A3\u039F\u03A6\u039F\u03A3",
+    ]);
+    assertTranslationIntact(text);
   });
 
   it("shows a not-found note without highlighting when the quote is absent", () => {
@@ -167,9 +265,39 @@ describe("ReviewPage flag evidence", () => {
     expect(marks()).toEqual([]);
   });
 
+  it("highlights the stray form and names the expected bible form", () => {
+    const text = "The old master Daiyu Lin arrived.";
+    renderRow(
+      segmentWith(
+        [
+          reason({
+            source: "deterministic",
+            code: "bible_name_stray",
+            severity: "blocking",
+            detail: "bible",
+            expected: "Lin Daiyu",
+            quote: "Daiyu Lin",
+          }),
+        ],
+        text,
+      ),
+    );
+    const chip = evidenceChip(/Bible name stray - Expected: Lin Daiyu/);
+    fireEvent.click(chip);
+
+    expect(marks().map((mark) => mark.textContent)).toEqual(["Daiyu Lin"]);
+    assertTranslationIntact(text);
+    const note = screen.getByText("Flag evidence").closest("div");
+    expect(note?.textContent).toContain('"Daiyu Lin"');
+    expect(note?.textContent).toContain("Expected: Lin Daiyu");
+    expect(screen.queryByText(/Quote not found in the translation/)).toBeNull();
+  });
+
   it("activates on keyboard focus and clears on Escape or blur", () => {
     renderRow(segmentWith([reason({ quote: "old master" })]));
     const chip = evidenceChip(/Judge issue \(major\): accuracy/);
+    expect(chip.tagName).toBe("BUTTON");
+    expect(chip.getAttribute("type")).toBe("button");
 
     fireEvent.focus(chip);
     expect(marks()).toHaveLength(1);
@@ -193,6 +321,74 @@ describe("ReviewPage flag evidence", () => {
 
     fireEvent.mouseLeave(chip);
     expect(marks()).toEqual([]);
+  });
+
+  it("keeps evidence on pointer leave while the chip is focused", () => {
+    renderRow(segmentWith([reason({ quote: "old master" })]));
+    const chip = evidenceChip(/Judge issue \(major\): accuracy/);
+
+    fireEvent.click(chip);
+    expect(marks()).toHaveLength(1);
+
+    fireEvent.mouseLeave(chip);
+    expect(marks()).toHaveLength(1);
+
+    fireEvent.blur(chip);
+    expect(marks()).toEqual([]);
+  });
+
+  it("returns to the focused chip after leaving a hovered sibling", () => {
+    renderRow(
+      segmentWith([
+        reason({ detail: "accuracy", quote: "old master" }),
+        reason({ detail: "terminology", quote: "pavilion" }),
+      ]),
+    );
+    const first = evidenceChip(/Judge issue \(major\): accuracy/);
+    const second = evidenceChip(/Judge issue \(major\): terminology/);
+
+    fireEvent.focus(first);
+    expect(marks().map((mark) => mark.textContent)).toEqual(["old master"]);
+
+    fireEvent.mouseEnter(second);
+    expect(marks().map((mark) => mark.textContent)).toEqual(["pavilion"]);
+
+    fireEvent.mouseLeave(second);
+    expect(marks().map((mark) => mark.textContent)).toEqual(["old master"]);
+  });
+
+  it("activates a reason without quote or expected without an empty note", () => {
+    renderRow(
+      segmentWith([
+        reason({
+          source: "status",
+          code: "status_flagged",
+          severity: "warning",
+          detail: "quality checks",
+        }),
+      ]),
+    );
+    const chip = evidenceChip("Translation flagged");
+    fireEvent.click(chip);
+
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(marks()).toEqual([]);
+    expect(screen.queryByText("Flag evidence")).toBeNull();
+    const live = document.querySelector('[aria-live="polite"]');
+    expect(live?.textContent).toBe("");
+  });
+
+  it("never highlights the source column", () => {
+    const segment = segmentWith([reason({ quote: "old master" })], "old master in translation");
+    segment.source_text = "old master in source";
+    renderRow(segment);
+    fireEvent.click(evidenceChip(/Judge issue \(major\): accuracy/));
+
+    const sourceCell = screen.getByText("old master in source").closest("td");
+    expect(sourceCell).not.toBeNull();
+    expect(sourceCell?.querySelector("mark")).toBeNull();
+    const translationCell = translationParagraph("old master in source").closest("td");
+    expect(translationCell?.querySelectorAll("mark")).toHaveLength(1);
   });
 
   it("ignores a reason targeting another segment", () => {
