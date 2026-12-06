@@ -48,6 +48,7 @@ from factory.languages import (
     chinese_to_int,
     form_uses_spaces,
     get_profile,
+    normalize_language_code,
     ratio_bounds_registry,
     roman_to_int,
 )
@@ -310,6 +311,13 @@ def check_ratio(
     """
     registry = RATIO_BOUNDS if ratio_bounds is None else ratio_bounds
     calibrated = registry.get((source_language, target_language))
+    if calibrated is None:
+        normalized_key = (
+            normalize_language_code(source_language),
+            normalize_language_code(target_language),
+        )
+        if normalized_key != (source_language, target_language):
+            calibrated = registry.get(normalized_key)
     source_profile = get_profile(source_language)
     target_profile = get_profile(target_language)
     ratio_rules = target_profile.qa.ratio
@@ -648,8 +656,9 @@ def check_numbers(
 
     Repli sûr (contrat QA, pas de règle de langue dans ce module) :
 
-    - marqueurs d'**approximation/idiome** du profil source (十几, 约三百,
-      九十年代) : le numéral n'est pas une quantité exacte — ignoré ;
+    - marqueurs d'**approximation/idiome/ordinal** du profil source (十几,
+      约三百, 九十年代, 第三十年) : le numéral n'est pas une quantité exacte
+      (ou la cible peut l'écrire en lettres) — ignoré ;
     - **unités** convertibles du profil source (三千里 → 3 000 ou 1 500) : la
       valeur brute **ou** convertie satisfait ;
     - cible sans profil (`other`) : contrôle **inerte** (aucun lexique de

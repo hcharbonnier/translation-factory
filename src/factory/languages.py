@@ -322,6 +322,8 @@ _EN_NAME_STOPWORDS: frozenset[str] = frozenset(
 #: Marqueurs d'approximation/idiome **sources** : un numéral qui les jouxte ne
 #: porte pas une quantité exacte (十几 ≈ « une dizaine », 三百多 ≈ « plus de
 #: trois cents », 约三百 ≈ « environ trois cents », 九十年代 ≈ « les années 90 »).
+#: Les ordinaux (第…) relèvent du même repli : une cible peut les rendre en
+#: toutes lettres (« la vingtième année ») sans chiffre — jamais de faux positif.
 #: Data du profil `zh` ; jamais une liste dans le contrôle générique.
 _ZH_NUMBER_SKIPPABLE_MARKERS: tuple[str, ...] = (
     "几",
@@ -337,6 +339,7 @@ _ZH_NUMBER_SKIPPABLE_MARKERS: tuple[str, ...] = (
     "前後",
     "来",
     "來",
+    "第",
     "年代",
     "世纪",
     "世紀",
