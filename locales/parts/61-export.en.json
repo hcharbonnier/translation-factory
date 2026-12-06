@@ -70,6 +70,11 @@
       "context": "Summary line of the last export block: how many chapters and paragraphs the exported files contain; {chapters} and {segments} are numbers.",
       "help": "stage.export"
     },
+    "export.no_artifacts": {
+      "text": "No downloadable file for this export yet.",
+      "context": "Note shown in the last export block when the job is finished or failed but exposes no artifact identifier, so no download link can be rendered.",
+      "help": "stage.export"
+    },
     "export.empty": {
       "text": "No export yet.",
       "context": "Empty-state text shown on the export screen when the work has never been exported.",

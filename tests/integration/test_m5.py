@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -231,6 +232,33 @@ async def test_export_jsonl_alignment(db_setup) -> None:
     assert all(r["target"] for r in titles)
 
 
+async def test_temporal_export_summary_exposes_artifact_ids(db_setup) -> None:
+    """L'activite Temporal expose les memes identifiants d'artefact que la webui."""
+    from factory.llm.artifacts import artifact_id
+    from factory.temporal import deps as deps_mod
+    from factory.temporal.activities.export import ExportSummary, export_activity
+
+    tmp_path, factory = db_setup
+    artifacts_dir = tmp_path / "temporal-art"
+
+    async def gateway_factory(run_id: str) -> Any:
+        raise AssertionError(f"l'export ne doit pas appeler le LLM ({run_id})")
+
+    deps_mod.init_deps(
+        deps_mod.Deps(
+            settings=_settings(artifacts_dir),
+            sessions=factory,
+            gateway_factory=gateway_factory,
+        )
+    )
+    summary = await export_activity("w1")
+    assert isinstance(summary, ExportSummary)
+    assert summary.chapter_count >= 1
+    assert summary.epub_artifact == artifact_id(summary.epub_path, artifacts_dir)
+    assert summary.jsonl_artifact == artifact_id(summary.jsonl_path, artifacts_dir)
+    assert summary.epub_artifact and summary.jsonl_artifact
+
+
 async def test_export_title_segment_heading(db_setup) -> None:
     """E-4 : le segment `title` traduit devient le titre du chapitre (h1)."""
     tmp_path, factory = db_setup
@@ -245,6 +273,36 @@ async def test_export_title_segment_heading(db_setup) -> None:
     # (le <title> du document porte le même intitulé, par design).
     assert "<h1>Il Vint.</h1>" in ch1
     assert "<p>Il Vint.</p>" not in ch1
+
+
+async def test_export_refuses_title_only_work(db_setup) -> None:
+    """Un chapitre dont seul le titre est traduit ne rend aucun contenu : refus.
+
+    La condition porte sur les chapitres **rendus** (au moins un segment de corps
+    final), pas sur la seule presence de lignes de titre dans le JSONL.
+    """
+    from sqlalchemy import delete, select
+
+    from factory.db.orm import Segment as SegmentRow
+    from factory.db.orm import Translation as TranslationRow
+
+    tmp_path, factory = db_setup
+    out = tmp_path / "export_title_only"
+    async with factory() as session:
+        body_ids = (
+            await session.execute(select(SegmentRow.id).where(SegmentRow.type != "title"))
+        ).scalars().all()
+        assert body_ids
+        await session.execute(
+            delete(TranslationRow).where(TranslationRow.segment_id.in_(body_ids))
+        )
+        await session.commit()
+    async with factory() as session:
+        with pytest.raises(ValueError, match="Translate"):
+            await build_epub(session, "w1", out)
+    assert not out.exists(), "l'echec ne cree meme pas le repertoire de sortie"
+    assert not (out / "w1.epub").exists()
+    assert not (out / "w1.jsonl").exists()
 
 
 async def test_export_toc_hierarchical(db_setup) -> None:

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from ebooklib import epub
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
@@ -312,6 +312,15 @@ async def build_epub(
     fine) : un palier par chapitre, puis `notes`, `glossaire` et `écriture`.
     `notes` (E-5) ajoute l'annexe « Notes » (paratexte retiré à l'ingestion,
     non traduit) — absente de l'EPUB si aucune note n'a été enregistrée.
+
+    Précondition : une œuvre sans aucun chapitre rendu dans l'EPUB n'est
+    **jamais** exportée. Un chapitre ne compte que s'il porte au moins un
+    segment de corps final (`accepted`/`flagged`) hors titre : un chapitre dont
+    seul le titre est traduit reste vide (l'EPUB n'a pas de contenu, le JSONL
+    n'aurait que des lignes de titre). L'échec se produit avant toute écriture :
+    les fichiers d'une exportation précédente restent intacts (une exportation
+    vide ne détruit pas un résultat valide). Le message nomme l'action à
+    relancer et, le cas échéant, la cause (`stale`).
     """
     work = await persist.load_work(session, work_id)
     if work is None:
@@ -398,6 +407,29 @@ async def build_epub(
             chapter_items.append((ch.index, item))
             chapter_count += 1
         await _report(progress, "chapitres", done, len(chapters), f"chapitre {ch.index}")
+
+    # Précondition d'export : zéro chapitre final = échec explicite, **avant**
+    # toute écriture (une sortie vide ne remplace jamais une exportation
+    # valide précédente). Le glossaire seul ne fait pas une œuvre exportable.
+    if chapter_count == 0:
+        stale_count = int(
+            (
+                await session.execute(
+                    select(func.count())
+                    .select_from(Chapter)
+                    .where(Chapter.work_id == work_id, Chapter.status == "stale")
+                )
+            ).scalar_one()
+        )
+        cause = (
+            f" ({stale_count} chapitre(s) stale : relancer la traduction)"
+            if stale_count
+            else ""
+        )
+        raise ValueError(
+            f"aucune traduction finale a exporter pour {work_id} : "
+            f"lancer l'etape Translate avant l'Export{cause}"
+        )
 
     if notes:
         await _report(progress, "notes", 0, 1)

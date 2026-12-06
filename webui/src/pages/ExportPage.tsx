@@ -10,6 +10,9 @@ import { HelpField, HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
 import { Button, Checkbox, Chip, EmptyState, Panel, TextInput, cn } from "../ui";
 
+/** Etats d'un job encore en cours (polling de repli si l'evenement SSE est manque). */
+const EXPORT_ACTIVE = new Set(["pending", "running", "paused", "stopping"]);
+
 function DownloadLink({ children, topic, href }: { children: string; topic: string; href: string }) {
   return (
     <a
@@ -36,6 +39,13 @@ export function ExportPage() {
   const work = useQuery({
     queryKey: workQueryKey(workId),
     queryFn: () => api<WorkDetail>(`/works/${workId}`),
+    // Repli au polling tant que le dernier job d'export n'est pas terminal :
+    // les liens de telechargement ne dependent pas du seul evenement SSE.
+    refetchInterval: (query) => {
+      const exportJobs = (query.state.data?.jobs ?? []).filter((j) => j.stage === "export");
+      const latest = exportJobs[exportJobs.length - 1];
+      return latest && EXPORT_ACTIVE.has(latest.status) ? 4000 : false;
+    },
   });
 
   const exportJob = useMutation({
@@ -57,6 +67,20 @@ export function ExportPage() {
 
   const exportJobs = (work.data?.jobs ?? []).filter((j) => j.stage === "export");
   const lastExport = exportJobs[exportJobs.length - 1];
+  // Un lien de telechargement n'est rendu que pour un identifiant non vide :
+  // un export sans artefact (echec, sortie vide) affiche une note explicite.
+  const exportResult = lastExport?.result ?? null;
+  const epubArtifact =
+    exportResult && typeof exportResult.epub_artifact === "string"
+      ? exportResult.epub_artifact
+      : "";
+  const jsonlArtifact =
+    exportResult && typeof exportResult.jsonl_artifact === "string"
+      ? exportResult.jsonl_artifact
+      : "";
+  const hasArtifacts = epubArtifact !== "" || jsonlArtifact !== "";
+  const exportTerminal =
+    lastExport?.status === "done" || lastExport?.status === "failed";
 
   return (
     <WorkLayout>
@@ -137,18 +161,16 @@ export function ExportPage() {
             </div>
             {lastExport.result && (
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <DownloadLink
-                  topic="export.epub"
-                  href={`/api/artifacts/${String(lastExport.result.epub_artifact ?? "")}`}
-                >
-                  {t("export.btn.download_epub")}
-                </DownloadLink>
-                <DownloadLink
-                  topic="export.jsonl"
-                  href={`/api/artifacts/${String(lastExport.result.jsonl_artifact ?? "")}`}
-                >
-                  {t("export.btn.download_jsonl")}
-                </DownloadLink>
+                {epubArtifact !== "" && (
+                  <DownloadLink topic="export.epub" href={`/api/artifacts/${epubArtifact}`}>
+                    {t("export.btn.download_epub")}
+                  </DownloadLink>
+                )}
+                {jsonlArtifact !== "" && (
+                  <DownloadLink topic="export.jsonl" href={`/api/artifacts/${jsonlArtifact}`}>
+                    {t("export.btn.download_jsonl")}
+                  </DownloadLink>
+                )}
                 <span className="text-xs text-ink-mute">
                   {t("export.result_counts", {
                     chapters: String(lastExport.result.chapter_count ?? "?"),
@@ -156,6 +178,9 @@ export function ExportPage() {
                   })}
                 </span>
               </div>
+            )}
+            {!hasArtifacts && exportTerminal && (
+              <p className="mt-2 text-xs text-ink-mute">{t("export.no_artifacts")}</p>
             )}
             {lastExport.error && <p className="mt-2 text-xs text-danger">{lastExport.error}</p>}
           </div>

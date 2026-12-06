@@ -14,11 +14,14 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from factory.config import Settings
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
+from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.db.orm import Translation
@@ -181,6 +184,43 @@ async def test_export_stage_exposes_pause_points(engine, tmp_path: Path) -> None
     result = await run_export_stage(ctx)
     assert checkpoints, "l'export consulte la pause/arrêt à chaque chapitre écrit"
     assert result["epub_path"]
+    assert result["epub_artifact"]
+    assert result["jsonl_artifact"]
+
+
+async def test_export_stage_refuses_empty_export(
+    engine, tmp_path: Path
+) -> None:
+    """Zero chapitre final : echec explicite, aucune ecriture (pas d'ecrasement)."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await _seed_work(session_factory)
+    # Cause du cas mesure : tous les chapitres sont `stale` (invalidation delta).
+    async with session_factory() as session:
+        await session.execute(
+            update(ChapterRow).where(ChapterRow.work_id == "w-cp").values(status="stale")
+        )
+        await session.commit()
+    ctx = _ctx(session_factory, tmp_path, [], params={"glossary": True})
+    out = tmp_path / "art" / "export"
+    with pytest.raises(ValueError) as raised:
+        await run_export_stage(ctx)
+    message = str(raised.value)
+    assert "Translate" in message
+    assert "stale" in message
+    assert not out.exists(), "l'echec ne cree meme pas le repertoire de sortie"
+    assert not (out / "w-cp.epub").exists()
+    assert not (out / "w-cp.jsonl").exists()
+
+    # Une exportation valide anterieure n'est jamais detruite par une sortie vide.
+    out.mkdir(parents=True, exist_ok=True)
+    epub = out / "w-cp.epub"
+    jsonl = out / "w-cp.jsonl"
+    epub.write_bytes(b"valid-epub")
+    jsonl.write_text("valid-jsonl\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        await run_export_stage(ctx)
+    assert epub.read_bytes() == b"valid-epub"
+    assert jsonl.read_text(encoding="utf-8") == "valid-jsonl\n"
 
 
 async def test_bench_stage_exposes_pause_points(engine, tmp_path: Path) -> None:
