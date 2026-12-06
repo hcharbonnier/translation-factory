@@ -33,6 +33,7 @@ const SNAPSHOT = {
         elapsed_ms: 1500,
         thinking: true,
         status: "running",
+        llm_call_id: null,
       },
       {
         id: "call-2",
@@ -44,6 +45,7 @@ const SNAPSHOT = {
         elapsed_ms: 300,
         thinking: false,
         status: "rate_limited",
+        llm_call_id: null,
       },
     ],
     completed: [],
@@ -106,6 +108,7 @@ const DETAIL = {
     model: "m/one",
     messages: [{ role: "user", content: "bonjour" }],
     temperature: 0,
+    stream: true,
   },
   request_bytes: 128,
   response_payload: null,
@@ -147,6 +150,7 @@ const ALL_STATUSES = {
         elapsed_ms: 100,
         thinking: false,
         status,
+        llm_call_id: null,
       }),
     ),
     completed: [],
@@ -172,6 +176,7 @@ const RUNNING_CALL = {
   elapsed_ms: 1500,
   thinking: true,
   status: "running",
+  llm_call_id: null,
 };
 
 function liveSnapshot(llm: {
@@ -783,5 +788,104 @@ describe("LiveHud", () => {
     await client.refetchQueries({ queryKey: ["live"] });
     await waitFor(() => expect(within(llmDialog()).getAllByText("running")).toHaveLength(7));
     expect(lookups()).toHaveLength(7);
+  });
+
+  it("ouvre un appel termine via son identifiant persiste, pas son UUID", async () => {
+    let body: unknown = liveSnapshot({
+      count: 1,
+      calls: [RUNNING_CALL],
+      completed: [],
+    });
+    const completed = {
+      ...RUNNING_CALL,
+      status: "ok",
+      elapsed_ms: 2000,
+      llm_call_id: 123,
+    };
+    const fetchMock = mockLive(() => body, DETAIL, {
+      "123": { ...DETAIL, id: "123", status: "ok" },
+    });
+    const client = makeClient();
+    render(wrap(<LiveHud />, client));
+
+    fireEvent.click(await screen.findByRole("button", { name: /1 LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    body = liveSnapshot({ count: 0, calls: [], completed: [completed] });
+    await client.refetchQueries({ queryKey: ["live"] });
+    await waitFor(() => expect(within(llmDialog()).getByText("ok")).toBeTruthy());
+
+    fireEvent.click(within(llmDialog()).getByRole("button", { name: /Open LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM request" });
+
+    const paths = fetchMock.mock.calls.map(([input]) => pathOf(input));
+    expect(paths).toContain("/api/live/llm/123");
+    expect(paths).not.toContain("/api/live/llm/call-1");
+  });
+
+  it("colore les jetons JSON et retourne a la ligne dans les deux blocs", async () => {
+    const withResponse = {
+      ...DETAIL,
+      response_payload: { ok: true, message: "fine", count: 2, extra: null },
+      response_bytes: 32,
+    };
+    mockLive(SNAPSHOT, withResponse);
+    render(wrap(<LiveHud />));
+
+    fireEvent.click(await screen.findByRole("button", { name: /2 LLM request/ }));
+    const hud = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+    fireEvent.click(
+      within(hud).getByRole("button", {
+        name: /Open LLM request translator on m\/one/,
+      }),
+    );
+
+    const detail = await screen.findByRole("dialog", { name: "LLM request" });
+    await within(detail).findByText("Response");
+
+    const blocks = Array.from(detail.querySelectorAll("pre"));
+    expect(blocks).toHaveLength(2);
+    for (const block of blocks) {
+      // Retour a la ligne doux : pas de defilement horizontal force.
+      expect(block.className).toContain("whitespace-pre-wrap");
+      expect(block.className).toContain("[overflow-wrap:anywhere]");
+      expect(block.className).toContain("max-h-80");
+    }
+
+    const request = blocks[0];
+    expect(request.querySelectorAll('[data-json-token="key"]').length).toBeGreaterThan(0);
+    expect(request.querySelectorAll('[data-json-token="string"]').length).toBeGreaterThan(0);
+    expect(request.querySelectorAll('[data-json-token="number"]').length).toBeGreaterThan(0);
+    expect(request.querySelectorAll('[data-json-token="boolean"]').length).toBeGreaterThan(0);
+    expect(request.querySelectorAll('[data-json-token="punctuation"]').length).toBeGreaterThan(0);
+    expect(request.textContent).toContain('"content": "bonjour"');
+
+    const response = blocks[1];
+    expect(response.querySelectorAll('[data-json-token="key"]').length).toBeGreaterThan(0);
+    expect(response.querySelectorAll('[data-json-token="null"]').length).toBeGreaterThan(0);
+    expect(response.textContent).toContain('"message": "fine"');
+  });
+
+  it("resout une ligne evincee via son identifiant persiste dans la boucle de repli", async () => {
+    let body: unknown = liveSnapshot({
+      count: 1,
+      calls: [{ ...RUNNING_CALL, llm_call_id: 456 }],
+      completed: [],
+    });
+    const fetchMock = mockLive(() => body);
+    const client = makeClient();
+    render(wrap(<LiveHud />, client));
+
+    fireEvent.click(await screen.findByRole("button", { name: /1 LLM request/ }));
+    await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    body = liveSnapshot({ count: 0, calls: [], completed: [] });
+    await client.refetchQueries({ queryKey: ["live"] });
+
+    const lookups = () =>
+      fetchMock.mock.calls
+        .map(([input]) => pathOf(input))
+        .filter((path) => path.startsWith("/api/live/llm/"));
+    await waitFor(() => expect(lookups()).toEqual(["/api/live/llm/456"]));
   });
 });

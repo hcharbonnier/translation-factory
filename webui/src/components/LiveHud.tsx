@@ -14,6 +14,7 @@ import {
 } from "../api";
 import { useI18n } from "../i18n";
 import { Chip, cn, JOB_STATUS_KEYS, LLM_CALL_STATUS_KEYS, StatusPill } from "../ui";
+import { JsonBlock } from "./JsonBlock";
 
 /** Intervalle de rafraichissement des compteurs (fenetre visible uniquement). */
 const IDLE_POLL_MS = 4000;
@@ -72,6 +73,15 @@ function mergeRetained(
 
 function asNumber(value: number | null | undefined): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * Identifiant de detail prefere : le numero persiste `llm_calls.id` quand il est
+ * connu, sinon le jeton du registre process-local. Une entree evincee du cache
+ * reste ainsi resolvable via la table, meme si son UUID n'y correspond a rien.
+ */
+function detailLookupId(call: LiveLlmCall): number | string {
+  return call.llm_call_id ?? call.id;
 }
 
 function formatDuration(ms: number, locale: string): string {
@@ -224,9 +234,7 @@ function LlmCallDetailBody({
                       : t("hud.detail.copy")}
                 </button>
               </div>
-              <pre className="ui-scroll max-h-80 overflow-auto rounded-control border border-line bg-surface-2 p-3 text-xs text-ink-soft">
-                <code>{request}</code>
-              </pre>
+              <JsonBlock source={request} />
             </section>
           )}
 
@@ -235,9 +243,7 @@ function LlmCallDetailBody({
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-soft">
                 {t("hud.detail.response")}
               </h3>
-              <pre className="ui-scroll max-h-80 overflow-auto rounded-control border border-line bg-surface-2 p-3 text-xs text-ink-soft">
-                <code>{response}</code>
-              </pre>
+              <JsonBlock source={response} />
             </section>
           )}
 
@@ -303,8 +309,11 @@ export function LiveHud() {
   });
 
   const detail = useQuery({
-    queryKey: ["live", "llm", selectedCall?.id ?? ""],
-    queryFn: () => api<LiveLlmCallDetail>(`/live/llm/${encodeURIComponent(selectedCall!.id)}`),
+    queryKey: ["live", "llm", selectedCall ? detailLookupId(selectedCall) : ""],
+    queryFn: () =>
+      api<LiveLlmCallDetail>(
+        `/live/llm/${encodeURIComponent(String(detailLookupId(selectedCall!)))}`,
+      ),
     enabled: selectedCall !== null,
     retry: false,
     staleTime: 1000,
@@ -355,7 +364,7 @@ export function LiveHud() {
     const candidates = retainedCalls
       .filter(
         (row) =>
-          !resolvedFallbacks.current.has(row.id) &&
+          !resolvedFallbacks.current.has(String(detailLookupId(row))) &&
           !liveIds.has(row.id) &&
           !completedIds.has(row.id) &&
           isInflightStatus(row.status),
@@ -365,13 +374,13 @@ export function LiveHud() {
     // Un seul lot par poll : la mise a jour d'etat issue de la reponse ne
     // declenche pas un second lot avant le fetch suivant.
     fallbackPoll.current = data;
-    for (const row of candidates) resolvedFallbacks.current.add(row.id);
+    for (const row of candidates) resolvedFallbacks.current.add(String(detailLookupId(row)));
     const session = dialogSession.current;
     void Promise.all(
       candidates.map(async (row) => {
         try {
           const detail = await api<LiveLlmCallDetail>(
-            `/live/llm/${encodeURIComponent(row.id)}`,
+            `/live/llm/${encodeURIComponent(String(detailLookupId(row)))}`,
           );
           return {
             id: row.id,

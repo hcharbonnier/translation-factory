@@ -307,6 +307,7 @@ def snapshot() -> list[dict[str, Any]]:
                 "status": entry.status,
                 "started_at": entry.started_at.isoformat(),
                 "elapsed_ms": max(0, int((now - entry.started_monotonic) * 1000)),
+                "llm_call_id": entry.llm_call_id,
             }
             for entry in entries
         ]
@@ -354,6 +355,7 @@ def completed_snapshot() -> list[dict[str, Any]]:
                     "status": entry.status,
                     "started_at": entry.started_at.isoformat(),
                     "elapsed_ms": max(0, int((ended - entry.started_monotonic) * 1000)),
+                    "llm_call_id": entry.llm_call_id,
                 }
             )
         return rows
