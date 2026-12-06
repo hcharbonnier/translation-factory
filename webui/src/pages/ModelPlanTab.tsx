@@ -1,0 +1,596 @@
+/** Plan de modeles guide par slots (espace admin Modeles).
+ *
+ * L'operateur designe **un modele par slot** ; le systeme propage ce modele aux
+ * roles du slot. Aucun preset et aucune derivation automatique : un plan neuf
+ * est vide. Enregistrer (PUT) est inerte ; appliquer (POST) ecrit les roles et
+ * invalide le cache des roles qui changent. Les surcharges par role sont une
+ * porte de sortie : un role surcharge est ignore par l'application.
+ */
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import {
+  api,
+  type LlmBackendInfo,
+  type LlmCatalog,
+  type LlmCatalogModel,
+  type LlmRoleImpact,
+  type ModelPlan,
+  type ModelPlanApply,
+  type ModelPlanInput,
+  type ModelPlanRole,
+  type ModelPlanSelection,
+  type ModelPlanSlot,
+  type ModelPlanWarning,
+  type ReasoningCompatibility,
+} from "../api";
+import { useConfirm, HelpNote } from "../help";
+import { useI18n } from "../i18n";
+import {
+  Button,
+  Checkbox,
+  Chip,
+  Collapsible,
+  Field,
+  Panel,
+  Select,
+  Table,
+  TD,
+  TH,
+  TR,
+  TEmpty,
+  Toolbar,
+} from "../ui";
+
+const PLAN_QUERY_KEY = ["model-plan"];
+
+function choiceValue(selection: ModelPlanSelection | null): string {
+  return selection ? `${selection.backend_id}:${selection.model}` : "";
+}
+
+function decodeChoice(value: string): ModelPlanSelection | null {
+  if (!value) return null;
+  const split = value.indexOf(":");
+  if (split === -1) return null;
+  return { backend_id: value.slice(0, split), model: value.slice(split + 1) };
+}
+
+function compatibilityTone(compat: ReasoningCompatibility): "ok" | "warn" | "danger" {
+  if (compat.status === "compatible") return "ok";
+  if (compat.status === "indicative") return "warn";
+  return "danger";
+}
+
+function compatibilityBadgeKey(compat: ReasoningCompatibility): string {
+  if (compat.status === "compatible") return "models.models.compat.badge_compatible";
+  if (compat.status === "indicative") return "models.models.compat.badge_indicative";
+  return "models.models.compat.badge_incompatible";
+}
+
+export function ModelPlanTab({
+  canWrite,
+  onError,
+  onOpenRoles,
+}: {
+  canWrite: boolean;
+  onError: (message: string | null) => void;
+  onOpenRoles: () => void;
+}) {
+  const { t, label } = useI18n();
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+
+  const plan = useQuery({
+    queryKey: PLAN_QUERY_KEY,
+    queryFn: () => api<ModelPlan>("/llm/model-plan"),
+  });
+  const backends = useQuery({
+    queryKey: ["llm-backends"],
+    queryFn: () => api<LlmBackendInfo[]>("/llm/backends"),
+  });
+  const catalog = useQuery({
+    queryKey: ["llm-catalog"],
+    queryFn: () => api<LlmCatalog>("/llm/catalog"),
+  });
+
+  /** Selection locale, initialisee depuis le plan persiste (vide au depart). */
+  const [selections, setSelections] = useState<Record<string, ModelPlanSelection | null>>({});
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [dirty, setDirty] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [applyResult, setApplyResult] = useState<ModelPlanApply | null>(null);
+
+  // Le plan persiste est la reference : un refetch (apres save/apply) remet les
+  // selections locales a jour. Les changements locaux ne declenchent pas de
+  // requete, donc l'effet ne s'execute qu'a un vrai changement de donnees.
+  useEffect(() => {
+    if (!plan.data) return;
+    const next: Record<string, ModelPlanSelection | null> = {};
+    for (const slot of plan.data.slots) {
+      next[slot.id] = slot.selected
+        ? { backend_id: slot.selected.backend_id, model: slot.selected.model }
+        : null;
+    }
+    setSelections(next);
+    setOverrides({ ...plan.data.overrides });
+    setDirty(false);
+  }, [plan.data]);
+
+  const invalidateAfterApply = () => {
+    void queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: ["llm-roles"] });
+    void queryClient.invalidateQueries({ queryKey: ["llm-config"] });
+  };
+
+  const save = useMutation({
+    mutationFn: (body: ModelPlanInput) =>
+      api<ModelPlan>("/llm/model-plan", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(PLAN_QUERY_KEY, data);
+      setDirty(false);
+      setSaved(true);
+      onError(null);
+    },
+    onError: (err) => onError(err instanceof Error ? err.message : t("models.error")),
+  });
+
+  const apply = useMutation({
+    mutationFn: () => api<ModelPlanApply>("/llm/model-plan/apply", { method: "POST" }),
+    onSuccess: (data) => {
+      setApplyResult(data);
+      onError(null);
+      invalidateAfterApply();
+    },
+    onError: (err) => onError(err instanceof Error ? err.message : t("models.error")),
+  });
+
+  const backendName = (id: string | null): string =>
+    id ? (backends.data ?? []).find((backend) => backend.id === id)?.name ?? id : "-";
+
+  const modelLabel = (backendId: string | null, model: string | null): string =>
+    model ? `${backendName(backendId)} - ${model}` : t("models.plan.role.unassigned");
+
+  const catalogModels: LlmCatalogModel[] = catalog.data?.models ?? [];
+
+  function catalogEntry(selection: ModelPlanSelection | null): LlmCatalogModel | undefined {
+    if (!selection) return undefined;
+    return catalogModels.find(
+      (entry) =>
+        entry.backend_id === selection.backend_id && entry.model_name === selection.model,
+    );
+  }
+
+  function slotChoices(selection: ModelPlanSelection | null): { value: string; label: string }[] {
+    const choices = catalogModels
+      .map((entry) => ({
+        value: `${entry.backend_id}:${entry.model_name}`,
+        label: `${backendName(entry.backend_id)} - ${entry.model_name}`,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    const current = choiceValue(selection);
+    if (current && !choices.some((choice) => choice.value === current) && selection) {
+      choices.unshift({
+        value: current,
+        label: t("models.plan.unavailable_option", {
+          label: `${backendName(selection.backend_id)} - ${selection.model}`,
+        }),
+      });
+    }
+    return choices;
+  }
+
+  function selectionInfo(slot: ModelPlanSlot): ModelPlanSelection | null {
+    return selections[slot.id] ?? null;
+  }
+
+  function updateSelection(slotId: string, value: string) {
+    setSelections({ ...selections, [slotId]: decodeChoice(value) });
+    setDirty(true);
+    setSaved(false);
+    setApplyResult(null);
+    onError(null);
+  }
+
+  function updateOverride(role: string, checked: boolean) {
+    setOverrides({ ...overrides, [role]: checked });
+    setDirty(true);
+    setSaved(false);
+    setApplyResult(null);
+    onError(null);
+  }
+
+  function submitSave() {
+    if (!plan.data) return;
+    const body: ModelPlanInput = {
+      slots: Object.fromEntries(
+        plan.data.slots.map((slot) => [slot.id, selections[slot.id] ?? null]),
+      ),
+      overrides: Object.fromEntries(
+        Object.entries(overrides).filter(([, value]) => value),
+      ),
+    };
+    save.mutate(body);
+  }
+
+  async function submitApply() {
+    if (!plan.data || dirty) return;
+    onError(null);
+    // Pre-vol du rayon d'invalidation : l'application ecrit les roles, donc
+    // une confirmation explicite est exigee des qu'un role change reellement.
+    const targets = plan.data.roles.filter(
+      (role) =>
+        !role.overridden &&
+        !role.matches_plan &&
+        role.planned_backend_id !== null &&
+        role.planned_model !== null,
+    );
+    let impacts: LlmRoleImpact[] = [];
+    try {
+      impacts = await Promise.all(
+        targets.map((role) =>
+          api<LlmRoleImpact>(
+            `/llm/roles/${role.role}/impact?` +
+              new URLSearchParams({
+                backend_id: String(role.planned_backend_id),
+                model: String(role.planned_model),
+              }),
+          ),
+        ),
+      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t("models.error"));
+      return;
+    }
+    const changed = impacts.filter((impact) => impact.changed);
+    if (changed.length > 0) {
+      const global = changed.some((impact) => impact.global_impact);
+      const confirmed = await confirm({
+        title: t("models.plan.apply_confirm_title"),
+        message: t("models.plan.apply_confirm_message", { count: changed.length }),
+        consequences: [
+          ...(global ? [t("models.plan.apply_confirm_global")] : []),
+          ...changed.map((impact) =>
+            t("models.plan.impact_line", {
+              role: impact.role,
+              segments: impact.segments,
+              chapters: impact.chapters,
+            }),
+          ),
+        ],
+        topic: "models.impact",
+        confirmLabel: t("models.plan.apply_confirm_button"),
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    apply.mutate();
+  }
+
+  const warningsBySlot = (slotId: string): ModelPlanWarning[] =>
+    (plan.data?.warnings ?? []).filter((warning) => warning.slot_id === slotId);
+  const globalWarnings: ModelPlanWarning[] = (plan.data?.warnings ?? []).filter(
+    (warning) => warning.slot_id === null,
+  );
+
+  function WarningNote({ warning }: { warning: ModelPlanWarning }) {
+    const error = warning.severity === "error";
+    return (
+      <HelpNote tone={error ? "danger" : "warning"} className="mt-2">
+        <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+          <Chip tone={error ? "danger" : "warn"}>{t(`models.plan.severity.${warning.severity}`)}</Chip>
+          <span>{t(`models.plan.warning.${warning.code}`)}</span>
+          {warning.role && (
+            <span className="ui-mono font-normal">({warning.role})</span>
+          )}
+        </p>
+        <p className="mt-0.5 text-xs">{warning.message}</p>
+        {warning.guidance && (
+          <p className="mt-1 text-xs">
+            <span className="font-semibold">{t("models.plan.guidance")}</span>{" "}
+            {warning.guidance}
+          </p>
+        )}
+      </HelpNote>
+    );
+  }
+
+  const hasSelection = (plan.data?.slots ?? []).some(
+    (slot) => selections[slot.id] !== null && selections[slot.id] !== undefined,
+  );
+
+  if (plan.isLoading) {
+    return <p className="text-sm text-ink-mute">{t("models.plan.loading")}</p>;
+  }
+  if (plan.isError || !plan.data) {
+    return (
+      <HelpNote tone="danger">
+        <p>{t("models.plan.load_error")}</p>
+      </HelpNote>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <HelpNote topic="models.plan">
+        <p>{t("models.plan.intro")}</p>
+        <p className="mt-1">{t("models.plan.empty_note")}</p>
+      </HelpNote>
+
+      <Panel title={t("models.plan.slots_title")}>
+        <div className="space-y-4">
+          {plan.data.slots.map((slot) => {
+            const local = selectionInfo(slot);
+            const info =
+              local &&
+              slot.selected &&
+              slot.selected.backend_id === local.backend_id &&
+              slot.selected.model === local.model
+                ? slot.selected
+                : null;
+            const entry = catalogEntry(local);
+            const compat = info?.reasoning_compatibility ?? entry?.reasoning_compatibility ?? null;
+            const slotWarnings = warningsBySlot(slot.id);
+            return (
+              <section
+                key={slot.id}
+                className="rounded-control border border-line p-4"
+                aria-label={t(slot.label_key)}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-ink">{t(slot.label_key)}</h3>
+                  {slot.optional && <Chip tone="neutral">{t("models.plan.optional")}</Chip>}
+                  {slot.fallback_slot && (
+                    <span className="text-xs text-ink-mute">
+                      {t("models.plan.fallback", {
+                        slot: t(`models.plan.slot.${slot.fallback_slot}`),
+                      })}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-ink-mute">
+                  {t("models.plan.slot_roles", { roles: slot.roles.join(", ") })}
+                </p>
+                <div className="mt-2">
+                  <p className="text-xs font-medium text-ink-soft">
+                    {t("models.plan.qualities")}
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {slot.qualities.map((quality) => (
+                      <Chip key={quality} tone="neutral">
+                        {t(`models.plan.quality.${quality}`)}
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+                <div className="mt-3 max-w-xl">
+                  <Field
+                    label={t("models.plan.select_label")}
+                    hint={t("models.plan.select_hint")}
+                  >
+                    <Select
+                      aria-label={t("models.plan.select_label")}
+                      value={choiceValue(local)}
+                      disabled={!canWrite}
+                      onChange={(event) => updateSelection(slot.id, event.target.value)}
+                    >
+                      <option value="">{t("models.plan.select_placeholder")}</option>
+                      {slotChoices(local).map((choice) => (
+                        <option key={choice.value} value={choice.value}>
+                          {choice.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+                {(info || entry) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {info && (
+                      <span className="ui-mono text-xs text-ink-mute">
+                        {t("models.plan.family", {
+                          family: info.family ?? t("models.plan.unknown_family"),
+                        })}
+                      </span>
+                    )}
+                    {compat && (
+                      <Chip tone={compatibilityTone(compat)}>
+                        {t(compatibilityBadgeKey(compat))}
+                      </Chip>
+                    )}
+                  </div>
+                )}
+                {slotWarnings.map((warning) => (
+                  <WarningNote key={`${warning.code}-${warning.slot_id ?? ""}-${warning.role ?? ""}`} warning={warning} />
+                ))}
+                {slot.id === "second_chance" && plan.data.second_chance_guidance && (
+                  <p className="mt-2 text-xs text-ink-mute">
+                    <span className="font-semibold">{t("models.plan.second_chance_guidance")}</span>{" "}
+                    {plan.data.second_chance_guidance}
+                  </p>
+                )}
+              </section>
+            );
+          })}
+        </div>
+
+        {globalWarnings.length > 0 && (
+          <div className="mt-4">
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-mute">
+              {t("models.plan.warnings_title")}
+            </p>
+            {globalWarnings.map((warning) => (
+              <WarningNote key={`${warning.code}-${warning.message}`} warning={warning} />
+            ))}
+          </div>
+        )}
+
+        <Toolbar className="mt-5">
+          {canWrite && (
+            <Button
+              type="button"
+              variant="primary"
+              busy={save.isPending}
+              disabled={!dirty}
+              onClick={submitSave}
+            >
+              {label("models.action.save")}
+            </Button>
+          )}
+          {canWrite && (
+            <Button
+              type="button"
+              variant="primary"
+              busy={apply.isPending}
+              disabled={dirty || !hasSelection}
+              onClick={() => void submitApply()}
+              title={dirty ? t("models.plan.dirty_warning") : undefined}
+            >
+              {label("models.action.apply_plan")}
+            </Button>
+          )}
+        </Toolbar>
+        <p className="mt-2 text-xs text-ink-mute">{t("models.plan.save_vs_apply")}</p>
+        {dirty && (
+          <p className="mt-1 text-xs text-warn">{t("models.plan.dirty_warning")}</p>
+        )}
+        {saved && !dirty && (
+          <p className="mt-1 text-xs text-ok">{t("models.plan.saved")}</p>
+        )}
+      </Panel>
+
+      <Panel title={t("models.plan.roles_title")}>
+        <p className="mb-3 text-xs text-ink-mute">{t("models.plan.roles_hint")}</p>
+        <Table>
+          <thead>
+            <tr>
+              <TH>{t("models.plan.role.col.role")}</TH>
+              <TH>{t("models.plan.role.col.current")}</TH>
+              <TH>{t("models.plan.role.col.planned")}</TH>
+              <TH>{t("models.plan.role.col.status")}</TH>
+            </tr>
+          </thead>
+          <tbody>
+            {plan.data.roles.length === 0 ? (
+              <TEmpty colSpan={4}>-</TEmpty>
+            ) : (
+              plan.data.roles.map((role) => (
+                <RoleRow
+                  key={role.role}
+                  role={role}
+                  overridden={Boolean(overrides[role.role])}
+                  modelLabel={modelLabel}
+                />
+              ))
+            )}
+          </tbody>
+        </Table>
+
+        <Collapsible className="mt-4" summary={t("models.plan.advanced")}>
+          <p className="mb-3 text-xs text-ink-mute">{t("models.plan.advanced_hint")}</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {plan.data.roles.map((role) => (
+              <Checkbox
+                key={role.role}
+                label={
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="ui-mono text-xs">{role.role}</span>
+                    {overrides[role.role] && (
+                      <Chip tone="accent">{t("models.plan.role.overridden")}</Chip>
+                    )}
+                  </span>
+                }
+                checked={Boolean(overrides[role.role])}
+                disabled={!canWrite}
+                onChange={(event) => updateOverride(role.role, event.target.checked)}
+              />
+            ))}
+          </div>
+          <Toolbar className="mt-3">
+            <Button type="button" variant="secondary" onClick={onOpenRoles}>
+              {t("models.plan.open_role_editor")}
+            </Button>
+          </Toolbar>
+        </Collapsible>
+      </Panel>
+
+      {applyResult && (
+        <Panel title={t("models.plan.applied_title")}>
+          <p className="text-sm">
+            <span className="font-semibold">{t("models.plan.applied_roles_label")}</span>{" "}
+            {applyResult.applied_roles.length > 0
+              ? applyResult.applied_roles.join(", ")
+              : t("models.plan.none")}
+          </p>
+          <p className="mt-1 text-sm">
+            <span className="font-semibold">{t("models.plan.skipped_roles_label")}</span>{" "}
+            {applyResult.skipped_roles.length > 0
+              ? applyResult.skipped_roles.join(", ")
+              : t("models.plan.none")}
+          </p>
+          <div className="mt-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-ink-mute">
+              {t("models.plan.impacts_title")}
+            </p>
+            {applyResult.impacts.filter((impact) => impact.changed).length === 0 ? (
+              <p className="mt-1 text-xs text-ink-mute">{t("models.plan.no_impacts")}</p>
+            ) : (
+              <ul className="mt-1 list-inside list-disc text-xs text-ink-soft">
+                {applyResult.impacts
+                  .filter((impact) => impact.changed)
+                  .map((impact) => (
+                    <li key={impact.role}>
+                      {t("models.plan.impact_line", {
+                        role: impact.role,
+                        segments: impact.segments,
+                        chapters: impact.chapters,
+                      })}
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </div>
+          {applyResult.warnings.map((warning) => (
+            <WarningNote key={`${warning.code}-${warning.slot_id ?? ""}-${warning.role ?? ""}`} warning={warning} />
+          ))}
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+function RoleRow({
+  role,
+  overridden,
+  modelLabel,
+}: {
+  role: ModelPlanRole;
+  overridden: boolean;
+  modelLabel: (backendId: string | null, model: string | null) => string;
+}) {
+  const { t } = useI18n();
+  return (
+    <TR>
+      <TD className="ui-mono text-xs font-medium">{role.role}</TD>
+      <TD className="text-xs">{modelLabel(role.backend_id, role.model)}</TD>
+      <TD className="text-xs">
+        {role.planned_model
+          ? modelLabel(role.planned_backend_id, role.planned_model)
+          : t("models.plan.role.no_plan")}
+      </TD>
+      <TD>
+        {overridden ? (
+          <Chip tone="accent">{t("models.plan.role.overridden")}</Chip>
+        ) : role.matches_plan ? (
+          <Chip tone="ok">{t("models.plan.role.matches")}</Chip>
+        ) : role.planned_model ? (
+          <Chip tone="warn">{t("models.plan.role.differs")}</Chip>
+        ) : (
+          <Chip tone="neutral">{t("models.plan.role.no_plan")}</Chip>
+        )}
+      </TD>
+    </TR>
+  );
+}
+

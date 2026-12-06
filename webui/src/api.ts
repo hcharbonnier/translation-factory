@@ -674,6 +674,81 @@ export interface LlmRoleImpact {
   message: string;
 }
 
+/** Modele choisi pour un slot du plan (backend + identifiant fournisseur). */
+export interface ModelPlanSelection {
+  backend_id: string;
+  model: string;
+}
+
+/** Details d'une selection de slot (famille, disponibilite, raisonnement). */
+export interface ModelPlanSelectionInfo {
+  backend_id: string;
+  model: string;
+  family: string | null;
+  /** Le modele est-il encore enregistre et ajoute a l'instance ? */
+  available: boolean;
+  reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
+  reasoning_compatibility: ReasoningCompatibility | null;
+  /** Borne dure du raisonnement (budget_tokens) ; faux pour toggle et effort. */
+  can_bound_reasoning: boolean;
+}
+
+/** Slot de capacite du plan (fente ou l'operateur designe un modele). */
+export interface ModelPlanSlot {
+  id: string;
+  label_key: string;
+  qualities: string[];
+  roles: string[];
+  optional: boolean;
+  /** Slot de repli (seconde chance non renseignee -> translator). */
+  fallback_slot: string | null;
+  selected: ModelPlanSelectionInfo | null;
+}
+
+/** Avertissement ou erreur du plan ; `code` est stable et traduit par l'UI. */
+export interface ModelPlanWarning {
+  code: string;
+  severity: "warning" | "error";
+  slot_id: string | null;
+  role: string | null;
+  message: string;
+  guidance: string | null;
+}
+
+/** Etat d'un role vis-a-vis du plan (lecture seule). */
+export interface ModelPlanRole {
+  role: string;
+  slot_id: string;
+  overridden: boolean;
+  backend_id: string | null;
+  model: string | null;
+  planned_backend_id: string | null;
+  planned_model: string | null;
+  planned_slot_id: string | null;
+  matches_plan: boolean;
+}
+
+export interface ModelPlan {
+  slots: ModelPlanSlot[];
+  overrides: Record<string, boolean>;
+  roles: ModelPlanRole[];
+  warnings: ModelPlanWarning[];
+  second_chance_guidance: string;
+}
+
+/** Corps de `PUT /api/llm/model-plan` : remplacement autoritaire, inerte. */
+export interface ModelPlanInput {
+  slots: Record<string, ModelPlanSelection | null>;
+  overrides: Record<string, boolean>;
+}
+
+export interface ModelPlanApply {
+  applied_roles: string[];
+  skipped_roles: string[];
+  impacts: LlmRoleImpact[];
+  warnings: ModelPlanWarning[];
+}
+
 export interface LlmSettingInfo {
   key: string;
   kind: string;

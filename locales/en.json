@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-05T22:31:03.633Z",
+  "generated_at": "2026-12-06T00:46:44.481Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4869,6 +4869,371 @@
       "context": "Link on the Audit screen leading to the Models admin screen.",
       "help": "models.overview"
     },
+    "models.plan.intro": {
+      "text": "A guided, manual model plan: pick one model per capacity slot. There is no preset and no automatic derivation from the current roles.",
+      "context": "Introductory note at the top of the Model plan tab.",
+      "help": "models.plan"
+    },
+    "models.plan.empty_note": {
+      "text": "The plan starts empty on purpose: no model is preselected. Selecting a model for a slot is your explicit choice, and the plan never writes a role until you apply it.",
+      "context": "Explanation that a new model plan is empty and selection is voluntary.",
+      "help": "models.plan"
+    },
+    "models.plan.slots_title": {
+      "text": "Capacity slots",
+      "context": "Title of the panel listing the model plan slots.",
+      "help": "models.plan"
+    },
+    "models.plan.qualities": {
+      "text": "Expected qualities",
+      "context": "Label above the quality tags of a slot.",
+      "help": "models.plan"
+    },
+    "models.plan.select_label": {
+      "text": "Model",
+      "context": "Label of the per-slot model picker.",
+      "help": "models.plan"
+    },
+    "models.plan.select_hint": {
+      "text": "Only models added to the instance are listed. Pick a provider and model pair.",
+      "context": "Hint under the per-slot model picker.",
+      "help": "models.plan"
+    },
+    "models.plan.select_placeholder": {
+      "text": "Select a model",
+      "context": "Empty option of the per-slot model picker.",
+      "help": "models.plan"
+    },
+    "models.plan.optional": {
+      "text": "Optional",
+      "context": "Badge on an optional slot (second chance).",
+      "help": "models.plan"
+    },
+    "models.plan.fallback": {
+      "text": "Falls back to the {slot} slot when left empty.",
+      "context": "Note on a slot with a fallback; {slot} is the fallback slot label.",
+      "help": "models.plan"
+    },
+    "models.plan.slot_roles": {
+      "text": "Serves roles: {roles}",
+      "context": "Line listing the roles a slot drives; {roles} is a comma-separated list.",
+      "help": "models.plan"
+    },
+    "models.plan.family": {
+      "text": "Family: {family}",
+      "context": "Line showing the model family of the selected model.",
+      "help": "models.plan"
+    },
+    "models.plan.unknown_family": {
+      "text": "unknown",
+      "context": "Shown when the selected model id has no provider prefix, so no family can be derived.",
+      "help": "models.plan"
+    },
+    "models.plan.unavailable_option": {
+      "text": "{label} (unavailable)",
+      "context": "Picker option for a previously selected model that is no longer registered and active.",
+      "help": "models.plan"
+    },
+    "models.plan.warnings_title": {
+      "text": "Warnings and errors",
+      "context": "Title of the global warning section of the model plan.",
+      "help": "models.plan"
+    },
+    "models.plan.guidance": {
+      "text": "Guidance:",
+      "context": "Prefix of the guidance text attached to a warning.",
+      "help": "models.plan"
+    },
+    "models.plan.severity.warning": {
+      "text": "Warning",
+      "context": "Badge showing that a plan warning is advisory and never blocks apply.",
+      "help": "models.plan"
+    },
+    "models.plan.severity.error": {
+      "text": "Error",
+      "context": "Badge showing that a plan error blocks apply until it is fixed.",
+      "help": "models.plan"
+    },
+    "models.plan.second_chance_guidance": {
+      "text": "Second chance guidance:",
+      "context": "Prefix of the static guidance shown on the second-chance slot.",
+      "help": "models.plan"
+    },
+    "models.plan.save_vs_apply": {
+      "text": "Save stores the plan only and writes no role. Apply writes the selected models to the roles; it needs a saved plan and previews invalidation before writing.",
+      "context": "Explanation separating saving the plan from applying it to the roles.",
+      "help": "models.plan"
+    },
+    "models.plan.dirty_warning": {
+      "text": "You have unsaved changes. Save the plan before applying it.",
+      "context": "Warning shown when slot selections or overrides have not been saved yet.",
+      "help": "models.plan"
+    },
+    "models.plan.saved": {
+      "text": "Plan saved. No role was written and no translation cache was invalidated.",
+      "context": "Confirmation shown after saving the plan (inert).",
+      "help": "models.plan"
+    },
+    "models.plan.loading": {
+      "text": "Loading the model plan...",
+      "context": "Loading state of the Model plan tab.",
+      "help": "models.plan"
+    },
+    "models.plan.load_error": {
+      "text": "Could not load the model plan. Reload the page or check the server logs.",
+      "context": "Error state when the model plan cannot be read.",
+      "help": "models.plan"
+    },
+    "models.plan.roles_title": {
+      "text": "Current roles versus the plan",
+      "context": "Title of the table comparing current role assignments with the plan.",
+      "help": "models.plan"
+    },
+    "models.plan.roles_hint": {
+      "text": "A role matches the plan when its current backend and model equal the planned ones. Overridden roles are skipped by apply.",
+      "context": "Hint above the role comparison table.",
+      "help": "models.plan"
+    },
+    "models.plan.role.col.role": {
+      "text": "Role",
+      "context": "Column header: pipeline role name.",
+      "help": "models.plan"
+    },
+    "models.plan.role.col.current": {
+      "text": "Current assignment",
+      "context": "Column header: the role's current backend and model.",
+      "help": "models.plan"
+    },
+    "models.plan.role.col.planned": {
+      "text": "Planned assignment",
+      "context": "Column header: the backend and model the plan would write.",
+      "help": "models.plan"
+    },
+    "models.plan.role.col.status": {
+      "text": "Status",
+      "context": "Column header: match, difference or override state of a role.",
+      "help": "models.plan"
+    },
+    "models.plan.role.unassigned": {
+      "text": "Not assigned",
+      "context": "Shown when a role has no current model.",
+      "help": "models.plan"
+    },
+    "models.plan.role.no_plan": {
+      "text": "No planned model",
+      "context": "Shown when the plan has no selection that reaches this role.",
+      "help": "models.plan"
+    },
+    "models.plan.role.overridden": {
+      "text": "Overridden (skipped)",
+      "context": "Badge marking a role manually overridden: apply leaves it untouched.",
+      "help": "models.plan"
+    },
+    "models.plan.role.matches": {
+      "text": "Matches plan",
+      "context": "Badge marking a role whose current assignment already equals the plan.",
+      "help": "models.plan"
+    },
+    "models.plan.role.differs": {
+      "text": "Differs from plan",
+      "context": "Badge marking a role whose current assignment differs from the plan.",
+      "help": "models.plan"
+    },
+    "models.plan.advanced": {
+      "text": "Advanced settings",
+      "context": "Summary of the collapsible advanced section holding per-role overrides.",
+      "help": "models.plan"
+    },
+    "models.plan.advanced_hint": {
+      "text": "Override a role to keep a manual assignment: the plan then skips that role. Use the per-role editor for fine-grained settings.",
+      "context": "Explanation of the advanced per-role override toggles.",
+      "help": "models.plan"
+    },
+    "models.plan.open_role_editor": {
+      "text": "Open the per-role editor",
+      "context": "Button opening the existing Roles tab for detailed role settings.",
+      "help": "models.roles"
+    },
+    "models.plan.applied_title": {
+      "text": "Application result",
+      "context": "Title of the panel showing the result of applying the plan.",
+      "help": "models.plan"
+    },
+    "models.plan.applied_roles_label": {
+      "text": "Applied roles:",
+      "context": "Label before the list of roles written by apply.",
+      "help": "models.plan"
+    },
+    "models.plan.skipped_roles_label": {
+      "text": "Skipped roles (overridden):",
+      "context": "Label before the list of overridden roles skipped by apply.",
+      "help": "models.plan"
+    },
+    "models.plan.none": {
+      "text": "none",
+      "context": "Placeholder when an applied or skipped role list is empty.",
+      "help": "models.plan"
+    },
+    "models.plan.impacts_title": {
+      "text": "Invalidated cached work",
+      "context": "Title of the invalidation list in the application result.",
+      "help": "models.impact"
+    },
+    "models.plan.no_impacts": {
+      "text": "No cached work is invalidated.",
+      "context": "Shown when applying the plan changes no role spec.",
+      "help": "models.impact"
+    },
+    "models.plan.impact_line": {
+      "text": "{role}: {segments} segment(s) over {chapters} chapter(s) will be invalidated.",
+      "context": "One invalidation line in the apply confirmation and result.",
+      "help": "models.impact"
+    },
+    "models.plan.apply_confirm_title": {
+      "text": "Apply the model plan?",
+      "context": "Title of the confirmation dialog shown before applying a plan that invalidates cached work.",
+      "help": "models.impact"
+    },
+    "models.plan.apply_confirm_message": {
+      "text": "Applying the plan writes {count} role(s). The cached translations and QA produced by those roles are invalidated; re-processing is not automatic.",
+      "context": "Main message of the apply confirmation dialog; {count} is the number of changed roles.",
+      "help": "models.impact"
+    },
+    "models.plan.apply_confirm_global": {
+      "text": "The translator changes: the whole translated corpus is invalidated.",
+      "context": "Extra consequence in the apply dialog when a global-impact role changes.",
+      "help": "models.impact"
+    },
+    "models.plan.apply_confirm_button": {
+      "text": "Apply and invalidate",
+      "context": "Confirm button of the apply-invalidation dialog.",
+      "help": "models.impact"
+    },
+    "models.plan.slot.translator": {
+      "text": "Translation",
+      "context": "Label of the translator slot of the model plan.",
+      "help": "models.plan"
+    },
+    "models.plan.slot.judge": {
+      "text": "Judge, review and council",
+      "context": "Label of the judge slot of the model plan.",
+      "help": "models.plan"
+    },
+    "models.plan.slot.naming": {
+      "text": "Naming",
+      "context": "Label of the naming slot of the model plan.",
+      "help": "models.plan"
+    },
+    "models.plan.slot.utility": {
+      "text": "Utility",
+      "context": "Label of the utility slot of the model plan (extraction, summaries, analysis, chapter rules).",
+      "help": "models.plan"
+    },
+    "models.plan.slot.second_chance": {
+      "text": "Second chance",
+      "context": "Label of the optional second-chance slot of the model plan.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.translation_quality": {
+      "text": "Translation quality",
+      "context": "Expected quality of the translator slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.source_fidelity": {
+      "text": "Source fidelity",
+      "context": "Expected quality of the translator slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.long_form_consistency": {
+      "text": "Long-form consistency",
+      "context": "Expected quality of the translator slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.independent_family_from_translator": {
+      "text": "Different family from the translator",
+      "context": "Expected quality of the judge slot (avoids self-preference bias).",
+      "help": "models.plan"
+    },
+    "models.plan.quality.mqm_scoring": {
+      "text": "MQM scoring",
+      "context": "Expected quality of the judge slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.review_council": {
+      "text": "Terminology review and arbitration",
+      "context": "Expected quality of the judge slot, which also serves reviewer and council.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.editorial_naming": {
+      "text": "Editorial naming",
+      "context": "Expected quality of the naming slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.independent_family_from_judge": {
+      "text": "Different family from the judge",
+      "context": "Expected quality of the naming slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.structured_extraction": {
+      "text": "Reliable structured extraction",
+      "context": "Expected quality of the utility slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.summaries": {
+      "text": "Faithful summaries",
+      "context": "Expected quality of the utility slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.high_throughput": {
+      "text": "High throughput",
+      "context": "Expected quality of the utility slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.stronger_than_translator": {
+      "text": "Strictly stronger than the translator",
+      "context": "Expected quality of the optional second-chance slot.",
+      "help": "models.plan"
+    },
+    "models.plan.quality.distinct_model_or_family": {
+      "text": "Distinct model or family",
+      "context": "Expected quality of the optional second-chance slot.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.judge_family_matches_translator": {
+      "text": "Judge family close to the translator",
+      "context": "Title of the warning telling that judge and translator share a family.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.naming_family_matches_judge": {
+      "text": "Naming family close to the judge",
+      "context": "Title of the warning telling that naming and judge share a family.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.second_chance_matches_translator": {
+      "text": "Second chance is identical to the translator",
+      "context": "Title of the warning telling that the second-chance model equals the translator.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.second_chance_family_matches_translator": {
+      "text": "Second chance is in the translator family",
+      "context": "Title of the warning telling that the second-chance model shares the translator family.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.reasoning_toggle_unbounded": {
+      "text": "Reasoning cannot be bounded",
+      "context": "Title of the warning for a toggle-reasoning model whose level cannot be bounded.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.reasoning_incompatible": {
+      "text": "Reasoning incompatible with this role",
+      "context": "Title of the error shown when a role's kept reasoning settings cannot be honored by the selected model.",
+      "help": "models.plan"
+    },
+    "models.plan.warning.selection_unavailable": {
+      "text": "Selected model unavailable",
+      "context": "Title of the error shown when a planned model is no longer registered and active.",
+      "help": "models.plan"
+    },
     "work.drift.badge": {
       "text": "corpus out of date",
       "context": "Badge on a work whose translated corpus was produced with an out-of-date configuration.",
@@ -7091,6 +7456,11 @@
       "tech": "Roles",
       "context": "Tab of the Models screen assigning a model to each pipeline job."
     },
+    "models.tab.plan": {
+      "simple": "Build a model plan",
+      "tech": "Model plan",
+      "context": "Tab of the Models screen building a guided, manual model plan by capacity slots."
+    },
     "models.tab.settings": {
       "simple": "App settings",
       "tech": "Settings",
@@ -7100,6 +7470,11 @@
       "simple": "Save",
       "tech": "Save",
       "context": "Button saving the current form on the Models screen."
+    },
+    "models.action.apply_plan": {
+      "simple": "Apply the plan",
+      "tech": "Apply plan",
+      "context": "Button writing the saved model plan to the pipeline roles."
     },
     "models.action.add": {
       "simple": "Add",
@@ -8238,6 +8613,25 @@
         "models.backends",
         "models.roles",
         "models.settings"
+      ]
+    },
+    "models.plan": {
+      "title": "The model plan",
+      "plain": "The model plan lets you choose one model per capacity slot instead of configuring every role one by one. The plan starts empty: nothing is preselected or derived from the current roles, so selecting a model is always your explicit decision. Saving the plan changes nothing in the pipeline; applying it writes the selected models to the roles.",
+      "steps": [
+        "Read each slot's expected qualities and choose one model from the models added to the instance.",
+        "Review the warnings: family crossings, second-chance guidance and reasoning bounds are advisory, except unavailable selections and incompatible reasoning.",
+        "Save the plan: this only stores your choices and writes no role.",
+        "Check the current roles versus the plan, then apply once the invalidation preview is acceptable.",
+        "Use advanced settings to override a role manually; apply skips overridden roles."
+      ],
+      "technical": "Apply writes only the backend and model of each target role; the other role settings are kept. It previews the invalidation radius (segments and chapters) before writing and bumps the configuration version only when at least one role spec changes. Warnings never block except selection_unavailable and reasoning_incompatible.",
+      "warning": "Applying a plan that changes the translator or another used role invalidates cached translations and QA for that role. Re-processing stays manual.",
+      "related": [
+        "models.overview",
+        "models.roles",
+        "models.impact",
+        "models.thinking"
       ]
     },
     "models.backends": {
