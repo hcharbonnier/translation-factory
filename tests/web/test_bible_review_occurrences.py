@@ -38,6 +38,10 @@ LUO = "洛阳城"
 LUO_ID = entity_id("w1", LUO)
 GHOST = "孤影"
 GHOST_ID = entity_id("w1", GHOST)
+PCT = "A%B"
+PCT_ID = entity_id("w1", PCT)
+YI = "乙"
+YI_ID = entity_id("w1", YI)
 
 
 def _make_work() -> Work:
@@ -79,8 +83,16 @@ def _make_work() -> Work:
                 title="Chapitre 3",
                 segments=[seg(3, 0, "林黛玉归来。")],
             ),
+            Chapter(
+                index=4,
+                title="Chapitre 4",
+                segments=[
+                    seg(4, 0, "Le code A%B est exact."),
+                    seg(4, 1, "Le code AxB est différent."),
+                ],
+            ),
         ],
-        arcs=[Arc(index=0, chapter_start=1, chapter_end=3)],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=4)],
     )
 
 
@@ -101,6 +113,14 @@ async def _seed_corpus(factory: Any) -> None:
                     id=GHOST_ID, work_id="w1", type="character",
                     canonical_form=GHOST, first_chapter=1,
                 ),
+                EntityRow(
+                    id=PCT_ID, work_id="w1", type="character",
+                    canonical_form=PCT, first_chapter=4,
+                ),
+                EntityRow(
+                    id=YI_ID, work_id="w1", type="character",
+                    canonical_form=YI, first_chapter=1,
+                ),
                 AliasRow(entity_id=LIN_ID, alias_form=LIN, frequency=10),
                 AliasRow(entity_id=LIN_ID, alias_form="黛玉", frequency=6),
                 # Alias daté : seule la forme « 林妹妹 » du chapitre 1 est valable.
@@ -109,6 +129,9 @@ async def _seed_corpus(factory: Any) -> None:
                     from_chapter=1, to_chapter=1,
                 ),
                 AliasRow(entity_id=LUO_ID, alias_form=LUO, frequency=2),
+                # Forme contenant un joker SQL : `autoescape` doit la traiter
+                # littéralement (sinon « A%B » matcherait aussi « AxB »).
+                AliasRow(entity_id=PCT_ID, alias_form=PCT, frequency=1),
                 TermDecisionRow(
                     entity_id=LIN_ID,
                     target_form="Lin Daiyu",
@@ -116,6 +139,14 @@ async def _seed_corpus(factory: Any) -> None:
                     justification="décision humaine existante",
                     version=1,
                     auteur="human",
+                ),
+                TermDecisionRow(
+                    entity_id=YI_ID,
+                    target_form="Yi",
+                    strategie="namer : translate",
+                    justification="autre entité",
+                    version=1,
+                    auteur="nomenclature",
                 ),
                 Translation(
                     segment_id=segment_id("w1", 1, 0),
@@ -149,6 +180,28 @@ async def _seed_corpus(factory: Any) -> None:
                     prompt_version="v3",
                     bible_version=1,
                     status="draft",
+                ),
+                Translation(
+                    segment_id=segment_id("w1", 1, 2),
+                    attempt=1,
+                    texte="Ancienne traduction",
+                    context_hash="h4",
+                    idempotency_key="tr-4a",
+                    model="m",
+                    prompt_version="v3",
+                    bible_version=1,
+                    status="accepted",
+                ),
+                Translation(
+                    segment_id=segment_id("w1", 1, 2),
+                    attempt=2,
+                    texte="Traduction la plus récente",
+                    context_hash="h4",
+                    idempotency_key="tr-4b",
+                    model="m",
+                    prompt_version="v3",
+                    bible_version=1,
+                    status="accepted",
                 ),
             ]
         )
@@ -259,6 +312,32 @@ async def test_occurrences_total_cap_sets_truncated(
     assert len(payload["items"]) == 2
 
 
+async def test_occurrences_scan_cap_sets_truncated(
+    occurrence_harness: Harness, monkeypatch
+) -> None:
+    """Le nombre de lignes préfiltrées lues est plafonné (`truncated`)."""
+    import factory.bible.occurrences as occurrences_mod
+
+    monkeypatch.setattr(occurrences_mod, "_OCCURRENCE_BATCH", 1)
+    monkeypatch.setattr(occurrences_mod, "OCCURRENCE_SCAN_CAP", 1)
+    payload = await _occurrences(occurrence_harness, LIN_ID)
+    assert payload["truncated"] is True
+    assert payload["total"] == 1
+
+
+async def test_occurrences_prefilter_autoescapes_special_forms(
+    occurrence_harness: Harness,
+) -> None:
+    """Le préfiltre SQL traite `%` littéralement (pas un joker)."""
+    payload = await _occurrences(occurrence_harness, PCT_ID)
+    assert payload["total"] == 1
+    assert [item["segment_id"] for item in payload["items"]] == [segment_id("w1", 4, 0)]
+    assert payload["items"][0]["form"] == PCT
+    assert payload["items"][0]["excerpt"][
+        payload["items"][0]["match_start"] : payload["items"][0]["match_end"]
+    ] == PCT
+
+
 async def test_occurrences_does_not_require_translator_role(engine, tmp_path) -> None:
     """La lecture source ne dépend d'aucun rôle LLM (pas de `translator` requis)."""
     async with harness(engine, tmp_path, _never_called, seed_roles=False) as h:
@@ -290,6 +369,15 @@ async def test_occurrences_pagination_and_max_chars(occurrence_harness: Harness)
     for item in narrowed["items"]:
         assert len(item["excerpt"]) <= 10
         assert item["excerpt"][item["match_start"] : item["match_end"]] == item["form"]
+    # `max_chars` plus court que la forme : l'extrait vaut la forme seule
+    # (l'ancre prime sur la borne de contexte).
+    tiny = await _occurrences(occurrence_harness, LIN_ID, max_chars=1)
+    for item in tiny["items"]:
+        assert item["excerpt"] == item["form"]
+        assert item["excerpt"][item["match_start"] : item["match_end"]] == item["form"]
+    beyond = await _occurrences(occurrence_harness, LIN_ID, offset=100)
+    assert beyond["total"] == 6
+    assert beyond["items"] == []
 
 
 async def test_occurrences_translation_and_untranslated(
@@ -306,6 +394,9 @@ async def test_occurrences_translation_and_untranslated(
         by_segment[segment_id("w1", 2, 0)]["translation_text"] is None
     ), "brouillon ignoré"
     assert by_segment[segment_id("w1", 3, 0)]["translation_status"] is None
+    latest = by_segment[segment_id("w1", 1, 2)]
+    assert latest["translation_status"] == "accepted"
+    assert latest["translation_text"] == "Traduction la plus récente"
 
 
 async def test_occurrences_entity_filter_and_empty(occurrence_harness: Harness) -> None:
@@ -438,7 +529,8 @@ async def test_review_council_correction_is_advisory_only(engine, tmp_path) -> N
             forms = (
                 await session.execute(select(TermDecisionRow.target_form))
             ).scalars().all()
-        assert forms == ["Lin Daiyu"], "la correction reste un avis (D-N8)"
+        assert "Lin Daiyu" in forms, "la décision courante reste intacte"
+        assert "Lin Daiyu, la Perle" not in forms, "la correction reste un avis (D-N8)"
 
 
 async def test_review_meaningful_policy_routes_to_council(engine, tmp_path) -> None:
@@ -475,6 +567,42 @@ async def test_review_meaningful_policy_routes_to_council(engine, tmp_path) -> N
         assert row.auteur == "human"
         assert row.target_form == "Lin Daiyu"
         assert row.strategie == "namer : transliterate"
+
+
+async def test_review_override_collision_uses_full_bible_table(engine, tmp_path) -> None:
+    """Une forme saisie qui collisionne avec une autre entité route au conseil.
+
+    La collision est détectée contre la table complète de la bible (l'autre
+    entité n'est pas dans la requête), et rien n'est écrit.
+    """
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            return _council_correction(model, body)
+        return _reviewer_agree(model, body)
+
+    async with harness(engine, tmp_path, handler) as h:
+        before = await _decision_count(h)
+        response = await _review(h, {"target_form": "Yi"})
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["agree"] is True
+        assert payload["council_target_form"] == "Lin Daiyu, la Perle"
+        assert await _decision_count(h) == before, "la collision n'écrit rien"
+        async with h.session_factory() as session:
+            lin = (
+                await session.execute(
+                    select(TermDecisionRow).where(TermDecisionRow.entity_id == LIN_ID)
+                )
+            ).scalar_one()
+            yi = (
+                await session.execute(
+                    select(TermDecisionRow).where(TermDecisionRow.entity_id == YI_ID)
+                )
+            ).scalar_one()
+        assert lin.target_form == "Lin Daiyu"
+        assert yi.target_form == "Yi"
 
 
 async def test_review_without_current_decision_400(engine, tmp_path) -> None:

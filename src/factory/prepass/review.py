@@ -468,6 +468,26 @@ def _composite_digest(issues: list[composition.CompositeIssue]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def _collisions_digest(collisions: list[Collision]) -> str:
+    """Empreinte de la table de collisions injectée au relecteur.
+
+    Les collisions sont calculées sur **toutes** les décisions relues, pas
+    seulement sur le lot courant : elles entrent donc dans la clé d'idempotence
+    pour qu'un changement de collision (ou une table partielle en aperçu)
+    rejoue la relecture au lieu de servir un verdict rendu dans un autre
+    contexte (invariant 6).
+    """
+    payload = json.dumps(
+        [
+            {"target_form": collision.target_form, "entity_ids": collision.entity_ids}
+            for collision in collisions
+        ],
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
 def _corrections_for(
     chunk: list[Arbitration], council: dict[str, CouncilVerdict]
 ) -> list[Correction]:
@@ -801,7 +821,8 @@ async def _review(
         key = idempotency_key(
             "review-judge",
             work.id,
-            f"b{lot}.{_decisions_digest(work.id, chunk)}.{_composite_digest(chunk_issues)}",
+            f"b{lot}.{_decisions_digest(work.id, chunk)}.{_collisions_digest(collisions)}."
+            f"{_composite_digest(chunk_issues)}",
             prompt_version,
             model,
             policy_print,
@@ -924,11 +945,12 @@ async def _review_single(
 ) -> tuple[ReviewVerdict, LlmCall]:
     """Relit **une** décision avec la même mécanique qu'un lot de `_review`.
 
-    Le rendu, la clé d'idempotence et le prompt sont identiques à la relecture
-    par lots (`b0` d'un lot d'une décision) : un verdict déjà obtenu pour cette
-    décision est servi depuis le cache. Retourne le verdict de l'entité (ou un
-    accord neutre si le relecteur l'omet, même dégradation sûre que la revue
-    complète) et la ligne `llm_calls` de l'appel.
+    Le rendu, le prompt et la clé d'idempotence sont identiques à la relecture
+    par lots (`b0` d'un lot d'une décision) **à table de collisions égale** :
+    un verdict rendu dans un autre contexte de collision n'est jamais servi.
+    Retourne le verdict de l'entité (ou un accord neutre si le relecteur
+    l'omet, même dégradation sûre que la revue complète) et la ligne
+    `llm_calls` de l'appel.
     """
     eid = entity_id(work.id, decision.entity.canonical_form)
     policy = normalize_policy(work.translation_policy)
@@ -961,7 +983,8 @@ async def _review_single(
     key = idempotency_key(
         "review-judge",
         work.id,
-        f"b0.{_decisions_digest(work.id, [decision])}.{_composite_digest(chunk_issues)}",
+        f"b0.{_decisions_digest(work.id, [decision])}.{_collisions_digest(collisions)}."
+        f"{_composite_digest(chunk_issues)}",
         prompt_version,
         model,
         name_policy_fingerprint(policy),

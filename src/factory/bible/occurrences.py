@@ -15,7 +15,8 @@ exemple manquant à un exemple attribué à une entité avant qu'elle ne porte c
 nom dans le récit.
 
 Borne : une seule occurrence par segment (la première dans le texte), `total`
-plafonné à `OCCURRENCE_TOTAL_CAP` (annoncé par `truncated`), résultats paginés
+plafonné à `OCCURRENCE_TOTAL_CAP` (annoncé par `truncated`), lignes lues
+plafonnées à `OCCURRENCE_SCAN_CAP` (même signal), résultats paginés
 (`limit`/`offset`) et plafonnés par chapitre (`per_chapter`). Aucune écriture,
 aucun log d'extrait.
 """
@@ -38,6 +39,11 @@ OCCURRENCE_SCAN_FORMS = 32
 #: Plafond du `total` annoncé : le comptage s'arrête à cette borne et
 #: `truncated` le signale (endpoint borné, jamais un parcours complet infini).
 OCCURRENCE_TOTAL_CAP = 1000
+
+#: Plafond de lignes préfiltrées lues : borne le coût d'un balayage où le
+#: préfiltre SQL matche largement mais où l'automate, les dates d'alias ou
+#: `per_chapter` rejettent. `truncated` signale l'arrêt anticipé.
+OCCURRENCE_SCAN_CAP = 20000
 
 #: Nombre de segments lus par lot SQL (borne la mémoire du balayage).
 _OCCURRENCE_BATCH = 200
@@ -213,7 +219,7 @@ async def find_occurrences(
         .join(Chapter, Segment.chapter_id == Chapter.id)
         .outerjoin(latest_tr, latest_tr.c.tr_segment_id == Segment.id)
         .where(Chapter.work_id == work_id, criterion)
-        .order_by(Chapter.index, Segment.index)
+        .order_by(Chapter.index, Segment.index, Segment.id)
     )
 
     items: list[Occurrence] = []
@@ -277,6 +283,9 @@ async def find_occurrences(
                 )
             )
         if truncated or len(rows) < _OCCURRENCE_BATCH:
+            break
+        if scanned >= OCCURRENCE_SCAN_CAP:
+            truncated = True
             break
 
     return OccurrencePage(

@@ -294,6 +294,10 @@ def _review_table(
     déjà appartenir à une autre entité, hors du périmètre transmis à la revue
     ciblée du re-nommage). Les entités sans décision courante sont ignorées :
     il n'y a pas encore de forme cible à comparer.
+
+    `mechanical_form` reste `None` : l'aperçu relit une décision
+    éditoriale/humaine, le candidat mécanique n'est pas une donnée persistée et
+    n'est pas re-déduit ici — le relecteur ne juge pas un candidat absent.
     """
     current = {d.entity_id: d for d in bible.decisions}
     target: NomenclatureDecision | None = None
@@ -465,7 +469,9 @@ async def get_entity_occurrences(
     préfiltre SQL est borné aux formes les plus fréquentes, la confirmation est
     l'automate d'alias de l'invariant 3. Les plages d'alias datées s'appliquent
     (un exemple ne peut pas précéder la forme dans le récit). L'extrait est
-    ancré : `excerpt[match_start:match_end] == form`.
+    ancré : `excerpt[match_start:match_end] == form`. Si la forme dépasse
+    `max_chars`, l'extrait vaut la forme seule : l'ancre prime sur la borne de
+    contexte.
     """
     del auth
     bible, _ = await bible_for_proposals(session, work_id, _settings_of(request))
@@ -906,14 +912,7 @@ async def review_term(
         reviewer_role = "reviewer" if "reviewer" in models.roles else "judge"
         reviewer_model = models.get(reviewer_role).spec
         council_model = models.get("council").spec
-    except RoleConfigError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"relecture indisponible : {exc}",
-        ) from exc
-
-    gateway = await request.app.state.orchestrator.gateway(f"bible-review-{work_id}")
-    try:
+        gateway = await request.app.state.orchestrator.gateway(f"bible-review-{work_id}")
         review = await review_mod.review_decision(
             gateway,
             session,
@@ -926,6 +925,11 @@ async def review_term(
             council_model=council_model,
             confidence_threshold=settings.naming_confidence_threshold,
         )
+    except RoleConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"relecture indisponible : {exc}",
+        ) from exc
     except JobCanceled:
         raise
     except Exception as exc:  # noqa: BLE001 — toute erreur LLM est visible, jamais muette
