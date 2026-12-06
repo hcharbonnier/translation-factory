@@ -162,6 +162,30 @@ def test_speaker_observations_keeps_mixed_script_surface() -> None:
     assert [o.form for o in obs] == ["Li耀"]
 
 
+def test_speaker_observations_empty_source_drops_all() -> None:
+    """Une source vide ne produit aucune observation (garde conservatrice)."""
+    scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="王林")])
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=1,
+        source_text="",
+        source_language="zh-s",
+    )
+    assert obs == []
+
+
+def test_speaker_observations_unknown_profile_is_inert() -> None:
+    """Un profil source sans script declare ne rejette rien d'office."""
+    scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="Li Yao")])
+    obs = delta_mod.speaker_observations(
+        scene,
+        chapter_index=1,
+        source_text="Li Yao speaks.",
+        source_language="xx",
+    )
+    assert [o.form for o in obs] == ["Li Yao"]
+
+
 def test_sweep_observations_strips_segment_ids() -> None:
     extraction = DeltaExtraction(
         entities=[

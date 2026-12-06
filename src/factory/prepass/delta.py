@@ -203,7 +203,9 @@ def speaker_observations(
     rattaches. Defense en profondeur : la forme doit etre une sous-chaine
     verbatim du texte source du chapitre et ne peut pas etre entierement dans
     un script etranger au profil source ; une reponse cible (traduction,
-    romanisation, periphrase) est rejetee avant de devenir candidate. Le diff
+    romanisation, periphrase) est rejetee avant de devenir candidate. Ce
+    controle est une sous-chaine du chapitre ; le balayage de persistance reste
+    `form_usage` (oeuvre entiere, memes frontieres que `from_chapter`). Le diff
     contre les formes connues reste fait par `persist_delta_entities` (la
     bible peut avoir change entre la traduction et la frontiere de lot).
     """
@@ -367,8 +369,10 @@ async def persist_delta_entities(
 
     Garde source (defense en profondeur) : une forme candidate sans aucune
     occurrence dans le texte source (surface cible, translitteration,
-    periphrase) est rejetee avant toute ecriture. Le rejet est journalise
-    (work/chapitre/formes) et expose dans `dropped_forms`.
+    periphrase) est rejetee avant toute ecriture. Le balayage de presence est
+    celui de `form_usage` (toute l'oeuvre, appariement de `from_chapter`) ; le
+    canal scene filtre en amont sur le texte du chapitre. Le rejet est
+    journalise (work/chapitre/formes) et expose dans `dropped_forms`.
     """
     targets = await known_form_targets(session, work.id)
     known = set(targets)
@@ -401,8 +405,9 @@ async def persist_delta_entities(
         firsts = [usage[f][0] for f in cand.forms if usage.get(f)]
         if not firsts:
             # Aucune forme du candidat n'existe dans la source : surface cible
-            # (traduction, romanisation, periphrase). Jamais d'entite ni
-            # d'alias fantome avec `from_chapter=None`.
+            # (traduction, romanisation, periphrase). Jamais d'entite pour un
+            # candidat entierement absent ; un candidat conserve garde la
+            # semantique d'alias inchangee (forme absente -> from_chapter=None).
             result.dropped_forms.extend(cand.forms)
             logger.warning(
                 "delta: candidat sans occurrence dans le texte source rejete",
