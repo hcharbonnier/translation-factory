@@ -358,6 +358,9 @@ async def test_stop_active_stops_every_confirmed_conflict(engine, monkeypatch) -
     manager = JobManager(
         session_factory,
         runners={
+            "ingest": quick,
+            "prepass": quick,
+            "export": quick,
             "audit": _hold_stage(held_a, release),
             "translate": _hold_stage(held_b, release),
             "pipeline": quick,
@@ -376,6 +379,9 @@ async def test_stop_active_stops_every_confirmed_conflict(engine, monkeypatch) -
         stop_active=True,
         stop_job_ids=[first.id, second.id],
     )
+    # Les deux conflits sont coupés ; `release` débloque les étapes de la
+    # séquence qui réutilisent les mêmes exécutables factices.
+    release.set()
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "done"
     assert (await manager.get(first.id)).status == "canceled"
