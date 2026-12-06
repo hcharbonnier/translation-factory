@@ -777,6 +777,7 @@ async def test_quality_reports_alias_unused_read_only(
         session.add(AliasRow(entity_id=LIN_ID, alias_form="不存在", frequency=0))
         await session.commit()
     before = await _alias_count(occurrence_harness)
+    decisions_before = await _decision_count(occurrence_harness)
 
     response = await _quality(occurrence_harness)
     assert response.status_code == 200, response.text
@@ -792,6 +793,9 @@ async def test_quality_reports_alias_unused_read_only(
     assert issue["occurrence_count"] == 0
     assert issue["sample_chapters"] == []
     assert await _alias_count(occurrence_harness) == before, "aucune écriture"
+    assert (
+        await _decision_count(occurrence_harness) == decisions_before
+    ), "aucune décision écrite"
 
 
 async def test_quality_is_empty_for_clean_corpus(occurrence_harness: Harness) -> None:
