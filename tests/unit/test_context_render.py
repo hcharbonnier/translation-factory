@@ -118,8 +118,15 @@ def test_scene_prefix_excludes_style_guide() -> None:
     assert "Résumé de l'œuvre." in ctx.scene_prefix
     # Le préfixe stable (traducteur) garde, lui, le guide de style complet.
     assert "GUIDE DE STYLE" in ctx.stable_prefix
-    # Le préfixe-scène = extrait voix/temps + le corps du préfixe stable.
-    assert ctx.scene_prefix.endswith(ctx.stable_prefix.split("\n\n", 1)[1])
+    # Le préfixe-scène = extrait voix/temps + le corps du préfixe stable, moins
+    # les blocs réservés au traducteur : la convention horaire (universelle)
+    # reste hors du message de scène.
+    assert ctx.time_block
+    assert ctx.time_block in ctx.stable_prefix
+    assert ctx.time_block not in ctx.scene_prefix
+    stable_body = ctx.stable_prefix.split("\n\n", 1)[1]
+    expected_scene_body = stable_body.removesuffix(f"\n\n{ctx.time_block}")
+    assert ctx.scene_prefix.endswith(expected_scene_body)
 
 
 def test_scene_prefix_carries_voice_tense_extract() -> None:
