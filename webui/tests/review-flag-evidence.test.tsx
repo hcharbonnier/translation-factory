@@ -151,7 +151,8 @@ describe("ReviewPage flag evidence", () => {
     expect(chip.textContent).toContain("Bible name missing");
     expect(chip.textContent).toContain("Expected: Lin Daiyu");
     expect(screen.getByText("Expected: Lin Daiyu")).toBeTruthy();
-    expect(screen.getByText(/Flag evidence: Expected: Lin Daiyu/)).toBeTruthy();
+    const note = screen.getByText("Flag evidence").closest("div");
+    expect(note?.textContent).toContain("Expected: Lin Daiyu");
     expect(marks()).toEqual([]);
   });
 
