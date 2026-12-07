@@ -226,11 +226,9 @@ def is_quantified_variant(short_key: str, long_key: str) -> bool:
         return False
     if not extra or _QUANTIFIED_EDGE_RE.match(extra) is None:
         return False
-    if alias_match_word_bounded(short_key) and not alias_form_word_bounded_anywhere(
-        long_key, short_key
-    ):
-        return False
-    return True
+    if not alias_match_word_bounded(short_key):
+        return True
+    return alias_form_word_bounded_anywhere(long_key, short_key)
 
 
 def _merge_quantified_groups(
