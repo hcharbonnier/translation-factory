@@ -387,3 +387,46 @@ def test_attempt_key_and_prompt_include_term_constraints_and_strict() -> None:
     assert "TERMES IMPOS" in prompt
     assert "LAO" in prompt and "le Vieux" in prompt
     assert "REPRISE STRICTE" in prompt
+
+
+def test_repair_instruction_forbids_any_addition_or_omission() -> None:
+    """w008 : une reparation ne peut ni ajouter ni omettre de texte."""
+    user = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window()),
+        ["s3"],
+        _translations(),
+        [],
+        [],
+        "PROMPT",
+    )[1]["content"]
+    assert repair_mod.NO_ADDITION_RULE in user
+    for fragment in (
+        "Ne rien ajouter",
+        "ne rien omettre",
+        "de clause",
+        "ne pas réordonner",
+        "frontières de phrase",
+        "Seule la portion défectueuse",
+    ):
+        assert fragment in user, f"interdiction absente de la consigne : {fragment}"
+
+
+def test_strict_repair_forbids_additions_and_rewriting_the_rest() -> None:
+    """w008 : la reprise stricte insere le terme sans reformuler le reste."""
+    constraints = {"s3": [repair_mod.TermConstraint("LAO", "le Vieux", "exact")]}
+    user = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window()),
+        ["s3"],
+        _translations(),
+        [],
+        [],
+        "PROMPT",
+        term_constraints_by_segment=constraints,
+        strict=True,
+    )[1]["content"]
+    assert "REPRISE STRICTE" in user
+    assert repair_mod.NO_ADDITION_RULE in user
+    assert "même si le reste de la phrase doit être reformulé" not in user
+    assert "sans reformuler le reste de la phrase" in user

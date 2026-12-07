@@ -105,6 +105,19 @@ def _term_constraints_digest(
 #: `reformulate` = re-traduction ciblée (W4) — autre formulation, même fidélité.
 RepairGoal = Literal["repair", "reformulate"]
 
+#: Interdiction d'ajout et d'omission, commune aux consignes de réparation.
+#: Constat w008 : la reprise stricte du terme imposé (`p00075`) avait ajouté une
+#: clause (« ... c'est ce que le Vieux m'a fait jurer. »), signalée `critical`
+#: en exactitude par le juge consultatif. La seule portion modifiable est la
+#: portion défectueuse (terme imposé, variante, nombre) ; tout le reste du
+#: segment est conservé à l'identique.
+NO_ADDITION_RULE = (
+    "Ne rien ajouter, ne rien omettre, ne pas ajouter de clause, d'incise ni "
+    "d'explication, ne pas réordonner ; conserve tous les autres mots et les "
+    "frontières de phrase. Seule la portion défectueuse (terme imposé, variante, "
+    "nombre) peut changer."
+)
+
 #: Version du **format des messages** de réparation (patron `JUDGE_MESSAGE_VERSION`).
 #: Le format (blocs de contexte injectés) ne figure dans la clé qu'à travers
 #: cette constante : la changer re-joue toute tentative (jamais un rejeu d'une
@@ -117,7 +130,11 @@ RepairGoal = Literal["repair", "reformulate"]
 #: but `reformulate` (re-traduction ciblée : autre formulation, même fidélité).
 #: La v4 (enforcement des termes) ajoute le bloc des décisions exactes
 #: (`source -> cible`) et la reprise stricte des `term_variant`.
-ATTEMPT_MESSAGE_VERSION = 4
+#: La v5 (w008) interdit tout ajout/omission dans la consigne de réparation :
+#: la reprise stricte ne peut plus reformuler « le reste de la phrase », ce qui
+#: avait introduit une clause (juge `critical`). La règle de préservation est
+#: rendue dans le message, donc la version de message re-joue les tentatives.
+ATTEMPT_MESSAGE_VERSION = 5
 
 
 def load_repair_prompt(prompts_dir: str | Path, version: str) -> str:
@@ -536,6 +553,12 @@ def build_repair_messages(
     (`term_constraints_by_segment`) : forme source, forme cible et obligation
     de présence littérale. `strict=True` marque la reprise unique après une
     première réparation qui n'a pas inséré le terme décidé.
+
+    La v5 (w008) ajoute `NO_ADDITION_RULE` à toute consigne de réparation
+    (`goal="repair"`) : ne rien ajouter, ne rien omettre, ne pas insérer de
+    clause/incise/explication, ne pas réordonner, conserver les frontières de
+    phrase. La reprise stricte ne demande plus de reformuler « le reste de la
+    phrase » — cette permission avait produit l'ajout signalé `critical`.
     """
     segment_by_id = {s.id: s for s in window.segments}
     failed_set = set(failed_ids)
@@ -600,11 +623,11 @@ def build_repair_messages(
         parts.append(f"Contrôles déterministes en échec : {', '.join(failure_labels)}")
     parts.append("")
     if goal == "repair":
-        instruction = "Corrige UNIQUEMENT les segments listés. Réponds UNIQUEMENT avec le JSON."
+        instruction = "Corrige UNIQUEMENT les segments listés."
     else:
         instruction = (
             "Reformule UNIQUEMENT les segments listés : autre formulation, même fidélité "
-            "(mêmes informations, même style, même longueur). Réponds UNIQUEMENT avec le JSON."
+            "(mêmes informations, même style, même longueur)."
         )
     if constraints:
         instruction = (
@@ -615,9 +638,13 @@ def build_repair_messages(
         if strict:
             instruction = (
                 "REPRISE STRICTE : la tentative précédente n'a pas inséré le terme imposé. "
-                "Insère-le maintenant tel qu'écrit, même si le reste de la phrase doit être "
-                "reformulé. " + instruction
+                "Insère-le maintenant tel qu'écrit, sans reformuler le reste de la phrase : "
+                "ne change que ce qui est strictement nécessaire pour l'insérer. "
+                + instruction
             )
+    if goal == "repair":
+        instruction = instruction + " " + NO_ADDITION_RULE
+    instruction = instruction + " Réponds UNIQUEMENT avec le JSON."
     parts.append(f"Langue de sortie : {target_name}.\n{instruction}")
     return [{"role": "system", "content": repair_prompt}, {"role": "user", "content": "\n".join(parts)}]
 
