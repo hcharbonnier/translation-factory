@@ -356,6 +356,19 @@ def mechanical_candidates(
     return _dedupe_capped(forms)
 
 
+def collision_rank_note(form: str, rank: int, total: int) -> str:
+    """Marquage interne d'une collision de forme cible (w002/w003).
+
+    Porté par la `justification` uniquement : la forme cible reste intacte (elle
+    entre dans le prompt de traduction et l'export), le rang est déterministe
+    (`-fréquence`, puis forme canonique côté appelant).
+    """
+    return (
+        f"collision de forme cible « {form} » : {total} entité(s) la "
+        f"partagent ; marquage interne (rang {rank}/{total})"
+    )
+
+
 def disambiguate_collisions(
     proposals: list[NomenclatureProposal],
 ) -> list[NomenclatureProposal]:
@@ -391,10 +404,7 @@ def disambiguate_collisions(
         total = len(ordered)
         for rank, index in enumerate(ordered, start=1):
             justification = proposals[index].justification or ""
-            note = (
-                f"collision de forme cible « {form} » : {total} entité(s) la "
-                f"partagent ; marquage interne (rang {rank}/{total})"
-            )
+            note = collision_rank_note(form, rank, total)
             separator = " ; " if justification else ""
             adjusted[index] = replace(
                 proposals[index],

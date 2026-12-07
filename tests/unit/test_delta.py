@@ -20,7 +20,7 @@ from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_h
 from factory.models.prepass import DeltaEntity, DeltaExtraction
 from factory.models.translation import SceneAnalysis, Speaker
 from factory.prepass import delta as delta_mod
-from factory.prepass.reduce import ResolvedEntity, persist_entities
+from factory.prepass.reduce import ResolvedEntity, entity_id, persist_entities
 from tests.helpers import build_stub_gateway, default_models, make_transport
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -757,3 +757,349 @@ async def test_sweep_budget_exceeded_propagates(
                 settings=settings,
                 models=default_models(),
             )
+
+
+# --- quasi-doublons w003 : décorations et formes quantifiées -----------------
+
+
+def test_clean_form_normalizes_decorated_title() -> None:
+    """w003 (a) : `《X》` et `X` sont la même surface dans le chemin delta."""
+    assert delta_mod.clean_form("《修真40000年》") == "修真40000年"
+    assert delta_mod.clean_form("「修真40000年」") == "修真40000年"
+    assert delta_mod.clean_form("[w001.c0001.p00001] 《修真40000年》") == "修真40000年"
+
+
+def test_clean_form_is_idempotent_and_keeps_embedded_delimiters() -> None:
+    """Seuls les délimiteurs **appariés aux deux bornes** sont retirés."""
+    for raw in (
+        "《修真40000年》",
+        "「修真40000年」",
+        "“修真40000年”",
+        "[w001.c0001.p00001] 《修真40000年》",
+    ):
+        once = delta_mod.clean_form(raw)
+        assert once is not None
+        assert delta_mod.clean_form(once) == once, f"non idempotent : {raw!r}"
+    assert delta_mod.clean_form("《修真40000年》外传") == "《修真40000年》外传"
+    assert delta_mod.clean_form("外传《修真40000年》") == "外传《修真40000年》"
+    assert delta_mod.clean_form("《》") is None
+
+
+def test_sweep_observations_merges_decorated_and_bare_forms() -> None:
+    """w003 (a) : une forme décorée ne crée plus une entité distincte."""
+    extraction = DeltaExtraction(
+        entities=[
+            DeltaEntity(form="《修真40000年》", type=EntityType.TITLE),
+            DeltaEntity(form="修真40000年", type=EntityType.TITLE),
+        ]
+    )
+    obs = delta_mod.sweep_observations(extraction, chapter_index=1)
+    assert [o.form for o in obs] == ["修真40000年"]
+    candidates = delta_mod.candidate_entities(obs, known_forms=set())
+    assert len(candidates) == 1
+    assert candidates[0].canonical_form == "修真40000年"
+
+
+@pytest.mark.parametrize(
+    "short,long",
+    [
+        ("野马gt", "11款野马gt"),
+        ("野马gt", "2011款野马gt"),
+        ("野马gt", "三代野马gt"),
+        ("野马gt", "十一款野马gt"),
+        ("野马gt", "第11款野马gt"),
+        ("野马gt", "２０１１款野马gt"),
+        ("野马gt", "野马gt2011"),
+        ("gt", "11 gt"),
+    ],
+)
+def test_quantified_variant_accepts_year_edges(short: str, long: str) -> None:
+    assert delta_mod.is_quantified_variant(short, long)
+
+
+@pytest.mark.parametrize(
+    "short,long",
+    [
+        ("野马gt", "福特野马gt"),  # marque, pas un millésime
+        ("野马gt", "野马gt赛车"),  # modèle distinct
+        ("野马gt", "野马gt2赛车"),  # bord non purement quantifié
+        ("野马gt", "野马2gt"),  # nombre au milieu, pas un bord
+        ("王林", "王林剑"),  # objet possédé, jamais une variante de nom
+        ("han", "hannah"),  # pas de frontière de mot
+        ("gt", "gt11"),  # bord chiffré collé : pas un mot entier
+        ("11", "11款野马gt"),  # une forme purement numérique n'est pas un nom
+        ("gt", "款gt"),  # classificateur isolé, sans nombre
+        ("野马gt", "第野马gt"),  # ordinal sans nombre
+        ("g", "11gt"),  # forme nue trop courte
+        ("款", "11款"),  # forme nue trop courte (un caractère han)
+    ],
+)
+def test_quantified_variant_rejects_distinct_entities(short: str, long: str) -> None:
+    assert not delta_mod.is_quantified_variant(short, long)
+
+
+def test_candidate_entities_merges_quantified_variants() -> None:
+    """w003 (b) : la forme nue rejoint le candidat millésimé, alias unique."""
+    obs = [
+        delta_mod.DeltaObservation(form="野马GT", chapter=1),
+        delta_mod.DeltaObservation(form="11款野马GT", chapter=2),
+    ]
+    candidates = delta_mod.candidate_entities(obs, known_forms=set())
+    assert len(candidates) == 1
+    assert candidates[0].canonical_form == "11款野马GT", "forme la plus complète"
+    assert sorted(candidates[0].forms) == ["11款野马GT", "野马GT"]
+
+
+def test_candidate_entities_keeps_distinct_quantified_lookalikes() -> None:
+    """Non-fusion : une marque ou un modèle distinct ne sont pas des alias."""
+    obs = [
+        delta_mod.DeltaObservation(form="野马GT", chapter=1),
+        delta_mod.DeltaObservation(form="福特野马GT", chapter=2),
+    ]
+    candidates = delta_mod.candidate_entities(obs, known_forms=set())
+    assert sorted(c.canonical_form for c in candidates) == ["福特野马GT", "野马GT"]
+
+
+def _work_with_text(text: str, *, source_language: str = "zh-s") -> Work:
+    return Work(
+        id="w1",
+        title="Test w003",
+        source_language=source_language,
+        chapters=[Chapter(index=1, segments=[_seg(text, 1)])],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=1)],
+    )
+
+
+async def _save_work(session_factory, work: Work) -> None:
+    async with session_factory() as session:
+        await persist.save_work(session, work)
+        await session.commit()
+
+
+async def _aliases_of(session_factory, eid: str) -> list[AliasRow]:
+    async with session_factory() as session:
+        return (
+            (await session.execute(select(AliasRow).where(AliasRow.entity_id == eid)))
+            .scalars()
+            .all()
+        )
+
+
+async def _all_entities(session_factory) -> list[EntityRow]:
+    async with session_factory() as session:
+        return (
+            (await session.execute(select(EntityRow).where(EntityRow.work_id == "w1")))
+            .scalars()
+            .all()
+        )
+
+
+async def test_persist_decorated_and_bare_form_create_one_entity(
+    session_factory,
+) -> None:
+    """w003 (a) : une seule entité pour `《修真40000年》` et `修真40000年`."""
+    work = _work_with_text("《修真40000年》很好看，修真40000年也是。")
+    await _save_work(session_factory, work)
+    obs = [
+        delta_mod.DeltaObservation(form="《修真40000年》", chapter=1, type="title"),
+        delta_mod.DeltaObservation(form="修真40000年", chapter=1, type="title"),
+    ]
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert len(result.new_entity_ids) == 1
+    assert result.new_forms == ["修真40000年"]
+
+    entities = await _all_entities(session_factory)
+    assert [e.canonical_form for e in entities] == ["修真40000年"]
+    aliases = await _aliases_of(session_factory, result.new_entity_ids[0])
+    assert sorted(a.alias_form for a in aliases) == ["修真40000年"]
+
+    # Re-jeu : aucune entité ni alias supplémentaire.
+    async with session_factory() as session:
+        again = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert again.new_entity_ids == []
+    assert again.added_aliases is False
+
+
+async def test_persist_decorated_known_entity_becomes_alias_not_duplicate(
+    session_factory,
+) -> None:
+    """w003 (a), bible créée avant correctif : la mention nue rejoint l'entité décorée."""
+    work = _work_with_text("《修真40000年》很好看，修真40000年也是。")
+    await _save_work(session_factory, work)
+    decorated = "《修真40000年》"
+    eid = entity_id("w1", decorated)
+    async with session_factory() as session:
+        session.add(
+            EntityRow(
+                id=eid,
+                work_id="w1",
+                type=EntityType.TITLE.value,
+                canonical_form=decorated,
+                first_chapter=1,
+            )
+        )
+        session.add(
+            AliasRow(
+                entity_id=eid,
+                alias_form=decorated,
+                from_chapter=1,
+                frequency=1,
+                version=1,
+                auteur="delta",
+            )
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(
+            session,
+            work,
+            [delta_mod.DeltaObservation(form="修真40000年", chapter=1, type="title")],
+        )
+        await session.commit()
+    assert result.new_entity_ids == [], "la clé normalisée est déjà connue"
+    assert result.added_aliases is True
+    assert len(await _all_entities(session_factory)) == 1
+    aliases = await _aliases_of(session_factory, eid)
+    assert sorted(a.alias_form for a in aliases) == [decorated, "修真40000年"]
+
+
+async def test_known_form_targets_keeps_two_distinct_entities_ambiguous(
+    session_factory,
+) -> None:
+    """Deux entités existantes `《X》` et `X` ne fusionnent jamais silencieusement."""
+    work = _work_with_text("《修真40000年》很好看，修真40000年也是。")
+    await _save_work(session_factory, work)
+    decorated = "《修真40000年》"
+    bare = "修真40000年"
+    decorated_id = entity_id("w1", decorated)
+    bare_id = entity_id("w1", bare)
+    async with session_factory() as session:
+        for eid, form in ((decorated_id, decorated), (bare_id, bare)):
+            session.add(
+                EntityRow(
+                    id=eid,
+                    work_id="w1",
+                    type=EntityType.TITLE.value,
+                    canonical_form=form,
+                    first_chapter=1,
+                )
+            )
+            session.add(
+                AliasRow(
+                    entity_id=eid,
+                    alias_form=form,
+                    from_chapter=1,
+                    frequency=1,
+                    version=1,
+                    auteur="delta",
+                )
+            )
+        await session.commit()
+
+    async with session_factory() as session:
+        targets = await delta_mod.known_form_targets(session, "w1")
+    key = delta_mod.compact_form_key(bare)
+    assert targets[key] == sorted([bare_id, decorated_id]), (
+        "la clé normalisée reste ambiguë : deux IDs, jamais une fusion"
+    )
+
+    # Aucune troisième entité, aucun alias rattaché à tort.
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(
+            session,
+            work,
+            [delta_mod.DeltaObservation(form=bare, chapter=1, type="title")],
+        )
+        await session.commit()
+    assert result.new_entity_ids == []
+    assert result.added_aliases is False
+    assert len(await _all_entities(session_factory)) == 2
+
+
+async def test_persist_quantified_variant_creates_one_entity(session_factory) -> None:
+    """w003 (b) : `野马GT` et `11款野马GT` forment une seule entité, deux alias."""
+    work = _work_with_text("他开着野马GT，也想买11款野马GT。")
+    await _save_work(session_factory, work)
+    obs = [
+        delta_mod.DeltaObservation(form="野马GT", chapter=1, type="item"),
+        delta_mod.DeltaObservation(form="11款野马GT", chapter=1, type="item"),
+    ]
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert len(result.new_entity_ids) == 1
+    entities = await _all_entities(session_factory)
+    assert [e.canonical_form for e in entities] == ["11款野马GT"]
+    aliases = await _aliases_of(session_factory, result.new_entity_ids[0])
+    assert sorted(a.alias_form for a in aliases) == ["11款野马GT", "野马GT"]
+
+    # Idempotence du routage : un re-jeu ne recrée rien.
+    async with session_factory() as session:
+        again = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert again.new_entity_ids == []
+    assert again.added_aliases is False
+    assert len(await _all_entities(session_factory)) == 1
+
+
+async def test_persist_quantified_variant_links_known_entity(session_factory) -> None:
+    """w003 (b), bible existante : la forme nue devient alias, jamais un doublon."""
+    work = _work_with_text("他开着野马GT，也想买11款野马GT。")
+    await _save_work(session_factory, work)
+    specific = "11款野马GT"
+    eid = entity_id("w1", specific)
+    async with session_factory() as session:
+        session.add(
+            EntityRow(
+                id=eid,
+                work_id="w1",
+                type=EntityType.ITEM.value,
+                canonical_form=specific,
+                first_chapter=1,
+            )
+        )
+        session.add(
+            AliasRow(
+                entity_id=eid,
+                alias_form=specific,
+                from_chapter=1,
+                frequency=1,
+                version=1,
+                auteur="delta",
+            )
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(
+            session,
+            work,
+            [delta_mod.DeltaObservation(form="野马GT", chapter=1, type="item")],
+        )
+        await session.commit()
+    assert result.new_entity_ids == []
+    assert result.added_aliases is True
+    assert len(await _all_entities(session_factory)) == 1
+    aliases = await _aliases_of(session_factory, eid)
+    assert sorted(a.alias_form for a in aliases) == [specific, "野马GT"]
+
+
+async def test_persist_keeps_quantified_lookalikes_distinct(session_factory) -> None:
+    """Non-fusion : `野马GT` et `福特野马GT` restent deux entités."""
+    work = _work_with_text("他开着野马GT，旁边是福特野马GT。")
+    await _save_work(session_factory, work)
+    obs = [
+        delta_mod.DeltaObservation(form="野马GT", chapter=1, type="item"),
+        delta_mod.DeltaObservation(form="福特野马GT", chapter=1, type="item"),
+    ]
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert len(result.new_entity_ids) == 2
+    entities = await _all_entities(session_factory)
+    assert sorted(e.canonical_form for e in entities) == ["福特野马GT", "野马GT"]
+
