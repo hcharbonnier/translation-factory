@@ -935,7 +935,7 @@ async def rename_entities(
             existing_forms=set(retained),
         )
         validated_batches.append(validated)
-        taken.update(decision.target_form for _entity, decision in validated)
+        taken.update(decision.target_form.strip() for _entity, decision in validated)
     if resolve_collisions:
         validated_batches = _annotate_collision_ranks(work.id, validated_batches)
     for validated in validated_batches:
