@@ -115,9 +115,10 @@ def _straight_quote_role(text: str, i: int, *, glued_scripts: bool = False) -> b
     Décidé par la position (début, espace, ouverture) ou son contraire ; les
     contextes **collés** (« 他说"你好"。 », « dit :"x" ») ne sont pas déductibles
     et alternent selon la profondeur courante — les CJK n'espacent pas leurs
-    guillemets. ``glued_scripts`` étend cette indétermination aux lettres
-    arabes/devanagari **uniquement pour les profils concernés** : le
-    comportement historique `fr` reste inchangé.
+    guillemets. Une apostrophe d'élision juste avant le guillemet vaut
+    ouverture (``l'"X"``), jamais fermant inversé. ``glued_scripts`` étend
+    l'indétermination aux lettres arabes/devanagari **uniquement pour les
+    profils concernés** (l'heuristique d'apostrophe, elle, est commune).
     """
     if i == 0:
         return True
