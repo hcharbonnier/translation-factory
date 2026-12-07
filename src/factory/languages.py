@@ -367,6 +367,18 @@ _IDEOGRAPHIC_NUMERAL_STOPLIST: frozenset[str] = frozenset(
     {"十分", "千万", "万分", "万一", "百般", "千金", "万千", "万岁", "千岁"}
 )
 
+#: Suffixes nominaux CJK qui, colles a un alias, forment un **autre mot** :
+#: « 小黑 » (surnom) n'est pas une mention autonome dans « 小黑点 ». Liste
+#: fermee et datee, portee par les profils **source** qui l'utilisent ; le
+#: controle QA reste generique et lit la donnee du profil.
+_CJK_ALIAS_COMPOUND_SUFFIXES: frozenset[str] = frozenset(
+    {
+        "点", "子", "儿", "们", "者",
+        "处", "场", "部", "局", "所",
+        "员", "物", "事", "件", "品", "类", "型",
+    }
+)
+
 #: Bornes de ratio calibrées du couple de référence `zh→fr` (J2-bis, 30/10),
 #: portées par le profil **cible** `fr` (section QA), plus par le code générique.
 #: Les entrées `poem`/`author_note` sont **conservées pour l'historique du
@@ -1298,6 +1310,11 @@ class LanguageProfile:
     residual_re: re.Pattern[str] | None = None
     politeness: PolitenessRules | None = None
     term_rules: TermRules = field(default_factory=TermRules)
+    #: Suffixes nominaux d'un script sans espaces qui transforment un alias en
+    #: un **autre mot** lorsqu'ils le suivent directement (« 小黑点 »). Donnee
+    #: de script du profil **source** (vide = aucun filtrage, comportement
+    #: historique) ; le controle QA reste generique et lit cette donnee.
+    alias_compound_suffixes: frozenset[str] = frozenset()
     dialog_quotes: tuple[str, ...] = ('"',)
     # --- B-9 : bornes et nombres par famille de scripts (pré-enregistrées 30/10) ---
     # Bornes statiques du ratio de longueur cible/source, par script du
@@ -1472,6 +1489,7 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         politeness=None,
         # Cible CJK : pas de frontières de mots ni de flexion.
         term_rules=TermRules(word_boundaries=False, inflections=(), min_core_len=2),
+        alias_compound_suffixes=_CJK_ALIAS_COMPOUND_SUFFIXES,
         # B-9 : han → cible alphabétique (×3–5) ou CJK (~1) : filet large, la
         # médiane de fenêtre fait le travail fin ; groupement « , » (web-novels).
         ratio_bounds=(0.5, 6.0),
@@ -1521,6 +1539,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         residual_re=_JA_RESIDUAL_RE,
         politeness=None,
         term_rules=TermRules(word_boundaries=False, inflections=(), min_core_len=2),
+        alias_compound_suffixes=_CJK_ALIAS_COMPOUND_SUFFIXES,
         dialog_quotes=("「", "」", '"'),
         ratio_bounds=(0.5, 6.0),
         ratio_min_source_chars=10,
