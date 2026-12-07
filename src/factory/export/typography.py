@@ -9,6 +9,8 @@ idempotent pour tout profil du registre.
 Profil de référence ``fr`` :
 - guillemets ``« »`` (espace insécable intérieure, U+00A0) ; niveau imbriqué ``“ „"`` (U+202F) ;
 - conversion des guillemets droits, curly et chinois (``" " " " « » 「 」``) ;
+- guillemet droit précédé d'une apostrophe d'élision = ouverture (``l'"X"``),
+  jamais un fermant inversé ;
 - espace insécable (U+00A0) avant ``:``, espace insécable fine (U+202F) avant ``; ! ?`` ;
 - apostrophes typographiques U+2019 ;
 - tirets : ``--``/``---`` → ``—`` ; espaces autour d'un tiret isolé entre lettres ;
@@ -86,6 +88,9 @@ _SPACE_BEFORE_MARKS = (":", ";", "!", "?")
 # Guillemets droits : devant une lettre collée (CJK) ou une ponctuation
 # d'ouverture, le rôle n'est pas déductible de la position — parité.
 _CJK_LETTER_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+# Apostrophe d'élision qui précède un guillemet droit (« l'"X" », « d’"X" ») :
+# la citation qui suit ouvre, elle ne ferme pas (constat w004).
+_APOSTROPHE_PREV_CHARS = "'\u2019"
 # Lettres arabes / devanagari collées à un guillemet : même indétermination que
 # le CJK (le rôle se déduit de la profondeur, jamais de la position).
 _GLUED_SCRIPT_LETTER_RE = re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\u0900-\u097f]")
@@ -118,6 +123,10 @@ def _straight_quote_role(text: str, i: int, *, glued_scripts: bool = False) -> b
         return True
     prev = text[i - 1]
     if prev.isspace() or prev in "([{":
+        return True
+    if prev in _APOSTROPHE_PREV_CHARS:
+        # Élision collée au guillemet : la citation qui suit est une ouverture
+        # (``l'"accumulateur spirituel"``), jamais un fermant inversé (w004).
         return True
     if (
         _CJK_LETTER_RE.match(prev)
