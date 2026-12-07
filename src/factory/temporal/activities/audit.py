@@ -26,8 +26,13 @@ from factory.db import persist
 from factory.db.engine import session_scope
 from factory.llm.budget import BudgetExceeded
 from factory.llm.config_store import effective_models, effective_settings
-from factory.orchestration.errors import AuditIncomplete
-from factory.prepass.delta import DeltaObservation, DeltaPhaseResult, run_delta_phase
+from factory.orchestration.errors import AuditIncomplete, NamingIncomplete
+from factory.prepass.delta import (
+    DeltaObservation,
+    DeltaPhaseResult,
+    delta_undecided_entity_ids,
+    run_delta_phase,
+)
 from factory.temporal.deps import get_deps
 from factory.translation.pipeline import ChapterResult, translate_chapter
 
@@ -37,7 +42,11 @@ RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     backoff_coefficient=2.0,
     maximum_interval=timedelta(seconds=30),
-    non_retryable_error_types=[BudgetExceeded.__name__, AuditIncomplete.__name__],
+    non_retryable_error_types=[
+        BudgetExceeded.__name__,
+        AuditIncomplete.__name__,
+        NamingIncomplete.__name__,
+    ],
 )
 
 #: Le balayage delta enchaîne un appel `extractor` par chapitre du lot —
@@ -108,18 +117,20 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
 
         # Routage automatique delta -> namer **avant** l'audit : les entités
         # découvertes pendant la traduction sont tranchées ici (invariant 2) ;
-        # zéro entité = zéro appel, re-jeu idempotent. Échec explicite si le
-        # namer en laisse non décidées (`NamingIncomplete`).
-        naming_gateway = await _gateway()
-        await rename_mod.name_delta_entities(
-            session,
-            deps.sessions,
-            work,
-            naming_gateway,
-            settings,
-            naming_gateway.models,
-        )
-        await session.commit()
+        # zéro entité = zéro appel (aucune passerelle construite), re-jeu
+        # idempotent. Échec explicite si le namer en laisse non décidées
+        # (`NamingIncomplete`, non réessayable).
+        if await delta_undecided_entity_ids(session, work_id):
+            naming_gateway = await _gateway()
+            await rename_mod.name_delta_entities(
+                session,
+                deps.sessions,
+                work,
+                naming_gateway,
+                settings,
+                naming_gateway.models,
+            )
+            await session.commit()
 
         loop = await run_audit_correction(
             session,

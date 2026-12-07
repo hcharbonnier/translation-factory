@@ -765,6 +765,7 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
     """
     from factory.audit import closed_loop
     from factory.bible import rename as rename_mod
+    from factory.prepass.delta import delta_undecided_entity_ids
 
     async with ctx.session_factory() as session:
         bible = await persist.load_bible(session, ctx.work_id)
@@ -804,20 +805,23 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
 
         # Routage automatique delta -> namer (invariants 2/6) : les entités
         # découvertes pendant la traduction sont tranchées **avant** l'audit.
-        # Zéro entité = zéro appel ; un re-jeu ne re-tranche rien ; un namer
-        # muet lève une erreur explicite (jamais un silence).
-        naming_gateway = await _gateway()
-        naming = await rename_mod.name_delta_entities(
-            session,
-            ctx.session_factory,
-            work,
-            naming_gateway,
-            ctx.settings,
-            naming_gateway.models,
-            checkpoint=ctx.checkpoint,
-            progress=_audit_progress,
-        )
-        await session.commit()
+        # Zéro entité = zéro appel (aucune passerelle construite) ; un re-jeu ne
+        # re-tranche rien ; un namer muet lève une erreur explicite.
+        if await delta_undecided_entity_ids(session, ctx.work_id):
+            naming_gateway = await _gateway()
+            naming = await rename_mod.name_delta_entities(
+                session,
+                ctx.session_factory,
+                work,
+                naming_gateway,
+                ctx.settings,
+                naming_gateway.models,
+                checkpoint=ctx.checkpoint,
+                progress=_audit_progress,
+            )
+            await session.commit()
+        else:
+            naming = rename_mod.DeltaNamingResult()
 
         result = await closed_loop.run_audit_correction(
             session,

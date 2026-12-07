@@ -1029,6 +1029,13 @@ async def test_rename_stage_rejects_unknown_scope() -> None:
 # ------------------------------------------------------------- orchestration
 
 
+def test_naming_incomplete_is_non_retryable_in_temporal() -> None:
+    """Un namer muet est un état explicite, pas un retry infini d'activité."""
+    from factory.temporal.activities.audit import RETRY_POLICY
+
+    assert "NamingIncomplete" in RETRY_POLICY.non_retryable_error_types
+
+
 def test_rename_stage_booleans_and_locking() -> None:
     """Le job `rename` est une étape LLM pleine, verrouillée comme la pré-passe."""
     from factory.orchestration.guards import LLM_STAGES
