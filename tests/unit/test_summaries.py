@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -758,6 +759,39 @@ def test_invented_labels_ignores_a_long_quoted_citation() -> None:
     """
     summary = "他引用道：“这是一句完全杜撰的格言，并不存在于正文。”"
     assert summaries_mod.invented_labels(summary, "他沉默不语。") == []
+
+
+@pytest.mark.parametrize(
+    ("fullwidth", "ascii"),
+    [
+        ("，", ","),
+        ("。", "."),
+        ("？", "?"),
+        ("！", "!"),
+        ("：", ":"),
+        ("；", ";"),
+        ("、", ","),
+    ],
+)
+def test_invented_labels_folds_each_cjk_punctuation_variant(
+    fullwidth: str, ascii: str
+) -> None:
+    """Chaque ponctuation CJK listée est repliée sur son équivalent ASCII."""
+    source = f"他喊道李耀{fullwidth}快走"
+    summary = f"他喊道「李耀{ascii}快走」"
+    assert summaries_mod.invented_labels(summary, source) == []
+
+
+def test_invented_labels_ignores_spaces_in_quoted_labels() -> None:
+    """Les espaces d'une citation ne changent pas la reconnaissance du label."""
+    assert (
+        summaries_mod.invented_labels("他喊道「李 耀,快走」", "他喊道李耀,快走") == []
+    )
+
+
+def test_invented_labels_does_not_fold_ideographs() -> None:
+    """La normalisation porte sur la ponctuation et les espaces, pas sur les idéogrammes."""
+    assert summaries_mod.invented_labels("李曜，转身离开。", "李耀，转身离开。") == ["李曜"]
 
 
 def _w006_chapter_two() -> Chapter:
