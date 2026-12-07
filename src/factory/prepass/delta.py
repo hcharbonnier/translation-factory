@@ -528,6 +528,21 @@ async def persist_delta_entities(
     targets = await known_form_targets(session, work.id)
     known = set(targets)
     alias_forms = await _known_alias_forms(session, work.id)
+    # Défense en profondeur : la normalisation est déjà faite par les canaux,
+    # mais `persist_delta_entities` est aussi appelé avec des observations
+    # construites directement (tests, reprises). Sans elle, `《X》` et `X`
+    # resteraient deux candidats (w003).
+    normalized: list[DeltaObservation] = []
+    for obs in observations:
+        form = clean_form(obs.form)
+        if form is None:
+            continue
+        normalized.append(
+            DeltaObservation(
+                form=form, chapter=obs.chapter, source=obs.source, type=obs.type
+            )
+        )
+    observations = normalized
     candidates = candidate_entities(observations, known)
     variants: dict[str, list[str]] = {}
     for obs in observations:
