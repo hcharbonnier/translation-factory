@@ -369,8 +369,12 @@ _IDEOGRAPHIC_NUMERAL_STOPLIST: frozenset[str] = frozenset(
 
 #: Suffixes nominaux CJK qui, colles a un alias, forment un **autre mot** :
 #: « 小黑 » (surnom) n'est pas une mention autonome dans « 小黑点 ». Liste
-#: fermee et datee, portee par les profils **source** qui l'utilisent ; le
-#: controle QA reste generique et lit la donnee du profil.
+#: **fermee et datee** (07/12/2026, constat w002), portee par les profils
+#: **source** qui l'utilisent ; le controle QA reste generique et lit la donnee
+#: du profil. Compromis assume : un alias suivi d'un de ces caracteres comme
+#: **continuation grammaticale autonome** (« 李耀事件 ») devient un faux negatif
+#: (controle `warning` seulement) ; en contrepartie, les composes nominaux
+#: (« 小黑点 », « 垃圾处理场 ») ne sont plus lus comme des mentions du nom.
 _CJK_ALIAS_COMPOUND_SUFFIXES: frozenset[str] = frozenset(
     {
         "点", "子", "儿", "们", "者",

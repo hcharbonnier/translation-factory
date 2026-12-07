@@ -117,6 +117,14 @@ def test_numbers_valid_structured_numeral_still_required() -> None:
     ).passed
 
 
+def test_numbers_explicit_zero_stays_valid() -> None:
+    """Une sequence avec zero explicite (`一千零五`) n'est pas un idiome (1005)."""
+    window = _window(_seg("s1", "他买了一千零五本书。"))
+    assert not det.check_numbers(
+        window, {"s1": "Il acheta des livres."}
+    ).passed
+
+
 def test_gender_pronoun_referring_to_object_is_not_attributed() -> None:
     """FP w002 : `Elle` reprend `l'epee`, pas Li Yao (masculin)."""
     bible = Bible(
