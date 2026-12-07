@@ -39,7 +39,8 @@ from factory.models.bible import Bible, Entity, TermDecision
 from factory.models.ir import Segment as IRSegment
 from factory.orchestration.progress import counter, progress_event
 from factory.qa import term_check
-from factory.qa.deterministic import _tu_vous_violates
+from factory.qa.address_matrix import register_violates, resolve_segment_address
+from factory.qa.deterministic import _drop_compound_embedded_matches
 
 FINAL_STATUSES = ("accepted", "flagged")
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
@@ -143,6 +144,7 @@ def check_term_variants(
     *,
     decisions: Mapping[str, TermDecision] | None = None,
     visible_entities: set[str] | None = None,
+    source_language: str = "zh-s",
 ) -> list[AuditFinding]:
     """Même entité traduite différemment : le terme de bible est absent de la traduction.
 
@@ -187,6 +189,7 @@ def check_term_variants(
     for a in bible.aliases:
         aliases_by_entity.setdefault(a.entity_id, []).append(a.alias_form)
     name_rules = get_profile(target_language).qa.names
+    source_suffixes = get_profile(source_language).alias_compound_suffixes
     findings: list[AuditFinding] = []
     for seg in segments:
         if seg.type not in TRANSLATED_TYPES:
@@ -195,7 +198,15 @@ def check_term_variants(
         if fr is None:
             continue
         forms_by_entity: dict[str, list[str]] = {}
-        for match in outermost_match_forms(alias_index.detect(seg.source_text)):
+        # Même filtre des composés que la QA et le contrôle de genre (w004) :
+        # `小黑` dans `小黑点` n'est pas une mention de l'entité Xiao Hei.
+        for match in outermost_match_forms(
+            _drop_compound_embedded_matches(
+                alias_index.detect(seg.source_text),
+                seg.source_text,
+                source_suffixes,
+            )
+        ):
             if visible_entities is not None and match.entity_id not in visible_entities:
                 continue
             forms_by_entity.setdefault(match.entity_id, []).append(match.form)
@@ -308,15 +319,20 @@ def check_tu_vous(
     *,
     chapter_index: int | None = None,
     present: set[str] | None = None,
+    source_language: str = "zh-s",
 ) -> list[AuditFinding]:
     """Incohérences T-V **par segment**, règles **à date** (G-3).
 
-    Même résolution que le prompt (`_address_rules_a_date`) et même prédicat de
-    violation que la QA (`_tu_vous_violates`). Contrairement à la QA, l'audit
-    n'a pas d'analyse de scène : une règle n'est appliquée qu'aux segments où
-    **les deux entités du couple** sont détectées (jamais à tout le chapitre),
-    et chaque segment fautif devient un signalement ciblé (`segment_id`), donc
-    rouvrable par la boucle fermée.
+    Même résolution que le prompt (`_address_rules_a_date`) et même résolution
+    de registre que la QA (`qa.address_matrix.resolve_segment_address`).
+    Contrairement à la QA, l'audit n'a pas d'analyse de scène : le registre
+    explicite du source tranche d'abord, sinon la direction est attribuée par la
+    structure du dialogue et **seule** la règle locuteur -> destinataire
+    s'applique ; direction indéterminable = segment non jugé. Appliquer les deux
+    sens à la fois rendait toute sortie fautive et faisait osciller les rondes
+    (constat w004). Une règle n'est appliquée qu'aux segments où **les deux
+    entités du couple** sont détectées ; chaque segment fautif devient un
+    signalement ciblé (`segment_id`), rouvrable par la boucle fermée.
 
     `present` (G-3) : entités révélées au chapitre (`_present_entities_at_date`,
     le même filtre que le prompt) ; à défaut, toutes les entités détectées dans
@@ -337,7 +353,16 @@ def check_tu_vous(
         )
         groups.setdefault(idx, []).append(seg)
 
+    def _label(entity_a_id: str, entity_b_id: str) -> str:
+        a = entity_by_id.get(entity_a_id)
+        b = entity_by_id.get(entity_b_id)
+        return (
+            f"{a.canonical_form if a else entity_a_id}"
+            f"↔{b.canonical_form if b else entity_b_id}"
+        )
+
     findings: list[AuditFinding] = []
+    source_suffixes = get_profile(source_language).alias_compound_suffixes
     for idx, group in sorted(groups.items()):
         chapter_present = (
             set(present)
@@ -347,33 +372,55 @@ def check_tu_vous(
         rules = _address_rules_a_date(bible, chapter_present, idx)
         if not rules:
             continue
-        for rule in rules:
-            a = entity_by_id.get(rule.entity_a)
-            b = entity_by_id.get(rule.entity_b)
-            label = (
-                f"{a.canonical_form if a else rule.entity_a}"
-                f"↔{b.canonical_form if b else rule.entity_b}"
-            )
-            for seg in group:
-                if seg.type not in TRANSLATED_TYPES:
-                    continue
-                text = translations.get(seg.id)
-                if text is None:
-                    continue
-                entities = alias_index.entities_in(seg.source_text)
-                if rule.entity_a not in entities or rule.entity_b not in entities:
-                    continue
-                if not _tu_vous_violates(rule, text, markers):
-                    continue
-                wrong = "vous" if rule.form == "tu" else "tu"
-                findings.append(
-                    AuditFinding(
-                        kind="tu_vous",
-                        entity_id=rule.entity_a,
-                        segment_id=seg.id,
-                        details=f"{label} : « {wrong} » mais règle « {rule.form} »",
-                    )
+        for seg in group:
+            if seg.type not in TRANSLATED_TYPES:
+                continue
+            text = translations.get(seg.id)
+            if text is None:
+                continue
+            segment_entities = {
+                match.entity_id
+                for match in _drop_compound_embedded_matches(
+                    alias_index.detect(seg.source_text),
+                    seg.source_text,
+                    source_suffixes,
                 )
+            }
+            applicable = [
+                rule
+                for rule in rules
+                if rule.entity_a in segment_entities
+                and rule.entity_b in segment_entities
+            ]
+            if not applicable:
+                continue
+            resolved = resolve_segment_address(
+                seg.source_text,
+                applicable,
+                alias_index,
+                source_language,
+                infer_direction=seg.type == "dialogue",
+            )
+            if resolved is None:
+                continue
+            expected, speaker, addressee = resolved
+            if not register_violates(expected, text, markers):
+                continue
+            if speaker is not None and addressee is not None:
+                label = _label(speaker, addressee)
+                entity_id = speaker
+            else:
+                label = _label(applicable[0].entity_a, applicable[0].entity_b)
+                entity_id = applicable[0].entity_a
+            wrong = "vous" if expected == "tu" else "tu"
+            findings.append(
+                AuditFinding(
+                    kind="tu_vous",
+                    entity_id=entity_id,
+                    segment_id=seg.id,
+                    details=f"{label} : « {wrong} » mais règle « {expected} »",
+                )
+            )
     return findings
 
 
@@ -398,9 +445,11 @@ async def audit_work(
     `audit/style.py`, surchargeables par les `Settings` de l'appelant).
     """
     target_language = "fr"
+    source_language = "zh-s"
     work_row = await session.get(WorkRow, work_id)
     if work_row is not None:
         target_language = work_row.target_language
+        source_language = work_row.source_language or source_language
 
     segment_rows = (
         (
@@ -489,6 +538,7 @@ async def audit_work(
                 target_language,
                 decisions=decisions,
                 visible_entities=visible,
+                source_language=source_language,
             )
         )
         checks_done += segment_count[cid]
@@ -548,6 +598,7 @@ async def audit_work(
                 target_language,
                 chapter_index=chapter_index,
                 present=visible,
+                source_language=source_language,
             )
         )
     checks_done += len(segment_ids)

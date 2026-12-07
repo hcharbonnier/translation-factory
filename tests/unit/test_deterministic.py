@@ -811,7 +811,9 @@ def test_run_all_returns_all_checks() -> None:
 def test_run_all_severities() -> None:
     """B-6 : gradation des contrôles (plan §2.2) — les contrôles heuristiques à
     seuil non calibrés sont `warning` (jamais réparés seuls) : `ratio`,
-    `numbers` (repli sûr profile-driven, blocage opt-in), `omission`, `loops`,
+    `numbers` (repli sûr profile-driven, blocage opt-in : le profil `fr` opte
+    pour le blocage depuis w004 — un nombre source absent de la cible est une
+    erreur factuelle localisée, réparable de façon ciblée), `omission`, `loops`,
     `tu_vous`, `gender_agreement` (C-4 : promotion en
     `blocking` subordonnée à la mesure V-15/H13) et — **non mesuré par V-13** (`lingua`
     absent de l'environnement de mesure, 30/10) — `target_language_id`.
@@ -832,7 +834,7 @@ def test_run_all_severities() -> None:
         "inline_tags": "blocking",
         "cjk_residual": "blocking",
         "ratio": "warning",
-        "numbers": "warning",
+        "numbers": "blocking",
         "names": "warning",
         "omission": "warning",
         "loops": "warning",

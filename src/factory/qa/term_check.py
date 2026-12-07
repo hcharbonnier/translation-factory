@@ -108,17 +108,45 @@ def _suffix_pattern(rules: TermRules, *, plural_only: bool = False) -> str:
     return f"(?:{'|'.join(escaped)})?"
 
 
+def _plural_alternate(token: str, rules: TermRules) -> str | None:
+    """Réécriture de radical au pluriel d'un composant (« cristal » -> « cristaux »)."""
+    for ending, replacement in rules.plural_alternations:
+        if len(token) > len(ending) and token.endswith(ending):
+            return re.escape(token[: -len(ending)] + replacement)
+    return None
+
+
 def _token_pattern(token: str, mode: MatchMode, rules: TermRules) -> str:
     escaped = re.escape(token)
     if mode is MatchMode.EXACT:
         return escaped
     if len(token) >= rules.min_core_len:
-        return escaped + _suffix_pattern(rules)
+        suffix = _suffix_pattern(rules)
+        alternate = _plural_alternate(token, rules)
+        if alternate is None:
+            return escaped + suffix
+        return f"(?:{escaped}{suffix}|{alternate})"
     if len(token) >= _MIN_SHORT_TOKEN_LEN and rules.word_boundaries:
         # Token court exploitable : flexions plurielles tolérées (« Art »/« Arts »,
         # « Jeu »/« Jeux »), jamais pour les mots-outils de 2 caractères.
         return escaped + _suffix_pattern(rules, plural_only=True)
     return escaped
+
+
+def _article_variants(token: str, rules: TermRules) -> list[str]:
+    """Surfaces contractées admises pour le premier jeton d'une forme cible.
+
+    Une forme décidée avec article définie (« le Vieux ») est reconnue dans sa
+    contraction grammaticale (« du Vieux », « au Vieux ») : le contrat de QA
+    vérifie le terme, pas la préposition du français. La forme nue du jeton est
+    portée par `_token_pattern`, jamais dupliquée ici.
+    """
+    variants = [
+        surface for head, surface in rules.article_contractions if head == token
+    ]
+    # Alternation la plus longue d'abord (« de la » avant « la »).
+    variants.sort(key=len, reverse=True)
+    return variants
 
 
 def _phrase_pattern(
@@ -128,7 +156,13 @@ def _phrase_pattern(
     tokens = prepare(target_form).split()
     if not tokens:
         return re.compile(r"(?!)")  # jamais de correspondance
-    body = r"\s+".join(_token_pattern(t, mode, rules) for t in tokens)
+    first_pattern = _token_pattern(tokens[0], mode, rules)
+    contractions = _article_variants(tokens[0], rules)
+    if contractions:
+        alternatives = [first_pattern, *(re.escape(v) for v in contractions)]
+        first_pattern = "(?:" + "|".join(alternatives) + ")"
+    rest = [_token_pattern(token, mode, rules) for token in tokens[1:]]
+    body = first_pattern + (r"\s+" + r"\s+".join(rest) if rest else "")
     if rules.word_boundaries:
         return re.compile(rf"(?<!\w){body}(?!\w)")
     return re.compile(body)
