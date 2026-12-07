@@ -677,3 +677,171 @@ async def test_fold_signals_an_invented_label_it_cannot_repair(
     assert outcome.unanchored == 1
     rows = (await session.execute(select(Summary))).scalars().all()
     assert [r.text for r in rows if r.scope == "arc"] == ["李耀遇见了「小丑男」。"]
+
+
+# --- faux positifs w006 et reprise bornée du résumé de chapitre --------------------
+
+_W006_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "w006_summaries.json"
+
+
+def _w006_fixture() -> dict:
+    return json.loads(_W006_FIXTURE.read_text(encoding="utf-8"))
+
+
+def test_w006_generic_locutions_are_not_invented_labels() -> None:
+    """Les locutions génériques de w006 ne sont plus des labels inventés.
+
+    Régression w006 : `靠近落点`, `修复后`, `为了省钱`, `跑步上学` et `他使用`
+    étaient signalés comme noms propres absents du chapitre. Le filtre de forme
+    (caractères grammaticaux, patronyme/préfixe/suffixe) les écarte sans perdre
+    les vrais positifs.
+    """
+    fixture = _w006_fixture()
+    for ref in ("w006.c0001", "w006.c0002", "w006.c0003"):
+        assert (
+            summaries_mod.invented_labels(
+                fixture["summaries"][ref], fixture["sources"][ref]
+            )
+            == []
+        )
+
+
+def test_invented_labels_keeps_a_real_invented_name() -> None:
+    """Un vrai nom propre inventé reste signalé (cité ou délimité)."""
+    source = "李耀遇见了对手。"
+    assert summaries_mod.invented_labels("李耀遇见了「小丑男」。", source) == ["小丑男"]
+    assert (
+        summaries_mod.invented_labels("李耀遇见了对手。小丑男，转身离开。", source)
+        == ["小丑男"]
+    )
+    assert summaries_mod.invented_labels("对手。大家，都很高兴。", source) == []
+
+
+def _w006_chapter_two() -> Chapter:
+    return Chapter(
+        index=2,
+        segments=[
+            _segment(2, 0, "光幕仪"),
+            _segment(2, 1, "夜幕降临,李耀在朝阳新村的家中修理法宝."),
+            _segment(2, 2, '"梦想总是要有的,万一实现了呢?"'),
+        ],
+    )
+
+
+async def _store_w006_chapter_two(session: AsyncSession, summary: str) -> Work:
+    chapter = _w006_chapter_two()
+    work = Work(id="w1", title="T", chapters=[chapter], arcs=[])
+    await save_work(session, work)
+    await summaries_mod.store_summary(session, work.id, "chapter", "w1.c0002", summary)
+    await session.commit()
+    return work
+
+
+async def test_chapter_summary_regeneration_covers_the_last_segment(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Le proverbe final de c0002 est couvert après une reprise bornée."""
+    fixture = _w006_fixture()
+    work = await _store_w006_chapter_two(session, fixture["summaries"]["w006.c0002"])
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return json.dumps(
+            {
+                "summary": (
+                    "李耀修理光幕仪后，想起老爹的遗言，决心成为炼器大师。"
+                    "梦想总是要有的,万一实现了呢?"
+                )
+            }
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.chapter_regenerated == 1
+    assert outcome.chapter_unrepaired == 0
+    assert outcome.chapter_issues == 0
+    assert len(bodies) == 1
+    prompt = bodies[0]["messages"][1]["content"]
+    assert fixture["last_segments"]["w006.c0002"] in prompt
+    latest = (
+        await session.execute(
+            select(Summary)
+            .where(Summary.scope == "chapter", Summary.ref_id == "w1.c0002")
+            .order_by(Summary.version.desc())
+        )
+    ).scalars().first()
+    assert latest is not None
+    assert "梦想总是要有的" in latest.text
+
+
+async def test_chapter_summary_regeneration_failure_is_not_fatal(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une reprise persistante ne tue pas le run et garde le résumé d'origine."""
+    fixture = _w006_fixture()
+    original = fixture["summaries"]["w006.c0002"]
+    work = await _store_w006_chapter_two(session, original)
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return json.dumps({"summary": original})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.chapter_regenerated == 0
+    assert outcome.chapter_unrepaired == 1
+    assert outcome.chapter_issues == 1
+    assert calls["n"] == 1
+    rows = (
+        await session.execute(
+            select(Summary).where(
+                Summary.scope == "chapter", Summary.ref_id == "w1.c0002"
+            )
+        )
+    ).scalars().all()
+    assert [row.text for row in rows] == [original], "le résumé d'origine est conservé"
+
+    # Rejeu : la reprise est en cache, aucun appel supplémentaire.
+    await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert calls["n"] == 1
+
+
+async def test_chapter_summary_regeneration_is_idempotent(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Après une reprise propre, le rejeu ne relance aucun appel."""
+    fixture = _w006_fixture()
+    work = await _store_w006_chapter_two(session, fixture["summaries"]["w006.c0002"])
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return json.dumps(
+            {
+                "summary": (
+                    "李耀修理光幕仪后，决心成为炼器大师。"
+                    "梦想总是要有的,万一实现了呢?"
+                )
+            }
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    first = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert first.chapter_regenerated == 1
+    assert calls["n"] == 1
+    second = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert second.chapter_regenerated == 0
+    assert second.chapter_issues == 0
+    assert calls["n"] == 1, "le résumé réparé est ancré : aucune reprise au rejeu"
