@@ -717,6 +717,23 @@ def test_invented_labels_keeps_a_real_invented_name() -> None:
     assert summaries_mod.invented_labels("对手。大家，都很高兴。", source) == []
 
 
+def test_invented_labels_keeps_structured_proper_names() -> None:
+    """Les noms structurés (patronyme, suffixe de faction) restent détectés."""
+    source = "他遇见了对手。"
+    assert summaries_mod.invented_labels("李耀，转身离开。", source) == ["李耀"]
+    assert summaries_mod.invented_labels("千幻宗，派人来了。", source) == ["千幻宗"]
+    assert summaries_mod.invented_labels("无影剑派，派人来了。", source) == ["无影剑派"]
+
+
+def test_invented_labels_ignores_a_quoted_label_without_name_shape() -> None:
+    """Compromis assumé : un label cité sans marqueur de nom n'est plus signalé.
+
+    Le filtre privilégie l'absence de faux positifs génériques ; un objet cité
+    (« 天雷珠 ») reste donc une non-détection documentée.
+    """
+    assert summaries_mod.invented_labels("他拾起了「天雷珠」。", "他拾起了一件法宝。") == []
+
+
 def _w006_chapter_two() -> Chapter:
     return Chapter(
         index=2,
@@ -764,7 +781,10 @@ async def test_chapter_summary_regeneration_covers_the_last_segment(
     assert outcome.chapter_unrepaired == 0
     assert outcome.chapter_issues == 0
     assert len(bodies) == 1
+    system = bodies[0]["messages"][0]["content"]
     prompt = bodies[0]["messages"][1]["content"]
+    assert "langue source" in system
+    assert "ne le traduis pas" in system
     assert fixture["last_segments"]["w006.c0002"] in prompt
     latest = (
         await session.execute(
@@ -845,3 +865,104 @@ async def test_chapter_summary_regeneration_is_idempotent(
     assert second.chapter_regenerated == 0
     assert second.chapter_issues == 0
     assert calls["n"] == 1, "le résumé réparé est ancré : aucune reprise au rejeu"
+
+
+async def test_chapter_summary_regeneration_is_skipped_without_issues(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Un résumé sain ne déclenche aucun appel de reprise."""
+    clean = "李耀修理光幕仪，梦想总是要有的,万一实现了呢?"
+    work = await _store_w006_chapter_two(session, clean)
+    gateway = build_stub_gateway(session, never_called(), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.chapter_regenerated == 0
+    assert outcome.chapter_unrepaired == 0
+    assert outcome.chapter_issues == 0
+
+
+async def test_chapter_and_fold_repairs_are_counted_separately(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une reprise de chapitre et une réparation de pliage ne se cumulent pas."""
+    fixture = _w006_fixture()
+    chapter = _w006_chapter_two()
+    work = Work(
+        id="w1",
+        title="T",
+        chapters=[chapter],
+        arcs=[Arc(index=1, chapter_start=2, chapter_end=2)],
+    )
+    await save_work(session, work)
+    await summaries_mod.store_summary(
+        session, work.id, "chapter", "w1.c0002", fixture["summaries"]["w006.c0002"]
+    )
+    await session.commit()
+    clean = "李耀修理光幕仪，梦想总是要有的,万一实现了呢?"
+    calls = {"chapter": 0, "fold": 0, "fold_repair": 0}
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "Réécris le résumé du chapitre" in system:
+            calls["chapter"] += 1
+            return json.dumps({"summary": clean})
+        if "N'emploie aucun nom propre qui ne figure" in user:
+            calls["fold_repair"] += 1
+            return json.dumps({"summary": clean})
+        calls["fold"] += 1
+        return json.dumps({"summary": "李耀遇见了「小丑男」。"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.chapter_regenerated == 1
+    assert outcome.chapter_unrepaired == 0
+    assert outcome.unanchored == 0
+    assert calls == {"chapter": 1, "fold": 1, "fold_repair": 1}
+
+
+async def test_chapter_summary_regeneration_is_bounded_per_chapter(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Deux chapitres défectueux : exactement deux reprises, jamais plus."""
+    fixture = _w006_fixture()
+    chapters = [
+        Chapter(
+            index=index,
+            segments=[
+                _segment(index, 0, "光幕仪"),
+                _segment(index, 1, "夜幕降临,李耀在朝阳新村的家中修理法宝."),
+                _segment(index, 2, '"梦想总是要有的,万一实现了呢?"'),
+            ],
+        )
+        for index in (1, 2)
+    ]
+    work = Work(id="w1", title="T", chapters=chapters, arcs=[])
+    await save_work(session, work)
+    for chapter in chapters:
+        await summaries_mod.store_summary(
+            session,
+            work.id,
+            "chapter",
+            f"w1.c{chapter.index:04d}",
+            fixture["summaries"]["w006.c0002"],
+        )
+    await session.commit()
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return json.dumps(
+            {"summary": "李耀修理光幕仪，梦想总是要有的,万一实现了呢?"}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.chapter_regenerated == 2
+    assert outcome.chapter_unrepaired == 0
+    assert calls["n"] == 2, "une reprise par chapitre, pas de boucle"
