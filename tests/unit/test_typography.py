@@ -49,6 +49,77 @@ def test_convert_quotes_chinese_corner() -> None:
     assert typ.convert_quotes("「你好」") == f"{OPEN}{NBSP}你好{NBSP}{CLOSE}"
 
 
+def test_convert_quotes_after_apostrophe_opens() -> None:
+    """w004 : l'ouverture après une apostrophe d'élision n'est jamais un fermant."""
+    src = "l'\"accumulateur spirituel\""
+    expected = f"l'{OPEN}{NBSP}accumulateur spirituel{NBSP}{CLOSE}"
+    assert typ.convert_quotes(src) == expected
+
+
+def test_convert_quotes_after_typographic_apostrophe_opens() -> None:
+    src = f"d{AP}\"épée\""
+    expected = f"d{AP}{OPEN}{NBSP}épée{NBSP}{CLOSE}"
+    assert typ.convert_quotes(src) == expected
+
+
+def test_convert_quotes_after_apostrophe_multiple_pairs() -> None:
+    src = "l'\"A\" puis d'\"B\""
+    expected = f"l'{OPEN}{NBSP}A{NBSP}{CLOSE} puis d'{OPEN}{NBSP}B{NBSP}{CLOSE}"
+    assert typ.convert_quotes(src) == expected
+
+
+def test_convert_quotes_without_quotes_unchanged() -> None:
+    src = "Rien à signaler : l'accumulateur tient."
+    assert typ.convert_quotes(src) == src
+
+
+def test_apply_typography_quote_after_apostrophe_w004() -> None:
+    src = "Il posa l'\"accumulateur spirituel\" sur la table."
+    expected = f"Il posa l'{OPEN}{NBSP}accumulateur spirituel{NBSP}{CLOSE} sur la table."
+    assert typ.apply_typography(src) == expected
+    assert typ.apply_typography(expected) == expected  # idempotence
+
+
+def test_apply_typography_quote_after_apostrophe_keeps_apostrophe() -> None:
+    out = typ.apply_typography("l'\"accumulateur\"")
+    assert out.startswith("l'")
+
+
+def test_apply_typography_quote_after_apostrophe_uses_profile_pair() -> None:
+    """La paire de guillemets reste portée par le profil cible, pas en dur."""
+    assert typ.apply_typography("l'\"X\"", language="fr") == (
+        f"l'{OPEN}{NBSP}X{NBSP}{CLOSE}"
+    )
+    assert typ.apply_typography("l'\"X\"", language="en") == "l'\u201cX\u201d"
+
+
+def test_convert_quotes_closing_after_apostrophe_stays_closing() -> None:
+    """Fragment cité fini par une apostrophe : le fermant ne devient pas un ouvrant."""
+    src = "\"l'\""
+    expected = f"{OPEN}{NBSP}l'{NBSP}{CLOSE}"
+    assert typ.convert_quotes(src) == expected
+
+
+def test_convert_quotes_closing_after_apostrophe_after_pair() -> None:
+    src = "\"A\" \"l'\""
+    expected = f"{OPEN}{NBSP}A{NBSP}{CLOSE} {OPEN}{NBSP}l'{NBSP}{CLOSE}"
+    assert typ.convert_quotes(src) == expected
+
+
+def test_convert_quotes_segment_final_closing_quote_stays_closing() -> None:
+    """Segment commencé dans un paragraphe précédent : le fermant final reste fermant."""
+    src = 'Il partit."'
+    expected = f"Il partit.{NBSP}{CLOSE}"
+    assert typ.convert_quotes(src) == expected
+
+
+def test_apply_typography_closing_after_apostrophe_idempotent() -> None:
+    src = "\"l'\""
+    expected = f"{OPEN}{NBSP}l'{NBSP}{CLOSE}"
+    assert typ.apply_typography(src) == expected
+    assert typ.apply_typography(expected) == expected
+
+
 def test_convert_quotes_idempotent() -> None:
     for src in ('"Il a dit "va"."', "« déjà fait »", '「x」 "y"'):
         once = typ.convert_quotes(src)
@@ -112,6 +183,8 @@ def test_apply_typography_idempotent() -> None:
     samples = [
         '"Il dit : l\'épée--trancha."',
         '"A" "B"',
+        "l'\"accumulateur spirituel\"",
+        "\"l'\"",
         "1,234,567 pièces",
         "le retour du roi",
         "fin ! et puis ; enfin",
