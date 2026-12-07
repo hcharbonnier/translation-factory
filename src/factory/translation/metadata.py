@@ -25,7 +25,11 @@ from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fin
 from factory.llm.roles import ModelsConfig
 from factory.models.bible import TermDecision
 from factory.models.ir import source_hash
-from factory.qa.metadata_checks import check_metadata_numbers, title_decision
+from factory.qa.metadata_checks import (
+    check_metadata_numbers,
+    repair_metadata_numbers,
+    title_decision,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -117,8 +121,11 @@ async def translate_work_metadata(
     Le titre suit la bible quand elle tranche le titre de l'œuvre (invariant 2) :
     la décision est annoncée au modèle et reprise telle quelle dans la sortie.
     Sans décision, le modèle traduit, puis le contrôle déterministe des nombres
-    (`qa.metadata_checks`) rejette une quantité fausse : le titre source est
-    conservé plutôt que de persister une conversion erronée (万 = 10 000).
+    (`qa.metadata_checks`) vérifie la conservation des quantités. Une quantité
+    fausse mais localisable est **réparée** par substitution déterministe de
+    l'expression fautive (万 = 10 000 : « quatre mille » → « 40 000 »), le reste
+    du titre étant conservé ; si aucune expression n'est localisable, le titre
+    source est conservé plutôt que de persister une conversion erronée.
     """
     translator_model = models.get("translator").spec
     bible = await persist.load_bible_terms(session, work_id)
@@ -170,12 +177,23 @@ async def translate_work_metadata(
             title, result.title, source_language, target_language
         )
         if not check.passed:
-            logger.warning(
-                "métadonnées : titre cible rejeté par le contrôle des nombres "
-                "(%s) ; repli sur le titre source",
-                check.details,
+            repair = repair_metadata_numbers(
+                title, result.title, source_language, target_language
             )
-            result.title = title
+            if repair.repaired:
+                logger.warning(
+                    "métadonnées : titre cible réparé (%s) ; le reste de la "
+                    "traduction est conservé",
+                    repair.details,
+                )
+                result.title = repair.text
+            else:
+                logger.warning(
+                    "métadonnées : titre cible rejeté par le contrôle des nombres "
+                    "(%s) et non réparable ; repli sur le titre source",
+                    check.details,
+                )
+                result.title = title
     await persist.save_work_metadata(
         session,
         work_id,

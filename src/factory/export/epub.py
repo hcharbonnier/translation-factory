@@ -35,7 +35,11 @@ from factory.languages import get_profile
 from factory.models.bible import Bible, TermDecision
 from factory.models.ir import Arc, SegmentType, Work
 from factory.models.ir import Chapter as ChapterIR
-from factory.qa.metadata_checks import title_decision
+from factory.qa.metadata_checks import (
+    check_metadata_numbers,
+    repair_metadata_numbers,
+    title_decision,
+)
 
 FINAL_STATUSES = ("accepted", "flagged")
 
@@ -344,8 +348,29 @@ async def build_epub(
         target_title = bible_title.target_form
         title_provenance = f"bible:{bible_title.entity_id}:{bible_title.auteur}"
     elif meta_title and meta_title.target_text:
-        target_title = meta_title.target_text
-        title_provenance = "work_metadata"
+        # Garde d'export : une ligne `work_metadata` ancienne ou fautive ne doit
+        # jamais produire un nombre faux. Une quantité erronée localisable est
+        # réparée (provenance dédiée) ; sinon le titre source fait foi.
+        repair = repair_metadata_numbers(
+            work.title,
+            meta_title.target_text,
+            work.source_language,
+            work.target_language,
+        )
+        if repair.repaired:
+            target_title = repair.text
+            title_provenance = "work_metadata:repaired"
+        elif check_metadata_numbers(
+            work.title,
+            repair.text,
+            work.source_language,
+            work.target_language,
+        ).passed:
+            target_title = repair.text
+            title_provenance = "work_metadata"
+        else:
+            target_title = work.title
+            title_provenance = "source"
     else:
         target_title = work.title
         title_provenance = "source"
