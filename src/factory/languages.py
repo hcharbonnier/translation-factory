@@ -358,6 +358,15 @@ _ZH_NUMBER_UNIT_FACTORS: dict[str, float] = {
     "里": 0.5,
 }
 
+#: Suffixes qui, collés à un nombre, en font un **identifiant** (millésime,
+#: modèle, version) et non une quantité : « 11款 » est un modèle de l'année, pas
+#: onze unités. Liste **fermée et datée** (07/12/2026, constat w003), portée par
+#: les profils sources chinois ; le contrôle QA reste générique et lit la donnée
+#: du profil. Compromis assumé : une quantité réelle suivie de l'un de ces
+#: suffixes (« 11款 » = onze variétés) n'est plus exigée en cible (contrôle
+#: `warning` seulement).
+_ZH_NUMBER_IDENTIFIER_SUFFIXES: frozenset[str] = frozenset({"款"})
+
 #: Grammaire des numéraux **idéographiques** (scripts han/kana) : données de
 #: script portées par les profils `zh-s`, `zh-t` et `ja`, jamais par le contrôle
 #: générique. Seuls les nombres **structurés** (portant une unité 十/百/千/万)
@@ -906,6 +915,8 @@ class NumberQaRules:
 
     - ``skippable_markers`` : marqueurs d'approximation/idiome du **source**
       (十几, 约三百, 九十年代) — le numéral n'est pas une quantité exacte ;
+    - ``identifier_suffixes`` : suffixes qui, collés à un nombre, en font un
+      identifiant (millésime/modèle : ``11款``) — jamais une quantité ;
     - ``unit_factors`` : unités sources convertibles (facteur vers l'unité
       canonique) — la valeur brute **ou** convertie satisfait le contrôle ;
     - ``blocking`` : défaut **faux** (warning). Un profil n'active le blocage
@@ -918,6 +929,7 @@ class NumberQaRules:
 
     blocking: bool = False
     skippable_markers: tuple[str, ...] = ()
+    identifier_suffixes: frozenset[str] = frozenset()
     unit_factors: dict[str, float] = field(default_factory=dict)
     words: dict[str, int] = field(default_factory=dict)
     ideographic_digits: frozenset[str] = frozenset()
@@ -1520,6 +1532,7 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         qa=QaProfile(
             numbers=NumberQaRules(
                 skippable_markers=_ZH_NUMBER_SKIPPABLE_MARKERS,
+                identifier_suffixes=_ZH_NUMBER_IDENTIFIER_SUFFIXES,
                 unit_factors=_ZH_NUMBER_UNIT_FACTORS,
                 ideographic_digits=_IDEOGRAPHIC_NUMERAL_DIGITS,
                 ideographic_units=_IDEOGRAPHIC_NUMERAL_UNITS,
