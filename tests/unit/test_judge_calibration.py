@@ -44,6 +44,20 @@ from factory.models.qa import (
 from factory.qa import routing
 from factory.qa.judge import aggregate_judge_results
 
+#: Seuils épinglés explicitement : le test ne dépend ni de l'environnement
+#: (`Settings` lit les variables `FACTORY_*`) ni d'un réglage admin. Ce sont
+#: les valeurs pré-enregistrées qui ont estampillé w002
+#: (`ts-2026-10-27-741463c09bb5`).
+_SETTINGS = Settings(
+    confidence_threshold=0.6,
+    minor_issue_threshold=3,
+    mqm_weight_critical=25.0,
+    mqm_weight_major=5.0,
+    mqm_weight_minor=1.0,
+    mqm_weight_cosmetic=0.0,
+    mqm_fail_threshold=10.0,
+)
+
 
 def _issue(
     severity: QaSeverity,
@@ -79,8 +93,8 @@ def test_w002_density_score_and_presence_flag_coexist() -> None:
     assert critical.severity == QaSeverity.CRITICAL
     assert critical.needs_confirmation is True
     assert critical.fallback_severity == QaSeverity.MAJOR
-    assert routing.route([], result, settings=Settings()) == RoutingDecision.FLAGGED
-    assert routing.score(result, source_units=2500, settings=Settings()) == pytest.approx(0.88)
+    assert routing.route([], result, settings=_SETTINGS) == RoutingDecision.FLAGGED
+    assert routing.score(result, source_units=2500, settings=_SETTINGS) == pytest.approx(0.88)
 
 
 def test_w002_reinforced_floor_keeps_minority_critical() -> None:
@@ -100,7 +114,7 @@ def test_w002_reinforced_floor_keeps_minority_critical() -> None:
     assert two.issues[0].severity == QaSeverity.CRITICAL
     assert two.issues[0].needs_confirmation is True
     assert two.issues[0].fallback_severity is None
-    assert routing.route([], two, settings=Settings()) == RoutingDecision.FLAGGED
+    assert routing.route([], two, settings=_SETTINGS) == RoutingDecision.FLAGGED
 
     one = aggregate_judge_results(
         [
@@ -133,11 +147,11 @@ def test_w002_all_axes_survive_ten_pass_aggregation() -> None:
 
     assert {issue.category for issue in result.issues} == set(axes)
     assert len(result.issues) == len(axes)
-    assert routing.route([], result, settings=Settings()) == RoutingDecision.FLAGGED
+    assert routing.route([], result, settings=_SETTINGS) == RoutingDecision.FLAGGED
 
 
 def test_w002_clean_window_is_accepted_by_the_judge() -> None:
     """Le flag n'est pas inconditionnel : une fenêtre propre reste ``accepted``."""
     clean = aggregate_judge_results([_pass(confidence=0.95) for _ in range(10)])
     assert clean.issues == []
-    assert routing.route([], clean, settings=Settings()) == RoutingDecision.ACCEPTED
+    assert routing.route([], clean, settings=_SETTINGS) == RoutingDecision.ACCEPTED
