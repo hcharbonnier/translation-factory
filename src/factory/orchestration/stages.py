@@ -754,19 +754,24 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
     L'audit déterministe rapporte ; les écarts `blocking` qui portent un
     segment sont invalidés **ciblé**, re-traduits puis re-audités (borné par
     `audit_max_rounds`, arrêt si les écarts ne baissent plus). Les rondes sont
-    persistées dans `audit_findings`. Progression fine (W6) : un palier par
-    chapitre pour les contrôles, phase `tu/vous`, puis une phase par ronde de
-    correction. Un écart `blocking` encore présent en fin de boucle lève
-    `AuditIncomplete` : le job échoue explicitement au lieu d'être marqué
-    `done` avec un audit non concluant (constat w002).
+    persistées dans `audit_findings`. Avant l'audit, les entités découvertes par
+    le delta pendant la traduction et encore non décidées sont tranchées par le
+    namer (routage automatique, invariant 2 ; échec explicite si le namer les
+    laisse non décidées). Progression fine (W6) : un palier par chapitre pour
+    les contrôles, phase `tu/vous`, puis une phase par ronde de correction. Un
+    écart `blocking` encore présent en fin de boucle lève `AuditIncomplete` : le
+    job échoue explicitement au lieu d'être marqué `done` avec un audit non
+    concluant (constat w002).
     """
     from factory.audit import closed_loop
+    from factory.bible import rename as rename_mod
 
     async with ctx.session_factory() as session:
         bible = await persist.load_bible(session, ctx.work_id)
         if bible is None:
             raise ValueError(f"bible introuvable pour l'œuvre {ctx.work_id} (pré-passe requis)")
-        if not await persist.work_exists(session, ctx.work_id):
+        work = await persist.load_work(session, ctx.work_id)
+        if work is None:
             raise ValueError(f"œuvre introuvable : {ctx.work_id}")
 
         async def _gateway() -> Any:
@@ -796,6 +801,23 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
                     "audit",
                 )
             await ctx.progress(payload)
+
+        # Routage automatique delta -> namer (invariants 2/6) : les entités
+        # découvertes pendant la traduction sont tranchées **avant** l'audit.
+        # Zéro entité = zéro appel ; un re-jeu ne re-tranche rien ; un namer
+        # muet lève une erreur explicite (jamais un silence).
+        naming_gateway = await _gateway()
+        naming = await rename_mod.name_delta_entities(
+            session,
+            ctx.session_factory,
+            work,
+            naming_gateway,
+            ctx.settings,
+            naming_gateway.models,
+            checkpoint=ctx.checkpoint,
+            progress=_audit_progress,
+        )
+        await session.commit()
 
         result = await closed_loop.run_audit_correction(
             session,
@@ -850,6 +872,9 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         "repaired_segments": len(result.repaired_segments),
         "unresolved": len(result.unresolved),
         "remaining_blocking": result.unresolved_findings,
+        # Routage delta -> namer exécuté avant l'audit (zéro = aucun appel).
+        "delta_named_entities": naming.renamed,
+        "delta_naming_remaining": naming.not_renamed,
         "inputs": inputs,
     }
 

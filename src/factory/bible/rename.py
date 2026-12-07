@@ -47,6 +47,7 @@ from factory.models.bible import Bible
 from factory.models.bible import Entity as BibleEntity
 from factory.models.bible import TermDecision as TermDecisionModel
 from factory.models.ir import Work
+from factory.orchestration.errors import NamingIncomplete
 from factory.prepass import naming as naming_mod
 from factory.prepass import nomenclature as nomenclature_mod
 from factory.prepass import review as review_mod
@@ -159,12 +160,26 @@ def undecided_selection(bible: Bible) -> list[BibleEntity]:
     )
 
 
-def scope_selection(bible: Bible, scope: str) -> list[ScopePair]:
-    """Sélection courante du périmètre demandé (source de vérité : `load_bible`)."""
+def scope_selection(
+    bible: Bible,
+    scope: str,
+    *,
+    entity_ids: set[str] | None = None,
+) -> list[ScopePair]:
+    """Sélection courante du périmètre demandé (source de vérité : `load_bible`).
+
+    `entity_ids` borne la sélection à un sous-ensemble (routage automatique des
+    entités delta en fin de traduction) sans changer les périmètres publics :
+    `None` conserve le comportement historique des jobs manuels.
+    """
     _validate_scope(scope)
     if scope == "identity":
-        return list(identity_selection(bible))
-    return [(None, e) for e in undecided_selection(bible)]
+        selection: list[ScopePair] = list(identity_selection(bible))
+    else:
+        selection = [(None, e) for e in undecided_selection(bible)]
+    if entity_ids is not None:
+        selection = [(d, e) for d, e in selection if e.id in entity_ids]
+    return selection
 
 
 def _simulated_bible(bible: Bible, selection: list[ScopePair]) -> Bible:
@@ -329,6 +344,7 @@ async def run_rename(
     *,
     invalidate: bool = True,
     scope: str = "identity",
+    entity_ids: set[str] | None = None,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     concurrency: int | None = None,
@@ -345,6 +361,8 @@ async def run_rename(
 
     `scope` : `identity` (replis « identité » courants, N7) ou `undecided`
     (entités sans décision courante, N6 — le namer écrit leur v1).
+    `entity_ids` : borne interne à un sous-ensemble du périmètre (routage delta
+    automatique) ; jamais exposé comme option de job.
     """
     _validate_scope(scope)
     if concurrency is None:
@@ -377,7 +395,7 @@ async def run_rename(
     bible = await persist.load_bible(session, work.id)
     if bible is None:
         raise ValueError(f"bible introuvable : {work.id}")
-    selection = scope_selection(bible, scope)
+    selection = scope_selection(bible, scope, entity_ids=entity_ids)
     result = RenameResult(work_id=work.id, selected=len(selection), bible_version=bible.version)
 
     async def _invalidate() -> None:
@@ -510,3 +528,72 @@ async def run_rename(
         updated = await persist.load_bible(session, work.id)
         result.bible_version = (updated or bible).version
     return result
+
+
+@dataclass
+class DeltaNamingResult:
+    """Bilan du routage automatique des entités découvertes par le delta."""
+
+    selected: int = 0
+    renamed: int = 0
+    not_renamed: int = 0
+    bible_version: int = 0
+
+
+async def name_delta_entities(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession] | None,
+    work: Work,
+    gateway: LlmGateway,
+    settings: Settings,
+    models: ModelsConfig,
+    *,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
+    progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+) -> DeltaNamingResult:
+    """Tranche automatiquement les entités `delta` encore non décidées.
+
+    Appelé **après la phase delta et avant l'audit** : les entités créées pendant
+    la traduction ne doivent pas rester non décidées jusqu'à un job manuel
+    `rename scope=undecided` (constat w002 : 109 entités). Le namer écrit leur
+    v1 (ou v+1), la revue ciblée suit la même chaîne que le re-nommage manuel ;
+    aucune décision existante n'est re-tranchée (sélection `undecided` seule).
+
+    Idempotence : un re-jeu retrouve zéro entité delta non décidée et
+    n'appelle **aucun** modèle. L'invalidation est portée par la boucle d'audit
+    (segments `blocking` ciblés) : on ne marque pas ici des chapitres `stale`
+    que l'audit ne re-traduirait pas. Échec explicite (`NamingIncomplete`) si le
+    namer laisse des entités non décidées.
+    """
+    from factory.prepass.delta import delta_undecided_entity_ids
+
+    pending = await delta_undecided_entity_ids(session, work.id)
+    if not pending:
+        return DeltaNamingResult()
+    result = await run_rename(
+        session,
+        session_factory,
+        work,
+        gateway,
+        settings,
+        models,
+        invalidate=False,
+        scope="undecided",
+        entity_ids=set(pending),
+        checkpoint=checkpoint,
+        progress=progress,
+    )
+    remaining = await delta_undecided_entity_ids(session, work.id)
+    if remaining:
+        raise NamingIncomplete(
+            f"{len(remaining)} entité(s) delta restée(s) non décidée(s) après "
+            f"le namer (forme vide, collision ou réponse muette) — "
+            f"périmètre : {', '.join(remaining[:10])}"
+        )
+    await session.commit()
+    return DeltaNamingResult(
+        selected=result.selected,
+        renamed=result.renamed,
+        not_renamed=result.not_renamed,
+        bible_version=result.bible_version,
+    )

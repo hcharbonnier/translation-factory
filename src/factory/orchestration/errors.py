@@ -23,4 +23,13 @@ class AuditIncomplete(Exception):
     """
 
 
-__all__ = ["AuditIncomplete", "JobCanceled"]
+class NamingIncomplete(Exception):
+    """Des entités `delta` restent non décidées après le routage automatique.
+
+    Le namer (ou son repli) n'a pas tranché une partie du périmètre — forme
+    vide, collision ou réponse muette. L'état est rendu explicite au lieu de
+    laisser des entités silencieusement non décidées jusqu'à un job manuel.
+    """
+
+
+__all__ = ["AuditIncomplete", "JobCanceled", "NamingIncomplete"]

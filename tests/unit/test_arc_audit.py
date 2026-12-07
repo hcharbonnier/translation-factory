@@ -433,13 +433,11 @@ def test_term_variant_canonical_source_single_word_target_stays_blocking() -> No
     assert len(findings) == 1
 
 
-def test_term_variant_single_word_target_for_short_alias_stays_blocking() -> None:
-    """Limite conservatrice : un bord d'un seul mot reste signale (FP residuel).
+def test_term_variant_generic_target_for_short_source_alias_is_accepted() -> None:
+    """FP w002 : `联邦` generique rendu `la Federation` (decision longue) est admis.
 
-    `Federation de Xingyao` rendu par `Federation` ne satisfait pas la regle des
-    deux mots pleins. Accepter ce bord unique masquerait une omission partielle
-    (`cerveau` pour `cerveau de cristal`) ou un jeton generique partage ; le
-    choix sur est de conserver le signalement.
+    Aligne l'audit sur le controle deterministe des noms : un alias source
+    strictement plus court/generique n'exige pas la variante specifique complete.
     """
     bible, index = _short_form_bible(
         "\u661f\u8000\u8054\u90a6",
@@ -453,11 +451,15 @@ def test_term_variant_single_word_target_for_short_alias_stays_blocking() -> Non
         bible,
         index,
     )
-    assert len(findings) == 1
+    assert findings == []
 
 
-def test_term_variant_partial_omission_stays_blocking() -> None:
-    """`cerveau` seul n'est pas `cerveau de cristal` : omission partielle bloquante."""
+def test_term_variant_generic_head_for_short_source_alias_is_accepted() -> None:
+    """La tete generique (`晶脑` -> `cerveau`) est admise quand le source generise.
+
+    Meme tolerance que le controle deterministe ; la forme specifique complete
+    n'est exigee que si le source emploie la forme canonique.
+    """
     bible, index = _short_form_bible(
         "\u7247\u5f0f\u6676\u8111",
         ("\u7247\u5f0f\u6676\u8111", "\u6676\u8111"),
@@ -467,6 +469,41 @@ def test_term_variant_partial_omission_stays_blocking() -> None:
     findings = check_term_variants(
         [_seg("s1", "\u6676\u8111 brilla.")],
         {"s1": "Le cerveau brilla."},
+        bible,
+        index,
+    )
+    assert findings == []
+
+
+def test_term_variant_generic_source_without_generic_token_stays_blocking() -> None:
+    """Source generique mais cible sans aucun jeton distinctif : terme absent."""
+    bible, index = _short_form_bible(
+        "\u661f\u8000\u8054\u90a6",
+        ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
+        "F\u00e9d\u00e9ration de Xingyao",
+        entity_type=EntityType.FACTION,
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u8054\u90a6 parle.")],
+        {"s1": "La Ligue recrutait."},
+        bible,
+        index,
+    )
+    assert len(findings) == 1
+    assert findings[0].kind == "term_variant"
+
+
+def test_term_variant_specific_different_source_stays_blocking() -> None:
+    """Forme source specifique differente (longueur egale) : tolerance fermee."""
+    bible, index = _short_form_bible(
+        "\u661f\u8000\u8054\u90a6",
+        ("\u661f\u8000\u8054\u90a6", "\u661f\u8000\u8054\u76df"),
+        "F\u00e9d\u00e9ration de Xingyao",
+        entity_type=EntityType.FACTION,
+    )
+    findings = check_term_variants(
+        [_seg("s1", "\u661f\u8000\u8054\u76df parle.")],
+        {"s1": "La Ligue de Xingyao."},
         bible,
         index,
     )
@@ -489,8 +526,8 @@ def test_term_variant_two_word_name_never_reduces_to_one_token() -> None:
     assert len(findings) == 1
 
 
-def test_term_variant_generic_prefix_shared_with_other_entity_stays_blocking() -> None:
-    """Un prefixe generique (`Federation de`) ne satisfait pas la forme complete."""
+def test_term_variant_canonical_source_with_other_entity_prefix_stays_blocking() -> None:
+    """Source canonique : une cible au prefixe generique d'une autre entite reste bloquante."""
     bible, index = _short_form_bible(
         "\u661f\u8000\u8054\u90a6",
         ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
@@ -498,7 +535,7 @@ def test_term_variant_generic_prefix_shared_with_other_entity_stays_blocking() -
         entity_type=EntityType.FACTION,
     )
     findings = check_term_variants(
-        [_seg("s1", "\u8054\u90a6 parle.")],
+        [_seg("s1", "\u661f\u8000\u8054\u90a6 parle.")],
         {"s1": "La F\u00e9d\u00e9ration de Lune recrutait."},
         bible,
         index,

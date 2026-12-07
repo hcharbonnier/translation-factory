@@ -20,6 +20,7 @@ from temporalio.common import RetryPolicy
 
 from factory.audit.closed_loop import run_audit_correction
 from factory.audit.invalidation import invalidate_stale
+from factory.bible import rename as rename_mod
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.engine import session_scope
@@ -98,9 +99,27 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
             return AuditSummary(work_id, 0, 0, 0, 0)
         # Réglages effectifs (D-M23) : `app_settings` prime sur `.env`.
         settings = await effective_settings(session, deps.settings)
+        work = await persist.load_work(session, work_id)
+        if work is None:
+            return AuditSummary(work_id, 0, 0, 0, 0)
 
         async def _gateway() -> Any:
             return await deps.gateway_factory(f"audit-{work_id}")
+
+        # Routage automatique delta -> namer **avant** l'audit : les entités
+        # découvertes pendant la traduction sont tranchées ici (invariant 2) ;
+        # zéro entité = zéro appel, re-jeu idempotent. Échec explicite si le
+        # namer en laisse non décidées (`NamingIncomplete`).
+        naming_gateway = await _gateway()
+        await rename_mod.name_delta_entities(
+            session,
+            deps.sessions,
+            work,
+            naming_gateway,
+            settings,
+            naming_gateway.models,
+        )
+        await session.commit()
 
         loop = await run_audit_correction(
             session,
