@@ -21,6 +21,10 @@ from dataclasses import dataclass, field
 FINDING_SEVERITY: dict[str, str] = {
     "term_variant": "blocking",
     "tu_vous": "blocking",
+    # Un nombre du source absent de la cible est une erreur factuelle localisée
+    # (le profil `fr` active `QaProfile.numbers.blocking`) : l'audit le route vers
+    # la réparation ciblée comme les autres défauts déterministes `blocking`.
+    "numbers": "blocking",
     "new_entity": "warning",
     "style_drift": "warning",
 }
@@ -30,10 +34,15 @@ WARNING = "warning"
 
 @dataclass
 class AuditFinding:
-    kind: str  # term_variant | new_entity | tu_vous | style_drift
+    kind: str  # term_variant | numbers | new_entity | tu_vous | style_drift
     entity_id: str | None = None
     segment_id: str | None = None
     details: str = ""
+    # Décision exacte portée par un `term_variant` : la réparation ciblée la
+    # transmet telle quelle (forme source -> forme cible) et vérifie ensuite sa
+    # présence. Jamais déduite du texte de traduction (invariant 1).
+    source_form: str | None = None
+    target_form: str | None = None
 
     @property
     def severity(self) -> str:
