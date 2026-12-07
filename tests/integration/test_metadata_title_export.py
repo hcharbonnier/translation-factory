@@ -180,6 +180,27 @@ async def test_export_uses_valid_work_metadata_without_bible_decision(
     assert 'content="work_metadata"' in opf
 
 
+async def test_export_falls_back_to_source_when_legacy_metadata_unrepairable(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    """Une ligne historique irreparee ne produit jamais de nombre faux."""
+    async with session_factory() as session:
+        await _seed(
+            session,
+            with_bible_title=False,
+            meta_title="Cultivation immortelle",
+        )
+    async with session_factory() as session:
+        result = await build_epub(
+            session, WORK_ID, tmp_path / "export_unrepairable", glossary=False
+        )
+
+    opf = _opf(result.epub_path)
+    assert TITLE_SOURCE in opf
+    assert "Cultivation immortelle" not in opf
+    assert 'content="source"' in opf
+
+
 class _FakeGateway:
     """Passerelle hermétique : rend le titre cible fourni, sans appel réseau."""
 
