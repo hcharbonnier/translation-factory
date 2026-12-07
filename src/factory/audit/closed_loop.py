@@ -43,6 +43,7 @@ from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import AuditFindingRow
 from factory.llm.client import LlmGateway
+from factory.models.bible import Bible
 from factory.models.ir import Work
 from factory.models.qa import QaCategory, QaIssue, QaSeverity
 from factory.orchestration.progress import counter, progress_event
