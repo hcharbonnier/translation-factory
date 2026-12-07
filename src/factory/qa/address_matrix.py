@@ -10,16 +10,20 @@ réparation oscillent alors sans converger, constat w004).
 Ce module centralise la résolution commune à la QA (`qa.deterministic`) et à
 l'audit (`audit.arc_audit`) :
 
-1. **registre explicite du source** : une source qui marque morphologiquement le
-   registre (chinois : `你` informel, `您` formel) tranche directement, sans
-   deviner la direction. C'est le signal déterministe le plus fort : une
-   traduction qui le contredit est une vraie incohérence, une traduction qui le
-   suit n'est pas un faux positif même si la matrice extraite diverge ;
-2. **direction attribuée** : à défaut, le locuteur est reconnu par la structure
-   du dialogue (nom avant l'ouverture des guillemets ou juste après leur
-   fermeture) et **seule** la règle locuteur -> destinataire s'applique ;
-3. **ambiguïté assumée** : si la direction reste indéterminable, le segment
-   n'est pas jugé (aucun faux positif fabriqué, aucun blocage artificiel).
+1. **direction attribuée** (segment de dialogue) : le locuteur est reconnu par la
+   structure du dialogue (nom avant l'ouverture des guillemets ou juste après
+   leur fermeture) et **seule** la règle locuteur -> destinataire s'applique ;
+   une règle inverse n'est jamais appliquée ;
+2. **conflit matrice / registre explicite du source** : si la source marque
+   morphologiquement le registre (chinois : `你` informel, `您` formel) et qu'il
+   contredit la règle dirigée, on **s'abstient** : sans scène, le conflit n'est
+   pas tranchable et trancher au hasard fabriquerait des faux positifs ou ferait
+   osciller les rondes. La QA avec scène, elle, applique la matrice datée ;
+3. **registre du source seul** : à défaut de direction, il tranche (c'est le
+   signal déterministe le plus fort quand aucune scène n'est disponible) ;
+4. **ambiguïté assumée** : si ni direction ni registre ne tranchent et que deux
+   formes symétriques s'opposent, le segment n'est pas jugé (aucun faux positif
+   fabriqué, aucun blocage artificiel).
 
 Aucune règle de langue n'est codée en dur hormis la table **fermée et datée**
 des marqueurs de registre des sources chinoises (paire de référence), qui reste
@@ -54,9 +58,9 @@ _QUOTE_PAIRS: tuple[tuple[str, str], ...] = (
     ("\u201e", "\u201c"),
 )
 
-#: Écart maximal (caractères) entre une mention et les guillemets pour être lue
-#: comme l'étiquette de discours (« 李耀笑眯眯道: »), jamais un nom de décor.
-_SPEECH_TAG_MAX_GAP = 16
+#: Bornes de proposition pour isoler l'étiquette de discours du reste du récit.
+#: Le deux-points n'en fait pas partie : il termine l'étiquette (« 李耀说: »).
+_CLAUSE_BOUNDARY = re.compile(r"[，,。！？!?；;…\n]")
 
 
 def source_register(source_text: str, source_language: str) -> str | None:
@@ -113,10 +117,13 @@ def _speaker_and_addressee(
 ) -> tuple[str, str] | None:
     """Direction `(locuteur, destinataire)` lue dans la structure du dialogue.
 
-    Le locuteur est la mention d'entité la plus proche des guillemets (avant
-    l'ouverture ou juste après la fermeture) ; le destinataire est une autre
-    entité du couple, présente dans la réplique ou dans le segment. `None` si
-    la direction ne peut pas être attribuée sans deviner.
+    Le locuteur est le **premier** nom du couple dans la proposition qui porte
+    l'étiquette de discours, avant l'ouverture des guillemets
+    (`李耀对肥龙说:` -> 李耀, jamais 肥龙 qui n'est que le destinataire) ; à
+    défaut, le premier nom de la proposition qui suit la fermeture
+    (`"..."李耀说`). Le destinataire est une autre entité du couple, présente
+    dans la réplique ou dans le segment. `None` si la direction ne peut pas être
+    attribuée sans deviner.
     """
     span = _dialogue_span(source_text, source_language)
     if span is None:
@@ -130,23 +137,33 @@ def _speaker_and_addressee(
     if not relevant:
         return None
     opening, closing = span
-    before = [m for m in relevant if m.end <= opening]
-    after = [m for m in relevant if m.start >= closing]
-    inside = [m for m in relevant if opening <= m.start and m.end <= closing]
-    candidates: list[tuple[int, str]] = []
+    before_start = 0
+    for boundary in _CLAUSE_BOUNDARY.finditer(source_text[:opening]):
+        before_start = boundary.end()
+    after_end = len(source_text)
+    after_boundary = _CLAUSE_BOUNDARY.search(source_text, closing)
+    if after_boundary is not None:
+        after_end = after_boundary.start()
+    before = [
+        m for m in relevant if before_start <= m.start and m.end <= opening
+    ]
+    after = [m for m in relevant if closing <= m.start and m.end <= after_end]
+    # Sujet d'abord : le premier nom de la proposition est le locuteur. Un nom
+    # plus proche des guillemets peut n'être que l'objet (« 对肥龙说 »).
+    speaker = None
     if before:
-        nearest = max(before, key=lambda m: m.end)
-        candidates.append((opening - nearest.end, nearest.entity_id))
-    if after:
-        nearest = min(after, key=lambda m: m.start)
-        candidates.append((nearest.start - closing, nearest.entity_id))
-    if not candidates:
-        return None
-    gap, speaker = min(candidates)
-    if gap > _SPEECH_TAG_MAX_GAP:
+        speaker = min(before, key=lambda m: m.start).entity_id
+    elif after:
+        speaker = min(after, key=lambda m: m.start).entity_id
+    if speaker is None:
         return None
     addressee = next(
-        (m.entity_id for m in inside if m.entity_id != speaker), None
+        (
+            m.entity_id
+            for m in relevant
+            if m.entity_id != speaker and opening <= m.start and m.end <= closing
+        ),
+        None,
     )
     if addressee is None:
         addressee = next(
@@ -162,6 +179,8 @@ def resolve_segment_address(
     rules: Sequence[AddressRule],
     alias_index: AliasIndex,
     source_language: str,
+    *,
+    infer_direction: bool = True,
 ) -> tuple[str, str | None, str | None] | None:
     """Forme T-V attendue et direction pour un segment, ou `None` si ambigu.
 
@@ -169,26 +188,57 @@ def resolve_segment_address(
     entités y sont présentes, bornes de chapitres respectées). Retourne
     `(forme, locuteur, destinataire)` ; la direction peut être `None` quand
     seule la forme est certaine (registre du source).
+
+    `infer_direction` : la structure du dialogue n'est exploitée que pour un
+    segment de type dialogue. Un récit qui cite deux noms entre guillemets
+    (`"老爹"`) n'a pas de locuteur attribuable : sans ce garde-fou, une
+    direction inventée pourrait fabriquer un faux positif.
+
+    Ordre de décision : direction attribuée -> **seule** la règle de ce sens
+    s'applique ; si cette règle contredit le registre explicite du source, on
+    **s'abstient** (conflit non tranchable sans scène). Direction inconnue ->
+    registre du source, sinon l'unique forme applicable, sinon abstention.
+    Une règle inverse n'est jamais appliquée.
     """
     valid_forms = {r.form for r in rules if r.form in ("tu", "vous")}
     if not valid_forms:
         return None
-    direction = _speaker_and_addressee(source_text, rules, alias_index, source_language)
+    direction = (
+        _speaker_and_addressee(source_text, rules, alias_index, source_language)
+        if infer_direction
+        else None
+    )
     speaker = direction[0] if direction is not None else None
     addressee = direction[1] if direction is not None else None
     register = source_register(source_text, source_language)
+    if direction is not None:
+        matrix_form = next(
+            (
+                rule.form
+                for rule in rules
+                if rule.entity_a == direction[0]
+                and rule.entity_b == direction[1]
+                and rule.form in ("tu", "vous")
+            ),
+            None,
+        )
+        if matrix_form is None:
+            # Direction connue mais aucune règle pour ce sens : ne jamais
+            # appliquer la règle inverse. Le registre source est le seul
+            # signal restant ; sans lui, on s'abstient.
+            if register is not None:
+                return register, speaker, addressee
+            return None
+        if register is not None and register != matrix_form:
+            # Conflit explicite matrice datée <-> registre du source : on ne
+            # tranche pas au hasard (pas de faux positif ni d'oscillation) ;
+            # le compromis est documenté dans le rapport.
+            return None
+        return matrix_form, speaker, addressee
     if register is not None:
         return register, speaker, addressee
     if len(valid_forms) == 1:
         return next(iter(valid_forms)), speaker, addressee
-    if direction is not None:
-        for rule in rules:
-            if (
-                rule.entity_a == direction[0]
-                and rule.entity_b == direction[1]
-                and rule.form in ("tu", "vous")
-            ):
-                return rule.form, speaker, addressee
     return None
 
 

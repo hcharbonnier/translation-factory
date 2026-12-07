@@ -31,7 +31,10 @@ from factory.models.bible import (
     TermDecision,
 )
 from factory.models.ir import Segment, SegmentType
+from factory.models.translation import SceneAnalysis, Speaker
 from factory.qa import deterministic as det
+from factory.qa import term_check
+from factory.qa.term_check import MatchMode
 
 
 def _seg(
@@ -250,11 +253,40 @@ def test_term_variant_plural_hyphen_compound_accepted_in_audit() -> None:
     assert findings == []
 
 
+def test_term_contractions_require_decided_article() -> None:
+    """`du/au` ne sont admis que pour une forme décidée avec article définie."""
+    assert term_check.term_present("le Vieux", "du Vieux", MatchMode.EXACT)
+    assert term_check.term_present("le Vieux", "au Vieux", MatchMode.EXACT)
+    assert term_check.term_present("les Anciens", "des Anciens", MatchMode.EXACT)
+    # Sans article dans la forme décidée, aucune contraction n'est fabriquée :
+    # la forme nue reste exigée.
+    assert not term_check.term_present("le Vieux", "vieux", MatchMode.EXACT)
+
+
+def test_term_plural_alternation_does_not_accept_another_word() -> None:
+    """La tolérance de pluriel ne reconnaît pas un autre composé."""
+    assert term_check.term_present(
+        "cristal-cerveau", "cristaux-cerveaux", MatchMode.PREFERRED
+    )
+    assert not term_check.term_present(
+        "cristal-cerveau", "cristal-memoire", MatchMode.PREFERRED
+    )
+    assert not term_check.term_present(
+        "cristal-cerveau", "cristal", MatchMode.PREFERRED
+    )
+
+
 # --- Tu / vous --------------------------------------------------------------
 
 
-def test_tu_vous_asymmetric_fallback_uses_source_register() -> None:
-    """Matrice 李耀->肥龙 « vous » : source `你` (tu), aucune règle à l'envers."""
+def test_tu_vous_asymmetric_fallback_does_not_apply_reversed_rule() -> None:
+    """Matrice 李耀->肥龙 « vous » + source `你` : conflit, aucune règle inverse.
+
+    p00076 (李耀 parle) : la règle dirigée « vous » contredit le registre source
+    « tu » ; sans scène, on s'abstient au lieu d'appliquer la règle inverse ou de
+    trancher au hasard. p00077 (肥龙 parle) suit la règle inverse « tu », donc
+    cohérent.
+    """
     bible = _bible()
     segments = [
         _seg(
@@ -287,7 +319,7 @@ def test_tu_vous_asymmetric_fallback_uses_source_register() -> None:
 
 
 def test_tu_vous_audit_asymmetric_does_not_apply_reversed_rule() -> None:
-    """L'audit ne signale ni p00076 ni p00077 (source `你`, traduction tutoyante)."""
+    """L'audit ne signale ni p00076 (conflit) ni p00077 (règle inverse cohérente)."""
     bible = _bible()
     segments = [
         _seg(
@@ -316,6 +348,35 @@ def test_tu_vous_audit_asymmetric_does_not_apply_reversed_rule() -> None:
         source_language="zh-s",
     )
     assert findings == []
+
+
+def test_tu_vous_conflict_between_matrix_and_source_abstains() -> None:
+    """Conflit matrice « vous » / source `你` : les deux sorties passent.
+
+    Sans scène, trancher au hasard produirait un faux positif (tu) ou une
+    oscillation (vous). L'abstention est le compromis documenté.
+    """
+    bible = _bible()
+    seg = _seg(
+        "w004.c0001.p00095",
+        "李耀笑眯眯道:\"肥龙,你来了。\"",
+        SegmentType.DIALOGUE,
+    )
+    for target in (
+        "Li Yao dit : \"Fei Long, tu es venu.\"",
+        "Li Yao dit : \"Fei Long, vous êtes venu.\"",
+    ):
+        findings = check_tu_vous(
+            [seg],
+            {seg.id: target},
+            bible,
+            _index(bible),
+            "fr",
+            chapter_index=1,
+            present={"w004.e_ly", "w004.e_fl"},
+            source_language="zh-s",
+        )
+        assert findings == [], target
 
 
 def test_tu_vous_true_positive_when_source_is_formal() -> None:
@@ -405,6 +466,95 @@ def test_tu_vous_direction_inferred_without_source_register() -> None:
         source_language="zh-s",
     )
     assert len(wrong) == 1 and wrong[0].segment_id == "w004.c0001.p00091"
+
+
+def test_tu_vous_scene_matrix_wins_over_source_register() -> None:
+    """Avec une scène, la matrice datée prime : `您` n'est pas un raccourci.
+
+    La source dit `你` (tu) mais la scène établit 李耀 -> 肥龙 (« vous ») :
+    une traduction tutoyante reste signalée. Sans scène, le registre source
+    aurait tranché ; c'est le compromis documenté, limité au repli sans scène.
+    """
+    bible = _bible()
+    seg = _seg(
+        "w004.c0001.p00092",
+        "李耀笑眯眯道:\"肥龙,你来了。\"",
+        SegmentType.DIALOGUE,
+    )
+    scene = SceneAnalysis(
+        speakers=[Speaker(segment_id=seg.id, entity="李耀", addressed_to="肥龙")]
+    )
+    flagged = det.check_tu_vous(
+        _window(seg),
+        {seg.id: "\"Fei Long, tu es venu.\""},
+        bible,
+        _index(bible),
+        "fr",
+        scene=scene,
+        source_language="zh-s",
+    )
+    assert not flagged.passed
+    assert flagged.segment_ids == [seg.id]
+    consistent = det.check_tu_vous(
+        _window(seg),
+        {seg.id: "\"Fei Long, vous êtes venu.\""},
+        bible,
+        _index(bible),
+        "fr",
+        scene=scene,
+        source_language="zh-s",
+    )
+    assert consistent.passed, consistent.details
+
+
+def test_tu_vous_indeterminate_direction_is_not_judged() -> None:
+    """Deux règles symétriques contradictoires, aucun registre, aucune scène.
+
+    Le récit cite deux noms autour de guillemets mais n'est pas un dialogue :
+    la direction ne doit pas être inventée, le segment n'est pas jugé.
+    """
+    bible = _bible()
+    seg = _seg(
+        "w004.c0001.p00093",
+        "\"滚开!\"李耀对肥龙吼道.",
+        SegmentType.NARRATION,
+    )
+    findings = check_tu_vous(
+        [seg],
+        {seg.id: "\"Dégage !\" Li Yao hurla à Fei Long, tu le toisant."},
+        bible,
+        _index(bible),
+        "fr",
+        chapter_index=1,
+        present={"w004.e_ly", "w004.e_fl"},
+        source_language="zh-s",
+    )
+    assert findings == []
+
+
+def test_tu_vous_compound_alias_is_not_a_pair_member() -> None:
+    """`小黑点` ne rend pas Xiao Hei présent dans un couple T-V."""
+    bible = _bible()
+    rule = AddressRule(
+        entity_a="w004.e_ly", entity_b="w004.e_xh", form="vous", version=1
+    )
+    bible = bible.model_copy(update={"address_rules": [*bible.address_rules, rule]})
+    seg = _seg(
+        "w004.c0001.p00094",
+        "李耀看着小黑点,不知道对方在说什么.",
+        SegmentType.DIALOGUE,
+    )
+    findings = check_tu_vous(
+        [seg],
+        {seg.id: "Li Yao regardait les petits points noirs, tu ne comprends rien."},
+        bible,
+        _index(bible),
+        "fr",
+        chapter_index=1,
+        present={"w004.e_ly", "w004.e_xh"},
+        source_language="zh-s",
+    )
+    assert findings == []
 
 
 # --- Genre ------------------------------------------------------------------

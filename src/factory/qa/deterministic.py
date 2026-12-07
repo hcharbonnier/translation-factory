@@ -67,7 +67,7 @@ from factory.models.bible import (
     Entity,
     TermDecision,
 )
-from factory.models.ir import Segment
+from factory.models.ir import Segment, SegmentType
 from factory.models.qa import (
     CheckEvidence,
     CheckSeverity,
@@ -1494,10 +1494,18 @@ def check_tu_vous(
                     (segment.id, _label(rule.entity_a, rule.entity_b), rule.form)
                 )
     else:
+        source_suffixes = get_profile(source_language).alias_compound_suffixes
         for segment in window.segments:
             if segment.id not in translations:
                 continue
-            segment_entities = set(alias_index.entities_in(segment.source_text))
+            segment_entities = {
+                match.entity_id
+                for match in _drop_compound_embedded_matches(
+                    alias_index.detect(segment.source_text),
+                    segment.source_text,
+                    source_suffixes,
+                )
+            }
             applicable = [
                 rule
                 for rule in rules
@@ -1506,7 +1514,11 @@ def check_tu_vous(
             if not applicable:
                 continue
             resolved = resolve_segment_address(
-                segment.source_text, applicable, alias_index, source_language
+                segment.source_text,
+                applicable,
+                alias_index,
+                source_language,
+                infer_direction=segment.type == SegmentType.DIALOGUE,
             )
             if resolved is None:
                 continue

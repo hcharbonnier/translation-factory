@@ -362,6 +362,7 @@ def check_tu_vous(
         )
 
     findings: list[AuditFinding] = []
+    source_suffixes = get_profile(source_language).alias_compound_suffixes
     for idx, group in sorted(groups.items()):
         chapter_present = (
             set(present)
@@ -377,7 +378,14 @@ def check_tu_vous(
             text = translations.get(seg.id)
             if text is None:
                 continue
-            segment_entities = alias_index.entities_in(seg.source_text)
+            segment_entities = {
+                match.entity_id
+                for match in _drop_compound_embedded_matches(
+                    alias_index.detect(seg.source_text),
+                    seg.source_text,
+                    source_suffixes,
+                )
+            }
             applicable = [
                 rule
                 for rule in rules
@@ -387,7 +395,11 @@ def check_tu_vous(
             if not applicable:
                 continue
             resolved = resolve_segment_address(
-                seg.source_text, applicable, alias_index, source_language
+                seg.source_text,
+                applicable,
+                alias_index,
+                source_language,
+                infer_direction=seg.type == "dialogue",
             )
             if resolved is None:
                 continue
