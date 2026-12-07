@@ -154,3 +154,21 @@ async def test_qa_rows_for_translation_excludes_stale_and_superseded(db) -> None
         assert await persist.qa_rows_for_translation(session, superseded) == []
         final_qa = await persist.qa_rows_for_translation(session, final)
         assert [q.translation_id for q in final_qa] == [final.id]
+
+
+async def test_qa_rows_for_translation_never_mixes_contexts(db) -> None:
+    """Une fenetre rejouee sous un nouveau contexte ne remonte pas l'ancienne QA."""
+    async with db() as session:
+        await _seed_segments(session)
+        old = _translation("w1.c0001.p00000", attempt=1, status="flagged")
+        old.context_hash = "ctx-old"
+        new = _translation("w1.c0001.p00000", attempt=2, status="flagged")
+        new.context_hash = "ctx-new"
+        session.add_all([old, new])
+        await session.flush()
+        session.add(_qa(old.id))
+        await session.commit()
+
+        assert await persist.qa_rows_for_translation(session, new) == []
+        old_qa = await persist.qa_rows_for_translation(session, old)
+        assert [q.translation_id for q in old_qa] == [old.id]

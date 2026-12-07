@@ -397,12 +397,21 @@ async def test_analytics_qa_excludes_stale_and_superseded(
         await session.flush()
         session.add(_segment("s1", "c1", 1))
         await session.flush()
-        final = TranslationRow(
+        older_final = TranslationRow(
             segment_id="s1",
             attempt=2,
-            texte="final",
+            texte="finale precedente",
             context_hash="ctx",
-            idempotency_key="t-final",
+            idempotency_key="t-older-final",
+            model="translator",
+            status="flagged",
+        )
+        current_final = TranslationRow(
+            segment_id="s1",
+            attempt=3,
+            texte="finale courante",
+            context_hash="ctx",
+            idempotency_key="t-current-final",
             model="translator",
             status="flagged",
         )
@@ -424,18 +433,30 @@ async def test_analytics_qa_excludes_stale_and_superseded(
             model="translator",
             status="superseded",
         )
-        session.add_all([final, stale, superseded])
+        session.add_all([older_final, current_final, stale, superseded])
         await session.flush()
         session.add_all(
             [
                 QaResultRow(
-                    translation_id=final.id,
+                    translation_id=older_final.id,
                     kind="deterministic",
                     checks=[],
                     verdict="flagged",
                 ),
                 QaResultRow(
-                    translation_id=final.id,
+                    translation_id=older_final.id,
+                    kind="judge",
+                    checks={},
+                    verdict="flagged",
+                ),
+                QaResultRow(
+                    translation_id=current_final.id,
+                    kind="deterministic",
+                    checks=[],
+                    verdict="flagged",
+                ),
+                QaResultRow(
+                    translation_id=current_final.id,
                     kind="judge",
                     checks={},
                     verdict="flagged",

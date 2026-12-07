@@ -236,14 +236,13 @@ async def find_stale_chapters(
 async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index: int) -> int:
     """Marque les traductions finales d'un chapitre comme `stale` (sans commit)."""
     chapter_id = f"{work_id}.c{chapter_index:04d}"
+    target_segments = select(Segment.id).where(Segment.chapter_id == chapter_id)
     stale_ids = (
         (
             await session.execute(
                 select(Translation.id).where(
                     Translation.status.in_(FINAL_STATUSES),
-                    Translation.segment_id.in_(
-                        select(Segment.id).where(Segment.chapter_id == chapter_id)
-                    ),
+                    Translation.segment_id.in_(target_segments),
                 )
             )
         )
@@ -252,11 +251,13 @@ async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index
     )
     n = len(stale_ids)
     if n:
+        # UPDATE par sous-requete (pas de clause `IN` geante) : la purge QA
+        # ci-dessous borne deja ses lots de variables.
         await session.execute(
             update(Translation)
             .where(
-                Translation.id.in_(stale_ids),
                 Translation.status.in_(FINAL_STATUSES),
+                Translation.segment_id.in_(target_segments),
             )
             .values(status="stale")
         )
@@ -314,8 +315,8 @@ async def _mark_chapters_stale_chunk(
         await session.execute(
             update(Translation)
             .where(
-                Translation.id.in_(stale_ids),
                 Translation.status.in_(FINAL_STATUSES),
+                Translation.segment_id.in_(target_segments),
             )
             .values(status="stale")
         )

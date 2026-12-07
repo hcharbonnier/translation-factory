@@ -673,9 +673,16 @@ async def test_retranslate_purges_old_window_qa_and_keeps_final_pair(
             )
         ).scalars().all()
         assert {row.kind for row in new_qa} == {"deterministic", "judge"}
+        deterministic = next(row for row in new_qa if row.kind == "deterministic")
+        checks = decode_qa_payload(deterministic.checks)
+        assert isinstance(checks, list)
+        names = next(check for check in checks if check.get("name") == "names")
+        assert names.get("passed") is True, "le texte final corrige ne porte plus de warning names"
 
 
-
+async def test_rejudge_failure_preserves_previous_qa(
+    file_engine, tmp_path: Path
+) -> None:
     """Un echec du juge ne supprime pas les paires QA precedentes.
 
     Le remplacement des paires du chapitre est une seule transaction, apres

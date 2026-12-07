@@ -761,13 +761,19 @@ async def delete_qa_for_translations(
     ids = sorted({int(translation_id) for translation_id in translation_ids})
     if not ids:
         return 0
-    result = cast(
-        "CursorResult[Any]",
-        await session.execute(
-            delete(QaResultRow).where(QaResultRow.translation_id.in_(ids))
-        ),
-    )
-    return int(result.rowcount or 0)
+    deleted = 0
+    # SQLite limite le nombre de variables d'une requete : borner les lots
+    # garde la purge utilisable sur les invalidations de chapitre massives.
+    for start in range(0, len(ids), 500):
+        batch = ids[start : start + 500]
+        result = cast(
+            "CursorResult[Any]",
+            await session.execute(
+                delete(QaResultRow).where(QaResultRow.translation_id.in_(batch))
+            ),
+        )
+        deleted += int(result.rowcount or 0)
+    return deleted
 
 
 async def supersede_open_translations_for_segments(
@@ -783,30 +789,36 @@ async def supersede_open_translations_for_segments(
     ids = sorted({str(segment_id) for segment_id in segment_ids})
     if not ids:
         return 0
-    row_ids = (
-        (
-            await session.execute(
-                select(TranslationRow.id).where(
-                    TranslationRow.segment_id.in_(ids),
-                    TranslationRow.status.in_(OPEN_STATUSES),
+    total = 0
+    # Borner la clause `IN` (limite de variables SQLite sur les chapitres
+    # entiers) ; la purge QA borne elle-meme ses lots.
+    for start in range(0, len(ids), 500):
+        batch = ids[start : start + 500]
+        row_ids = (
+            (
+                await session.execute(
+                    select(TranslationRow.id).where(
+                        TranslationRow.segment_id.in_(batch),
+                        TranslationRow.status.in_(OPEN_STATUSES),
+                    )
                 )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
-    if not row_ids:
-        return 0
-    await session.execute(
-        update(TranslationRow)
-        .where(
-            TranslationRow.id.in_(row_ids),
-            TranslationRow.status.in_(OPEN_STATUSES),
+        if not row_ids:
+            continue
+        await session.execute(
+            update(TranslationRow)
+            .where(
+                TranslationRow.segment_id.in_(batch),
+                TranslationRow.status.in_(OPEN_STATUSES),
+            )
+            .values(status="superseded")
         )
-        .values(status="superseded")
-    )
-    await delete_qa_for_translations(session, row_ids)
-    return len(row_ids)
+        await delete_qa_for_translations(session, row_ids)
+        total += len(row_ids)
+    return total
 
 
 async def supersede_open_translations(session: AsyncSession, segment_id: str) -> int:
@@ -828,9 +840,12 @@ async def qa_rows_for_translation(
     première ligne publiée. Les brouillons et lignes humaines gardent leurs
     propres résultats ; pour une ligne machine, l'ancre retenue est celle de la
     plus haute tentative portant une QA dans le chapitre et le `context_hash` :
-    après une re-traduction ciblée, tous les segments voient le nouveau verdict,
-    pas celui de l'ancienne ancre restée ouverte. Le couple `(attempt, id)`
-    départage les publications. Partagée par la relecture web et la fusion V-16
+    après une re-traduction ciblée **sous le même contexte**, tous les segments
+    voient le nouveau verdict, pas celui de l'ancienne ancre restée ouverte. Si
+    le contexte a changé (constat w007), les lignes sœurs restées sur l'ancien
+    hash ne rejouent pas un verdict périmé : aucune ancre courante ne leur
+    correspond, elles ne renvoient rien. Le couple `(attempt, id)` départage les
+    publications. Partagée par la relecture web et la fusion V-16
     (`evaluation/annotation.py`).
     """
     if row.status == "draft" or is_human_model(row.model):
@@ -913,13 +928,29 @@ async def revoke_unevaluated_drafts(session: AsyncSession) -> int:
         return 0
     await session.execute(
         update(TranslationRow)
-        .where(TranslationRow.id.in_(ids), TranslationRow.status == "draft")
+        .where(TranslationRow.status == "draft", TranslationRow.id.notin_(judged))
         .values(status="superseded")
     )
     # Un brouillon révoqué est une proposition remplacée : sa QA ne doit pas
-    # rester agrégée (règle unique de cycle de vie).
-    await delete_qa_for_translations(session, ids)
-    return len(ids)
+    # rester agrégée (règle unique de cycle de vie). On relit le statut effectif
+    # par lots : un brouillon promu concurremment reste final et garde sa QA.
+    revoked: list[int] = []
+    for start in range(0, len(ids), 500):
+        batch = ids[start : start + 500]
+        revoked.extend(
+            (
+                await session.execute(
+                    select(TranslationRow.id).where(
+                        TranslationRow.id.in_(batch),
+                        TranslationRow.status == "superseded",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    await delete_qa_for_translations(session, revoked)
+    return len(revoked)
 
 
 def _add_chapter(session: AsyncSession, work: WorkIR, chapter: Chapter) -> None:
