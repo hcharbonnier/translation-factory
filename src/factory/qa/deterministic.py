@@ -120,12 +120,18 @@ NUMBER_RE = re.compile(r"(?<!\d)\d+(?!\d)")
 DECIMAL_NUMBER_RE = re.compile(r"(?<!\d)(\d+(?:[.,]\d+)?)(?!\d)")
 INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
 
-#: Espaces de **groupement** entre chiffres (w003) : « 8 000 » est une seule
-#: valeur quel que soit le profil, y compris un source chinois dont le profil ne
-#: déclare que la virgule. Le groupe suivant doit faire exactement trois chiffres
-#: pour ne pas fusionner une énumération séparée par des espaces (« 8 9 10 »).
+#: Séparateurs de **groupement** entre chiffres (w003, w005) : « 8 000 » est une
+#: seule valeur quel que soit le profil, y compris un source chinois dont le
+#: profil ne déclare que la virgule. Tous les blancs Unicode (`\s` : espace,
+#: insecable U+00A0, fine insecable U+202F, figure U+2007, idéographique U+3000,
+#: tabulation…) et les séparateurs invisibles (U+200B ZWSP, U+2060 word joiner,
+#: U+FEFF BOM) sont couverts — la typographie d'export peut insérer l'un ou
+#: l'autre sans créer de faux positif. Le groupe suivant doit faire exactement
+#: trois chiffres pour ne pas fusionner une énumération séparée par des espaces
+#: (« 8 9 10 »).
+_GROUP_SEPARATOR_CLASS = r"\s\u200b\u200c\u200d\u2060\ufeff"
 _SPACE_GROUP_RE = re.compile(
-    r"(?<=\d)[ \u00a0\u2000-\u200a\u202f\u205f\u3000](?=\d{3}(?!\d))"
+    rf"(?<=\d)[{_GROUP_SEPARATOR_CLASS}](?=\d{{3}}(?!\d))"
 )
 
 #: Lettres latines majuscules : un nombre collé à l'une d'elles est un
