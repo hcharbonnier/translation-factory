@@ -317,6 +317,71 @@ def test_numbers_space_grouped_real_error_still_flagged() -> None:
     assert check.segment_ids == ["s1"]
 
 
+def test_numbers_grouping_accepts_every_space_type() -> None:
+    """w005 : le groupement entre chiffres accepte tous les blancs.
+
+    Espace insecable U+00A0 (typographie d'export `fr`), fine insecable U+202F,
+    fine U+2009, figure U+2007, tabulation et espace invisible U+200B : la
+    valeur reste une seule, jamais « 8000 absent ». Le test couvre aussi le
+    formatage export (NBSP) sans faux positif.
+    """
+    separators = ("\u00a0", "\u202f", "\u2009", "\u2007", "\t", "\u200b")
+    for index, separator in enumerate(separators):
+        seg_id = f"s{index}"
+        window = _window(_seg(seg_id, "他有8 000名士兵。"))
+        grouped = f"Il avait 8{separator}000 soldats."
+        check = det.check_numbers(window, {seg_id: grouped})
+        assert check.passed, (repr(separator), check.details)
+
+
+def test_numbers_grouping_multiple_groups() -> None:
+    """Plusieurs groupes de trois chiffres restent une seule valeur."""
+    window = _window(_seg("s1", "共有8 000 000人。"))
+    check = det.check_numbers(window, {"s1": "8\u00a0000\u202f000 personnes."})
+    assert check.passed, check.details
+
+
+def test_numbers_grouping_does_not_merge_enumeration() -> None:
+    """`8 9 10` (meme espace insecable) reste une enumeration, jamais 8910."""
+    window = _window(_seg("s1", "他数着8\u00a09\u00a010。"))
+    check = det.check_numbers(window, {"s1": "Il compta 8, 9 et 10."})
+    assert check.passed, check.details
+
+
+def test_numbers_grouped_omission_still_flagged() -> None:
+    """Une vraie omission (`8 000` -> `800`) reste bloquante, meme en NBSP."""
+    window = _window(_seg("s1", "他有8\u00a0000名士兵。"))
+    check = det.check_numbers(window, {"s1": "Il avait 800 soldats."})
+    assert not check.passed
+    assert check.segment_ids == ["s1"]
+
+
+def test_numbers_grouping_does_not_cross_line_breaks() -> None:
+    """Un saut de ligne n'est pas un groupement : `8\\n000` ne vaut pas 8000."""
+    window = _window(_seg("s1", "Il y avait 8 000 soldats."))
+    check = det.check_numbers(window, {"s1": "Il y avait 8\n000 soldats."})
+    assert not check.passed
+    assert check.segment_ids == ["s1"]
+
+
+def test_numbers_approximate_idiom_not_exact_value() -> None:
+    """FP w005 : `万儿八千` (approximatif) n'exige pas la valeur exacte 8000.
+
+    La traduction `huit ou dix mille` (ellipse de `mille`) est légitime ; un
+    nombre exact hors idiome reste contrôlé (contre-exemple).
+    """
+    window = _window(_seg("s1", "怎么着也卖个万儿八千的。"))
+    check = det.check_numbers(window, {"s1": "J'en tire huit ou dix mille."})
+    assert check.passed, check.details
+    check_digits = det.check_numbers(window, {"s1": "8 000 ou 10 000."})
+    assert check_digits.passed, check_digits.details
+    # Contre-exemple : sans le marqueur approximatif, 8000 reste exigé.
+    exact = _window(_seg("s2", "他有八千名士兵。"))
+    check_exact = det.check_numbers(exact, {"s2": "Il avait huit soldats."})
+    assert not check_exact.passed
+    assert check_exact.segment_ids == ["s2"]
+
+
 def test_numbers_model_year_suffix_is_not_a_quantity() -> None:
     """FP w003 : `11款` (millesime/modele) n'est pas la quantite 11."""
     window = _window(_seg("s1", "这是11款新车。"))

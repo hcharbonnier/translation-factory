@@ -373,6 +373,16 @@ _ZH_NUMBER_SKIPPABLE_MARKERS: tuple[str, ...] = (
     "年代",
     "世纪",
     "世紀",
+    # Idiomes approximatifs (w005) : `万儿八千` / `千儿八百` (et traditionnels
+    # `萬兒八千` / `千兒八百`) signifient « huit ou dix mille » / « quelques
+    # centaines », pas une valeur exacte. Sans ces marqueurs, `八千` était lu
+    # comme 8000 exact et une traduction légitime par ellipse (« huit ou dix
+    # mille ») était signalée « 8000 absent ». Liste fermée et datée : seules
+    # les formes en `儿`/`兒` porteuses d'approximation sont neutralisées.
+    "万儿",
+    "萬兒",
+    "千儿",
+    "千兒",
 )
 #: Unités de mesure chinoises convertibles : facteur vers l'unité canonique
 #: (ici le kilomètre pour 里). Le contrôle accepte la valeur **brute** ou la
