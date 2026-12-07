@@ -108,7 +108,7 @@ _MAX_FORM_LEN = 120
 #: (`福特野马GT`, `野马GT赛车`) est un vrai désaccord de surface que le namer
 #: tranche.
 _QUANTIFIED_EDGE_RE = re.compile(
-    r"^\s*(?:[0-9０-９]+|[一二两俩三四五六七八九十百千万几数])\s*"
+    r"^\s*(?:第\s*)?(?:[0-9０-９]+|[一二两俩三四五六七八九十百千万几数]+)\s*"
     r"(?:款|年|式|代|型|届|号|期|版|季|批)?\s*$"
 )
 

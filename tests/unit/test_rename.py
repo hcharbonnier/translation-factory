@@ -1118,9 +1118,11 @@ async def test_name_delta_entities_resolves_target_collision(
         if "Décisions à relire :\n" in user:
             return '{"verdicts": []}'
         if "Points à trancher :\n" in user:
+            calls["council"] += 1
             return '{"decisions": []}'
         raise AssertionError(f"appel LLM inattendu : {model}")
 
+    calls = {"council": 0}
     gateway = build_stub_gateway(
         session, make_transport(handler), tmp_path, run_id="audit-w1"
     )
@@ -1131,6 +1133,7 @@ async def test_name_delta_entities_resolves_target_collision(
     assert result.selected == 2
     assert result.renamed == 2
     assert result.not_renamed == 0
+    assert calls["council"] > 0, "la collision est bien routée au conseil"
 
     rows = await _rows_by_entity(session)
     for eid in (first, second):
@@ -1141,6 +1144,14 @@ async def test_name_delta_entities_resolves_target_collision(
     ranks = {rows[eid][-1].justification for eid in (first, second)}
     assert any("rang 1/2" in note for note in ranks)
     assert any("rang 2/2" in note for note in ranks)
+
+    # Idempotence du routage : plus aucune entité delta non décidée, aucun appel.
+    silent = build_stub_gateway(session, never_called(), tmp_path, run_id="audit-w1")
+    second_run = await rename_mod.name_delta_entities(
+        session, None, work, silent, _settings(), silent.models
+    )
+    assert second_run.selected == 0
+    assert second_run.renamed == 0
 
 
 async def test_name_delta_entities_never_overwrites_existing_decision(
