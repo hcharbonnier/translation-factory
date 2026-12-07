@@ -234,6 +234,8 @@ async def test_council_arbitrates_in_batches(session: AsyncSession, tmp_path: Pa
                         {
                             "entity_id": item["entity_id"],
                             "target_form": f"C-{item['entity_id'][-3:]}",
+                            "strategie": "translate",
+                            "confidence": 0.9,
                             "justification": "ok",
                         }
                         for item in payload
@@ -352,6 +354,12 @@ async def test_council_missing_decision_falls_back(
     )
     assert len(outcome.corrections) == 1
     assert outcome.corrections[0].target_form == "Proposition"
+    # Conseil muet : la proposition du relecteur hérite de la stratégie source
+    # et porte quand même une confiance (jamais de décision council non tracée).
+    assert outcome.corrections[0].auteur == "council"
+    assert outcome.corrections[0].strategie == "council : s"
+    assert outcome.corrections[0].confidence == 0.0
+    assert outcome.corrections[0].valid_from_chapter == 1
 
 
 # --- F7 : le résumé d'arc entre dans l'empreinte du contexte --------------------

@@ -32,7 +32,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
-from factory.db.orm import LlmCall, TermDecision
+from factory.db.orm import Entity, LlmCall, TermDecision
 from factory.languages import get_profile
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key, thinking_replay
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
@@ -62,6 +62,16 @@ COUNCIL_CHUNK = 15
 
 #: Préfixe de stratégie persistée par le namer (`namer : keep`).
 NAMER_STRATEGY_PREFIX = "namer : "
+
+#: Préfixe de stratégie persistée par le conseil (`council : keep`) : même
+#: régime de traçabilité que le namer (strategie, justification, auteur).
+COUNCIL_STRATEGY_PREFIX = "council : "
+
+#: Confiance portée par une correction issue de la proposition du relecteur
+#: quand le conseil est muet et que la décision source n'en déclare aucune.
+#: Le conseil n'a pas rendu de confiance : la valeur la plus basse honnête
+#: (0.0) marque l'absence de déclaration sans inventer de certitude.
+COUNCIL_FALLBACK_CONFIDENCE = 0.0
 
 #: Types « communs » (D-N6) : une conservation (`keep`) sur ces types est un
 #: signal d'alerte — le relecteur doit la confirmer explicitement (`confirm_keep`),
@@ -158,6 +168,9 @@ def _council_batch_system_prompt(
         f"propose des formes cibles distinctes par entité, sauf identité délibérée — et alors "
         f"justifiée ; dans une incohérence d'entités composées, propose une forme cible qui "
         f"rétablit la cohérence : la composante doit se retrouver dans le composé. "
+        f"Pour chaque point, déclare aussi `strategie` (une valeur parmi keep, translate, "
+        f"transliterate, hybrid) et `confidence` (nombre entre 0 et 1) : aucune décision "
+        f"du conseil n'est admise sans ces deux champs. "
         f"Langue de sortie : les justifications sont rédigées en {tgt}. Réponds "
         "UNIQUEMENT en JSON conforme au schéma : une décision par point, avec le même "
         "`entity_id` que celui du point."
@@ -167,8 +180,9 @@ def _council_batch_system_prompt(
 
 def bare_strategy(strategie: str) -> str:
     """Partie stratégie nue d'un `strategie` persisté (`namer : keep` → `keep`)."""
-    if strategie.startswith(NAMER_STRATEGY_PREFIX):
-        return strategie[len(NAMER_STRATEGY_PREFIX) :]
+    for prefix in (NAMER_STRATEGY_PREFIX, COUNCIL_STRATEGY_PREFIX):
+        if strategie.startswith(prefix):
+            return strategie[len(prefix) :]
     return strategie
 
 
@@ -296,10 +310,23 @@ class Collision:
 
 @dataclass(frozen=True)
 class Correction:
+    """Correction du conseil, alignée sur la traçabilité d'une décision namer.
+
+    `strategie` (préfixée `council : `), `confidence`, `valid_from_chapter` et
+    les champs de provenance sont persistés tels quels : une décision du conseil
+    n'est jamais écrite avec une stratégie nulle ou sans confiance.
+    """
+
     entity_id: str
     target_form: str
     justification: str
     auteur: str
+    strategie: str | None = None
+    confidence: float | None = None
+    valid_from_chapter: int | None = None
+    valid_to_chapter: int | None = None
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -495,13 +522,22 @@ def _corrections_for(
 
     À défaut de décision du conseil : la proposition du relecteur sur un
     désaccord (comportement historique). Un point routé sans décision du conseil
-    **et** sans proposition reste en l'état (dégradation sûre — jamais de forme
-    vide, jamais d'entité perdue).
+    **et** sans proposition reste en l'état ; un point sans décision source
+    (verdict hors périmètre transmis) n'est jamais corrigé — dégradation sûre,
+    jamais de forme vide, jamais de décision `council` non tracée.
+
+    Toute correction porte la traçabilité d'une décision namer (stratégie,
+    confiance, validité, provenance) : le conseil déclare sa stratégie et sa
+    confiance ; quand il est muet, la proposition du relecteur hérite de la
+    stratégie et de la confiance de la décision source (confiance 0.0 si la
+    source n'en déclarait aucune — jamais `None`, invariant 2).
     """
     out: list[Correction] = []
     for item in chunk:
         verdict = item.verdict
+        source = item.decision
         decided = council.get(verdict.entity_id)
+        valid_from = source.entity.first_chapter if source is not None else None
         if decided is not None and decided.target_form.strip():
             out.append(
                 Correction(
@@ -511,9 +547,17 @@ def _corrections_for(
                         decided.justification or verdict.reason or "tranché par le conseil"
                     ),
                     auteur="council",
+                    strategie=f"{COUNCIL_STRATEGY_PREFIX}{decided.strategie}",
+                    confidence=decided.confidence,
+                    valid_from_chapter=valid_from,
                 )
             )
         elif (not verdict.agree) and verdict.proposed_target_form:
+            # Sans décision source (verdict hors périmètre transmis), aucune
+            # stratégie n'est dérivable : le point reste en l'état plutôt que
+            # d'écrire une correction `council` non tracée (invariant 2).
+            if source is None:
+                continue
             out.append(
                 Correction(
                     entity_id=verdict.entity_id,
@@ -521,6 +565,13 @@ def _corrections_for(
                     justification=verdict.reason
                     or "silence du conseil : proposition du relecteur retenue",
                     auteur="council",
+                    strategie=f"{COUNCIL_STRATEGY_PREFIX}{bare_strategy(source.strategie)}",
+                    confidence=(
+                        source.confidence
+                        if source.confidence is not None
+                        else COUNCIL_FALLBACK_CONFIDENCE
+                    ),
+                    valid_from_chapter=valid_from,
                 )
             )
     return out
@@ -1119,8 +1170,16 @@ async def review_decision(
 async def persist_corrections(
     session: AsyncSession, work: Work, corrections: list[Correction]
 ) -> None:
-    """Persiste les corrections en nouvelles versions (append-only, idempotent)."""
+    """Persiste les corrections en nouvelles versions (append-only, idempotent).
+
+    Une correction `council` doit porter une stratégie et une confiance
+    (invariant 2) : la validation échoue avant toute écriture plutôt que de
+    persister une décision non tracée (les 60 lignes w002 à stratégie nulle
+    venaient d'ici). `valid_from_chapter` est hérité de l'entité quand le point
+    routé n'en portait pas (verdict hors périmètre transmis).
+    """
     for c in corrections:
+        _validate_correction(c)
         existing = (
             (
                 await session.execute(
@@ -1141,13 +1200,44 @@ async def persist_corrections(
                 select(func.max(TermDecision.version)).where(TermDecision.entity_id == c.entity_id)
             )
         ).scalar_one()
+        valid_from = c.valid_from_chapter
+        if valid_from is None:
+            valid_from = (
+                await session.execute(
+                    select(Entity.first_chapter).where(Entity.id == c.entity_id)
+                )
+            ).scalar_one_or_none()
         session.add(
             TermDecision(
                 entity_id=c.entity_id,
                 target_form=c.target_form,
+                strategie=c.strategie,
                 justification=c.justification,
+                valid_from_chapter=valid_from,
+                valid_to_chapter=c.valid_to_chapter,
                 version=(max_version or 0) + 1,
                 auteur=c.auteur,
+                confidence=c.confidence,
+                origin_work_id=c.origin_work_id,
+                origin_ref_id=c.origin_ref_id,
             )
         )
     await session.flush()
+
+
+def _validate_correction(c: Correction) -> None:
+    """Refuse une décision du conseil sans stratégie ni confiance.
+
+    Le schéma du conseil exige déjà ces champs ; cette barrière protège aussi
+    les appels directs à `persist_corrections` (reprise, scripts) et empêche
+    toute décision `council` non tracée d'entrer en base (invariant 2).
+    """
+    if c.auteur != "council":
+        return
+    strategie = (c.strategie or "").strip()
+    if not strategie or c.confidence is None:
+        raise ValueError(
+            "décision council sans stratégie ni confiance : "
+            f"entity_id={c.entity_id!r}, strategie={c.strategie!r}, "
+            f"confidence={c.confidence!r}"
+        )

@@ -206,6 +206,8 @@ class _Stubs:
                         {
                             "entity_id": item["entity_id"],
                             "target_form": targets.get(item["entity_id"], item["entity_id"]),
+                            "strategie": "translate",
+                            "confidence": 0.9,
                             "justification": "Choix du conseil.",
                         }
                         for item in batch

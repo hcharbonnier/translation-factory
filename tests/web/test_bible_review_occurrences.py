@@ -492,6 +492,8 @@ def _council_correction(model: str, body: dict) -> str:
                 {
                     "entity_id": item["entity_id"],
                     "target_form": "Lin Daiyu, la Perle",
+                    "strategie": "translate",
+                    "confidence": 0.9,
                     "justification": "le nom porte un sens",
                 }
                 for item in payload

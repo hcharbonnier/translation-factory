@@ -281,6 +281,8 @@ async def test_review_progress_is_written_after_commit(
                         {
                             "entity_id": item["entity_id"],
                             "target_form": "Jia corrige",
+                            "strategie": "translate",
+                            "confidence": 0.9,
                             "justification": "ok",
                         }
                         for item in payload
@@ -610,6 +612,8 @@ async def test_review_progress_failure_after_commit_keeps_corrections(
                         {
                             "entity_id": item["entity_id"],
                             "target_form": "Jia corrige",
+                            "strategie": "translate",
+                            "confidence": 0.9,
                             "justification": "ok",
                         }
                         for item in payload
