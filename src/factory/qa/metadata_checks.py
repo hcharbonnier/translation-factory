@@ -7,6 +7,13 @@ la traduction, sans conversion d'unite erronee (「万」 = 10 000, jamais 4 000
 `chinese_to_int` via les profils de langue) en construisant un segment synthetique
 de type `title`, sans modifier `qa.deterministic`.
 
+Il porte aussi la **reparation deterministe** d'une quantite fausse : l'expression
+numerique cible erronee est localisee avec le meme parseur (chiffres, mots
+composes, numeraux ideographiques, romains du profil) puis remplacee par la
+valeur source formatee, sans toucher au reste du titre. Quand la reparation est
+impossible ou ambigue, l'appelant se replie sur la decision de bible puis sur le
+titre source : jamais de nombre faux.
+
 Il porte aussi la recherche de la decision de bible qui fait foi pour le titre de
 l'oeuvre : une entite de type `title` dont la forme canonique (ou un alias) est le
 titre de l'oeuvre. L'etape metadonnees et l'export preferent cette decision au
