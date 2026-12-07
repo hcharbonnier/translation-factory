@@ -599,3 +599,87 @@ def test_gender_standalone_alias_still_attributes() -> None:
     )
     assert not check.passed
     assert check.segment_ids == ["s1"]
+
+
+def test_numbers_space_grouping_not_enumeration() -> None:
+    """`8 9 10` reste une enumeration, pas un nombre groupe."""
+    window = _window(_seg("s1", "他有8 9 10名士兵。"))
+    check = det.check_numbers(window, {"s1": "Il avait 8, 9 et 10 soldats."})
+    assert check.passed, check.details
+
+
+def test_numbers_space_grouping_at_text_edges() -> None:
+    """Le groupement par espace fonctionne en debut et fin de segment."""
+    window = _window(
+        _seg("s1", "8 000 soldats avancaient."),
+        _seg("s2", "Il en restait 8 000."),
+    )
+    check = det.check_numbers(
+        window,
+        {"s1": "8 000 soldats avancaient.", "s2": "Il en restait 8 000."},
+    )
+    assert check.passed, check.details
+
+
+def test_numbers_lowercase_unit_still_required() -> None:
+    """`100km` (minuscule) reste une quantite 100 exigee."""
+    window = _window(_seg("s1", "他跑了100km。"))
+    check = det.check_numbers(window, {"s1": "Il courut dix kilometres."})
+    assert not check.passed
+    assert check.segment_ids == ["s1"]
+
+
+def test_numbers_uppercase_alphanumeric_identifiers_skipped() -> None:
+    """`A4`, `3D`, `5G` sont des identifiants, pas des quantites."""
+    window = _window(_seg("s1", "他用A4纸、3D打印机和5G网络。"))
+    check = det.check_numbers(
+        window, {"s1": "Il utilisa du papier, une imprimante et un reseau."}
+    )
+    assert check.passed, check.details
+
+
+def test_names_plural_free_occurrence_after_covered_one() -> None:
+    """Une occurrence libre de pluriel suffit meme si la premiere est couverte."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.place",
+                work_id="w1",
+                type=EntityType.PLACE,
+                canonical_form="垃圾处理场",
+            ),
+            Entity(
+                id="w1.char",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="垃圾",
+            ),
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.place",
+                target_form="Site de traitement des dechets",
+                version=1,
+            ),
+            TermDecision(id="2", entity_id="w1.char", target_form="Dechet", version=1),
+        ],
+    )
+    index = AliasIndex([("垃圾处理场", "w1.place"), ("垃圾", "w1.char")])
+    window = _window(_seg("s1", "垃圾处理场旁，垃圾堆积。垃圾很多。"))
+    check = det.check_names(
+        window,
+        {
+            "s1": (
+                "Pres du Site de traitement des dechets, tout s'amoncelait. "
+                "Les dechets etaient partout."
+            )
+        },
+        bible,
+        index,
+        "fr",
+        source_language="zh-s",
+    )
+    assert check.passed, check.details

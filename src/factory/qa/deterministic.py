@@ -25,7 +25,7 @@ import re
 import statistics
 import unicodedata
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from typing import Literal
@@ -53,6 +53,7 @@ from factory.languages import (
     NameQaRules,
     NumberQaRules,
     ProfileStatus,
+    TermRules,
     chinese_to_int,
     get_profile,
     normalize_language_code,
@@ -529,9 +530,16 @@ def _digit_values(
     si `skip_alnum_identifiers` est demandé — jamais côté cible, où la lecture
     d'un identifiant ne crée pas de faux positif.
     """
-    group_seps = tuple(sep for sep in separators if sep != decimal_sep)
+    group_seps = tuple(
+        sep
+        for sep in separators
+        if sep != decimal_sep and not sep.isspace()
+    )
     pattern = _separator_pat(group_seps)
     cleaned = pattern.sub("", text) if pattern is not None else text
+    # Les espaces de groupement passent par la règle **stricte** ci-dessus (trois
+    # chiffres), jamais par le retrait aveugle du profil : « 8 9 10 » reste une
+    # énumération, « 8 000 » un seul nombre.
     cleaned = _SPACE_GROUP_RE.sub("", cleaned)
     values: set[Decimal] = set()
     for match in DECIMAL_NUMBER_RE.finditer(cleaned):
@@ -909,18 +917,42 @@ def _drop_compound_embedded_matches(
 _PLURAL_SUFFIX_SINGLE = frozenset({"s", "x"})
 
 
-def _form_spans(form: str, text: str, target_language: str) -> list[tuple[int, int]]:
-    """Occurrences d'une forme cible (normalisation et frontières du profil)."""
+def _form_spans(
+    form: str,
+    text: str,
+    target_language: str,
+    transform: Callable[[str], str] = term_check.normalize,
+) -> list[tuple[int, int]]:
+    """Occurrences d'une forme cible dans l'espace de normalisation `transform`."""
     rules = get_profile(target_language).term_rules
-    tokens = term_check.normalize(form).split()
+    tokens = transform(form).split()
     if not tokens:
         return []
     body = r"\s+".join(re.escape(token) for token in tokens)
     pattern = re.compile(rf"(?<!\w){body}(?!\w)" if rules.word_boundaries else body)
     return [
         (match.start(), match.end())
-        for match in pattern.finditer(term_check.normalize(text))
+        for match in pattern.finditer(transform(text))
     ]
+
+
+def _plural_suffixes(rules: TermRules) -> tuple[str, ...]:
+    """Désinences plurielles du profil cible (`s`/`x`, `es`…), sans le « e »."""
+    return tuple(
+        suffix
+        for suffix in rules.inflections
+        if len(suffix) > 1 or suffix in _PLURAL_SUFFIX_SINGLE
+    )
+
+
+def _plural_pattern(token: str, rules: TermRules) -> re.Pattern[str] | None:
+    suffixes = _plural_suffixes(rules)
+    if not suffixes:
+        return None
+    escaped = sorted((re.escape(suffix) for suffix in suffixes), key=len, reverse=True)
+    return re.compile(
+        rf"(?<!\w){re.escape(token)}(?:{'|'.join(escaped)})?(?!\w)"
+    )
 
 
 def _single_token_plural_present(
@@ -941,7 +973,11 @@ def _single_token_plural_present(
     - seules les désinences **plurielles** du profil cible (`s`/`x`, `es`…),
       jamais la flexion de genre ;
     - une occurrence **couverte par la forme décidée d'une autre entité**
-      (« déchets » dans le nom du site) n'est pas une trace du terme ;
+      (« déchets » dans le nom du site) n'est pas une trace du terme ; toutes
+      les occurrences sont examinées, une occurrence libre suffit ;
+    - la couverture est testée en normalisation **et** en repli `preferred`
+      (accents/tirets), pour suivre les autres formes quelle que soit leur
+      politique ;
     - cibles à script sans espaces (CJK) ou profil sans flexion : inerte.
 
     Elle ne remplace pas les essais stricts (forme complète, synonymes, jetons
@@ -950,31 +986,28 @@ def _single_token_plural_present(
     rules = get_profile(target_language).term_rules
     if not rules.word_boundaries or not rules.inflections:
         return False
-    tokens = term_check.normalize(target_form).split()
-    if len(tokens) != 1 or not tokens[0].isalpha():
+    if len(term_check.normalize(target_form).split()) != 1:
         return False
-    suffixes = tuple(
-        suffix
-        for suffix in rules.inflections
-        if len(suffix) > 1 or suffix in _PLURAL_SUFFIX_SINGLE
-    )
-    if not suffixes:
-        return False
-    escaped = sorted((re.escape(suffix) for suffix in suffixes), key=len, reverse=True)
-    pattern = re.compile(
-        rf"(?<!\w){re.escape(tokens[0])}(?:{'|'.join(escaped)})?(?!\w)"
-    )
-    match = pattern.search(term_check.normalize(text))
-    if match is None:
-        return False
-    covered = [
-        span
-        for form in other_forms
-        for span in _form_spans(form, text, target_language)
-    ]
-    return not any(
-        match.start() < end and match.end() > start for start, end in covered
-    )
+    for transform in (term_check.normalize, term_check.fold):
+        tokens = transform(target_form).split()
+        if len(tokens) != 1 or not tokens[0].isalpha():
+            continue
+        pattern = _plural_pattern(tokens[0], rules)
+        if pattern is None:
+            continue
+        text_t = transform(text)
+        covered = [
+            span
+            for form in other_forms
+            for span in _form_spans(form, text_t, target_language, transform)
+        ]
+        for match in pattern.finditer(text_t):
+            if not any(
+                match.start() < end and match.end() > start
+                for start, end in covered
+            ):
+                return True
+    return False
 
 
 def _name_present(
