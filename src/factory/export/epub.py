@@ -35,6 +35,7 @@ from factory.languages import get_profile
 from factory.models.bible import Bible, TermDecision
 from factory.models.ir import Arc, SegmentType, Work
 from factory.models.ir import Chapter as ChapterIR
+from factory.qa.metadata_checks import title_decision
 
 FINAL_STATUSES = ("accepted", "flagged")
 
@@ -326,12 +327,28 @@ async def build_epub(
     if work is None:
         raise ValueError(f"œuvre introuvable : {work_id}")
     translations = await _load_final_translations(session, work_id)
-    bible = await persist.load_bible(session, work_id) if glossary else None
-    # E-4 : forme cible du titre/auteur (étape « métadonnées »), repli source.
+    # Glossaire : vue complète (décisions + entités), sinon vue allégée suffisante
+    # pour la décision de titre (entités, alias, décisions).
+    bible = (
+        await persist.load_bible(session, work_id)
+        if glossary
+        else await persist.load_bible_terms(session, work_id)
+    )
+    # E-4 : la décision de bible du titre de l'œuvre fait foi (invariant 2) ;
+    # repli sur l'étape « métadonnées », puis sur le titre source.
+    bible_title = title_decision(bible, work.title)
     metadata = await persist.latest_work_metadata(session, work_id)
     meta_title = metadata.get("title")
     meta_author = metadata.get("author")
-    target_title = (meta_title.target_text if meta_title else "") or work.title
+    if bible_title is not None:
+        target_title = bible_title.target_form
+        title_provenance = f"bible:{bible_title.entity_id}:{bible_title.auteur}"
+    elif meta_title and meta_title.target_text:
+        target_title = meta_title.target_text
+        title_provenance = "work_metadata"
+    else:
+        target_title = work.title
+        title_provenance = "source"
     target_author = (meta_author.target_text if meta_author else "") or work.author
 
     book = epub.EpubBook()
@@ -341,6 +358,13 @@ async def build_epub(
     if target_author:
         book.add_author(target_author)
     book.add_metadata("DC", "source-language", work.source_language)
+    # Provenance du titre : décision de bible, étape métadonnées ou source.
+    book.add_metadata(
+        None,
+        "meta",
+        "",
+        {"name": "factory:title-provenance", "content": title_provenance},
+    )
     description = get_profile(work.target_language).description_template.format(
         title=target_title
     )
