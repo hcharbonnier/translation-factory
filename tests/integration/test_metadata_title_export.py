@@ -15,16 +15,14 @@ from pathlib import Path
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from factory.db.orm import (
-    Base,
-    Chapter as ChapterRow,
-    Entity as EntityRow,
-    Segment as SegmentRow,
-    TermDecision as TermDecisionRow,
-    Translation as TranslationRow,
-    Work as WorkRow,
-    WorkMetadata as WorkMetadataRow,
-)
+from factory.db.orm import Base
+from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import Entity as EntityRow
+from factory.db.orm import Segment as SegmentRow
+from factory.db.orm import TermDecision as TermDecisionRow
+from factory.db.orm import Translation as TranslationRow
+from factory.db.orm import Work as WorkRow
+from factory.db.orm import WorkMetadata as WorkMetadataRow
 from factory.export.epub import build_epub
 from factory.models.ir import source_hash
 
