@@ -32,10 +32,16 @@ from tests.helpers import default_models
 WORK_ID = "wmeta"
 TITLE_SOURCE = "修真四万年"
 TITLE_WRONG = "Quatre mille ans de cultivation"
+TITLE_REPAIRED = "40 000 ans de cultivation"
 TITLE_CORRECT = "Quarante mille ans de cultivation"
 
 
-async def _seed(session: AsyncSession, *, with_bible_title: bool) -> None:
+async def _seed(
+    session: AsyncSession,
+    *,
+    with_bible_title: bool,
+    meta_title: str = TITLE_WRONG,
+) -> None:
     session.add(
         WorkRow(
             id=WORK_ID,
@@ -72,7 +78,7 @@ async def _seed(session: AsyncSession, *, with_bible_title: bool) -> None:
             work_id=WORK_ID,
             field="title",
             source_text=TITLE_SOURCE,
-            target_text=TITLE_WRONG,
+            target_text=meta_title,
             model="stub",
             prompt_version="e4-1",
         )
@@ -144,18 +150,55 @@ async def test_export_prefers_bible_title_decision(
     assert f'content="bible:{WORK_ID}.e-title:namer"' in opf
 
 
-async def test_export_falls_back_to_work_metadata_without_bible_decision(
+async def test_export_repairs_legacy_work_metadata_without_bible_decision(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
+    """Une ligne work_metadata fautive est reparee a l'export, jamais emise."""
     async with session_factory() as session:
         await _seed(session, with_bible_title=False)
     async with session_factory() as session:
         result = await build_epub(session, WORK_ID, tmp_path / "export_meta", glossary=False)
 
     opf = _opf(result.epub_path)
-    assert TITLE_WRONG in opf
+    assert TITLE_REPAIRED in opf
+    assert TITLE_WRONG not in opf
     assert 'name="factory:title-provenance"' in opf
+    assert 'content="work_metadata:repaired"' in opf
+
+
+async def test_export_uses_valid_work_metadata_without_bible_decision(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    """Une ligne work_metadata coherente est attribuee a work_metadata."""
+    async with session_factory() as session:
+        await _seed(session, with_bible_title=False, meta_title=TITLE_CORRECT)
+    async with session_factory() as session:
+        result = await build_epub(session, WORK_ID, tmp_path / "export_valid", glossary=False)
+
+    opf = _opf(result.epub_path)
+    assert TITLE_CORRECT in opf
     assert 'content="work_metadata"' in opf
+
+
+async def test_export_falls_back_to_source_when_legacy_metadata_unrepairable(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    """Une ligne historique irreparee ne produit jamais de nombre faux."""
+    async with session_factory() as session:
+        await _seed(
+            session,
+            with_bible_title=False,
+            meta_title="Cultivation immortelle",
+        )
+    async with session_factory() as session:
+        result = await build_epub(
+            session, WORK_ID, tmp_path / "export_unrepairable", glossary=False
+        )
+
+    opf = _opf(result.epub_path)
+    assert TITLE_SOURCE in opf
+    assert "Cultivation immortelle" not in opf
+    assert 'content="source"' in opf
 
 
 class _FakeGateway:
@@ -184,6 +227,7 @@ async def _run_metadata(
     *,
     with_bible_title: bool,
     model_title: str,
+    source_title: str = TITLE_SOURCE,
 ) -> tuple[WorkMetadataResult, str, _FakeGateway]:
     async with session_factory() as session:
         await _seed(session, with_bible_title=with_bible_title)
@@ -194,7 +238,7 @@ async def _run_metadata(
             gateway,  # type: ignore[arg-type]
             default_models(),
             work_id=WORK_ID,
-            title=TITLE_SOURCE,
+            title=source_title,
             author="Auteur",
             source_language="zh-s",
             target_language="fr",
@@ -217,12 +261,67 @@ async def test_metadata_step_uses_bible_decision(
     assert TITLE_CORRECT in prompt
 
 
-async def test_metadata_step_falls_back_to_source_on_wrong_quantity(
+async def test_metadata_step_repairs_wrong_quantity(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Sans décision, 4 000 est rejeté : le titre source est persisté."""
+    """Sans décision, 4 000 est réparé en 40 000 : plus de repli source."""
     result, persisted, _gateway = await _run_metadata(
         session_factory, with_bible_title=False, model_title=TITLE_WRONG
+    )
+    assert result.title == TITLE_REPAIRED
+    assert persisted == TITLE_REPAIRED
+    assert TITLE_WRONG not in persisted
+
+
+async def test_metadata_step_repairs_arabic_source_quantity(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Un titre source en chiffres arabes est réparé de la même façon."""
+    result, persisted, _gateway = await _run_metadata(
+        session_factory,
+        with_bible_title=False,
+        model_title="4 000 ans de cultivation",
+        source_title="修真40000年",
+    )
+    assert result.title == TITLE_REPAIRED
+    assert persisted == TITLE_REPAIRED
+
+
+async def test_metadata_step_repairs_and_preserves_chapter_range(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """La plage de chapitres du titre traduit survit à la réparation."""
+    result, persisted, _gateway = await _run_metadata(
+        session_factory,
+        with_bible_title=False,
+        model_title="Quatre mille ans de cultivation (chapitres 1-100)",
+        source_title="修真四万年（1-100）",
+    )
+    assert result.title == "40 000 ans de cultivation (chapitres 1-100)"
+    assert persisted == result.title
+    assert "1-100" in persisted
+
+
+async def test_metadata_step_w003_title_exact(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Cas w003 : « chapitres 1 à 3 » conservé, 40 000 produit."""
+    result, persisted, _gateway = await _run_metadata(
+        session_factory,
+        with_bible_title=False,
+        model_title="Quatre mille ans de cultivation (chapitres 1 à 3)",
+        source_title="修真四万年（1-3）",
+    )
+    assert result.title == "40 000 ans de cultivation (chapitres 1 à 3)"
+    assert persisted == result.title
+
+
+async def test_metadata_step_falls_back_to_source_when_unrepairable(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Sans expression fautive localisable, le titre source fait foi."""
+    result, persisted, _gateway = await _run_metadata(
+        session_factory, with_bible_title=False, model_title="Cultivation immortelle"
     )
     assert result.title == TITLE_SOURCE
     assert persisted == TITLE_SOURCE
@@ -237,3 +336,33 @@ async def test_metadata_step_accepts_french_word_quantity(
     )
     assert result.title == TITLE_CORRECT
     assert persisted == TITLE_CORRECT
+
+
+async def test_export_of_repaired_metadata_keeps_coherent_provenance(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    """Le titre réparé par l'étape métadonnées est attribué à work_metadata."""
+    async with session_factory() as session:
+        await _seed(session, with_bible_title=False)
+    gateway = _FakeGateway(TITLE_WRONG)
+    async with session_factory() as session:
+        result = await translate_work_metadata(
+            session,
+            gateway,  # type: ignore[arg-type]
+            default_models(),
+            work_id=WORK_ID,
+            title=TITLE_SOURCE,
+            author="Auteur",
+            source_language="zh-s",
+            target_language="fr",
+        )
+        assert result.title == TITLE_REPAIRED
+    async with session_factory() as session:
+        exported = await build_epub(
+            session, WORK_ID, tmp_path / "export_repaired", glossary=False
+        )
+
+    opf = _opf(exported.epub_path)
+    assert TITLE_REPAIRED in opf
+    assert TITLE_WRONG not in opf
+    assert 'content="work_metadata"' in opf
