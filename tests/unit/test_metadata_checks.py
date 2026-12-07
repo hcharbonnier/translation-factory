@@ -1,0 +1,110 @@
+"""Controles deterministes des metadonnees d'oeuvre (E-4).
+
+Regression du titre faux : 「修真四万年」 (40 000) ne doit jamais etre rendu
+« Quatre mille ans de cultivation » (4 000). Le controle reutilise
+`qa.deterministic.check_numbers` (numeraux ideographiques via `chinese_to_int`,
+mots et chiffres de la cible).
+"""
+
+from __future__ import annotations
+
+from factory.models.bible import Alias, Bible, Entity, EntityType, TermDecision
+from factory.qa.metadata_checks import check_metadata_numbers, title_decision
+
+
+def _bible(
+    *,
+    entities: list[Entity] | None = None,
+    aliases: list[Alias] | None = None,
+    decisions: list[TermDecision] | None = None,
+) -> Bible:
+    return Bible(
+        work_id="w1",
+        version=1,
+        entities=entities or [],
+        aliases=aliases or [],
+        decisions=decisions or [],
+    )
+
+
+def test_forty_thousand_is_accepted_and_four_thousand_rejected() -> None:
+    """「四万」 = 40 000 : la forme cible doit porter 40 000, jamais 4 000."""
+    accepted = check_metadata_numbers(
+        "修真四万年", "Quarante mille ans de cultivation", "zh-s", "fr"
+    )
+    rejected = check_metadata_numbers(
+        "修真四万年", "Quatre mille ans de cultivation", "zh-s", "fr"
+    )
+    assert accepted.passed
+    assert not rejected.passed
+    assert "40000" in (rejected.details or "")
+
+
+def test_arabic_source_quantity_is_preserved() -> None:
+    """Le controle vaut aussi pour un titre source deja en chiffres arabes."""
+    assert check_metadata_numbers(
+        "修真40000年", "40 000 ans de cultivation", "zh-s", "fr"
+    ).passed
+    assert not check_metadata_numbers(
+        "修真40000年", "4 000 ans de cultivation", "zh-s", "fr"
+    ).passed
+
+
+def test_title_without_numbers_passes() -> None:
+    """Un titre sans quantite n'est jamais rejete par ce controle."""
+    assert check_metadata_numbers("剑来", "La Lame vient", "zh-s", "fr").passed
+
+
+def test_title_decision_matches_canonical_form() -> None:
+    entity = Entity(
+        id="w1.e1",
+        work_id="w1",
+        type=EntityType.TITLE,
+        canonical_form="修真四万年",
+    )
+    decision = TermDecision(
+        id="d1",
+        entity_id="w1.e1",
+        target_form="Quarante mille ans de cultivation",
+        auteur="namer",
+    )
+    assert title_decision(_bible(entities=[entity], decisions=[decision]), "修真四万年") == decision
+
+
+def test_title_decision_matches_alias() -> None:
+    entity = Entity(
+        id="w1.e1",
+        work_id="w1",
+        type=EntityType.TITLE,
+        canonical_form="修真四万年",
+    )
+    alias = Alias(entity_id="w1.e1", alias_form="四万年")
+    decision = TermDecision(
+        id="d1",
+        entity_id="w1.e1",
+        target_form="Quarante mille ans de cultivation",
+    )
+    bible = _bible(entities=[entity], aliases=[alias], decisions=[decision])
+    assert title_decision(bible, "四万年") == decision
+
+
+def test_title_decision_ignores_other_types_and_undecided_entities() -> None:
+    place = Entity(
+        id="w1.e1",
+        work_id="w1",
+        type=EntityType.PLACE,
+        canonical_form="修真四万年",
+    )
+    undecided = Entity(
+        id="w1.e2",
+        work_id="w1",
+        type=EntityType.TITLE,
+        canonical_form="四万年",
+    )
+    bible = _bible(entities=[place, undecided])
+    assert title_decision(bible, "修真四万年") is None
+    assert title_decision(bible, "四万年") is None
+
+
+def test_title_decision_absent_without_bible() -> None:
+    assert title_decision(None, "修真四万年") is None
