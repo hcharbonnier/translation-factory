@@ -13,23 +13,35 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from factory.audit.arc_audit import audit_work
-from factory.audit.closed_loop import run_audit_correction
+from factory.audit.closed_loop import _unique_findings, run_audit_correction
+from factory.audit.findings import AuditFinding
 from factory.audit.invalidation import invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import Arc as ArcRow
-from factory.db.orm import AuditFindingRow, Base, Segment, SegmentTerm, TermDecision, Translation
+from factory.db.orm import (
+    AuditFindingRow,
+    Base,
+    QaResult,
+    Segment,
+    SegmentTerm,
+    TermDecision,
+    Translation,
+)
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Entity as EntityRow
 from factory.ingestion import pipeline
 from factory.llm.client import Usage
+from factory.orchestration.errors import AuditIncomplete
+from factory.orchestration.stages import StageContext, run_audit_stage
 from factory.prepass import pipeline as prepass_pipeline
 from factory.translation.pipeline import translate_chapter
 from tests.helpers import build_stub_gateway, default_models, make_transport
@@ -413,6 +425,15 @@ def _audit_gateway(tmp_path: Path, target: str):
     return _make
 
 
+def test_finding_key_keeps_distinct_non_localized_findings() -> None:
+    """Deux dérives non localisées (arcs différents) ne fusionnent pas."""
+    findings = [
+        AuditFinding(kind="style_drift", details="arc 1 : rythme +2.00σ"),
+        AuditFinding(kind="style_drift", details="arc 2 : rythme -2.00σ"),
+    ]
+    assert len(_unique_findings(findings)) == 2
+
+
 async def test_audit_closed_loop_repairs_blocking_finding(db_setup) -> None:
     """G-1 : un écart `blocking` rouvre le segment, le re-traduit, le ré-audite."""
     tmp_path, factory = db_setup
@@ -466,6 +487,187 @@ async def test_audit_closed_loop_repairs_blocking_finding(db_setup) -> None:
         assert all(row.status != "open" for row in rows)
 
 
+async def test_audit_repair_refreshes_qa_of_retranslated_segment(db_setup) -> None:
+    """Une QA ne reste jamais rattachée à une traduction `stale` re-traduite."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        segment_id = await _break_term_variant(session)
+
+    async with factory() as session:
+        await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            _audit_gateway(tmp_path, "Lin Daiyu."),
+        )
+
+    async with factory() as session:
+        stale_ids = (
+            await session.execute(
+                select(Translation.id).where(
+                    Translation.segment_id == segment_id,
+                    Translation.status == "stale",
+                )
+            )
+        ).scalars().all()
+        assert stale_ids
+        qa_on_stale = (
+            await session.execute(
+                select(func.count(QaResult.id)).where(
+                    QaResult.translation_id.in_(stale_ids)
+                )
+            )
+        ).scalar_one()
+        assert qa_on_stale == 0
+        final = (
+            await session.execute(
+                select(Translation).where(
+                    Translation.segment_id == segment_id,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalars().first()
+        assert final is not None
+        qa_on_final = (
+            await session.execute(
+                select(func.count(QaResult.id)).where(
+                    QaResult.translation_id == final.id
+                )
+            )
+        ).scalar_one()
+        assert qa_on_final >= 2
+
+
+async def test_audit_repair_carries_the_deterministic_defect(db_setup) -> None:
+    """Le prompt de réparation nomme le terme imposé (but `repair`, pas reformulation)."""
+    tmp_path, factory = db_setup
+    captured: list[str] = []
+
+    def handler(model: str, body: dict[str, Any]) -> str:
+        system = body["messages"][0]["content"]
+        if "Réparation ciblée" in system:
+            captured.append(body["messages"][1]["content"])
+        return _repair_handler("Lin Daiyu.")(model, body)
+
+    async def gateway_factory():
+        return build_stub_gateway(
+            None, make_transport(handler), tmp_path / "art", run_id="audit-w1"
+        )
+
+    async with factory() as session:
+        segment_id = await _break_term_variant(session)
+
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            gateway_factory,
+        )
+
+    assert loop.stop_reason == "clean"
+    assert segment_id in loop.repaired_segments
+    assert captured
+    assert any("défaut : terminology/major" in message for message in captured)
+    assert any("Lin Daiyu" in message for message in captured)
+    assert any("Contrôles déterministes en échec" in message for message in captured)
+
+
+async def test_audit_stage_never_marks_done_with_unresolved_blocking(db_setup) -> None:
+    """Un job d'audit avec des `blocking` restants échoue explicitement (w002)."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        await _break_term_variant(session)
+
+    settings = _settings(tmp_path).model_copy(update={"style_audit_enabled": False})
+    build_gateway = _audit_gateway(tmp_path, "Elle parla.")
+
+    async def gateway_factory(run_id: str) -> Any:
+        del run_id
+        return await build_gateway()
+
+    ctx = StageContext(
+        work_id="w1",
+        params={},
+        session_factory=factory,
+        settings=settings,
+        gateway_factory=gateway_factory,
+    )
+    with pytest.raises(AuditIncomplete, match="écart\\(s\\) blocking"):
+        await run_audit_stage(ctx)
+
+    async with factory() as session:
+        open_rows = (
+            await session.execute(
+                select(AuditFindingRow).where(
+                    AuditFindingRow.work_id == "w1",
+                    AuditFindingRow.status == "open",
+                )
+            )
+        ).scalars().all()
+        assert open_rows == []
+
+
+async def test_audit_reopens_a_repaired_finding_when_it_reappears(db_setup) -> None:
+    """Une finding réparée qui réapparaît repasse `remaining` (pas de faux repaired)."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        segment_id = await _break_term_variant(session)
+
+    async with factory() as session:
+        await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            _audit_gateway(tmp_path, "Lin Daiyu."),
+        )
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(AuditFindingRow).where(
+                    AuditFindingRow.work_id == "w1",
+                    AuditFindingRow.kind == "term_variant",
+                )
+            )
+        ).scalars().all()
+        assert rows and all(row.status == "repaired" for row in rows)
+        # Régression : le segment courant perd de nouveau le terme imposé.
+        row = (
+            await session.execute(
+                select(Translation).where(
+                    Translation.segment_id == segment_id,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalars().first()
+        assert row is not None
+        row.texte = "Elle parla."
+        await session.commit()
+
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path).model_copy(update={"audit_max_rounds": 0}),
+            _audit_gateway(tmp_path, "Lin Daiyu."),
+        )
+    assert loop.stop_reason == "disabled"
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(AuditFindingRow).where(
+                    AuditFindingRow.work_id == "w1",
+                    AuditFindingRow.kind == "term_variant",
+                )
+            )
+        ).scalars().all()
+        assert rows and all(row.status == "remaining" for row in rows)
+
+
 async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -> None:
     """G-1 : arrêt dès que les écarts ne baissent plus (pas de seconde ronde)."""
     tmp_path, factory = db_setup
@@ -484,6 +686,11 @@ async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -
     assert loop.rounds == 1
     assert loop.stop_reason == "no_progress"
     assert loop.unresolved == [segment_id]
+    # La re-traduction a bien eu lieu même si l'écart persiste : le compteur de
+    # réparation reflète l'action réellement effectuée (constat w002 : 95
+    # re-traductions, compteur à 0).
+    assert loop.retranslated_segments >= 1
+    assert segment_id in loop.repaired_segments
 
     async with factory() as session:
         rows = (
@@ -497,6 +704,17 @@ async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -
         ).scalars().all()
         assert rows
         assert all(row.status == "remaining" for row in rows)
+        # Déduplication entre rondes : la finding persistée en ronde 0 puis
+        # re-détectée en ronde 1 ne crée pas une seconde ligne.
+        all_rows = (
+            await session.execute(
+                select(AuditFindingRow).where(AuditFindingRow.work_id == "w1")
+            )
+        ).scalars().all()
+        keys = [
+            (row.kind, row.entity_id or "", row.segment_id or "") for row in all_rows
+        ]
+        assert len(keys) == len(set(keys))
 
 
 def _style_drift_handler(model: str, body: dict[str, Any]) -> str:

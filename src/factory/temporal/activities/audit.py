@@ -20,12 +20,19 @@ from temporalio.common import RetryPolicy
 
 from factory.audit.closed_loop import run_audit_correction
 from factory.audit.invalidation import invalidate_stale
+from factory.bible import rename as rename_mod
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.engine import session_scope
 from factory.llm.budget import BudgetExceeded
 from factory.llm.config_store import effective_models, effective_settings
-from factory.prepass.delta import DeltaObservation, DeltaPhaseResult, run_delta_phase
+from factory.orchestration.errors import AuditIncomplete, NamingIncomplete
+from factory.prepass.delta import (
+    DeltaObservation,
+    DeltaPhaseResult,
+    delta_undecided_entity_ids,
+    run_delta_phase,
+)
 from factory.temporal.deps import get_deps
 from factory.translation.pipeline import ChapterResult, translate_chapter
 
@@ -35,7 +42,11 @@ RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     backoff_coefficient=2.0,
     maximum_interval=timedelta(seconds=30),
-    non_retryable_error_types=[BudgetExceeded.__name__],
+    non_retryable_error_types=[
+        BudgetExceeded.__name__,
+        AuditIncomplete.__name__,
+        NamingIncomplete.__name__,
+    ],
 )
 
 #: Le balayage delta enchaîne un appel `extractor` par chapitre du lot —
@@ -97,9 +108,29 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
             return AuditSummary(work_id, 0, 0, 0, 0)
         # Réglages effectifs (D-M23) : `app_settings` prime sur `.env`.
         settings = await effective_settings(session, deps.settings)
+        work = await persist.load_work(session, work_id)
+        if work is None:
+            return AuditSummary(work_id, 0, 0, 0, 0)
 
         async def _gateway() -> Any:
             return await deps.gateway_factory(f"audit-{work_id}")
+
+        # Routage automatique delta -> namer **avant** l'audit : les entités
+        # découvertes pendant la traduction sont tranchées ici (invariant 2) ;
+        # zéro entité = zéro appel (aucune passerelle construite), re-jeu
+        # idempotent. Échec explicite si le namer en laisse non décidées
+        # (`NamingIncomplete`, non réessayable).
+        if await delta_undecided_entity_ids(session, work_id):
+            naming_gateway = await _gateway()
+            await rename_mod.name_delta_entities(
+                session,
+                deps.sessions,
+                work,
+                naming_gateway,
+                settings,
+                naming_gateway.models,
+            )
+            await session.commit()
 
         loop = await run_audit_correction(
             session,
@@ -109,6 +140,14 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
             _gateway,
         )
         findings = loop.findings
+        # Même règle que l'étape webui : jamais un run `done` avec des écarts
+        # `blocking` non résolus. Erreur non réessayable (état déterministe).
+        if loop.unresolved_findings:
+            raise AuditIncomplete(
+                f"audit incomplet : {loop.unresolved_findings} écart(s) blocking "
+                f"non résolu(s), {len(loop.unresolved)} segment(s) ciblé(s), "
+                f"{loop.rounds} ronde(s), arrêt « {loop.stop_reason} »"
+            )
         return AuditSummary(
             work_id=work_id,
             total_findings=len(findings),

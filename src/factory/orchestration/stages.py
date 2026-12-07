@@ -23,7 +23,7 @@ from factory.llm.artifacts import artifact_id
 from factory.llm.client import LlmGateway, role_usage
 from factory.llm.config_store import effective_models
 from factory.llm.roles import SECOND_CHANCE_ROLE, ModelsConfig
-from factory.orchestration.errors import JobCanceled
+from factory.orchestration.errors import AuditIncomplete, JobCanceled
 from factory.orchestration.guards import ModelDriftGuard
 from factory.orchestration.progress import counter, progress_event
 
@@ -754,17 +754,25 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
     L'audit déterministe rapporte ; les écarts `blocking` qui portent un
     segment sont invalidés **ciblé**, re-traduits puis re-audités (borné par
     `audit_max_rounds`, arrêt si les écarts ne baissent plus). Les rondes sont
-    persistées dans `audit_findings`. Progression fine (W6) : un palier par
-    chapitre pour les contrôles, phase `tu/vous`, puis une phase par ronde de
-    correction.
+    persistées dans `audit_findings`. Avant l'audit, les entités découvertes par
+    le delta pendant la traduction et encore non décidées sont tranchées par le
+    namer (routage automatique, invariant 2 ; échec explicite si le namer les
+    laisse non décidées). Progression fine (W6) : un palier par chapitre pour
+    les contrôles, phase `tu/vous`, puis une phase par ronde de correction. Un
+    écart `blocking` encore présent en fin de boucle lève `AuditIncomplete` : le
+    job échoue explicitement au lieu d'être marqué `done` avec un audit non
+    concluant (constat w002).
     """
     from factory.audit import closed_loop
+    from factory.bible import rename as rename_mod
+    from factory.prepass.delta import delta_undecided_entity_ids
 
     async with ctx.session_factory() as session:
         bible = await persist.load_bible(session, ctx.work_id)
         if bible is None:
             raise ValueError(f"bible introuvable pour l'œuvre {ctx.work_id} (pré-passe requis)")
-        if not await persist.work_exists(session, ctx.work_id):
+        work = await persist.load_work(session, ctx.work_id)
+        if work is None:
             raise ValueError(f"œuvre introuvable : {ctx.work_id}")
 
         async def _gateway() -> Any:
@@ -795,6 +803,26 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
                 )
             await ctx.progress(payload)
 
+        # Routage automatique delta -> namer (invariants 2/6) : les entités
+        # découvertes pendant la traduction sont tranchées **avant** l'audit.
+        # Zéro entité = zéro appel (aucune passerelle construite) ; un re-jeu ne
+        # re-tranche rien ; un namer muet lève une erreur explicite.
+        if await delta_undecided_entity_ids(session, ctx.work_id):
+            naming_gateway = await _gateway()
+            naming = await rename_mod.name_delta_entities(
+                session,
+                ctx.session_factory,
+                work,
+                naming_gateway,
+                ctx.settings,
+                naming_gateway.models,
+                checkpoint=ctx.checkpoint,
+                progress=_audit_progress,
+            )
+            await session.commit()
+        else:
+            naming = rename_mod.DeltaNamingResult()
+
         result = await closed_loop.run_audit_correction(
             session,
             ctx.session_factory,
@@ -806,6 +834,16 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
             job_id=ctx.job_id,
         )
         await session.commit()
+    # Un job d'audit ne peut pas être `done` avec des écarts `blocking` non
+    # résolus (constat w002) : la boucle bornée a fait ce qu'elle pouvait
+    # (invalidation ciblée, re-traduction, ré-audit) ; l'état final est un échec
+    # explicite, jamais un `done` trompeur. Les warnings restent rapportés.
+    if result.unresolved_findings:
+        raise AuditIncomplete(
+            f"audit incomplet : {result.unresolved_findings} écart(s) blocking "
+            f"non résolu(s), {len(result.unresolved)} segment(s) ciblé(s), "
+            f"{result.rounds} ronde(s), arrêt « {result.stop_reason} »"
+        )
     # Empreinte des entrées **après** la boucle : la correction change les
     # traductions, donc l'état sur lequel l'audit s'est conclu. Une exécution
     # suivante sur ce même état saute l'étape (`_work_inputs_stamp`).
@@ -838,6 +876,9 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         "repaired_segments": len(result.repaired_segments),
         "unresolved": len(result.unresolved),
         "remaining_blocking": result.unresolved_findings,
+        # Routage delta -> namer exécuté avant l'audit (zéro = aucun appel).
+        "delta_named_entities": naming.renamed,
+        "delta_naming_remaining": naming.not_renamed,
         "inputs": inputs,
     }
 

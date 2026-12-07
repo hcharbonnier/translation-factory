@@ -47,7 +47,7 @@ from factory.bible.quality import foreign_script_chars
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
-from factory.db.orm import Alias, Entity
+from factory.db.orm import Alias, Entity, TermDecision
 from factory.languages import compact_form_key, form_uses_spaces, get_profile
 from factory.llm.budget import BudgetExceeded
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint
@@ -335,6 +335,35 @@ async def known_form_targets(session: AsyncSession, work_id: str) -> dict[str, l
 async def known_entity_forms(session: AsyncSession, work_id: str) -> set[str]:
     """Clés compactes de toutes les formes déjà connues (alias + formes canoniques)."""
     return set(await known_form_targets(session, work_id))
+
+
+async def delta_undecided_entity_ids(
+    session: AsyncSession, work_id: str
+) -> list[str]:
+    """Entités **créées par le delta** encore sans décision courante.
+
+    Une entité est « issue du delta » dès qu'au moins un de ses alias porte
+    `auteur="delta"` (provenance append-only, invariant 9). Elle n'entre dans le
+    routage automatique que si elle n'a **aucune** décision courante
+    (`load_bible` n'expose que la dernière version) : une décision héritée,
+    humaine, namer, conseil ou mécanique n'est jamais re-tranchée (invariant 2).
+    Tri stable par ID (invariant 1).
+    """
+    decided = select(TermDecision.entity_id)
+    rows = (
+        await session.execute(
+            select(Entity.id)
+            .join(Alias, Alias.entity_id == Entity.id)
+            .where(
+                Entity.work_id == work_id,
+                Alias.auteur == DELTA_AUTHOR,
+                Entity.id.not_in(decided),
+            )
+            .distinct()
+            .order_by(Entity.id)
+        )
+    ).scalars().all()
+    return list(rows)
 
 
 async def _known_alias_forms(session: AsyncSession, work_id: str) -> set[str]:

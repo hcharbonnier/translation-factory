@@ -8,7 +8,7 @@ consultée avant tout appel (invariant 6 : invalidation comme dans un build).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -3038,6 +3038,7 @@ async def retranslate_segments(
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     invalidate: bool = False,
     job_id: int | None = None,
+    issues_by_segment: Mapping[str, Sequence[QaIssue]] | None = None,
 ) -> dict[str, Any]:
     """Re-traduction ciblée (webui W4) : **nouvelles tentatives** pour les segments donnés.
 
@@ -3053,6 +3054,11 @@ async def retranslate_segments(
     reconstruction de la fenêtre (`F-7`) : le groupe garde son hash et ses
     lignes sœurs restent intactes — une invalidation préalable ferait tomber le
     chapitre entier dans le repli « chapitre » et élargirait la re-traduction.
+
+    `issues_by_segment` (boucle d'audit, G-1) : défauts déterministes connus par
+    segment. Le but devient `repair` et le prompt nomme chaque défaut, au lieu
+    d'une reformulation aveugle qui ne corrige pas un terme imposé (constat
+    w002 : 95 re-traductions pour 1 écart fermé).
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -3133,6 +3139,26 @@ async def retranslate_segments(
         chapter_targets = sorted(s.id for s in group_segments if s.id in targets)
         if not chapter_targets:
             return
+        # Défauts connus (audit fermé) : la re-traduction doit les corriger,
+        # pas reformuler à l'aveugle. Sans défaut fourni (W4, delta), le but
+        # reste `reformulate` — comportement historique.
+        group_issues = [
+            issue
+            for seg_id in chapter_targets
+            for issue in (issues_by_segment or {}).get(seg_id, ())
+        ]
+        group_failures = (
+            [
+                DeterministicCheck(
+                    name="audit",
+                    passed=False,
+                    segment_ids=list(chapter_targets),
+                )
+            ]
+            if group_issues
+            else []
+        )
+        repair_goal = "repair" if group_issues else "reformulate"
         if checkpoint is not None:
             await checkpoint()
         async with session_factory() as session:
@@ -3222,8 +3248,8 @@ async def retranslate_segments(
                 window,
                 chapter_targets,
                 translations,
-                [],
-                [],
+                group_issues,
+                group_failures,
                 repair_prompt=repair_prompt,
                 prompt_version=prompt_version,
                 translator_model=repair_model,
@@ -3232,7 +3258,7 @@ async def retranslate_segments(
                 target_language=work.target_language,
                 bible_version=bible.version,
                 scene=scene,
-                goal="reformulate",
+                goal=repair_goal,
                 call_context=base_context,
             )
             # Frontière d'étape : libère les écritures avant la ronde de QA
@@ -3329,8 +3355,8 @@ async def retranslate_segments(
                 texte = window_texts[seg_id]
                 row_model = repair_model if seg_id in repaired else translator_model
                 key = repair_mod.repair_row_key(
-                    context, chapter_targets, [], [], attempt, row_model, seg_id,
-                    repair_prompt=repair_prompt, scene=scene, goal="reformulate",
+                    context, chapter_targets, group_issues, group_failures, attempt, row_model, seg_id,
+                    repair_prompt=repair_prompt, scene=scene, goal=repair_goal,
                     window=window, translations=translations,
                 )
                 # Une seule ligne courante par segment : finales **et** brouillons

@@ -13,11 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.bible import rename as rename_mod
 from factory.config import Settings, get_settings
 from factory.db import persist
+from factory.db.orm import Alias as AliasRow
 from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import Entity as EntityRow
 from factory.db.orm import TermDecision, Translation
 from factory.models.bible import Bible, Entity, EntityType
 from factory.models.bible import TermDecision as DecisionModel
 from factory.models.ir import Chapter, Segment, Work, source_hash
+from factory.orchestration.errors import NamingIncomplete
 from factory.prepass import reduce as reduce_mod
 from factory.prepass.reduce import entity_id
 from tests.helpers import build_stub_gateway, make_transport, never_called
@@ -853,6 +856,160 @@ async def test_run_rename_undecided_idempotent_second_run_never_calls(
     assert translation.status == "stale", "la file de re-traduction est intacte"
 
 
+async def _seed_entity(
+    session: AsyncSession,
+    form: str,
+    *,
+    author: str,
+    type_: EntityType = EntityType.PLACE,
+    decided: str | None = None,
+) -> str:
+    """Entité + alias avec provenance, et décision optionnelle (append-only)."""
+    eid = entity_id("w1", form)
+    session.add(
+        EntityRow(
+            id=eid,
+            work_id="w1",
+            type=type_.value,
+            canonical_form=form,
+            first_chapter=1,
+            revealed_at_chapter=1,
+        )
+    )
+    session.add(
+        AliasRow(
+            entity_id=eid,
+            alias_form=form,
+            from_chapter=1,
+            frequency=1,
+            version=1,
+            auteur=author,
+        )
+    )
+    if decided is not None:
+        session.add(
+            TermDecision(
+                entity_id=eid,
+                target_form=form,
+                strategie="inherited" if decided == "inherited" else "édition humaine",
+                justification="décision existante",
+                version=1,
+                auteur=decided,
+            )
+        )
+    return eid
+
+
+async def test_name_delta_entities_names_only_delta_undecided(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Routage automatique : seules les entités delta non décidées sont tranchées."""
+    work = _work()
+    await persist.save_work(session, work)
+    suzhou = await _seed_entity(session, "Suzhou", author="delta")
+    lin = await _seed_entity(session, "Lin", author="prepass")
+    mei = await _seed_entity(session, "Mei", author="delta", decided="inherited")
+    await session.commit()
+
+    stubs = _Stubs(
+        namer_targets={"Suzhou": "Suzhou-sur-Rivière"},
+        council_targets={suzhou: "La Belle Suzhou"},
+    )
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="audit-w1"
+    )
+
+    result = await rename_mod.name_delta_entities(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+
+    assert result.selected == 1
+    assert result.renamed == 1
+    asked = {e["entity_id"] for p in stubs.payloads for e in p["entites_a_trancher"]}
+    assert asked == {suzhou}, "les entités non-delta ou déjà décidées sont exclues"
+    rows = await _rows_by_entity(session)
+    assert lin not in rows, "aucune décision n'est écrite pour une entité non-delta"
+    assert [(r.auteur, r.target_form) for r in rows[mei]] == [("inherited", "Mei")]
+    assert rows[suzhou][-1].auteur in {"namer", "council"}
+    assert all(r.auteur != "nomenclature" for r in rows[suzhou]), (
+        "aucun repli identité n'est persisté"
+    )
+
+
+async def test_name_delta_entities_idempotent_second_run_never_calls(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Re-jeu : plus aucune entité delta non décidée, aucun appel LLM."""
+    work = _work()
+    await persist.save_work(session, work)
+    suzhou = await _seed_entity(session, "Suzhou", author="delta")
+    await session.commit()
+    stubs = _Stubs(
+        namer_targets={"Suzhou": "Suzhou-sur-Rivière"},
+        council_targets={suzhou: "La Belle Suzhou"},
+    )
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="audit-w1"
+    )
+    first = await rename_mod.name_delta_entities(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+    assert first.renamed == 1
+    before = (await session.execute(select(TermDecision))).scalars().all()
+
+    silent = build_stub_gateway(session, never_called(), tmp_path, run_id="audit-w1")
+    second = await rename_mod.name_delta_entities(
+        session, None, work, silent, _settings(), silent.models
+    )
+    await session.commit()
+    assert second.selected == 0
+    assert second.renamed == 0
+    after = (await session.execute(select(TermDecision))).scalars().all()
+    assert len(before) == len(after), "aucune décision supplémentaire"
+
+
+async def test_name_delta_entities_empty_delta_never_calls(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Delta vide : le routage ne construit aucun appel."""
+    work = _work()
+    await persist.save_work(session, work)
+    await session.commit()
+    gateway = build_stub_gateway(
+        session, never_called(), tmp_path, run_id="audit-w1"
+    )
+    result = await rename_mod.name_delta_entities(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    assert result.selected == 0
+    assert result.renamed == 0
+
+
+async def test_name_delta_entities_raises_when_namer_stays_silent(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Namer muet : échec explicite, jamais un silence sur des entités non décidées."""
+    work = _work()
+    await persist.save_work(session, work)
+    await _seed_entity(session, "Suzhou", author="delta")
+    await session.commit()
+
+    def handler(model: str, body: dict) -> str:
+        if "nommeur" in body["messages"][0]["content"]:
+            return '{"decisions": []}'
+        raise AssertionError(f"appel LLM inattendu : {model}")
+
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, run_id="audit-w1"
+    )
+    with pytest.raises(NamingIncomplete, match="non décidée"):
+        await rename_mod.name_delta_entities(
+            session, None, work, gateway, _settings(), gateway.models
+        )
+
+
 async def test_rename_stage_rejects_unknown_scope() -> None:
     """`params.scope` inconnu : refusé **avant** toute session/passerelle."""
     from factory.orchestration.stages import REGISTRY, StageContext
@@ -872,6 +1029,13 @@ async def test_rename_stage_rejects_unknown_scope() -> None:
 
 
 # ------------------------------------------------------------- orchestration
+
+
+def test_naming_incomplete_is_non_retryable_in_temporal() -> None:
+    """Un namer muet est un état explicite, pas un retry infini d'activité."""
+    from factory.temporal.activities.audit import RETRY_POLICY
+
+    assert "NamingIncomplete" in RETRY_POLICY.non_retryable_error_types
 
 
 def test_rename_stage_booleans_and_locking() -> None:

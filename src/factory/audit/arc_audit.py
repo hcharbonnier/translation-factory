@@ -19,6 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.audit import style
 from factory.audit.findings import AuditFinding, AuditResult
 from factory.bible.short_forms import (
+    distinctive_tokens,
+    is_strict_short_form,
     outermost_match_forms,
     present_short_runs,
 )
@@ -32,8 +34,8 @@ from factory.context.assembler import (
 from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Chapter, Segment, Translation
 from factory.db.orm import Work as WorkRow
-from factory.languages import get_profile
-from factory.models.bible import Bible, TermDecision
+from factory.languages import NameQaRules, get_profile
+from factory.models.bible import Bible, Entity, TermDecision
 from factory.models.ir import Segment as IRSegment
 from factory.orchestration.progress import counter, progress_event
 from factory.qa import term_check
@@ -96,6 +98,42 @@ async def load_final_translation_rows(
     return {sid: (value[1], value[2]) for sid, value in best.items()}
 
 
+def _present_generic_tokens(
+    decision: TermDecision,
+    entity: Entity | None,
+    text: str,
+    source_forms: Sequence[str],
+    target_language: str,
+    mode: term_check.MatchMode,
+    rules: NameQaRules,
+) -> list[str]:
+    """Jetons génériques présents, si le source a généricisé le terme.
+
+    Même règle que le contrôle déterministe des noms (fix w002, `check_names`) :
+    lorsqu'une décision porte une forme longue (`星耀联邦` -> « Fédération de
+    Xingyao ») mais que le source n'emploie que des alias **strictement plus
+    courts / génériques** (`联邦`), un jeton distinctif de la forme décidée
+    présent dans la cible (« la Fédération ») est une trace admise — il ne faut
+    pas exiger la variante spécifique complète.
+
+    Le garde-fou est le même : **toutes** les formes source matchées doivent
+    être strictement plus courtes que la forme canonique. Une mention de la
+    forme canonique complète, ou d'un alias de longueur égale/supérieure, garde
+    le comportement strict (une forme spécifique différente reste signalée).
+    """
+    if entity is None or not source_forms:
+        return []
+    if not all(
+        is_strict_short_form(form, entity.canonical_form) for form in source_forms
+    ):
+        return []
+    return [
+        token
+        for token in distinctive_tokens(decision.target_form, rules)
+        if term_check.term_present(token, text, mode, target_language=target_language)
+    ]
+
+
 def check_term_variants(
     segments: Sequence[Segment],
     translations: dict[str, str],
@@ -128,12 +166,15 @@ def check_term_variants(
     ou d'un alias de longueur égale ou supérieure, garde le comportement strict :
     l'inversion et l'omission restent `blocking`.
 
-    **Limite conservatrice assumée** : un bord d'un seul mot n'est **pas**
-    toléré. Un nom cible à deux mots pleins rendu par un seul mot
-    (`Fédération` pour `Fédération de Xingyao`) reste donc signalé. Ce choix
-    évite d'accepter une omission partielle (`cerveau` pour
-    `cerveau de cristal`) ou un jeton générique partagé par une autre entité ;
-    ces faux positifs résiduels sont documentés et restent consultables.
+    **Générique couvert** (aligné sur le contrôle déterministe des noms, fix
+    w002) : lorsqu'une décision porte une forme longue (`星耀联邦` ->
+    « Fédération de Xingyao ») et que le source n'emploie que des alias
+    **strictement plus courts / génériques** (`联邦`), un jeton distinctif de la
+    forme décidée présent dans la cible (« la Fédération ») est admis ; la
+    variante spécifique complète n'est pas exigée. Une forme source canonique
+    complète, un alias de longueur égale/supérieure, ou une cible sans aucun
+    jeton distinctif gardent le comportement strict (variante spécifique
+    différente et terme imposé absent restent `blocking`).
     """
     decision_by_entity = (
         dict(decisions)
@@ -170,7 +211,18 @@ def check_term_variants(
             short_runs = present_short_runs(
                 decision, entity, fr, target_language, mode, name_rules, source_forms
             )
-            if not full_present and not short_runs:
+            # Forme générique nue (`联邦` -> « la Fédération ») sur une décision
+            # longue : même tolérance que le contrôle déterministe des noms.
+            generic_tokens = _present_generic_tokens(
+                decision,
+                entity,
+                fr,
+                source_forms,
+                target_language,
+                mode,
+                name_rules,
+            )
+            if not full_present and not short_runs and not generic_tokens:
                 findings.append(
                     AuditFinding(
                         kind="term_variant",
@@ -184,7 +236,7 @@ def check_term_variants(
             strays = term_check.find_stray_forms(
                 decision.target_form,
                 fr,
-                (*others, *short_runs),
+                (*others, *short_runs, *generic_tokens),
                 target_language=target_language,
                 mode=mode,
                 alias_forms=tuple(aliases_by_entity.get(entity_id, ())),
