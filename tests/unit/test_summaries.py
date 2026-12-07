@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -734,6 +735,65 @@ def test_invented_labels_ignores_a_quoted_label_without_name_shape() -> None:
     assert summaries_mod.invented_labels("他拾起了「天雷珠」。", "他拾起了一件法宝。") == []
 
 
+def test_invented_labels_accepts_fullwidth_punctuation_variants() -> None:
+    """Une citation reprise en demi-chasse est reconnue dans une source pleine chasse.
+
+    Cas w007 : la source écrit `，`/`？`, le résumé `,`/`?`. La comparaison replie
+    la ponctuation CJK et les espaces avant de conclure à un label inventé.
+    """
+    source = "李耀想起老爹的话：“梦想总是要有的，万一实现了呢？”"
+    summary = "李耀想起老爹的话：“梦想总是要有的,万一实现了呢?”"
+    assert summaries_mod.invented_labels(summary, source) == []
+
+    assert (
+        summaries_mod.invented_labels("他喊道「李耀，快走！」", "他喊道:李耀,快走!")
+        == []
+    )
+
+
+def test_invented_labels_ignores_a_long_quoted_citation() -> None:
+    """Une longue citation (plus de six idéogrammes) n'est jamais un nom propre.
+
+    Un proverbe ou une phrase citée absente du texte ne doit pas déclencher de
+    réparation : seul un label court (`小丑男`) ou un nom structuré est examiné.
+    """
+    summary = "他引用道：“这是一句完全杜撰的格言，并不存在于正文。”"
+    assert summaries_mod.invented_labels(summary, "他沉默不语。") == []
+
+
+@pytest.mark.parametrize(
+    ("fullwidth", "ascii"),
+    [
+        ("，", ","),
+        ("。", "."),
+        ("？", "?"),
+        ("！", "!"),
+        ("：", ":"),
+        ("；", ";"),
+        ("、", ","),
+    ],
+)
+def test_invented_labels_folds_each_cjk_punctuation_variant(
+    fullwidth: str, ascii: str
+) -> None:
+    """Chaque ponctuation CJK listée est repliée sur son équivalent ASCII."""
+    source = f"他喊道李耀{fullwidth}快走"
+    summary = f"他喊道「李耀{ascii}快走」"
+    assert summaries_mod.invented_labels(summary, source) == []
+
+
+def test_invented_labels_ignores_spaces_in_quoted_labels() -> None:
+    """Les espaces d'une citation ne changent pas la reconnaissance du label."""
+    assert (
+        summaries_mod.invented_labels("他喊道「李 耀,快走」", "他喊道李耀,快走") == []
+    )
+
+
+def test_invented_labels_does_not_fold_ideographs() -> None:
+    """La normalisation porte sur la ponctuation et les espaces, pas sur les idéogrammes."""
+    assert summaries_mod.invented_labels("李曜，转身离开。", "李耀，转身离开。") == ["李曜"]
+
+
 def _w006_chapter_two() -> Chapter:
     return Chapter(
         index=2,
@@ -752,6 +812,52 @@ async def _store_w006_chapter_two(session: AsyncSession, summary: str) -> Work:
     await summaries_mod.store_summary(session, work.id, "chapter", "w1.c0002", summary)
     await session.commit()
     return work
+
+
+def _w007_chapter_two() -> Chapter:
+    """Chapitre w007 : la source emploie la ponctuation pleine chasse."""
+    return Chapter(
+        index=2,
+        segments=[
+            _segment(2, 0, "光幕仪"),
+            _segment(2, 1, "夜幕降临，李耀在朝阳新村的家中修理法宝。"),
+            _segment(2, 2, "“梦想总是要有的，万一实现了呢？”"),
+        ],
+    )
+
+
+async def test_chapter_summary_regeneration_accepts_punctuation_width_variant(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une reprise qui couvre le proverbe en demi-chasse est acceptée (w007)."""
+    chapter = _w007_chapter_two()
+    work = Work(id="w1", title="T", chapters=[chapter], arcs=[])
+    await save_work(session, work)
+    await summaries_mod.store_summary(
+        session, work.id, "chapter", "w1.c0002", "李耀在朝阳新村的家中修理法宝。"
+    )
+    await session.commit()
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return json.dumps(
+            {
+                "summary": (
+                    "李耀修理光幕仪，想起老爹的话："
+                    "“梦想总是要有的,万一实现了呢?”"
+                )
+            }
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.chapter_regenerated == 1
+    assert outcome.chapter_unrepaired == 0
+    assert outcome.chapter_issues == 0
+    assert calls["n"] == 1
 
 
 async def test_chapter_summary_regeneration_covers_the_last_segment(
