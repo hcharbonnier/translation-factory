@@ -146,6 +146,9 @@ def test_reformulate_goal_asks_another_formulation() -> None:
     assert "SEGMENTS À REFORMULER" in user
     assert "autre formulation, même fidélité" in user
     assert "Corrige UNIQUEMENT" not in user
+    assert repair_mod.NO_ADDITION_RULE not in user, (
+        "reformulate garde sa propre consigne (autre formulation), hors w008"
+    )
 
 
 def test_repair_goal_keeps_the_correction_instruction() -> None:
@@ -410,6 +413,23 @@ def test_repair_instruction_forbids_any_addition_or_omission() -> None:
         "Seule la portion défectueuse",
     ):
         assert fragment in user, f"interdiction absente de la consigne : {fragment}"
+
+
+def test_constrained_repair_also_forbids_any_addition_or_omission() -> None:
+    """La regle couvre aussi une reparation guidee par un terme impose."""
+    constraints = {"s3": [repair_mod.TermConstraint("LAO", "le Vieux", "exact")]}
+    user = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window()),
+        ["s3"],
+        _translations(),
+        [],
+        [],
+        "PROMPT",
+        term_constraints_by_segment=constraints,
+    )[1]["content"]
+    assert repair_mod.NO_ADDITION_RULE in user
+    assert "Chaque traduction listée DOIT contenir" in user
 
 
 def test_strict_repair_forbids_additions_and_rewriting_the_rest() -> None:
