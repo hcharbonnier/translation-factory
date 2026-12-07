@@ -37,10 +37,11 @@ from factory.db.orm import Work as WorkRow
 from factory.languages import NameQaRules, get_profile
 from factory.models.bible import Bible, Entity, TermDecision
 from factory.models.ir import Segment as IRSegment
+from factory.models.qa import CheckSeverity
 from factory.orchestration.progress import counter, progress_event
 from factory.qa import term_check
 from factory.qa.address_matrix import register_violates, resolve_segment_address
-from factory.qa.deterministic import _drop_compound_embedded_matches
+from factory.qa.deterministic import _drop_compound_embedded_matches, check_numbers
 
 FINAL_STATUSES = ("accepted", "flagged")
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
@@ -240,6 +241,12 @@ def check_term_variants(
                         entity_id=entity_id,
                         segment_id=seg.id,
                         details=f"terme « {decision.target_form} » absent",
+                        source_form=(
+                            source_forms[0]
+                            if source_forms
+                            else (entity.canonical_form if entity is not None else None)
+                        ),
+                        target_form=decision.target_form,
                     )
                 )
                 continue
@@ -262,6 +269,12 @@ def check_term_variants(
                         details=(
                             f"insertion parasite « {sample} » à côté de « {decision.target_form} »"
                         ),
+                        source_form=(
+                            source_forms[0]
+                            if source_forms
+                            else (entity.canonical_form if entity is not None else None)
+                        ),
+                        target_form=decision.target_form,
                     )
                 )
     return findings
@@ -491,7 +504,7 @@ async def audit_work(
 
     # Jauge globale : chaque controle parcourt tous les segments de l'oeuvre.
     segment_count = {cid: len(rows_by_chapter.get(cid, [])) for cid in ordered_ids}
-    checks_total = 4 * len(segment_ids)
+    checks_total = 5 * len(segment_ids)
     checks_done = 0
 
     def _overall() -> dict[str, Any]:
@@ -605,6 +618,65 @@ async def audit_work(
     await _report(
         progress, "tu/vous", 1, 1, overall=_overall(), task=_task(1, 1, "tu_vous", "steps")
     )
+
+    # Défauts déterministes `blocking` localisés (invariant 8, G-1) : la boucle
+    # fermée ne doit pas ignorer un contrôle de publication bloquant (constat
+    # w005 : `8000 absent` restait `flagged` après les rondes de réparation de la
+    # traduction). `numbers` est le seul contrôle déterministe bloquant localisé
+    # non déjà couvert par les contrôles d'audit (`term_variant`, `tu_vous`) ;
+    # `names` et `tu_vous` QA restent `warning` par conception.
+    await _report(
+        progress,
+        "nombres",
+        0,
+        total,
+        overall=_overall(),
+        task=_task(0, total, "audit_checks"),
+    )
+    for k, cid in enumerate(ordered_ids, start=1):
+        chapter_segments = rows_by_chapter.get(cid, [])
+        chapter_window = Window(
+            work_id=work_id,
+            chapter_index=index_by_id[cid],
+            segments=cast(tuple[IRSegment, ...], tuple(chapter_segments)),
+        )
+        numbers_check = check_numbers(
+            chapter_window, translations, source_language, target_language
+        )
+        if not numbers_check.passed and numbers_check.severity == CheckSeverity.BLOCKING:
+            by_id = {seg.id: seg for seg in chapter_segments}
+            for segment_id in numbers_check.segment_ids:
+                segment = by_id.get(segment_id)
+                if segment is None:
+                    continue
+                # Détail par segment : le contrôle rejoué sur un seul segment
+                # garde un `details` stable et strictement local (la clé de
+                # finding n'embarque pas les autres défauts du chapitre).
+                single = Window(
+                    work_id=work_id,
+                    chapter_index=index_by_id[cid],
+                    segments=cast(tuple[IRSegment, ...], (segment,)),
+                )
+                detail_check = check_numbers(
+                    single, translations, source_language, target_language
+                )
+                findings.append(
+                    AuditFinding(
+                        kind="numbers",
+                        segment_id=segment_id,
+                        details=detail_check.details or numbers_check.details or "nombre(s) absent(s)",
+                    )
+                )
+        checks_done += segment_count[cid]
+        await _report(
+            progress,
+            "nombres",
+            k,
+            total,
+            f"chapitre {index_by_id[cid]}",
+            overall=_overall(),
+            task=_task(k, total, "audit_checks"),
+        )
 
     # G-2 : stylométrie déterministe par chapitre puis par arc, z-score borné.
     profile = get_profile(target_language)

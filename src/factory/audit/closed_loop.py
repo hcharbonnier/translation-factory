@@ -43,10 +43,13 @@ from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import AuditFindingRow
 from factory.llm.client import LlmGateway
+from factory.models.bible import Bible
 from factory.models.ir import Work
 from factory.models.qa import QaCategory, QaIssue, QaSeverity
 from factory.orchestration.progress import counter, progress_event
+from factory.qa import term_check
 from factory.translation.pipeline import retranslate_segments
+from factory.translation.repair import TermConstraint
 
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 Checkpoint = Callable[[], Awaitable[None]]
@@ -129,8 +132,10 @@ def _defect_instructions(
 
     Une re-traduction d'audit n'est pas une reformulation aveugle : le modèle
     doit connaître **le défaut déterministe** (terme absent/variante, règle
-    tu/vous) pour le corriger. Ces issues alimentent `retranslate_segments`
-    avec le but `repair` (et non `reformulate`).
+    tu/vous, nombre absent) pour le corriger. Ces issues alimentent
+    `retranslate_segments` avec le but `repair` (et non `reformulate`).
+    Pour un `term_variant`, la description porte la décision exacte
+    `source -> cible` : le modèle ne doit pas inventer une variante.
     """
     by_segment: dict[str, list[QaIssue]] = {}
     for finding in _unique_findings(findings):
@@ -139,17 +144,68 @@ def _defect_instructions(
         category = (
             QaCategory.TERMINOLOGY
             if finding.kind == "term_variant"
-            else QaCategory.STYLE
+            else (
+                QaCategory.ACCURACY
+                if finding.kind == "numbers"
+                else QaCategory.STYLE
+            )
         )
+        description = finding.details or finding.kind
+        if finding.kind == "term_variant" and finding.target_form:
+            source = finding.source_form or finding.entity_id or "?"
+            description = (
+                f"terme imposé « {source} » → « {finding.target_form} » "
+                f"(forme cible exacte obligatoire ; {description})"
+            )
         by_segment.setdefault(finding.segment_id, []).append(
             QaIssue(
                 segment_id=finding.segment_id,
                 category=category,
                 severity=QaSeverity.MAJOR,
-                description=finding.details or finding.kind,
+                description=description,
             )
         )
     return by_segment
+
+
+def _term_constraints(
+    findings: list[AuditFinding], bible: Bible
+) -> dict[str, list[TermConstraint]]:
+    """Décisions exactes des écarts de terme, par segment (invariant 2).
+
+    La réparation ciblée les rend dans le prompt et vérifie leur présence
+    littérale. Une finding sans forme cible (audit historique) retombe sur la
+    décision courante de l'entité ; sans décision, aucune contrainte n'est
+    inventée.
+    """
+    decisions = {decision.entity_id: decision for decision in bible.decisions}
+    entities = {entity.id: entity for entity in bible.entities}
+    constraints: dict[str, list[TermConstraint]] = {}
+    for finding in _unique_findings(findings):
+        if (
+            finding.kind != "term_variant"
+            or not finding.blocking
+            or not finding.segment_id
+            or not finding.entity_id
+        ):
+            continue
+        decision = decisions.get(finding.entity_id)
+        target_form = finding.target_form or (
+            decision.target_form if decision is not None else None
+        )
+        if not target_form:
+            continue
+        entity = entities.get(finding.entity_id)
+        source_form = finding.source_form or (
+            entity.canonical_form if entity is not None else finding.entity_id
+        )
+        mode = term_check.mode_for(entity.type if entity is not None else None)
+        constraints.setdefault(finding.segment_id, []).append(
+            TermConstraint(
+                source_form=source_form, target_form=target_form, mode=mode.value
+            )
+        )
+    return constraints
 
 
 async def _persist_round(
@@ -431,6 +487,7 @@ async def run_audit_correction(
             invalidate=True,
             job_id=job_id,
             issues_by_segment=_defect_instructions(result.findings),
+            term_constraints_by_segment=_term_constraints(result.findings, bible),
         )
         loop.retranslated_segments += int(summary.get("segments", 0))
         # `repaired_segments` reflète les re-traductions **réellement

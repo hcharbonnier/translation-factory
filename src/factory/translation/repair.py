@@ -33,7 +33,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -59,6 +60,47 @@ REPAIR_PROMPT_FILE = "repair.md"
 # Nombre maximal de rondes de réparation (tentatives numérotées 1..N).
 MAX_REPAIR_ATTEMPTS = 2
 
+
+@dataclass(frozen=True)
+class TermConstraint:
+    """Décision de bible transmise à une réparation guidée d'écart de terme.
+
+    `source_form` -> `target_form` est la décision **exacte** (invariant 2) :
+    elle est rendue dans le prompt et vérifiée dans la sortie après la
+    réparation. `mode` est le mode de correspondance du profil
+    (`term_check.mode_for`, valeur de `MatchMode`) : personnages et lieux en
+    `exact`, concepts en `preferred`.
+    """
+
+    source_form: str
+    target_form: str
+    mode: str = "inflectable"
+
+
+def _term_constraints_digest(
+    constraints: Mapping[str, Sequence[TermConstraint]] | None,
+    segment_ids: Sequence[str],
+) -> str:
+    """Empreinte déterministe des contraintes rendues pour une tentative.
+
+    Les formes source/cible sont des décisions de bible (déjà couvertes par le
+    `context_hash`), mais le sous-ensemble de segments contraints et le mode
+    font partie du message : une contrainte ajoutée ou retirée rejoue la
+    tentative (invariant 6). Jamais de texte de traduction.
+    """
+    if not constraints:
+        return ""
+    material = [
+        [seg_id, constraint.source_form, constraint.target_form, constraint.mode]
+        for seg_id in segment_ids
+        for constraint in constraints.get(seg_id, ())
+    ]
+    if not material:
+        return ""
+    payload = json.dumps(material, ensure_ascii=False, sort_keys=True)
+    return "terms:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 #: But d'une tentative guidée (F-5) : `repair` = corriger le défaut signalé ;
 #: `reformulate` = re-traduction ciblée (W4) — autre formulation, même fidélité.
 RepairGoal = Literal["repair", "reformulate"]
@@ -73,7 +115,9 @@ RepairGoal = Literal["repair", "reformulate"]
 #: (F-5) ajoute l'analyse de scène (cadre complet de la passe de traduction),
 #: étend le voisinage à ±2 segments avec leur traduction courante, et ouvre le
 #: but `reformulate` (re-traduction ciblée : autre formulation, même fidélité).
-ATTEMPT_MESSAGE_VERSION = 3
+#: La v4 (enforcement des termes) ajoute le bloc des décisions exactes
+#: (`source -> cible`) et la reprise stricte des `term_variant`.
+ATTEMPT_MESSAGE_VERSION = 4
 
 
 def load_repair_prompt(prompts_dir: str | Path, version: str) -> str:
@@ -191,6 +235,8 @@ def _attempt_key(
     goal: RepairGoal = "repair",
     window: Window | None = None,
     translations: dict[str, str] | None = None,
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> str:
     """Clé d'idempotence d'une tentative guidée (réparation **ou** seconde chance).
 
@@ -205,6 +251,9 @@ def _attempt_key(
     le matériel — deux demandes différentes sont deux appels, jamais un rejeu.
     Le voisinage rendu (IDs + hash des traductions injectees) entre aussi dans
     le matériel : une retouche d'un voisin rejoue la tentative (invariant 6).
+    Les décisions de terme (`term_constraints_by_segment`) et la marque de
+    reprise `strict` entrent aussi : une contrainte exacte ou une reprise plus
+    stricte n'est jamais servie par le cache d'une tentative antérieure.
     """
     parts = [
         namespace,
@@ -218,6 +267,11 @@ def _attempt_key(
         _scene_block_fingerprint(scene),
         _neighbor_fingerprint(window, failed_ids, translations),
     ]
+    term_digest = _term_constraints_digest(term_constraints_by_segment, failed_ids)
+    if term_digest:
+        parts.append(term_digest)
+    if strict:
+        parts.append("strict:1")
     if segment_id is not None:
         parts.append(segment_id)
     return idempotency_key(*parts)
@@ -236,6 +290,8 @@ def repair_key(
     goal: RepairGoal = "repair",
     window: Window | None = None,
     translations: dict[str, str] | None = None,
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> str:
     """Clé d'idempotence d'une ronde de réparation (appel LLM, par fenêtre).
 
@@ -247,6 +303,7 @@ def repair_key(
         "repair", context, failed_ids, issues, failures, attempt, translator_model,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
         window=window, translations=translations,
+        term_constraints_by_segment=term_constraints_by_segment, strict=strict,
     )
 
 
@@ -264,6 +321,8 @@ def repair_row_key(
     goal: RepairGoal = "repair",
     window: Window | None = None,
     translations: dict[str, str] | None = None,
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> str:
     """Clé d'idempotence d'une ligne de réparation (par segment, UNIQUE en base).
 
@@ -275,6 +334,7 @@ def repair_row_key(
         "repair", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
         window=window, translations=translations,
+        term_constraints_by_segment=term_constraints_by_segment, strict=strict,
     )
 
 
@@ -291,6 +351,8 @@ def second_chance_key(
     goal: RepairGoal = "repair",
     window: Window | None = None,
     translations: dict[str, str] | None = None,
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> str:
     """Clé d'idempotence de la tentative de seconde chance (appel LLM, par fenêtre).
 
@@ -303,6 +365,7 @@ def second_chance_key(
         "second_chance", context, failed_ids, issues, failures, attempt, translator_model,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
         window=window, translations=translations,
+        term_constraints_by_segment=term_constraints_by_segment, strict=strict,
     )
 
 
@@ -320,6 +383,8 @@ def second_chance_row_key(
     goal: RepairGoal = "repair",
     window: Window | None = None,
     translations: dict[str, str] | None = None,
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> str:
     """Clé d'idempotence d'une ligne de seconde chance (par segment, UNIQUE en base).
 
@@ -331,6 +396,7 @@ def second_chance_row_key(
         "second_chance", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
         window=window, translations=translations,
+        term_constraints_by_segment=term_constraints_by_segment, strict=strict,
     )
 
 
@@ -347,6 +413,8 @@ def scene_risk_key(
     goal: RepairGoal = "repair",
     window: Window | None = None,
     translations: dict[str, str] | None = None,
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> str:
     """Clé du **second appel ciblé** des segments à risque de la scène (F-9).
 
@@ -360,6 +428,7 @@ def scene_risk_key(
         "scene_risk", context, failed_ids, issues, failures, attempt, translator_model,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
         window=window, translations=translations,
+        term_constraints_by_segment=term_constraints_by_segment, strict=strict,
     )
 
 
@@ -377,12 +446,15 @@ def scene_risk_row_key(
     goal: RepairGoal = "repair",
     window: Window | None = None,
     translations: dict[str, str] | None = None,
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> str:
     """Clé de ligne du second appel ciblé (provenance du texte publié, F-9)."""
     return _attempt_key(
         "scene_risk", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
         window=window, translations=translations,
+        term_constraints_by_segment=term_constraints_by_segment, strict=strict,
     )
 
 
@@ -412,6 +484,8 @@ def attempt_key_for(
     goal: RepairGoal = "repair",
     window: Window | None = None,
     translations: dict[str, str] | None = None,
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> str:
     """Clé d'appel d'une tentative guidée, déléguée au constructeur public du namespace."""
     builder = _ATTEMPT_KEY_BUILDERS.get(key_namespace)
@@ -421,6 +495,7 @@ def attempt_key_for(
         context, failed_ids, issues, failures, attempt, translator_model,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
         window=window, translations=translations,
+        term_constraints_by_segment=term_constraints_by_segment, strict=strict,
     )
 
 
@@ -436,8 +511,10 @@ def build_repair_messages(
     scene: SceneAnalysis | None = None,
     target_language: str = "fr",
     goal: RepairGoal = "repair",
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> list[dict[str, str]]:
-    """Messages de réparation ; la langue de sortie est déclarée (v3) et les
+    """Messages de réparation ; la langue de sortie est déclarée (v4) et les
     segments suspects des contrôles déterministes sont nommés.
 
     Depuis `ATTEMPT_MESSAGE_VERSION` 2, le cadre est **celui de la passe de
@@ -454,6 +531,11 @@ def build_repair_messages(
     `repair` = « Corrige UNIQUEMENT les segments listés » ; `reformulate`
     (re-traduction ciblée W4) = « autre formulation, même fidélité » — la
     demande n'est pas la même, la clé d'idempotence ne l'est pas non plus.
+
+    La v4 rend les **décisions exactes** des écarts de terme
+    (`term_constraints_by_segment`) : forme source, forme cible et obligation
+    de présence littérale. `strict=True` marque la reprise unique après une
+    première réparation qui n'a pas inséré le terme décidé.
     """
     segment_by_id = {s.id: s for s in window.segments}
     failed_set = set(failed_ids)
@@ -471,6 +553,7 @@ def build_repair_messages(
         if not c.passed
     ]
     target_name = get_profile(target_language).name
+    constraints = term_constraints_by_segment or {}
 
     parts = [context.blocks[0], "", context.blocks[1], ""]
     parts.append(context.blocks[2])
@@ -479,6 +562,14 @@ def build_repair_messages(
     parts.append("")
     if scene is not None:
         parts.append(scene_to_text(scene))
+        parts.append("")
+    if constraints:
+        parts.append("== TERMES IMPOSÉS (décision de bible, forme cible exacte) ==")
+        for seg_id in failed_ids:
+            for constraint in constraints.get(seg_id, ()):
+                parts.append(
+                    f"[{seg_id}] {constraint.source_form} → « {constraint.target_form} »"
+                )
         parts.append("")
     if goal == "repair":
         parts.append("== SEGMENTS À CORRIGER (voisins pour la cohérence, ne pas modifier) ==")
@@ -500,6 +591,11 @@ def build_repair_messages(
         parts.append(f"[{seg_id}] traduction actuelle : {translations.get(seg_id, '')}")
         for desc in issue_by_segment.get(seg_id, []):
             parts.append(f"[{seg_id}] défaut : {desc}")
+        for constraint in constraints.get(seg_id, ()):
+            parts.append(
+                f"[{seg_id}] terme imposé : {constraint.source_form} → "
+                f"« {constraint.target_form} » (forme cible exacte obligatoire)"
+            )
     if failure_labels:
         parts.append(f"Contrôles déterministes en échec : {', '.join(failure_labels)}")
     parts.append("")
@@ -510,6 +606,18 @@ def build_repair_messages(
             "Reformule UNIQUEMENT les segments listés : autre formulation, même fidélité "
             "(mêmes informations, même style, même longueur). Réponds UNIQUEMENT avec le JSON."
         )
+    if constraints:
+        instruction = (
+            "Chaque traduction listée DOIT contenir littéralement la forme cible du "
+            "terme imposé pour son segment (aucune variante, aucun synonyme). "
+            + instruction
+        )
+        if strict:
+            instruction = (
+                "REPRISE STRICTE : la tentative précédente n'a pas inséré le terme imposé. "
+                "Insère-le maintenant tel qu'écrit, même si le reste de la phrase doit être "
+                "reformulé. " + instruction
+            )
     parts.append(f"Langue de sortie : {target_name}.\n{instruction}")
     return [{"role": "system", "content": repair_prompt}, {"role": "user", "content": "\n".join(parts)}]
 
@@ -536,6 +644,8 @@ async def repair_window(
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
     call_context: CallContext | None = None,
+    term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
+    strict: bool = False,
 ) -> dict[str, str]:
     """Répare les segments fautifs ; retourne {segment_id: texte corrigé}.
 
@@ -569,11 +679,14 @@ async def repair_window(
             scene=scene,
             target_language=target_language,
             goal=goal,
+            term_constraints_by_segment=term_constraints_by_segment,
+            strict=strict,
         ),
         key=attempt_key_for(
             key_namespace, context, failed_ids, issues, failures, attempt, translator_model,
             repair_prompt=repair_prompt, scene=scene, goal=goal,
             window=window, translations=translations,
+            term_constraints_by_segment=term_constraints_by_segment, strict=strict,
         ),
         reasoning_effort=reasoning_effort,
     )

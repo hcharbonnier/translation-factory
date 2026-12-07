@@ -575,6 +575,180 @@ async def test_audit_repair_carries_the_deterministic_defect(db_setup) -> None:
     assert any("Contrôles déterministes en échec" in message for message in captured)
 
 
+def _repair_calls_handler(
+    wrong: str, correct: str | None
+) -> tuple[Any, dict[str, int]]:
+    """Stub de réparation : première sortie fausse, reprise stricte configurable."""
+    state = {"calls": 0}
+
+    def handler(model: str, body: dict[str, Any]) -> str:
+        system = body["messages"][0]["content"]
+        if "Réparation ciblée" in system:
+            state["calls"] += 1
+            user = body["messages"][1]["content"]
+            target = wrong if state["calls"] == 1 or correct is None else correct
+            seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
+            return json.dumps(
+                {"translations": [{"id": sid, "target": target} for sid in seg_ids]},
+                ensure_ascii=False,
+            )
+        return _handler(model, body)
+
+    return handler, state
+
+
+async def test_audit_term_variant_strict_retry_repairs(db_setup) -> None:
+    """Terme absent -> reprise stricte unique -> terme inséré, boucle propre."""
+    tmp_path, factory = db_setup
+    handler, state = _repair_calls_handler("Elle parla.", "Lin Daiyu.")
+
+    async def gateway_factory():
+        return build_stub_gateway(
+            None, make_transport(handler), tmp_path / "art", run_id="audit-w1"
+        )
+
+    async with factory() as session:
+        segment_id = await _break_term_variant(session)
+
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            gateway_factory,
+        )
+
+    assert loop.stop_reason == "clean"
+    assert loop.unresolved == []
+    assert state["calls"] == 2, "une seule reprise stricte après l'échec initial"
+    async with factory() as session:
+        final = (
+            await session.execute(
+                select(Translation)
+                .where(
+                    Translation.segment_id == segment_id,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+                .order_by(Translation.attempt.desc(), Translation.id.desc())
+            )
+        ).scalars().first()
+        assert final is not None
+        assert "Lin Daiyu" in final.texte
+
+
+async def test_audit_term_variant_still_wrong_keeps_blocking_without_loop(db_setup) -> None:
+    """Terme toujours absent après la reprise stricte : blocking conservé, pas de boucle."""
+    tmp_path, factory = db_setup
+    handler, state = _repair_calls_handler("Elle parla.", None)
+
+    async def gateway_factory():
+        return build_stub_gateway(
+            None, make_transport(handler), tmp_path / "art", run_id="audit-w1"
+        )
+
+    async with factory() as session:
+        segment_id = await _break_term_variant(session)
+
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            gateway_factory,
+            max_rounds=1,
+        )
+
+    assert loop.stop_reason in ("max_rounds", "no_progress")
+    assert segment_id in loop.unresolved
+    assert loop.final_blocking >= 1
+    assert state["calls"] == 2, "première tentative + reprise stricte unique, rien de plus"
+
+
+async def test_audit_routes_blocking_numbers_to_repair(db_setup) -> None:
+    """Un nombre source absent (blocking QA) entre dans la boucle de réparation."""
+    tmp_path, factory = db_setup
+    captured: list[str] = []
+
+    def handler(model: str, body: dict[str, Any]) -> str:
+        system = body["messages"][0]["content"]
+        if "Réparation ciblée" in system:
+            captured.append(body["messages"][1]["content"])
+            user = body["messages"][1]["content"]
+            seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
+            return json.dumps(
+                {
+                    "translations": [
+                        {"id": sid, "target": "Il apporta 8000 pierres spirituelles."}
+                        for sid in seg_ids
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        return _handler(model, body)
+
+    async def gateway_factory():
+        return build_stub_gateway(
+            None, make_transport(handler), tmp_path / "art", run_id="audit-w1"
+        )
+
+    async with factory() as session:
+        segment = (
+            await session.execute(select(Segment).where(Segment.source_text.contains("他")))
+        ).scalars().first()
+        assert segment is not None
+        segment.source_text = "他收集了 8000 块灵石。"
+        row = (
+            await session.execute(
+                select(Translation).where(
+                    Translation.segment_id == segment.id,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalars().first()
+        assert row is not None
+        row.texte = "Il apporta des pierres spirituelles."
+        await session.commit()
+        segment_id = segment.id
+
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            gateway_factory,
+        )
+
+    assert loop.stop_reason == "clean"
+    assert segment_id in loop.repaired_segments
+    assert captured
+    assert any("8000" in message or "8 000" in message for message in captured)
+    async with factory() as session:
+        findings = (
+            await session.execute(
+                select(AuditFindingRow).where(AuditFindingRow.work_id == "w1")
+            )
+        ).scalars().all()
+        assert any(
+            finding.kind == "numbers" and finding.status == "repaired"
+            for finding in findings
+        )
+        final = (
+            await session.execute(
+                select(Translation)
+                .where(
+                    Translation.segment_id == segment_id,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+                .order_by(Translation.attempt.desc(), Translation.id.desc())
+            )
+        ).scalars().first()
+        assert final is not None
+        assert "8000" in final.texte or "8 000" in final.texte
+
+
 async def test_audit_stage_never_marks_done_with_unresolved_blocking(db_setup) -> None:
     """Un job d'audit avec des `blocking` restants échoue explicitement (w002)."""
     tmp_path, factory = db_setup

@@ -66,7 +66,7 @@ from factory.prepass.delta import (
     run_delta_phase,
     speaker_observations,
 )
-from factory.qa import deterministic, routing
+from factory.qa import deterministic, routing, term_check
 from factory.qa import judge as judge_mod
 from factory.qa.generic import GenericThresholds
 from factory.qa.thresholds import build_threshold_set
@@ -3025,6 +3025,23 @@ async def _repair_window_context(
     return built[-1] if stored_hash is None else built[0]
 
 
+def _term_constraints_satisfied(
+    text: str,
+    constraints: Sequence[repair_mod.TermConstraint],
+    target_language: str,
+) -> bool:
+    """Toutes les formes cibles décidées sont présentes (même matcher que l'audit)."""
+    return all(
+        term_check.term_present(
+            constraint.target_form,
+            text,
+            term_check.MatchMode(constraint.mode),
+            target_language=target_language,
+        )
+        for constraint in constraints
+    )
+
+
 async def retranslate_segments(
     session: AsyncSession,
     session_factory: async_sessionmaker[AsyncSession],
@@ -3039,6 +3056,9 @@ async def retranslate_segments(
     invalidate: bool = False,
     job_id: int | None = None,
     issues_by_segment: Mapping[str, Sequence[QaIssue]] | None = None,
+    term_constraints_by_segment: (
+        Mapping[str, Sequence[repair_mod.TermConstraint]] | None
+    ) = None,
 ) -> dict[str, Any]:
     """Re-traduction ciblée (webui W4) : **nouvelles tentatives** pour les segments donnés.
 
@@ -3059,6 +3079,13 @@ async def retranslate_segments(
     segment. Le but devient `repair` et le prompt nomme chaque défaut, au lieu
     d'une reformulation aveugle qui ne corrige pas un terme imposé (constat
     w002 : 95 re-traductions pour 1 écart fermé).
+
+    `term_constraints_by_segment` (constat w005) : décisions exactes des écarts
+    de terme. Chaque tentative les rend (`source -> cible`, forme littérale
+    obligatoire), puis vérifie leur présence dans le texte produit. Une reprise
+    **stricte unique** (index de tentative suivant, clé distincte) est lancée si
+    le terme manque ; si elle échoue encore, le texte est publié et le
+    `blocking` est conservé par l'audit suivant — jamais de boucle.
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -3147,6 +3174,11 @@ async def retranslate_segments(
             for seg_id in chapter_targets
             for issue in (issues_by_segment or {}).get(seg_id, ())
         ]
+        group_constraints = {
+            seg_id: list((term_constraints_by_segment or {}).get(seg_id, ()))
+            for seg_id in chapter_targets
+            if (term_constraints_by_segment or {}).get(seg_id)
+        }
         group_failures = (
             [
                 DeterministicCheck(
@@ -3158,7 +3190,9 @@ async def retranslate_segments(
             if group_issues
             else []
         )
-        repair_goal: repair_mod.RepairGoal = "repair" if group_issues else "reformulate"
+        repair_goal: repair_mod.RepairGoal = (
+            "repair" if (group_issues or group_constraints) else "reformulate"
+        )
         if checkpoint is not None:
             await checkpoint()
         async with session_factory() as session:
@@ -3260,10 +3294,79 @@ async def retranslate_segments(
                 scene=scene,
                 goal=repair_goal,
                 call_context=base_context,
+                term_constraints_by_segment=group_constraints or None,
             )
-            # Frontière d'étape : libère les écritures avant la ronde de QA
-            # (les passes du juge tournent sur leurs propres sessions).
+            # Frontière d'étape : libère les écritures avant une éventuelle
+            # reprise stricte ou la ronde de QA (les passes du juge tournent sur
+            # leurs propres sessions).
             await session.commit()
+            # Enforcement des termes (constat w005) : la réparation doit insérer
+            # la forme cible **exacte**. Vérification après coup ; une seule
+            # reprise plus stricte, jamais de boucle. Si le terme reste absent,
+            # le texte est publié tel quel et l'audit suivant conserve le
+            # `blocking` (échec explicite).
+            strict_attempts: dict[str, int] = {}
+            strict_failed_ids: dict[str, list[str]] = {}
+            strict_issues: dict[str, list[QaIssue]] = {}
+            strict_failures: dict[str, list[DeterministicCheck]] = {}
+            strict_constraints_for: dict[str, Mapping[str, Sequence[repair_mod.TermConstraint]]] = {}
+            missing_terms = [
+                seg_id
+                for seg_id in chapter_targets
+                if group_constraints.get(seg_id)
+                and not _term_constraints_satisfied(
+                    repaired.get(seg_id, translations.get(seg_id, "")),
+                    group_constraints[seg_id],
+                    work.target_language,
+                )
+            ]
+            if missing_terms:
+                strict_ids = sorted(missing_terms)
+                strict_id_set = set(strict_ids)
+                strict_attempt = attempt + 1
+                strict_issue_set = [
+                    issue for issue in group_issues if issue.segment_id in strict_id_set
+                ]
+                strict_failure_set = [
+                    DeterministicCheck(
+                        name="audit", passed=False, segment_ids=strict_ids
+                    )
+                ]
+                strict_constraints = {
+                    seg_id: group_constraints[seg_id] for seg_id in strict_ids
+                }
+                strict_repaired = await repair_mod.repair_window(
+                    gateway,
+                    session,
+                    context,
+                    window,
+                    strict_ids,
+                    translations,
+                    strict_issue_set,
+                    strict_failure_set,
+                    repair_prompt=repair_prompt,
+                    prompt_version=prompt_version,
+                    translator_model=repair_model,
+                    attempt=strict_attempt,
+                    reasoning_effort=repair_effort or repair_cfg.reasoning_effort,
+                    target_language=work.target_language,
+                    bible_version=bible.version,
+                    scene=scene,
+                    goal="repair",
+                    call_context=base_context,
+                    term_constraints_by_segment=strict_constraints,
+                    strict=True,
+                )
+                await session.commit()
+                for seg_id, texte in strict_repaired.items():
+                    if seg_id not in strict_id_set:
+                        continue
+                    repaired[seg_id] = texte
+                    strict_attempts[seg_id] = strict_attempt
+                    strict_failed_ids[seg_id] = strict_ids
+                    strict_issues[seg_id] = strict_issue_set
+                    strict_failures[seg_id] = strict_failure_set
+                    strict_constraints_for[seg_id] = strict_constraints
             # QA de publication (BF-04) : **toute** nouvelle traduction machine
             # traverse les contrôles déterministes et le juge de la passe normale,
             # avec le même routage — jamais un `accepted` automatique. La
@@ -3354,10 +3457,23 @@ async def retranslate_segments(
             for seg_id in chapter_targets:
                 texte = window_texts[seg_id]
                 row_model = repair_model if seg_id in repaired else translator_model
+                # Provenance exacte de l'appel qui a produit le texte publié :
+                # une reprise stricte a son propre index de tentative, son
+                # sous-ensemble de défauts et sa marque `strict` (invariant 6/9).
+                row_attempt = strict_attempts.get(seg_id, attempt)
+                row_failed_ids = strict_failed_ids.get(seg_id, chapter_targets)
+                row_issues = strict_issues.get(seg_id, group_issues)
+                row_failures = strict_failures.get(seg_id, group_failures)
+                row_constraints = strict_constraints_for.get(
+                    seg_id, group_constraints or None
+                )
                 key = repair_mod.repair_row_key(
-                    context, chapter_targets, group_issues, group_failures, attempt, row_model, seg_id,
+                    context, row_failed_ids, row_issues, row_failures, row_attempt,
+                    row_model, seg_id,
                     repair_prompt=repair_prompt, scene=scene, goal=repair_goal,
                     window=window, translations=translations,
+                    term_constraints_by_segment=row_constraints,
+                    strict=seg_id in strict_attempts,
                 )
                 # Une seule ligne courante par segment : finales **et** brouillons
                 # précédents restent consultables mais sont supplantés (invariant 9).
@@ -3370,7 +3486,7 @@ async def retranslate_segments(
                 row = await _persist_translation(
                     session,
                     segment_id=seg_id,
-                    attempt=attempt,
+                    attempt=row_attempt,
                     texte=texte,
                     context_hash=context.context_hash,
                     idempotency_key=key,

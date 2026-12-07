@@ -345,3 +345,45 @@ def test_scene_risk_pre_mutation_snapshot_keeps_original_key() -> None:
         ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
         scene=scene, goal="reformulate", window=window, translations=live,
     ) != call, "le dictionnaire mute ne sert pas la tentative d'origine"
+
+
+def test_attempt_key_and_prompt_include_term_constraints_and_strict() -> None:
+    """A constrained/strict repair never reuses an unconstrained cache entry."""
+    ctx = cast(Any, _context())
+    window = cast(Any, _window())
+    constraints = {
+        "s3": [repair_mod.TermConstraint("LAO", "le Vieux", "exact")]
+    }
+    base = repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        window=window, translations=_translations(),
+    )
+    constrained = repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        window=window, translations=_translations(),
+        term_constraints_by_segment=constraints,
+    )
+    strict = repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        window=window, translations=_translations(),
+        term_constraints_by_segment=constraints, strict=True,
+    )
+    assert constrained != base
+    assert strict != constrained
+    assert repair_mod.repair_row_key(
+        ctx, ["s3"], [], [], 1, "m", "s3", repair_prompt="P",
+        window=window, translations=_translations(),
+        term_constraints_by_segment=constraints, strict=True,
+    ) != repair_mod.repair_row_key(
+        ctx, ["s3"], [], [], 1, "m", "s3", repair_prompt="P",
+        window=window, translations=_translations(),
+        term_constraints_by_segment=constraints,
+    )
+
+    prompt = build_repair_messages(
+        ctx, window, ["s3"], _translations(), [], [], "PROMPT",
+        term_constraints_by_segment=constraints, strict=True,
+    )[1]["content"]
+    assert "TERMES IMPOS" in prompt
+    assert "LAO" in prompt and "le Vieux" in prompt
+    assert "REPRISE STRICTE" in prompt
