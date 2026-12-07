@@ -9,8 +9,8 @@ idempotent pour tout profil du registre.
 Profil de référence ``fr`` :
 - guillemets ``« »`` (espace insécable intérieure, U+00A0) ; niveau imbriqué ``“ „"`` (U+202F) ;
 - conversion des guillemets droits, curly et chinois (``" " " " « » 「 」``) ;
-- guillemet droit précédé d'une apostrophe d'élision = ouverture (``l'"X"``),
-  jamais un fermant inversé ;
+- guillemet droit collé à une apostrophe : ouvrant hors paire (``l'"X"``),
+  fermant dans une paire déjà ouverte (``"l'"``) ;
 - espace insécable (U+00A0) avant ``:``, espace insécable fine (U+202F) avant ``; ! ?`` ;
 - apostrophes typographiques U+2019 ;
 - tirets : ``--``/``---`` → ``—`` ; espaces autour d'un tiret isolé entre lettres ;
@@ -88,8 +88,8 @@ _SPACE_BEFORE_MARKS = (":", ";", "!", "?")
 # Guillemets droits : devant une lettre collée (CJK) ou une ponctuation
 # d'ouverture, le rôle n'est pas déductible de la position — parité.
 _CJK_LETTER_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")
-# Apostrophe d'élision qui précède un guillemet droit (« l'"X" », « d’"X" ») :
-# la citation qui suit ouvre, elle ne ferme pas (constat w004).
+# Apostrophe collée à un guillemet droit (« l'"X" », « d’"X" », « "l'" ») :
+# le rôle se déduit de la profondeur (hors paire = ouvrant, constat w004).
 _APOSTROPHE_PREV_CHARS = "'\u2019"
 # Lettres arabes / devanagari collées à un guillemet : même indétermination que
 # le CJK (le rôle se déduit de la profondeur, jamais de la position).
@@ -115,10 +115,11 @@ def _straight_quote_role(text: str, i: int, *, glued_scripts: bool = False) -> b
     Décidé par la position (début, espace, ouverture) ou son contraire ; les
     contextes **collés** (« 他说"你好"。 », « dit :"x" ») ne sont pas déductibles
     et alternent selon la profondeur courante — les CJK n'espacent pas leurs
-    guillemets. Une apostrophe d'élision juste avant le guillemet vaut
-    ouverture (``l'"X"``), jamais fermant inversé. ``glued_scripts`` étend
-    l'indétermination aux lettres arabes/devanagari **uniquement pour les
-    profils concernés** (l'heuristique d'apostrophe, elle, est commune).
+    guillemets. Une apostrophe collée juste avant le guillemet laisse le rôle à
+    la profondeur : ouvrant hors paire (``l'"X"``, w004), fermant si une paire
+    est déjà ouverte (``"l'"``). ``glued_scripts`` étend l'indétermination aux
+    lettres arabes/devanagari **uniquement pour les profils concernés**
+    (l'heuristique d'apostrophe, elle, est commune).
     """
     if i == 0:
         return True
@@ -126,9 +127,11 @@ def _straight_quote_role(text: str, i: int, *, glued_scripts: bool = False) -> b
     if prev.isspace() or prev in "([{":
         return True
     if prev in _APOSTROPHE_PREV_CHARS:
-        # Élision collée au guillemet : la citation qui suit est une ouverture
-        # (``l'"accumulateur spirituel"``), jamais un fermant inversé (w004).
-        return True
+        # Apostrophe collée : indéterminé localement, donc à la profondeur.
+        # Hors paire la citation ouvre (``l'"X"``, w004) ; dans une paire déjà
+        # ouverte c'est le fermant d'un fragment cité fini par une apostrophe
+        # (``"l'"``), jamais une ouverture forcée.
+        return None
     if (
         _CJK_LETTER_RE.match(prev)
         or (glued_scripts and _GLUED_SCRIPT_LETTER_RE.match(prev))

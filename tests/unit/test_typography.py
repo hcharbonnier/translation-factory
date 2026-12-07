@@ -93,6 +93,33 @@ def test_apply_typography_quote_after_apostrophe_uses_profile_pair() -> None:
     assert typ.apply_typography("l'\"X\"", language="en") == "l'\u201cX\u201d"
 
 
+def test_convert_quotes_closing_after_apostrophe_stays_closing() -> None:
+    """Fragment cité fini par une apostrophe : le fermant ne devient pas un ouvrant."""
+    src = "\"l'\""
+    expected = f"{OPEN}{NBSP}l'{NBSP}{CLOSE}"
+    assert typ.convert_quotes(src) == expected
+
+
+def test_convert_quotes_closing_after_apostrophe_after_pair() -> None:
+    src = "\"A\" \"l'\""
+    expected = f"{OPEN}{NBSP}A{NBSP}{CLOSE} {OPEN}{NBSP}l'{NBSP}{CLOSE}"
+    assert typ.convert_quotes(src) == expected
+
+
+def test_convert_quotes_segment_final_closing_quote_stays_closing() -> None:
+    """Segment commencé dans un paragraphe précédent : le fermant final reste fermant."""
+    src = 'Il partit."'
+    expected = f"Il partit.{NBSP}{CLOSE}"
+    assert typ.convert_quotes(src) == expected
+
+
+def test_apply_typography_closing_after_apostrophe_idempotent() -> None:
+    src = "\"l'\""
+    expected = f"{OPEN}{NBSP}l'{NBSP}{CLOSE}"
+    assert typ.apply_typography(src) == expected
+    assert typ.apply_typography(expected) == expected
+
+
 def test_convert_quotes_idempotent() -> None:
     for src in ('"Il a dit "va"."', "« déjà fait »", '「x」 "y"'):
         once = typ.convert_quotes(src)
@@ -157,6 +184,7 @@ def test_apply_typography_idempotent() -> None:
         '"Il dit : l\'épée--trancha."',
         '"A" "B"',
         "l'\"accumulateur spirituel\"",
+        "\"l'\"",
         "1,234,567 pièces",
         "le retour du roi",
         "fin ! et puis ; enfin",
