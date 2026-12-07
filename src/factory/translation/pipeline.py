@@ -3158,7 +3158,7 @@ async def retranslate_segments(
             if group_issues
             else []
         )
-        repair_goal = "repair" if group_issues else "reformulate"
+        repair_goal: repair_mod.RepairGoal = "repair" if group_issues else "reformulate"
         if checkpoint is not None:
             await checkpoint()
         async with session_factory() as session:

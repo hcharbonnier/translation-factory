@@ -507,6 +507,91 @@ async def test_retranslate_passes_raw_unlimited_phase_concurrency(
     assert result["missing"] == sorted(targets)
 
 
+async def test_retranslate_goal_follows_known_defects(
+    file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le but de re-traduction suit les defauts connus, sans changement de valeur.
+
+    Avec des defauts d'audit, l'appel et la cle de ligne portent `repair` ;
+    sans defaut fourni, ils portent `reformulate` (comportement historique).
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    call_goals: list[str] = []
+    row_goals: list[str] = []
+    real_repair = repair_mod.repair_window
+    real_row_key = repair_mod.repair_row_key
+
+    async def capture_repair(*args, **kwargs):
+        call_goals.append(kwargs["goal"])
+        return await real_repair(*args, **kwargs)
+
+    def capture_row_key(*args, **kwargs):
+        row_goals.append(kwargs["goal"])
+        return real_row_key(*args, **kwargs)
+
+    monkeypatch.setattr(repair_mod, "repair_window", capture_repair)
+    monkeypatch.setattr(repair_mod, "repair_row_key", capture_row_key)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="retranslate-goal-w1"
+        )
+        target = next(
+            segment.id
+            for segment in work.chapters[0].segments
+            if not segment.id.endswith(".p00000")
+        )
+        issue = QaIssue(
+            segment_id=target,
+            category=QaCategory.TERMINOLOGY,
+            severity=QaSeverity.MAJOR,
+            description="terme impose",
+        )
+        result = await translation_pipeline.retranslate_segments(
+            session,
+            session_factory,
+            work,
+            gateway,
+            _settings(),
+            default_models(),
+            [target],
+            issues_by_segment={target: [issue]},
+        )
+        await session.commit()
+
+    assert result["segments"] == 1
+    assert call_goals == ["repair"]
+    assert row_goals == ["repair"]
+
+    call_goals.clear()
+    row_goals.clear()
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="retranslate-goal-w2"
+        )
+        result = await translation_pipeline.retranslate_segments(
+            session,
+            session_factory,
+            work,
+            gateway,
+            _settings(),
+            default_models(),
+            [target],
+        )
+        await session.commit()
+
+    assert result["segments"] == 1
+    assert call_goals == ["reformulate"]
+    assert row_goals == ["reformulate"]
+
+
 async def test_rejudge_failure_preserves_previous_qa(
     file_engine, tmp_path: Path
 ) -> None:
