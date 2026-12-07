@@ -76,6 +76,7 @@ from factory.models.qa import (
 )
 from factory.models.translation import SceneAnalysis
 from factory.qa import term_check
+from factory.qa.address_matrix import register_violates, resolve_segment_address
 from factory.qa.generic import GenericThresholds, run_generic_checks
 from factory.qa.omission import check_omission
 from factory.qa.scripts import (
@@ -1441,6 +1442,7 @@ def check_tu_vous(
     target_language: str = "fr",
     *,
     scene: SceneAnalysis | None = None,
+    source_language: str = "zh-s",
 ) -> DeterministicCheck:
     """Contrôle T-V par segment, règles **dirigées** à date et attribution de scène.
 
@@ -1449,10 +1451,12 @@ def check_tu_vous(
     version à date, sans la modifier) et l'applique **dans le sens**
     locuteur → destinataire. Deux couples symétriques ne se contaminent donc pas.
 
-    Sans scène, une seule règle applicable autorise un repli : il ne couvre que
-    les segments dont la source nomme **les deux** entités du couple (même
-    condition que l'audit), jamais la narration ou un autre locuteur. Plusieurs
-    couples non attribués ne sont pas mélangés (faux positifs/faux négatifs).
+    Sans scène, le repli passe par `qa.address_matrix.resolve_segment_address` :
+    le registre explicite du source (`你`/`您`) tranche d'abord, sinon la
+    direction est attribuée par la structure du dialogue et **seule** la règle
+    locuteur → destinataire s'applique ; si elle reste ambiguë, le segment n'est
+    pas jugé. Appliquer les deux sens à la fois rendait toute sortie fautive et
+    faisait osciller les rondes de réparation (constat w004).
     Tous les segments fautifs sont collectés.
     """
     profile = get_profile(target_language)
@@ -1465,7 +1469,16 @@ def check_tu_vous(
         return _check("tu_vous", True, severity=CheckSeverity.WARNING)
 
     entities = {entity.id: entity for entity in bible.entities}
-    candidates: list[tuple[str, AddressRule]] = []
+
+    def _label(entity_a_id: str, entity_b_id: str) -> str:
+        entity_a = entities.get(entity_a_id)
+        entity_b = entities.get(entity_b_id)
+        return (
+            f"{entity_a.canonical_form if entity_a else entity_a_id}"
+            f"↔{entity_b.canonical_form if entity_b else entity_b_id}"
+        )
+
+    failures: list[tuple[str, str, str]] = []
     if scene is not None and scene.speakers:
         pairs = _scene_pairs(scene, bible)
         for segment in window.segments:
@@ -1473,31 +1486,38 @@ def check_tu_vous(
                 continue
             segment_pairs = pairs.get(segment.id, set())
             for rule in rules:
-                if (rule.entity_a, rule.entity_b) in segment_pairs:
-                    candidates.append((segment.id, rule))
-    elif len(rules) == 1:
-        rule = rules[0]
-        candidates = [
-            (segment.id, rule)
-            for segment in window.segments
-            if segment.id in translations
-            and {
-                rule.entity_a,
-                rule.entity_b,
-            }.issubset(set(alias_index.entities_in(segment.source_text)))
-        ]
-
-    failures: list[tuple[str, str, str]] = []
-    for segment_id, rule in candidates:
-        if not _tu_vous_violates(rule, translations[segment_id], markers):
-            continue
-        entity_a = entities.get(rule.entity_a)
-        entity_b = entities.get(rule.entity_b)
-        label = (
-            f"{entity_a.canonical_form if entity_a else rule.entity_a}"
-            f"↔{entity_b.canonical_form if entity_b else rule.entity_b}"
-        )
-        failures.append((segment_id, label, rule.form))
+                if (rule.entity_a, rule.entity_b) not in segment_pairs:
+                    continue
+                if not _tu_vous_violates(rule, translations[segment.id], markers):
+                    continue
+                failures.append(
+                    (segment.id, _label(rule.entity_a, rule.entity_b), rule.form)
+                )
+    else:
+        for segment in window.segments:
+            if segment.id not in translations:
+                continue
+            segment_entities = set(alias_index.entities_in(segment.source_text))
+            applicable = [
+                rule
+                for rule in rules
+                if {rule.entity_a, rule.entity_b}.issubset(segment_entities)
+            ]
+            if not applicable:
+                continue
+            resolved = resolve_segment_address(
+                segment.source_text, applicable, alias_index, source_language
+            )
+            if resolved is None:
+                continue
+            expected, speaker, addressee = resolved
+            if not register_violates(expected, translations[segment.id], markers):
+                continue
+            if speaker is not None and addressee is not None:
+                label = _label(speaker, addressee)
+            else:
+                label = _label(applicable[0].entity_a, applicable[0].entity_b)
+            failures.append((segment.id, label, expected))
     if not failures:
         return _check("tu_vous", True, severity=CheckSeverity.WARNING)
     segment_ids = list(dict.fromkeys(segment_id for segment_id, _label, _form in failures))
@@ -1586,17 +1606,39 @@ def _marker_matches(
 _PRONOUN_ANTECEDENT_WINDOW = 240
 
 
-def _nearest_entity_form_end(window: str, entity_forms: Sequence[str]) -> int:
-    """Position de fin de la dernière mention explicite de l'entité (-1 sinon)."""
-    best = -1
+def _nearest_entity_form_span(
+    window: str, entity_forms: Sequence[str]
+) -> tuple[int, int] | None:
+    """Occurrence la plus proche (fin la plus avancée) d'une forme de l'entité."""
+    best: tuple[int, int] | None = None
     for form in entity_forms:
         if not form:
             continue
         for match in re.finditer(
             rf"(?<!\w){re.escape(form)}(?!\w)", window, re.IGNORECASE
         ):
-            best = max(best, match.end())
+            if best is None or match.end() > best[1]:
+                best = (match.start(), match.end())
     return best
+
+
+def _preceded_by_non_subject(
+    window: str, entity_start: int, rules: GenderRules
+) -> bool:
+    """La mention est-elle introduite par une préposition/possessif non sujet ?
+
+    « par Li Yao » / « de Li Yao » : Li Yao est un complément, pas le sujet dont
+    un pronom (« elle ») reprend l'accord. Sans introducteur, la mention peut
+    être le sujet (comportement historique conservé).
+    """
+    if not rules.non_subject_introducers:
+        return False
+    prefix = window[:entity_start].rstrip()
+    match = re.search(r"([^\W\d_][\w'’\-]*)$", prefix, re.UNICODE)
+    if match is None:
+        return False
+    token = match.group(1).casefold()
+    return token in {intro.casefold() for intro in rules.non_subject_introducers}
 
 
 def _pronoun_antecedent_is_entity(
@@ -1609,14 +1651,18 @@ def _pronoun_antecedent_is_entity(
 
     Un pronom du genre opposé ne conclut que si son antécédent le plus proche
     n'est pas un **autre** groupe nominal (« Li Yao regarda l'épée. Elle
-    scintillait » : « elle » reprend l'épée, pas Li Yao). La recherche couvre la
-    phrase précédente ; sans nom concurrent, l'attribution conservatrice à
-    l'entité du segment reste en vigueur. Aucun motif de langue ici : le groupe
-    nominal vient du profil `GenderRules`.
+    scintillait » : « elle » reprend l'épée, pas Li Yao), ni la même entité
+    citée en **complément** (« après modification par Li Yao, elle ... » :
+    « par Li Yao » n'est pas le sujet, le pronom ne le reprend pas). La
+    recherche couvre la phrase précédente ; sans nom concurrent ni introducteur
+    non sujet, l'attribution conservatrice à l'entité du segment reste en
+    vigueur. Aucun motif de langue ici : le groupe nominal et les introducteurs
+    viennent du profil `GenderRules`.
     """
     start = max(0, pronoun_start - _PRONOUN_ANTECEDENT_WINDOW)
     window = text[start:pronoun_start]
-    entity_end = _nearest_entity_form_end(window, entity_forms)
+    entity_span = _nearest_entity_form_span(window, entity_forms)
+    entity_end = entity_span[1] if entity_span is not None else -1
     noun_end = -1
     noun_is_entity = False
     if rules.noun_phrase is not None:
@@ -1627,6 +1673,10 @@ def _pronoun_antecedent_is_entity(
                 noun_is_entity = any(
                     form and form.casefold() in phrase for form in entity_forms
                 )
+    if entity_span is not None and _preceded_by_non_subject(
+        window, entity_span[0], rules
+    ):
+        return False
     if noun_end < 0 or noun_is_entity:
         return True
     return entity_end >= noun_end
@@ -1820,7 +1870,15 @@ def run_deterministic_checks(
         check_omission(window, translations, source_language),
         check_loops(window, translations),
         check_dialogue_punctuation(window, translations, source_language, target_language),
-        check_tu_vous(window, translations, bible, alias_index, target_language, scene=scene),
+        check_tu_vous(
+            window,
+            translations,
+            bible,
+            alias_index,
+            target_language,
+            scene=scene,
+            source_language=source_language,
+        ),
         check_gender_agreement(
             window, translations, bible, alias_index, target_language,
             source_language=source_language,

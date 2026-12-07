@@ -236,6 +236,29 @@ _FR_GENDER_EXCLUSIONS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
 )
+#: Introducteurs non sujet du français : une entité qui les suit est un complément
+#: (agent, possesseur), jamais le sujet auquel un pronom sujet se rattache
+#: (« après modification par Li Yao, elle ... » : « elle » ne reprend pas Li Yao).
+_FR_NON_SUBJECT_INTRODUCERS: tuple[str, ...] = (
+    "de", "du", "des", "d'", "par", "pour", "à", "au", "aux", "avec",
+    "chez", "selon", "malgré", "sans", "vers", "envers", "contre",
+)
+#: Réécritures de radical au pluriel du français, par composant d'une forme
+#: composée (« cristal-cerveau » -> « cristaux-cerveaux »).
+_FR_TERM_PLURAL_ALTERNATIONS: tuple[tuple[str, str], ...] = (
+    ("al", "aux"),
+    ("eau", "eaux"),
+)
+#: Contractions d'article définie admises en tête d'un terme cible (« le Vieux »
+#: reconnu dans « du Vieux » / « au Vieux », « les Anciens » dans « des Anciens »).
+_FR_ARTICLE_CONTRACTIONS: tuple[tuple[str, str], ...] = (
+    ("le", "du"),
+    ("le", "au"),
+    ("les", "des"),
+    ("les", "aux"),
+    ("la", "de la"),
+    ("la", "à la"),
+)
 
 #: Mots-outils / noms de classe non distinctifs pour le contrôle `names` : un
 #: nom composé « Secte Qingyun » reste vérifié sur « Qingyun », pas sur le nom
@@ -877,6 +900,10 @@ class GenderRules:
     subject_pronouns: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: Groupe nominal (déterminant + nom) : candidat « autre référent ».
     noun_phrase: re.Pattern[str] | None = None
+    #: Introducteurs non sujet (prépositions, possessifs) : une entité citée
+    #: derrière eux (« par Li Yao », « de Li Yao ») n'est pas le sujet de la
+    #: phrase et ne peut pas être l'antécédent d'un pronom sujet.
+    non_subject_introducers: tuple[str, ...] = ()
     #: Tournures où le marqueur n'est jamais attribué à l'entité (impersonnel).
     exclusions: tuple[re.Pattern[str], ...] = ()
 
@@ -1059,12 +1086,21 @@ class TermRules:
       la correspondance y est une sous-chaîne normalisée ;
     - ``inflections`` : suffixes de flexion tolérés en mode ``inflectable``
       (fr : pluriels ; en : pluriel ; CJK : aucun) ;
+    - ``plural_alternations`` : réécritures de radical au pluriel, appliquées
+      **par composant** d'une forme cible composée (« cristal-cerveau » ->
+      « cristaux-cerveaux ») : couple (terminaison, remplacement), p. ex.
+      ``("al", "aux")``, ``("eau", "eaux")`` pour le français ;
+    - ``article_contractions`` : contractions d'article définie admises en tête
+      de forme cible (« le Vieux » reconnu dans « du Vieux », « au Vieux ») :
+      couple (forme en tête, surface contractée) ;
     - ``min_core_len`` : longueur minimale d'un mot pour porter une flexion ou
       servir de noyau de détection d'insertion parasite.
     """
 
     word_boundaries: bool = True
     inflections: tuple[str, ...] = ()
+    plural_alternations: tuple[tuple[str, str], ...] = ()
+    article_contractions: tuple[tuple[str, str], ...] = ()
     min_core_len: int = 4
     # Seuil de longueur par script (D-3) : forme courte minimale d'une paire de
     # fusion de variantes. Deux hanzi sont le plus court nom chinois crédible ;
@@ -1604,7 +1640,11 @@ REGISTRY: dict[str, LanguageProfile] = {
         typography="fr",
         residual_re=None,
         politeness=PolitenessRules(markers={"tu": _FR_TU_RE, "vous": _FR_VOUS_RE}),
-        term_rules=TermRules(inflections=("es", "s", "x", "e")),
+        term_rules=TermRules(
+            inflections=("es", "s", "x", "e"),
+            plural_alternations=_FR_TERM_PLURAL_ALTERNATIONS,
+            article_contractions=_FR_ARTICLE_CONTRACTIONS,
+        ),
         # B-9 : latin → latin ~1,1 ; exempter les segments courts du ratio ;
         # groupement par espace (fine) ; nombres en toutes lettres assumés.
         ratio_bounds=(0.4, 3.0),
@@ -1623,12 +1663,17 @@ REGISTRY: dict[str, LanguageProfile] = {
             markers=_FR_GENDER_MARKERS,
             subject_pronouns=_FR_GENDER_SUBJECT_PRONOUNS,
             noun_phrase=_FR_GENDER_NOUN_PHRASE_RE,
+            non_subject_introducers=_FR_NON_SUBJECT_INTRODUCERS,
             exclusions=_FR_GENDER_EXCLUSIONS,
         ),
         # Contrat QA français : jetons de noms (stopwords + morphologie cible),
         # bornes de ratio mesurées du couple de référence, listes neutralisées.
         qa=QaProfile(
             names=NameQaRules(stopwords=_FR_NAME_STOPWORDS, min_distinctive_len=4),
+            # w004 : un nombre présent dans le source et absent de la cible est
+            # une erreur factuelle localisée (九千五 -> « neuf mille cinq ») :
+            # le profil fr opte pour le blocage et la réparation ciblée.
+            numbers=NumberQaRules(blocking=True),
             ratio=RatioQaRules(
                 bounds_by_source={
                     "zh-s": _ZH_FR_RATIO_BOUNDS,

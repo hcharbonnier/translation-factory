@@ -277,22 +277,26 @@ def test_numbers_unit_conversion_accepts_raw_or_converted() -> None:
 
 
 def test_numbers_default_warning_and_profile_can_opt_in(monkeypatch) -> None:
-    """Défaut `warning` ; un profil peut explicitement opter pour le blocage."""
+    """Défaut `warning` ; un profil peut explicitement opter pour le blocage.
+
+    Depuis w004, le profil `fr` a opté pour le blocage (erreur factuelle
+    localisée) ; les autres profils gardent le défaut `warning`.
+    """
     window = _window(1, _seg("s1", "12 soldats."))
-    default = det.check_numbers(window, {"s1": "Des soldats."}, "en", "fr")
+    default = det.check_numbers(window, {"s1": "Des soldats."}, "en", "en")
     assert not default.passed
     assert default.severity.value == "warning"
 
-    profile = languages.REGISTRY["fr"]
+    profile = languages.REGISTRY["en"]
     numbers = dataclasses.replace(profile.qa.numbers, blocking=True)
     monkeypatch.setitem(
         languages.REGISTRY,
-        "fr",
+        "en",
         dataclasses.replace(
             profile, qa=dataclasses.replace(profile.qa, numbers=numbers)
         ),
     )
-    blocking = det.check_numbers(window, {"s1": "Des soldats."}, "en", "fr")
+    blocking = det.check_numbers(window, {"s1": "Des soldats."}, "en", "en")
     assert not blocking.passed
     assert blocking.severity.value == "blocking"
 
