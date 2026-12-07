@@ -977,9 +977,12 @@ def deduplicate_resolved(entities: list[ResolvedEntity]) -> list[ResolvedEntity]
     Deux entités de **même clé compacte et même type** sont la même entité :
     elles fusionnent (alias, chapitres, fréquence, genre, rôle) au lieu de
     dériver le même `entity_id` et de s'écraser à la persistance. Les entités de
-    même surface mais de **types distincts** restent séparées ; leur forme
-    canonique reçoit un suffixe de type explicite (`X [place]`) pour que leurs
-    IDs restent distincts — jamais deux identités qui s'écrasent en silence.
+    même surface mais de **types distincts** restent séparées : la forme
+    canonique n'est jamais annotée d'un marqueur interne, car elle est rendue
+    dans le prompt de traduction et l'export. La fusion des homonymes de même
+    type est refusée en amont par le split (`disambiguator` versé dans la forme
+    canonique) : deux identités réellement distinctes gardent des formes
+    canoniques différentes.
 
     La fusion est déterministe (ordre `-fréquence, forme, type`) : le survivant
     ne dépend pas de l'ordre d'ingestion.
@@ -1018,13 +1021,6 @@ def deduplicate_resolved(entities: list[ResolvedEntity]) -> list[ResolvedEntity]
             survivor.role = ent.role
         if survivor.disambiguator is None:
             survivor.disambiguator = ent.disambiguator
-    canonical_counts: dict[str, int] = {}
-    for ent in out:
-        key = _compact(ent.canonical_form)
-        canonical_counts[key] = canonical_counts.get(key, 0) + 1
-    for ent in out:
-        if canonical_counts[_compact(ent.canonical_form)] > 1:
-            ent.canonical_form = f"{ent.canonical_form} [{ent.type.value}]"
     return out
 
 

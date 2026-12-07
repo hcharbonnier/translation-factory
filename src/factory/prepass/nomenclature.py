@@ -359,24 +359,25 @@ def mechanical_candidates(
 def disambiguate_collisions(
     proposals: list[NomenclatureProposal],
 ) -> list[NomenclatureProposal]:
-    """Résout **déterministiquement** les collisions de forme cible (w002, point 3).
+    """Marque **explicitement** les collisions de forme cible (w002, point 3).
 
     Deux entités distinctes peuvent produire la même forme mécanique (小明 et
-    肖明 → « Xiao Ming »). Une seule garde la forme nue (ordre déterministe :
-    fréquence décroissante, puis forme canonique) ; les autres reçoivent un
-    marquage explicite entre parenthèses — `forme (désambiguïsant)` ou, à
-    défaut, `forme (forme canonique)`. Aucune entité distincte ne conserve donc
-    la même forme cible sans marquage.
+    肖明 → « Xiao Ming »). La forme cible reste **inchangée** : elle est rendue
+    telle quelle dans le prompt de traduction (`context.assembler`) et contrôlée
+    par la QA, donc aucun marquage ne doit y entrer. Le marquage est porté par la
+    `justification`, interne aux décisions et à l'affichage admin (elle n'entre
+    ni dans le prompt de traduction, ni dans le texte exporté).
 
-    Les propositions non tranchées (`target_form is None`) et les formes restées
-    uniques sont rendues inchangées ; l'ordre d'entrée est préservé.
+    Chaque membre du groupe reçoit son rang déterministe (`-fréquence`, puis
+    forme canonique) : l'identité de forme est signalée, jamais silencieuse. Les
+    propositions non tranchées et les formes uniques sont rendues inchangées ;
+    l'ordre d'entrée est préservé.
     """
     by_form: dict[str, list[int]] = {}
     for index, proposal in enumerate(proposals):
         if proposal.target_form:
             by_form.setdefault(proposal.target_form, []).append(index)
     adjusted = list(proposals)
-    used = {form for form in by_form if form}
     for form, indices in sorted(by_form.items()):
         if len(indices) < 2:
             continue
@@ -387,16 +388,18 @@ def disambiguate_collisions(
                 proposals[i].entity.canonical_form,
             ),
         )
-        for index in ordered[1:]:
-            entity = proposals[index].entity
-            marker = entity.disambiguator or entity.canonical_form
-            candidate = f"{form} ({marker})"
-            suffix = 2
-            while candidate in used:
-                candidate = f"{form} ({marker}) #{suffix}"
-                suffix += 1
-            used.add(candidate)
-            adjusted[index] = replace(proposals[index], target_form=candidate)
+        total = len(ordered)
+        for rank, index in enumerate(ordered, start=1):
+            justification = proposals[index].justification or ""
+            note = (
+                f"collision de forme cible « {form} » : {total} entité(s) la "
+                f"partagent ; marquage interne (rang {rank}/{total})"
+            )
+            separator = " ; " if justification else ""
+            adjusted[index] = replace(
+                proposals[index],
+                justification=f"{justification}{separator}{note}",
+            )
     return adjusted
 
 

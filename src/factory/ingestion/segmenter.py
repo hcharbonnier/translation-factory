@@ -70,6 +70,10 @@ _ATTRIBUTION_VERB_WINDOW = 4
 #: Part minimale du texte couverte par des guillemets pour conclure au dialogue.
 _DIALOGUE_MIN_SHARE = 0.5
 
+#: Ponctuation interne qui signe une prise de parole (une citation de terme nue,
+#: en tête de ligne, ne suffit pas — w002 point 4).
+_DIALOGUE_MARKS: frozenset[str] = frozenset("。！？!?…,，.;；:：")
+
 
 class InlineTagError(ValueError):
     """Balisage inline déséquilibré dans un segment."""
@@ -166,8 +170,17 @@ def _looks_like_dialogue(text: str, quotes: tuple[str, ...]) -> bool:
     if not spans:
         # Guillemet isolé en tête : continuation de dialogue, jamais une paire.
         return bool(text) and text[0] in quotes
-    if any(start == 0 for start, _ in spans):
-        return True
+    opening_span = next(((start, end) for start, end in spans if start == 0), None)
+    if opening_span is not None:
+        start, end = opening_span
+        quoted_text = text[start + 1 : end]
+        suffix = text[end + 1 :].strip()
+        if (
+            not suffix
+            or _is_attribution(suffix)
+            or any(mark in quoted_text for mark in _DIALOGUE_MARKS)
+        ):
+            return True
     total = len(text)
     quoted = sum(end - start - 1 for start, end in spans)
     if total and quoted / total >= _DIALOGUE_MIN_SHARE:

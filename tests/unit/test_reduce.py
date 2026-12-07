@@ -1021,8 +1021,39 @@ def test_deduplicate_resolved_merges_same_type_aliases() -> None:
     assert merged[0].frequency == 2
 
 
-def test_deduplicate_resolved_marks_distinct_types() -> None:
-    """w002 (2) : deux types sur la meme surface restent distincts, sans collision d'ID."""
+def test_deduplicate_resolved_keeps_disambiguated_homonyms() -> None:
+    """w002 (2) : des homonymes distincts (désambiguïsant versé) ne fusionnent pas."""
+    mendiant = reduce_mod.ResolvedEntity(
+        canonical_form="Han le mendiant",
+        type=EntityType.CHARACTER,
+        first_chapter=1,
+        revealed_at_chapter=1,
+        frequency=1,
+        chapters=[1],
+        aliases={"Han le mendiant": [1]},
+        disambiguator="le mendiant",
+    )
+    empereur = reduce_mod.ResolvedEntity(
+        canonical_form="Han l'empereur",
+        type=EntityType.CHARACTER,
+        first_chapter=2,
+        revealed_at_chapter=2,
+        frequency=1,
+        chapters=[2],
+        aliases={"Han l'empereur": [2]},
+        disambiguator="l'empereur",
+    )
+    merged = reduce_mod.deduplicate_resolved([mendiant, empereur])
+    assert len(merged) == 2
+    assert {e.canonical_form for e in merged} == {"Han le mendiant", "Han l'empereur"}
+
+
+def test_deduplicate_resolved_keeps_distinct_types_separate() -> None:
+    """w002 (2) : deux types sur la meme surface restent distincts, sans marqueur.
+
+    La forme canonique reste une surface reelle (elle entre dans le prompt de
+    traduction et l'export) : aucun suffixe interne n'y est ajoute.
+    """
     place = reduce_mod.ResolvedEntity(
         canonical_form="LaCroix",
         type=EntityType.PLACE,
@@ -1043,11 +1074,8 @@ def test_deduplicate_resolved_marks_distinct_types() -> None:
     )
     merged = reduce_mod.deduplicate_resolved([place, faction])
     assert len(merged) == 2
-    assert {e.canonical_form for e in merged} == {
-        "LaCroix [place]",
-        "LaCroix [faction]",
-    }
-    assert len({reduce_mod.entity_id("w1", e.canonical_form) for e in merged}) == 2
+    assert {e.canonical_form for e in merged} == {"LaCroix"}
+    assert all("[" not in e.canonical_form for e in merged)
 
 
 def test_generic_descriptive_labels_are_recognized() -> None:

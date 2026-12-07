@@ -146,9 +146,9 @@ _FR_AUTHOR_NOTE_RE = re.compile(
 # crochets pleine largeur, « 任务 », « 恭喜 », gains de récompense. Les motifs
 # restent ancrés sur des formules de jeu, jamais sur des mots narratifs isolés.
 _ZH_SYSTEM_RE = re.compile(
-    r"系统|【.*?】|叮|任务(?:完成|失败|发布|提示)|恭喜宿主|获得.{0,8}(?:奖励|物品|经验|铜币|灵石)"
+    r"系统|【.*?】|叮[！!，,：:]|任务(?:完成|失败|发布|提示)|恭喜宿主"
 )
-_ZH_POEM_HINT_RE = re.compile(r"吟|诗|词|歌|赋")
+_ZH_POEM_HINT_RE = re.compile(r"吟|诗|词牌|歌行|赋")
 
 # Script résiduel chinois (QA : caractères du script source restés dans la cible).
 _ZH_RESIDUAL_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿]")

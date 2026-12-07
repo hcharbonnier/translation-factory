@@ -115,6 +115,29 @@ def test_quoted_term_in_narration_is_not_dialogue() -> None:
     assert classify_segment("江湖人称其为“剑圣”。") == SegmentType.NARRATION
 
 
+def test_quoted_term_at_line_start_is_not_dialogue() -> None:
+    """w002 (4) : un terme cite en tete de ligne ne suffit pas au dialogue."""
+    assert classify_segment("“剑圣”是一个称号。") == SegmentType.NARRATION
+    assert classify_segment("“剑圣”这个词他听过很多次。") == SegmentType.NARRATION
+    # Une prise de parole réelle reste un dialogue.
+    assert classify_segment("“走”") == SegmentType.DIALOGUE
+    assert classify_segment('"Hello," he said.') == SegmentType.DIALOGUE
+
+
+def test_reward_narration_is_not_system() -> None:
+    """w002 (4) : une narration qui gagne un objet n'est pas un message systeme."""
+    assert classify_segment("他获得了一枚灵石。") == SegmentType.NARRATION
+    assert classify_segment("铃铛叮当作响。") == SegmentType.NARRATION
+
+
+def test_common_narration_words_are_not_poem() -> None:
+    """w002 (4) : `词`/`歌` seuls ne suffisent plus a typer un vers."""
+    assert classify_segment("这个词他听过很多次。") == SegmentType.NARRATION
+    assert classify_segment("他唱歌很好听。") == SegmentType.NARRATION
+
+
+
+
 def test_long_narration_with_quote_is_not_dialogue() -> None:
     """w002 (4) : une longue narration qui cite une phrase reste narration."""
     text = (
