@@ -179,7 +179,8 @@ async def test_persist_entities_keeps_human_aliases(
 
 async def test_load_bible_exposes_decision_confidence(session: AsyncSession) -> None:
     """N5 (migration 0020) : la confiance déclarée du namer voyage en colonne —
-    `load_bible` et `load_bible_terms` l'exposent, `None` pour mécanique/council/humain."""
+    `load_bible` et `load_bible_terms` l'exposent, `None` quand elle n'est pas
+    déclarée (mécanique, humaine, legacy)."""
     await _seed_work(session)
     session.add(EntityRow(id="e1", work_id="w1", type="character", canonical_form="Gareth"))
     session.add(EntityRow(id="e2", work_id="w1", type="place", canonical_form="Belmont"))

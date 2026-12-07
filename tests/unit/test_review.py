@@ -254,6 +254,54 @@ async def test_persist_corrections_rejects_untraced_council(session) -> None:
                 )
             ],
         )
+    # Confiance hors bornes : refusée aussi (défense en profondeur).
+    with pytest.raises(ValueError, match="sans stratégie ni confiance"):
+        await persist_corrections(
+            session,
+            work,
+            [
+                Correction(
+                    entity_id="w1.e1",
+                    target_form="Jia",
+                    justification="j",
+                    auteur="council",
+                    strategie="council : translate",
+                    confidence=1.5,
+                )
+            ],
+        )
+
+
+def test_corrections_for_source_less_verdict_degrades_safely() -> None:
+    """Verdict hors périmètre : jamais de correction council non tracée.
+
+    Sans décision source, aucune stratégie n'est dérivable : une proposition du
+    relecteur est ignorée, une décision du conseil garde sa propre traçabilité
+    (valid_from inconnu, résolu plus tard depuis l'entité en base).
+    """
+    from factory.models.prepass import CouncilVerdict
+    from factory.prepass.review import Arbitration, ReviewVerdict, _corrections_for
+
+    verdict = ReviewVerdict(
+        entity_id="w1.e1",
+        agree=False,
+        proposed_target_form="Jia bis",
+        reason="ambigu",
+    )
+    arbitration = Arbitration(verdict, None, ["désaccord du relecteur"])
+    assert _corrections_for([arbitration], {}) == []
+
+    decided = CouncilVerdict(
+        entity_id="w1.e1",
+        target_form="Jia",
+        strategie="translate",
+        confidence=0.8,
+    )
+    out = _corrections_for([arbitration], {"w1.e1": decided})
+    assert len(out) == 1
+    assert out[0].strategie == "council : translate"
+    assert out[0].confidence == 0.8
+    assert out[0].valid_from_chapter is None, "chapitre résolu depuis l'entité en base"
 
 
 async def test_review_idempotent_no_duplicate_correction(session, tmp_path) -> None:

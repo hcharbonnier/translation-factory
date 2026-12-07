@@ -2511,8 +2511,8 @@ reste en l'état (jamais de forme vide).
 - **N6** : (a) la ratification porte sur **toutes** les propositions namer courantes (pas de sélection à la
   souris ; ratification unitaire par l'éditeur d'entité) ; (b) clés i18n `models.guide.<role>.*` (convention
   LiteLLM) et non `models.role.namer.*` ; (c) l'indicateur des non décidées vit sous l'en-tête de page ;
-  (d) le filtre « keep » matche la stratégie courante contenant `keep` (les corrections du conseil n'ont pas
-  de stratégie) ; (e) l'aperçu `undecided` simule des décisions **placeholder** (`id="sim:…"`, jamais
+  (d) le filtre « keep » matche la stratégie courante contenant `keep` (les corrections du conseil
+  déclarent désormais leur stratégie et leur confiance, alignées sur le namer) ; (e) l'aperçu `undecided` simule des décisions **placeholder** (`id="sim:…"`, jamais
   persistées) : exact sur le rendu, borne haute pour les empreintes périmées ; (f) l'aperçu de ratification
   ne pré-bumpe pas la version au-delà du max des v+1. **Durcissement post-revue** : verrou optimiste
   **ancré sur l'aperçu** (`expected_versions` renvoyées par le client ; une proposition changée depuis est

@@ -1178,8 +1178,11 @@ async def persist_corrections(
     venaient d'ici). `valid_from_chapter` est hérité de l'entité quand le point
     routé n'en portait pas (verdict hors périmètre transmis).
     """
+    # Tout valider avant la première écriture : une correction invalide ne doit
+    # jamais laisser un lot partiellement ajouté à la session.
     for c in corrections:
         _validate_correction(c)
+    for c in corrections:
         existing = (
             (
                 await session.execute(
@@ -1235,7 +1238,8 @@ def _validate_correction(c: Correction) -> None:
     if c.auteur != "council":
         return
     strategie = (c.strategie or "").strip()
-    if not strategie or c.confidence is None:
+    confidence = c.confidence
+    if not strategie or confidence is None or not (0.0 <= confidence <= 1.0):
         raise ValueError(
             "décision council sans stratégie ni confiance : "
             f"entity_id={c.entity_id!r}, strategie={c.strategie!r}, "
