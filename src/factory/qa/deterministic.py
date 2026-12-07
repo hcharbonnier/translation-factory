@@ -118,6 +118,20 @@ NUMBER_RE = re.compile(r"(?<!\d)\d+(?!\d)")
 DECIMAL_NUMBER_RE = re.compile(r"(?<!\d)(\d+(?:[.,]\d+)?)(?!\d)")
 INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
 
+#: Espaces de **groupement** entre chiffres (w003) : « 8 000 » est une seule
+#: valeur quel que soit le profil, y compris un source chinois dont le profil ne
+#: déclare que la virgule. Le groupe suivant doit faire exactement trois chiffres
+#: pour ne pas fusionner une énumération séparée par des espaces (« 8 9 10 »).
+_SPACE_GROUP_RE = re.compile(
+    r"(?<=\d)[ \u00a0\u2000-\u200a\u202f\u205f\u3000](?=\d{3}(?!\d))"
+)
+
+#: Lettres latines majuscules : un nombre collé à l'une d'elles est un
+#: **identifiant** (« 4S », « 3D », « 5G », « A4 »), pas une quantité (w003).
+#: Les minuscules sont laissées lisibles pour ne pas perdre une quantité portant
+#: une unité collée (« 100km »).
+_ASCII_UPPER = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
 # Les numéraux **idéographiques** (scripts han/kana) sont entièrement décrits
 # par les profils `QaProfile.numbers` (chiffres, unités, lexèmes figés) : le
 # contrôle générique ne connaît aucun caractère de langue, il lit le profil.
@@ -498,19 +512,40 @@ def _digit_values(
     separators: tuple[str, ...],
     decimal_sep: str = ".",
     skippable: tuple[str, ...] = (),
+    *,
+    identifier_suffixes: tuple[str, ...] = (),
+    skip_alnum_identifiers: bool = False,
 ) -> set[Decimal]:
     """Valeurs numériques arabes/full-width, normalisées et à frontières.
 
     Les séparateurs de **groupement** du profil (hors séparateur décimal) sont
-    retirés avant lecture ; les décimaux (point/virgule) sont normalisés en
-    `Decimal` (« 3,5 » ≡ « 3.5 »). Les chiffres Unicode sont convertis en ASCII.
+    retirés avant lecture ; les espaces de groupement universels (« 8 000 ») le
+    sont aussi ; les décimaux (point/virgule) sont normalisés en `Decimal`
+    (« 3,5 » ≡ « 3.5 »). Les chiffres Unicode sont convertis en ASCII.
+
+    `identifier_suffixes` (donnée du profil **source**) retire un nombre
+    immédiatement suivi d'un suffixe d'identifiant (« 11款 ») ; un nombre collé à
+    une lettre latine **majuscule** est un identifiant (« 4S ») et n'est lu que
+    si `skip_alnum_identifiers` est demandé — jamais côté cible, où la lecture
+    d'un identifiant ne crée pas de faux positif.
     """
     group_seps = tuple(sep for sep in separators if sep != decimal_sep)
     pattern = _separator_pat(group_seps)
     cleaned = pattern.sub("", text) if pattern is not None else text
+    cleaned = _SPACE_GROUP_RE.sub("", cleaned)
     values: set[Decimal] = set()
     for match in DECIMAL_NUMBER_RE.finditer(cleaned):
         if _near_marker(cleaned, match.start(), match.end(), skippable):
+            continue
+        if identifier_suffixes and any(
+            cleaned.startswith(suffix, match.end())
+            for suffix in identifier_suffixes
+        ):
+            continue
+        if skip_alnum_identifiers and (
+            (match.start() > 0 and cleaned[match.start() - 1] in _ASCII_UPPER)
+            or (match.end() < len(cleaned) and cleaned[match.end()] in _ASCII_UPPER)
+        ):
             continue
         value = _to_decimal(match.group(1), decimal_sep)
         if value is not None:
@@ -566,12 +601,16 @@ def _ideographic_values(
     text: str,
     rules: NumberQaRules,
     skippable: tuple[str, ...] = (),
+    *,
+    skip_identifier_suffixes: bool = False,
 ) -> set[Decimal]:
     """Numéraux idéographiques structurés via `chinese_to_int` (données profil).
 
     Les chiffres, unités et lexèmes figés viennent de `QaProfile.numbers` ; un
     profil sans grammaire idéographique ne lit rien. Seuls les nombres portant
-    une unité sont lus (un chiffre nu est grammatical en prose).
+    une unité sont lus (un chiffre nu est grammatical en prose). Sur le
+    **source** (`skip_identifier_suffixes`), un numéral collé à un suffixe
+    d'identifiant (`十一款`) est un millésime/modèle, pas une quantité.
     """
     pattern = _ideographic_pattern(rules)
     if pattern is None:
@@ -583,6 +622,11 @@ def _ideographic_values(
             continue
         following = text[match.end() : match.end() + 1]
         if token + following in rules.ideographic_stoplist:
+            continue
+        if skip_identifier_suffixes and any(
+            text.startswith(suffix, match.end())
+            for suffix in rules.identifier_suffixes
+        ):
             continue
         if _near_marker(text, match.start(), match.end(), skippable):
             continue
@@ -728,7 +772,8 @@ def check_numbers(
 
     Extraction à **frontières** des deux côtés (plus de sous-chaîne : « 12 »
     ne satisfait plus « 123 »), comparée en **valeurs numériques** normalisées
-    (chiffres Unicode, groupements du profil, décimaux). Un source dont le
+    (chiffres Unicode, groupements du profil, espaces de groupement universels
+    « 8 000 », décimaux). Un source dont le
     profil déclare une grammaire de numéraux **idéographiques** porte ses
     numéraux structurés (unités 十/百/千/万, via `chinese_to_int` ; chiffres nus
     grammaticaux exclus) ; un profil sans cette grammaire n'en lit aucun. La
@@ -744,6 +789,9 @@ def check_numbers(
       约三百, 九十年代, 二十世纪) : le numéral n'est pas une quantité exacte —
       ignoré ; les **ordinaux** (第三十年) restent lus et la cible les satisfait
       par sa table de mots ordinaux (« la trentième année ») ou par chiffres ;
+    - **identifiants** (w003) : un nombre collé à un suffixe d'identifiant du
+      profil source (« 11款 », millésime/modèle) ou à une lettre latine
+      majuscule (« 4S », « 3D ») n'est pas une quantité — ignoré côté source ;
     - **grammaire idéographique** : un token qui juxtapose deux chiffres non
       nuls (« 三七二十一 ») est un idiome ou une juxtaposition, jamais une
       quantité — `chinese_to_int` l'additionnerait pourtant (21) ;
@@ -784,11 +832,14 @@ def check_numbers(
             source_separators,
             source_decimal,
             source_number_rules.skippable_markers,
+            identifier_suffixes=tuple(source_number_rules.identifier_suffixes),
+            skip_alnum_identifiers=True,
         )
         source_values |= _ideographic_values(
             seg.source_text,
             source_number_rules,
             source_number_rules.skippable_markers,
+            skip_identifier_suffixes=True,
         )
         alternatives = (
             _unit_alternatives(seg.source_text, source_number_rules)
@@ -853,6 +904,79 @@ def _drop_compound_embedded_matches(
     return kept
 
 
+#: Désinences de pluriel d'un seul caractère admises sur une forme cible d'un
+#: seul token (le « e » féminin français reste exclu : ce n'est pas un pluriel).
+_PLURAL_SUFFIX_SINGLE = frozenset({"s", "x"})
+
+
+def _form_spans(form: str, text: str, target_language: str) -> list[tuple[int, int]]:
+    """Occurrences d'une forme cible (normalisation et frontières du profil)."""
+    rules = get_profile(target_language).term_rules
+    tokens = term_check.normalize(form).split()
+    if not tokens:
+        return []
+    body = r"\s+".join(re.escape(token) for token in tokens)
+    pattern = re.compile(rf"(?<!\w){body}(?!\w)" if rules.word_boundaries else body)
+    return [
+        (match.start(), match.end())
+        for match in pattern.finditer(term_check.normalize(text))
+    ]
+
+
+def _single_token_plural_present(
+    target_form: str,
+    text: str,
+    target_language: str,
+    other_forms: Sequence[str] = (),
+) -> bool:
+    """Le **pluriel** d'une forme cible d'un seul token est-il présent ?
+
+    Repli étroit du contrôle `names` (w003) : un terme commun décidé au
+    singulier (« Charognard ») rendu au pluriel (« charognards ») est une
+    flexion morphologique, pas une variante de nom. La tolérance est bornée :
+
+    - un **seul** token alphabétique (« Charognard » oui, « le Vieux » non) —
+      un nom propre composé reste strict, donc un `le Vieux` réellement absent
+      reste signalé ;
+    - seules les désinences **plurielles** du profil cible (`s`/`x`, `es`…),
+      jamais la flexion de genre ;
+    - une occurrence **couverte par la forme décidée d'une autre entité**
+      (« déchets » dans le nom du site) n'est pas une trace du terme ;
+    - cibles à script sans espaces (CJK) ou profil sans flexion : inerte.
+
+    Elle ne remplace pas les essais stricts (forme complète, synonymes, jetons
+    distinctifs), qui restent tentés d'abord.
+    """
+    rules = get_profile(target_language).term_rules
+    if not rules.word_boundaries or not rules.inflections:
+        return False
+    tokens = term_check.normalize(target_form).split()
+    if len(tokens) != 1 or not tokens[0].isalpha():
+        return False
+    suffixes = tuple(
+        suffix
+        for suffix in rules.inflections
+        if len(suffix) > 1 or suffix in _PLURAL_SUFFIX_SINGLE
+    )
+    if not suffixes:
+        return False
+    escaped = sorted((re.escape(suffix) for suffix in suffixes), key=len, reverse=True)
+    pattern = re.compile(
+        rf"(?<!\w){re.escape(tokens[0])}(?:{'|'.join(escaped)})?(?!\w)"
+    )
+    match = pattern.search(term_check.normalize(text))
+    if match is None:
+        return False
+    covered = [
+        span
+        for form in other_forms
+        for span in _form_spans(form, text, target_language)
+    ]
+    return not any(
+        match.start() < end and match.end() > start for start, end in covered
+    )
+
+
 def _name_present(
     decision: TermDecision,
     entity: Entity | None,
@@ -860,6 +984,7 @@ def _name_present(
     target_language: str,
     rules: NameQaRules,
     source_forms: Sequence[str] = (),
+    other_forms: Sequence[str] = (),
 ) -> bool:
     """La forme décidée, un synonyme déclaré ou un jeton distinctif est présent.
 
@@ -868,7 +993,10 @@ def _name_present(
     (« Daiyu » pour « Lin Daiyu ») et, lorsque le mode de l'entité le permet
     (`INFLECTABLE`/`PREFERRED`), les flexions déclarées par le profil
     (`TermRules.inflections`). Les synonymes ne sont admis que s'ils sont
-    déclarés par le profil — jamais devinés.
+    déclarés par le profil — jamais devinés. Un **pluriel** d'une forme cible
+    d'un seul token est admis même en mode `EXACT` (« Charognard » →
+    « charognards », w003) : c'est une flexion, pas une variante de nom ; un nom
+    propre composé garde le mode strict.
 
     **Tolérance alias court** (FP mesuré, `w001.c0001`) : si **toutes** les
     formes source matchées sont des alias **strictement plus courts** que la
@@ -911,6 +1039,13 @@ def _name_present(
             target_language=target_language,
         ):
             return True
+    # Pluriel d'un terme commun décidé au singulier (« charognards ») : flexion
+    # morphologique bornée à une forme cible d'un seul token (w003). Un nom
+    # propre composé (« le Vieux ») reste strict.
+    if mode is term_check.MatchMode.EXACT and _single_token_plural_present(
+        decision.target_form, text, target_language, other_forms
+    ):
+        return True
     return _short_alias_present(
         decision, entity, text, target_language, mode, rules, source_forms
     )
@@ -974,10 +1109,14 @@ def check_names(
     pas « respect » ; « Lin Daiyu » matche « de Lin Daiyu ». Repli **générique**
     sur les jetons distinctifs de la forme cible (formes courtes, pluriels
     déclarés) et synonymes déclarés par le profil (`QaProfile.names`) — aucune
-    règle de langue dans ce module. Les insertions parasites (bon terme ajouté +
-    variante d'**alias connue** non retirée) sont signalées au même passage — un
-    mot nu inconnu (nom commun) n'est jamais un parasite. Collecte exhaustive
-    (B-6) : tous les segments fautifs, premier échec par segment dans `details`.
+    règle de langue dans ce module. Le **pluriel** d'une forme cible d'un seul
+    token est admis même pour un nom propre (`Charognard` → `charognards`,
+    w003) : flexion morphologique, pas variante ; les formes composées restent
+    strictes (`le Vieux` absent reste signalé). Les insertions parasites (bon
+    terme ajouté + variante d'**alias connue** non retirée) sont signalées au
+    même passage — un mot nu inconnu (nom commun) n'est jamais un parasite.
+    Collecte exhaustive (B-6) : tous les segments fautifs, premier échec par
+    segment dans `details`.
     Chaque échec localisé porte une **preuve courte** (`evidence`) : forme cible
     décidée (`expected`) et, pour un parasite, jeton réellement trouvé (`found`) ;
     jamais le segment entier.
@@ -1077,8 +1216,15 @@ def check_names(
                 continue
             entity = entity_by_id.get(entity_id)
             mode = term_check.mode_for(entity.type if entity is not None else None)
+            others = tuple(f for f in decided_forms if f != decision.target_form)
             if not _name_present(
-                decision, entity, fr, target_language, name_rules, source_forms
+                decision,
+                entity,
+                fr,
+                target_language,
+                name_rules,
+                source_forms,
+                others,
             ):
                 seg_failure = seg_failure or (
                     f"{seg.id} : terme de bible « {decision.target_form} » absent"
@@ -1091,7 +1237,6 @@ def check_names(
                     )
                 )
                 continue
-            others = tuple(f for f in decided_forms if f != decision.target_form)
             # Un run court légitime couvre aussi les variantes d'alias qu'il
             # contient : sans cela, une source latine (alias « Li » dans la cible
             # « Li Yao ») serait signalée comme insertion parasite alors que le
@@ -1343,6 +1488,7 @@ def _segment_gendered_entities(
     segment: Segment,
     chapter_index: int,
     genders: dict[str, str | None],
+    source_suffixes: frozenset[str] = frozenset(),
 ) -> list[tuple[str, str]]:
     """Entités **genrées** (masculin/féminin à date) attribuées au segment source.
 
@@ -1351,7 +1497,10 @@ def _segment_gendered_entities(
     expectation d'accord et sort du contrôle. La visibilité à date est celle
     de l'assemblage (`_entity_visible` et `_alias_visible`) : un alias futur
     ne fait pas attribuer un accord au chapitre courant. Les régimes sont
-    résolus une fois par fenêtre (`genders`).
+    résolus une fois par fenêtre (`genders`). Les occurrences d'alias suivies
+    d'un **suffixe nominal** du script source (`小黑` dans `小黑点`) sont
+    écartées comme dans `check_names` : le composé n'est pas une mention de
+    l'entité et ne doit pas lui attribuer un accord (w003).
     """
     entities = {entity.id: entity for entity in bible.entities}
     invisible_aliases = {
@@ -1361,7 +1510,11 @@ def _segment_gendered_entities(
     }
     visible_matches = [
         match
-        for match in alias_index.detect(segment.source_text)
+        for match in _drop_compound_embedded_matches(
+            alias_index.detect(segment.source_text),
+            segment.source_text,
+            source_suffixes,
+        )
         if (match.entity_id, match.form) not in invisible_aliases
         and (entity := entities.get(match.entity_id)) is not None
         and _entity_visible(entity, chapter_index)
@@ -1511,6 +1664,8 @@ def check_gender_agreement(
     bible: Bible,
     alias_index: AliasIndex,
     target_language: str = "fr",
+    *,
+    source_language: str | None = None,
 ) -> DeterministicCheck:
     """Contrôle d'accord de genre par segment (C-4/V-15) — `warning`, jamais réparateur.
 
@@ -1530,12 +1685,19 @@ def check_gender_agreement(
 
     Inerte si la cible n'a pas de genre grammatical ou si le profil n'a pas de
     marqueurs (cible inconnue : aucun contrôle, jamais un marqueur approximatif).
-    Démarre `warning` : la promotion en `blocking` suppose la mesure V-15/H13
-    (§2.2 du plan).
+    Les alias **imbriqués dans un composé** du script source (`小黑` dans
+    `小黑点`, suffixes du profil source) n'attribuent pas d'accord (w003), comme
+    dans `check_names`. Démarre `warning` : la promotion en `blocking` suppose
+    la mesure V-15/H13 (§2.2 du plan).
     """
     rules = get_profile(target_language).gender_rules
     if rules is None or not rules.markers:
         return _check("gender_agreement", True, severity=CheckSeverity.WARNING)
+    source_suffixes = (
+        get_profile(source_language).alias_compound_suffixes
+        if source_language is not None
+        else frozenset()
+    )
     entities = {entity.id: entity for entity in bible.entities}
     genders = _genders_a_date(bible, window.chapter_index)
     decisions = _decision_by_entity(bible, window.chapter_index)
@@ -1545,7 +1707,8 @@ def check_gender_agreement(
         if text is None:
             continue
         gendered = _segment_gendered_entities(
-            alias_index, bible, segment, window.chapter_index, genders
+            alias_index, bible, segment, window.chapter_index, genders,
+            source_suffixes,
         )
         if len(gendered) != 1:
             continue
@@ -1625,7 +1788,10 @@ def run_deterministic_checks(
         check_loops(window, translations),
         check_dialogue_punctuation(window, translations, source_language, target_language),
         check_tu_vous(window, translations, bible, alias_index, target_language, scene=scene),
-        check_gender_agreement(window, translations, bible, alias_index, target_language),
+        check_gender_agreement(
+            window, translations, bible, alias_index, target_language,
+            source_language=source_language,
+        ),
         *run_generic_checks(
             window, translations, source_language, target_language, generic, bible=bible
         ),
