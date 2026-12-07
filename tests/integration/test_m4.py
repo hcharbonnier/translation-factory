@@ -19,7 +19,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from factory.audit.arc_audit import audit_work
-from factory.audit.closed_loop import run_audit_correction
+from factory.audit.closed_loop import _unique_findings, run_audit_correction
+from factory.audit.findings import AuditFinding
 from factory.audit.invalidation import invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
@@ -424,6 +425,15 @@ def _audit_gateway(tmp_path: Path, target: str):
     return _make
 
 
+def test_finding_key_keeps_distinct_non_localized_findings() -> None:
+    """Deux dérives non localisées (arcs différents) ne fusionnent pas."""
+    findings = [
+        AuditFinding(kind="style_drift", details="arc 1 : rythme +2.00σ"),
+        AuditFinding(kind="style_drift", details="arc 2 : rythme -2.00σ"),
+    ]
+    assert len(_unique_findings(findings)) == 2
+
+
 async def test_audit_closed_loop_repairs_blocking_finding(db_setup) -> None:
     """G-1 : un écart `blocking` rouvre le segment, le re-traduit, le ré-audite."""
     tmp_path, factory = db_setup
@@ -598,6 +608,64 @@ async def test_audit_stage_never_marks_done_with_unresolved_blocking(db_setup) -
             )
         ).scalars().all()
         assert open_rows == []
+
+
+async def test_audit_reopens_a_repaired_finding_when_it_reappears(db_setup) -> None:
+    """Une finding réparée qui réapparaît repasse `remaining` (pas de faux repaired)."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        segment_id = await _break_term_variant(session)
+
+    async with factory() as session:
+        await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            _audit_gateway(tmp_path, "Lin Daiyu."),
+        )
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(AuditFindingRow).where(
+                    AuditFindingRow.work_id == "w1",
+                    AuditFindingRow.kind == "term_variant",
+                )
+            )
+        ).scalars().all()
+        assert rows and all(row.status == "repaired" for row in rows)
+        # Régression : le segment courant perd de nouveau le terme imposé.
+        row = (
+            await session.execute(
+                select(Translation).where(
+                    Translation.segment_id == segment_id,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalars().first()
+        assert row is not None
+        row.texte = "Elle parla."
+        await session.commit()
+
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path).model_copy(update={"audit_max_rounds": 0}),
+            _audit_gateway(tmp_path, "Lin Daiyu."),
+        )
+    assert loop.stop_reason == "disabled"
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(AuditFindingRow).where(
+                    AuditFindingRow.work_id == "w1",
+                    AuditFindingRow.kind == "term_variant",
+                )
+            )
+        ).scalars().all()
+        assert rows and all(row.status == "remaining" for row in rows)
 
 
 async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -> None:

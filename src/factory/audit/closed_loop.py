@@ -71,6 +71,8 @@ class AuditLoopResult:
     initial_blocking: int = 0
     final_blocking: int = 0
     retranslated_segments: int = 0
+    #: Segments **re-traduits** par la boucle (tentatives effectives, pas
+    #: seulement les écarts effectivement fermés — voir `unresolved`).
     repaired_segments: list[str] = field(default_factory=list)
     #: Segments encore visés par un écart `blocking` en fin de boucle.
     unresolved: list[str] = field(default_factory=list)
@@ -85,28 +87,34 @@ class AuditLoopResult:
 
 def _finding_key(
     kind: str, entity_id: str | None, segment_id: str | None, details: str = ""
-) -> tuple[str, str, str]:
+) -> tuple[str, str, str, str]:
     """Clé stable de rapprochement entre deux rondes (jamais du texte de traduction).
 
-    `details` est un libellé humain qui peut changer d'une ronde à l'autre
-    (ex. forme parasite citée) : il est persisté mais **exclu** de la clé —
-    le locus `(type, entité, segment)` décide si l'écart est le même.
+    `details` fait partie de la clé : deux défauts **distincts** de même locus
+    (deux règles tu/vous sur un segment, deux dérives d'arcs différents, deux
+    formes parasites) ne doivent jamais fusionner. Une finding qui se répète à
+    l'identique d'une ronde à l'autre porte les mêmes `details` et n'est donc
+    persistée qu'une fois ; une finding qui change de nature est un nouveau
+    défaut, tracé séparément (append-only). Le texte de traduction lui-même
+    n'entre jamais dans la clé (invariant 1).
     """
-    del details
-    return (kind, entity_id or "", segment_id or "")
+    return (kind, entity_id or "", segment_id or "", details)
 
 
 def _unique_findings(findings: list[AuditFinding]) -> list[AuditFinding]:
-    """Une seule entrée par locus stable `(type, entité, segment)`.
+    """Une seule entrée par locus et par défaut (`kind, locus, details`).
 
     Les contrôles peuvent produire plusieurs fois la même finding (plusieurs
     alias d'une entité sur un segment, même écart relu après une ronde) : les
-    compteurs et la persistance ne doivent jamais la compter deux fois.
+    compteurs et la persistance ne doivent jamais la compter deux fois. Les
+    défauts distincts de même locus restent séparés par leur `details`.
     """
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, str, str, str]] = set()
     unique: list[AuditFinding] = []
     for finding in findings:
-        key = _finding_key(finding.kind, finding.entity_id, finding.segment_id)
+        key = _finding_key(
+            finding.kind, finding.entity_id, finding.segment_id, finding.details
+        )
         if key in seen:
             continue
         seen.add(key)
@@ -158,13 +166,14 @@ async def _persist_round(
     if not unique:
         return 0
     existing = {
-        _finding_key(row.kind, row.entity_id, row.segment_id)
+        _finding_key(row.kind, row.entity_id, row.segment_id, row.details)
         for row in (
             await session.execute(
                 select(
                     AuditFindingRow.kind,
                     AuditFindingRow.entity_id,
                     AuditFindingRow.segment_id,
+                    AuditFindingRow.details,
                 ).where(AuditFindingRow.work_id == work_id)
             )
         ).all()
@@ -172,7 +181,9 @@ async def _persist_round(
     fresh = [
         finding
         for finding in unique
-        if _finding_key(finding.kind, finding.entity_id, finding.segment_id)
+        if _finding_key(
+            finding.kind, finding.entity_id, finding.segment_id, finding.details
+        )
         not in existing
     ]
     if not fresh:
@@ -196,7 +207,11 @@ async def _persist_round(
 
 
 async def _sync_findings(
-    session: AsyncSession, work_id: str, findings: list[AuditFinding]
+    session: AsyncSession,
+    work_id: str,
+    findings: list[AuditFinding],
+    *,
+    seal_current: bool = True,
 ) -> None:
     """Solde **toutes** les lignes persistées selon les findings courants.
 
@@ -204,11 +219,16 @@ async def _sync_findings(
     présente reste `remaining` (blocking) ou `reported` (warning), une finding
     disparue devient `repaired`. Une régression ré-ouvre la ligne existante
     (`repaired` → `remaining`/`reported`) sans dupliquer l'historique.
+
+    `seal_current=False` (ronde 0) laisse les lignes `open` de la détection
+    courante ouvertes : elles seront soldées à la première comparaison ou par
+    `_close_open`, mais les lignes d'exécutions précédentes sont bien
+    ré-ouvertes/soldées.
     """
     desired_by_key = {
-        _finding_key(finding.kind, finding.entity_id, finding.segment_id): (
-            STATUS_REPORTED if finding.severity == WARNING else STATUS_REMAINING
-        )
+        _finding_key(
+            finding.kind, finding.entity_id, finding.segment_id, finding.details
+        ): (STATUS_REPORTED if finding.severity == WARNING else STATUS_REMAINING)
         for finding in _unique_findings(findings)
     }
     rows = (
@@ -218,17 +238,22 @@ async def _sync_findings(
                 AuditFindingRow.kind,
                 AuditFindingRow.entity_id,
                 AuditFindingRow.segment_id,
+                AuditFindingRow.details,
                 AuditFindingRow.status,
             ).where(AuditFindingRow.work_id == work_id)
         )
     ).all()
     resolved: dict[str, list[int]] = {}
     for row in rows:
-        desired = desired_by_key.get(_finding_key(row.kind, row.entity_id, row.segment_id))
+        desired = desired_by_key.get(
+            _finding_key(row.kind, row.entity_id, row.segment_id, row.details)
+        )
         if desired is None:
             if row.status not in (STATUS_OPEN, STATUS_REMAINING):
                 continue
             desired = STATUS_REPAIRED
+        elif row.status == STATUS_OPEN and not seal_current:
+            continue
         if row.status != desired:
             resolved.setdefault(desired, []).append(row.id)
     for status, ids in resolved.items():
@@ -346,6 +371,10 @@ async def run_audit_correction(
         findings=round0,
         persisted=await _persist_round(session, work_id, 0, round0),
     )
+    # Une finding déjà tracée par une exécution précédente (repaired) qui
+    # réapparaît est ré-ouverte dès la ronde 0, même si la boucle est bornée à
+    # zéro ronde ou s'arrête sans re-traduction.
+    await _sync_findings(session, work_id, round0, seal_current=False)
     await session.commit()
     while True:
         targets = result.blocking_targets()
