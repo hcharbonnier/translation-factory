@@ -114,6 +114,60 @@ def test_repair_refuses_ambiguous_multiple_candidates() -> None:
     assert repair.text == "Quatre mille ans, trois cents chapitres"
 
 
+def test_repair_keeps_value_present_as_word_component() -> None:
+    """Une valeur source portee par un composant de run n'est pas \"manquante\"."""
+    repair = repair_metadata_numbers("修真四万年4", "Quatre mille royaumes")
+    assert repair.repaired
+    assert repair.text == "40 000 royaumes"
+
+
+def test_repair_handles_expression_at_end() -> None:
+    """Une expression fautive en fin de titre est substituee sans deborder."""
+    repair = repair_metadata_numbers(
+        "修真四万年", "La cultivation des quatre mille"
+    )
+    assert repair.repaired
+    assert repair.text == "La cultivation des 40 000"
+
+
+def test_repair_is_idempotent() -> None:
+    """Rejouer la reparation sur un titre deja repare ne le modifie plus."""
+    first = repair_metadata_numbers("修真四万年", "Quatre mille ans de cultivation")
+    second = repair_metadata_numbers("修真四万年", first.text)
+    assert first.repaired
+    assert not second.repaired
+    assert second.text == first.text
+
+
+def test_repair_formats_with_english_grouping() -> None:
+    """Le groupement suit le profil cible (`en` : virgule)."""
+    repair = repair_metadata_numbers(
+        "修真四万年", "Four thousand years of cultivation", "zh-s", "en"
+    )
+    assert repair.repaired
+    assert repair.text == "40,000 years of cultivation"
+    assert check_metadata_numbers(
+        "修真四万年", repair.text, "zh-s", "en"
+    ).passed
+
+
+def test_repair_replaces_wrong_roman_quantity() -> None:
+    """Un romain fautif est localise et remplace par la valeur exacte."""
+    repair = repair_metadata_numbers("修真2025年", "MMXXIV")
+    assert repair.repaired
+    assert repair.text == "2 025"
+
+
+def test_repair_w003_title_exact() -> None:
+    """Cas w003 exact : plage de chapitres en mots conservee, 40 000 produit."""
+    repair = repair_metadata_numbers(
+        "修真四万年（1-3）",
+        "Quatre mille ans de cultivation (chapitres 1 à 3)",
+    )
+    assert repair.repaired
+    assert repair.text == "40 000 ans de cultivation (chapitres 1 à 3)"
+
+
 def test_title_decision_matches_canonical_form() -> None:
     entity = Entity(
         id="w1.e1",

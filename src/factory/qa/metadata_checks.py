@@ -53,6 +53,7 @@ from factory.qa.deterministic import (
     _unit_alternatives,
     _valid_ideographic_grammar,
     _word_number_pattern,
+    _word_number_runs,
     check_numbers,
 )
 from factory.qa.scripts import augment_number_separators, roman_numerals_for_target
@@ -317,9 +318,18 @@ def repair_metadata_numbers(
         _decimal_sep(target_profile),
         target_language,
     )
-    target_values = {expression.value for expression in expressions}
+    # Valeurs cible exactement comme `check_numbers` : les composants d'un run
+    # de mots comptent (une valeur source presente dans la cible ne doit jamais
+    # etre vue comme manquante par la reparation).
+    target_separators = augment_number_separators(target_profile)
+    target_decimal = _decimal_sep(target_profile)
+    target_values = _digit_values(target_text, target_separators, target_decimal)
+    word_table = target_rules.words or target_profile.number_words
+    if word_table:
+        target_values |= _composed_values(_word_number_runs(target_text, word_table))
     if roman_numerals_for_target(target_language):
         target_values |= _roman_values(target_text)
+    target_values |= _ideographic_values(target_text, target_rules)
     missing: list[Decimal] = []
     for value in source_values:
         if value in target_values:

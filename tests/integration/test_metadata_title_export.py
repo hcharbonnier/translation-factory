@@ -281,6 +281,20 @@ async def test_metadata_step_repairs_and_preserves_chapter_range(
     assert "1-100" in persisted
 
 
+async def test_metadata_step_w003_title_exact(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Cas w003 : « chapitres 1 à 3 » conservé, 40 000 produit."""
+    result, persisted, _gateway = await _run_metadata(
+        session_factory,
+        with_bible_title=False,
+        model_title="Quatre mille ans de cultivation (chapitres 1 à 3)",
+        source_title="修真四万年（1-3）",
+    )
+    assert result.title == "40 000 ans de cultivation (chapitres 1 à 3)"
+    assert persisted == result.title
+
+
 async def test_metadata_step_falls_back_to_source_when_unrepairable(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
