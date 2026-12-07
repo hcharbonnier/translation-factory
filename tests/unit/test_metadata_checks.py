@@ -169,7 +169,7 @@ def test_repair_replaces_wrong_ideographic_target() -> None:
     """Un numeral ideographique cible fautif est localise et remplace."""
     repair = repair_metadata_numbers("修真四万年", "四千年", "zh-s", "zh-t")
     assert repair.repaired
-    assert repair.text == "40,000"
+    assert repair.text == "40,000年"
 
 
 def test_repair_w003_title_exact() -> None:
