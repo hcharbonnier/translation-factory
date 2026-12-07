@@ -698,7 +698,7 @@ async def test_audit_routes_blocking_numbers_to_repair(db_setup) -> None:
             await session.execute(select(Segment).where(Segment.source_text.contains("他")))
         ).scalars().first()
         assert segment is not None
-        segment.source_text = "他带来了 8000 块灵石。"
+        segment.source_text = "他收集了 8000 块灵石。"
         row = (
             await session.execute(
                 select(Translation).where(

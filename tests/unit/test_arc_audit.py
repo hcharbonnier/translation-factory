@@ -64,7 +64,7 @@ def _alias_index() -> AliasIndex:
 
 def test_term_variant_detected() -> None:
     """Le terme de bible absent de la traduction est signalé."""
-    segments = [_seg("s1", "æž—é»›çŽ‰è¯´äº†ä¸€å¥è¯ã€‚")]
+    segments = [_seg("s1", "林黛玉说了一句话。")]
     translations = {"s1": "Elle dit quelque chose."}
     findings = check_term_variants(segments, translations, _bible(), _alias_index())
     assert len(findings) == 1
@@ -73,7 +73,7 @@ def test_term_variant_detected() -> None:
     assert findings[0].segment_id == "s1"
     # Décision exacte portée pour la réparation (constat w005) : forme source
     # et forme cible, jamais déduites de la traduction.
-    assert findings[0].source_form == "æž—é»›çŽ‰"
+    assert findings[0].source_form == "林黛玉"
     assert findings[0].target_form == "Lin Daiyu"
 
 
