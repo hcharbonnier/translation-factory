@@ -127,6 +127,40 @@ class FoldOutcome:
 #: Label CJK : suite de deux idéogrammes ou plus (nom propre ou terme forgé).
 _CJK = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 _CJK_LABEL = re.compile(rf"[{_CJK}]{{2,}}")
+_CJK_CHAR = re.compile(rf"[{_CJK}]")
+
+#: Longueur maximale (en idéogrammes) d'un contenu guillemeté retenu comme
+#: label : au-delà, c'est une citation (proverbe, phrase), jamais un nom propre.
+_MAX_QUOTED_CJK_CHARS = 6
+
+#: Ponctuation CJK pleine chasse repliée sur son équivalent ASCII, pour comparer
+#: une citation à sa source quelle que soit la largeur employée (w007 : `，`/`？`
+#: en source, `,`/`?` dans le résumé). Les guillemets sont repliés aussi.
+_CJK_PUNCTUATION = str.maketrans(
+    {
+        "，": ",",
+        "。": ".",
+        "？": "?",
+        "！": "!",
+        "：": ":",
+        "；": ";",
+        "、": ",",
+        "（": "(",
+        "）": ")",
+        "【": "[",
+        "】": "]",
+        "「": '"',
+        "」": '"',
+        "『": '"',
+        "』": '"',
+        "“": '"',
+        "”": '"',
+        "‘": "'",
+        "’": "'",
+        "　": " ",
+    }
+)
+_SPACES = re.compile(r"\s+")
 
 #: Label CJK délimité (non adjacent à d'autres idéogrammes) : forme courte
 #: exploitable comme nom propre. Les noms noyés dans une phrase continue ne
@@ -234,6 +268,15 @@ def _is_cjk(label: str) -> bool:
     return _CJK_LABEL.fullmatch(label) is not None
 
 
+def _normalize_for_comparison(text: str) -> str:
+    """Replie la ponctuation CJK pleine chasse et retire les espaces.
+
+    Une citation reprise avec une autre largeur de ponctuation (`，`/`？` en
+    source, `,`/`?` dans le résumé — cas w007) doit être reconnue présente.
+    """
+    return _SPACES.sub("", text.translate(_CJK_PUNCTUATION))
+
+
 def _looks_like_cjk_label(label: str, *, quoted: bool) -> bool:
     """Vrai si un run CJK a la **forme** d'un nom propre, pas d'une locution.
 
@@ -269,14 +312,18 @@ def _label_candidates(text: str) -> list[str]:
     mots latins capitalisés hors tête de phrase (la majuscule y est grammaticale).
     Un run CJK non cité n'est retenu que s'il a la forme d'un nom propre
     (`_looks_like_cjk_label`) : une locution générique ne doit pas être signalée
-    comme label inventé. Un nom CJK noyé dans une phrase continue reste
-    indétectable sans lexique : la spec du prompt d'extraction exige déjà qu'aucun
-    label ne soit forgé.
+    comme label inventé. Un contenu guillemeté portant plus de six idéogrammes
+    est une citation (proverbe, phrase) et n'est jamais un label ; en deçà, le
+    filtre de forme habituel s'applique aux contenus purement CJK. Un nom CJK
+    noyé dans une phrase continue reste indétectable sans lexique : la spec du
+    prompt d'extraction exige déjà qu'aucun label ne soit forgé.
     """
     candidates: list[str] = []
     for match in _QUOTED_LABEL.finditer(text):
         label = match.group(1).strip()
         if not label:
+            continue
+        if len(_CJK_CHAR.findall(label)) > _MAX_QUOTED_CJK_CHARS:
             continue
         if _is_cjk(label):
             if _looks_like_cjk_label(label, quoted=True):
@@ -299,19 +346,24 @@ def _label_candidates(text: str) -> list[str]:
 def invented_labels(text: str, reference: str) -> list[str]:
     """Labels de `text` absents de `reference` (ancrage strict, verbatim).
 
-    CJK : présence exacte de la sous-chaîne. Latin : comparaison insensible à la
-    casse et aux séparateurs (`_LATIN_SEPARATORS`), pour ne pas signaler une
-    variante d'écriture d'un nom réellement présent. Retour trié du plus long au
-    plus court (un label composé prime sur ses fragments), dédupliqué.
+    CJK : présence de la sous-chaîne après repli de la ponctuation pleine chasse
+    et des espaces (`_normalize_for_comparison`), pour qu'une citation reprise
+    avec `,`/`?` soit reconnue dans une source écrite `，`/`？` (w007). Latin :
+    comparaison insensible à la casse et aux séparateurs (`_LATIN_SEPARATORS`),
+    pour ne pas signaler une variante d'écriture d'un nom réellement présent.
+    Retour trié du plus long au plus court (un label composé prime sur ses
+    fragments), dédupliqué.
     """
     labels: dict[str, str] = {}
-    normalized_reference = _LATIN_SEPARATORS.sub("", reference.casefold())
+    normalized_reference = _normalize_for_comparison(reference)
+    normalized_latin_reference = _LATIN_SEPARATORS.sub("", reference.casefold())
     for label in _label_candidates(text):
-        found = (
-            label in reference
-            if _is_cjk(label)
-            else _LATIN_SEPARATORS.sub("", label.casefold()) in normalized_reference
-        )
+        if _CJK_CHAR.search(label) is not None:
+            found = _normalize_for_comparison(label) in normalized_reference
+        else:
+            found = (
+                _LATIN_SEPARATORS.sub("", label.casefold()) in normalized_latin_reference
+            )
         if not found:
             labels.setdefault(label, label)
     return sorted(labels, key=lambda item: (-len(item), item))
