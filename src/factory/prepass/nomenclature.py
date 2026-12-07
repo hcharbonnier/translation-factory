@@ -18,7 +18,7 @@ reste justifiée (stratégie + justification).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -356,11 +356,60 @@ def mechanical_candidates(
     return _dedupe_capped(forms)
 
 
+def disambiguate_collisions(
+    proposals: list[NomenclatureProposal],
+) -> list[NomenclatureProposal]:
+    """Résout **déterministiquement** les collisions de forme cible (w002, point 3).
+
+    Deux entités distinctes peuvent produire la même forme mécanique (小明 et
+    肖明 → « Xiao Ming »). Une seule garde la forme nue (ordre déterministe :
+    fréquence décroissante, puis forme canonique) ; les autres reçoivent un
+    marquage explicite entre parenthèses — `forme (désambiguïsant)` ou, à
+    défaut, `forme (forme canonique)`. Aucune entité distincte ne conserve donc
+    la même forme cible sans marquage.
+
+    Les propositions non tranchées (`target_form is None`) et les formes restées
+    uniques sont rendues inchangées ; l'ordre d'entrée est préservé.
+    """
+    by_form: dict[str, list[int]] = {}
+    for index, proposal in enumerate(proposals):
+        if proposal.target_form:
+            by_form.setdefault(proposal.target_form, []).append(index)
+    adjusted = list(proposals)
+    used = {form for form in by_form if form}
+    for form, indices in sorted(by_form.items()):
+        if len(indices) < 2:
+            continue
+        ordered = sorted(
+            indices,
+            key=lambda i: (
+                -proposals[i].entity.frequency,
+                proposals[i].entity.canonical_form,
+            ),
+        )
+        for index in ordered[1:]:
+            entity = proposals[index].entity
+            marker = entity.disambiguator or entity.canonical_form
+            candidate = f"{form} ({marker})"
+            suffix = 2
+            while candidate in used:
+                candidate = f"{form} ({marker}) #{suffix}"
+                suffix += 1
+            used.add(candidate)
+            adjusted[index] = replace(proposals[index], target_form=candidate)
+    return adjusted
+
+
 def build_decisions(
     entities: list[ResolvedEntity], source_language: str = "zh-s"
 ) -> list[NomenclatureProposal]:
-    """Propositions dans l'ordre décroissant de fréquence (entités déjà triées)."""
-    return [decide(e, source_language) for e in entities]
+    """Propositions dans l'ordre décroissant de fréquence (entités déjà triées).
+
+    Les collisions de forme cible sont désambiguïsées par un marquage explicite
+    (`disambiguate_collisions`, w002 point 3) : jamais deux entités distinctes
+    avec la même forme nue.
+    """
+    return disambiguate_collisions([decide(e, source_language) for e in entities])
 
 
 async def persist_decisions(

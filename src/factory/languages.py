@@ -142,7 +142,12 @@ _FR_AUTHOR_NOTE_RE = re.compile(
 )
 
 # Segmentation : patterns système / poésie (typage de segment).
-_ZH_SYSTEM_RE = re.compile(r"系统|【.*?】|叮")
+# w002 (point 4) : les messages système web-novel vont au-delà de `系统`/`叮` —
+# crochets pleine largeur, « 任务 », « 恭喜 », gains de récompense. Les motifs
+# restent ancrés sur des formules de jeu, jamais sur des mots narratifs isolés.
+_ZH_SYSTEM_RE = re.compile(
+    r"系统|【.*?】|叮|任务(?:完成|失败|发布|提示)|恭喜宿主|获得.{0,8}(?:奖励|物品|经验|铜币|灵石)"
+)
 _ZH_POEM_HINT_RE = re.compile(r"吟|诗|词|歌|赋")
 
 # Script résiduel chinois (QA : caractères du script source restés dans la cible).
@@ -1466,6 +1471,10 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
             ad_line=_ZH_AD_LINE_RE, watermark=_ZH_WATERMARK_RE, author_note=_ZH_AUTHOR_NOTE_RE
         ),
         segment_rules=SegmentRules(system=_ZH_SYSTEM_RE, poem_hint=_ZH_POEM_HINT_RE),
+        # w002 (point 4) : les web-novels chinois emploient les guillemets
+        # courbes et les crochets de dialogue, pas seulement le guillemet ASCII ;
+        # sans eux, un dialogue `“…”`/`「…」` tombait en narration.
+        dialog_quotes=("“", "”", "‘", "’", "「", "」", "『", "』", '"'),
         nomenclature="pinyin",
         typography="zh",
         residual_re=_ZH_RESIDUAL_RE,

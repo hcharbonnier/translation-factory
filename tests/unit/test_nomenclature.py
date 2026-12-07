@@ -240,3 +240,43 @@ async def test_mechanical_decision_persists_null_confidence(session: AsyncSessio
     assert rows[0].auteur == "nomenclature"
     assert rows[0].confidence is None
 
+
+# --- w002 (3) : collisions de forme cible -----------------------------------
+
+
+def test_mechanical_collision_is_disambiguated_deterministically() -> None:
+    """Deux surfaces romanisees a l'identique ne partagent pas la meme cible nue.
+
+    小明 et 肖明 produisent tous deux « Xiao Ming » ; le plus frequent garde la
+    forme nue, l'autre recoit un marquage explicite (desambiguisation deterministe).
+    """
+    entities = [
+        _ent("小明", EntityType.CHARACTER, freq=5),
+        _ent("肖明", EntityType.CHARACTER, freq=2),
+    ]
+    decisions = build_decisions(entities)
+    by_source = {d.entity.canonical_form: d.target_form for d in decisions}
+    assert by_source["小明"] == "Xiao Ming"
+    assert by_source["肖明"] == "Xiao Ming (肖明)"
+    assert len(set(by_source.values())) == 2
+
+
+def test_collision_resolution_is_order_independent() -> None:
+    """Le gagnant depend de la frequence, jamais de l'ordre d'entree."""
+    winner = _ent("小明", EntityType.CHARACTER, freq=5)
+    loser = _ent("肖明", EntityType.CHARACTER, freq=2)
+    forward = {d.entity.canonical_form: d.target_form for d in build_decisions([winner, loser])}
+    backward = {
+        d.entity.canonical_form: d.target_form for d in build_decisions([loser, winner])
+    }
+    assert forward == backward
+
+
+def test_unique_target_forms_are_untouched() -> None:
+    """Aucune collision : les formes mecaniques restent inchangees."""
+    decisions = build_decisions(
+        [_ent("林黛玉", EntityType.CHARACTER), _ent("贾宝玉", EntityType.CHARACTER)]
+    )
+    assert [d.target_form for d in decisions] == ["Lin Daiyu", "Jia Baoyu"]
+
+

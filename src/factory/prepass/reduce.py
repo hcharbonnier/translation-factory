@@ -160,10 +160,13 @@ class ResolvedEntities(list[ResolvedEntity]):
     """Entités résolues + bilan du reliquat de variantes (D-3).
 
     Liste simple (les appels historiques la consomment telle quelle) portant
-    `reliquat` = paires de variantes sans verdict, jamais fusionnées (A-8).
+    `reliquat` = paires de variantes sans verdict, jamais fusionnées (A-8), et
+    `filtered_generic` = mentions de personnages écartées comme labels
+    descriptifs génériques (w002, point 5).
     """
 
     reliquat: int = 0
+    filtered_generic: int = 0
 
 
 def entity_id(work_id: str, canonical_form: str) -> str:
@@ -191,6 +194,117 @@ def _compact(form: str) -> str:
 #: Préfixe d'identifiant de segment dans l'entrée du map : `[w001.c0002.p00012]`.
 _SEGMENT_ID_PREFIX = re.compile(r"^\[[^\[\]\n]{1,120}\]\s*")
 
+#: Délimiteurs décoratifs appariés retirés d'une **forme d'entité** (w002) :
+#: les titres d'œuvre (`《X》`) et les citations (`“X”`, `「X」`…) ne changent pas
+#: l'identité de la surface. `《X》` et `X` sont la même entité ; le retrait est
+#: déterministe et n'a lieu que si les deux bornes sont présentes.
+_DECORATIVE_WRAPPERS: tuple[tuple[str, str], ...] = (
+    ("《", "》"),
+    ("〈", "〉"),
+    ("「", "」"),
+    ("『", "』"),
+    ("“", "”"),
+    ("‘", "’"),
+)
+
+#: Guillemets symétriques ASCII retirés quand ils entourent toute la forme.
+_SYMMETRIC_WRAPPERS: tuple[str, ...] = ('"', "'")
+
+#: Préfixe quantifié d'un label descriptif générique (`一名阔少`, `两名阔少`,
+#: `几个修士`…) : un quantificateur ou un démonstratif suivi d'un classificateur.
+_GENERIC_QUANTIFIER_RE = re.compile(
+    r"^(?:[一二两俩三四五六七八九十几数十百千万半]|这|那|哪|每|各|某|几|数)\s*"
+    r"(?:名|位|个|群|伙|帮|批|拨|干|员|众)"
+)
+
+#: Suffixes de noms communs de personne (`体操男`, `中年修真者`…) : un label qui
+#: se termine par l'un d'eux et dont le préfixe est un descripteur générique est
+#: retiré des personnages (jalon w002, point 5).
+_GENERIC_PERSON_SUFFIXES: tuple[str, ...] = (
+    "修真者",
+    "修炼者",
+    "修行者",
+    "武者",
+    "修士",
+    "强者",
+    "高手",
+    "少年",
+    "少女",
+    "老者",
+    "老人",
+    "汉子",
+    "妇人",
+    "女子",
+    "男子",
+    "青年",
+    "阔少",
+    "男",
+    "女",
+    "者",
+)
+
+#: Descripteurs qui, accolés à un suffixe générique, forment un label (âge,
+#: apparence, rôle) — jamais un nom propre.
+_GENERIC_DESCRIPTIVE_PREFIXES: frozenset[str] = frozenset(
+    {
+        "中年",
+        "老年",
+        "少年",
+        "青年",
+        "年轻",
+        "年迈",
+        "高大",
+        "瘦小",
+        "矮小",
+        "魁梧",
+        "肥胖",
+        "陌生",
+        "神秘",
+        "黑衣",
+        "白衣",
+        "青衣",
+        "灰衣",
+        "红衣",
+        "锦衣",
+        "光头",
+        "独眼",
+        "独臂",
+        "瘸腿",
+        "英俊",
+        "丑陋",
+        "美丽",
+        "漂亮",
+        "体操",
+        "练武",
+        "习武",
+        "修仙",
+        "富家",
+        "贫穷",
+        "贵族",
+        "平民",
+        "强",
+        "弱",
+    }
+)
+
+#: Labels génériques autonomes (sans préfixe) retirés des personnages.
+_GENERIC_STANDALONE: frozenset[str] = frozenset(
+    {
+        "阔少",
+        "少年",
+        "少女",
+        "老者",
+        "老人",
+        "汉子",
+        "妇人",
+        "女子",
+        "男子",
+        "青年",
+        "修士",
+        "武者",
+    }
+)
+
 
 def strip_segment_id_prefix(form: str) -> str:
     """Retire le préfixe d'identifiant de segment d'une forme extraite.
@@ -207,15 +321,66 @@ def strip_segment_id_prefix(form: str) -> str:
     return _SEGMENT_ID_PREFIX.sub("", form).strip()
 
 
+def normalize_entity_form(form: str) -> str:
+    """Forme d'entité normalisée : préfixe de segment et délimiteurs décoratifs.
+
+    w002 (point 1) : `《X》` et `X` sont la **même** surface. Les bornes
+    décoratives appariées (titres d'œuvre, citations) sont retirées tant qu'il en
+    reste, puis les guillemets symétriques ASCII. Le retrait n'est appliqué que
+    si les deux bornes sont présentes (jamais une forme tronquée), et la forme
+    résultante reste une sous-chaîne du texte source (invariant 3).
+    """
+    text = strip_segment_id_prefix(form)
+    changed = True
+    while changed and len(text) >= 2:
+        changed = False
+        for opener, closer in _DECORATIVE_WRAPPERS:
+            if text.startswith(opener) and text.endswith(closer):
+                text = text[len(opener) : -len(closer)].strip()
+                changed = True
+    while len(text) >= 2 and text[0] == text[-1] and text[0] in _SYMMETRIC_WRAPPERS:
+        text = text[1:-1].strip()
+    return text
+
+
+def is_generic_descriptive_label(form: str, entity_type: EntityType) -> bool:
+    """Vrai si `form` est un label descriptif générique, jamais un personnage.
+
+    w002 (point 5) : la sur-extraction produit des **descriptions** (`一名阔少`,
+    `两名阔少`, `体操男`, `中年修真者`) qui ne sont pas des noms propres. Le
+    filtre est déterministe et borné aux personnages : quantificateur + classi-
+    ficateur, suffixe de nom commun précédé d'un descripteur connu, ou label
+    autonome (`阔少`). Aucun nom propre plausible n'est filtré (la règle ne
+    s'applique qu'aux personnages et exige un marqueur structurel).
+    """
+    if entity_type != EntityType.CHARACTER:
+        return False
+    text = normalize_entity_form(form)
+    if not text:
+        return False
+    if _GENERIC_QUANTIFIER_RE.match(text):
+        return True
+    if text in _GENERIC_STANDALONE:
+        return True
+    for suffix in _GENERIC_PERSON_SUFFIXES:
+        if not text.endswith(suffix) or len(text) <= len(suffix):
+            continue
+        if text[: -len(suffix)] in _GENERIC_DESCRIPTIVE_PREFIXES:
+            return True
+    return False
+
+
 def _canonical_of(canonical_by_key: dict[str, str], form: str) -> str | None:
-    """Forme canonique d'une forme extraite (préfixe d'ID de segment retiré).
+    """Forme canonique d'une forme extraite (préfixe d'ID et bornes retirés).
 
     L'entrée du map préfixe chaque segment par son identifiant ; le modèle peut
     rendre ce préfixe dans une forme d'entité, de fait, de relation ou de
     forme d'appel. Sans retrait, la forme ne serait plus une sous-chaîne du
-    texte source et l'index Aho-Corasick ne la trouverait jamais.
+    texte source et l'index Aho-Corasick ne la trouverait jamais. Les bornes
+    décoratives (`《X》`) sont retirées par la même normalisation que le
+    regroupement (w002) : un fait sur `《X》` rejoint l'entité `X`.
     """
-    return canonical_by_key.get(_compact(strip_segment_id_prefix(form)))
+    return canonical_by_key.get(_compact(normalize_entity_form(form)))
 
 
 def _canonical_index(entities: list[ResolvedEntity]) -> dict[str, str]:
@@ -232,13 +397,24 @@ def _canonical_index(entities: list[ResolvedEntity]) -> dict[str, str]:
     return index
 
 
-def _collect_mentions(extractions: dict[int, ChapterExtraction]) -> list[_Mention]:
+def _collect_mentions(
+    extractions: dict[int, ChapterExtraction],
+    *,
+    stats: dict[str, int] | None = None,
+) -> list[_Mention]:
     mentions: list[_Mention] = []
     for chapter_index in sorted(extractions):
         for ent in extractions[chapter_index].entities:
+            form = normalize_entity_form(ent.form)
+            if not form:
+                continue
+            if is_generic_descriptive_label(form, ent.type):
+                if stats is not None:
+                    stats["generic_labels"] = stats.get("generic_labels", 0) + 1
+                continue
             mentions.append(
                 _Mention(
-                    form=strip_segment_id_prefix(ent.form),
+                    form=form,
                     type=ent.type,
                     chapter=chapter_index,
                     role=ent.role,
@@ -334,7 +510,7 @@ def unfound_forms(work: Work, extractions: dict[int, ChapterExtraction]) -> list
     for chapter_index, extraction in extractions.items():
         text = text_by_chapter.get(chapter_index, "")
         for ent in extraction.entities:
-            form = strip_segment_id_prefix(ent.form)
+            form = normalize_entity_form(ent.form)
             if form and form not in text:
                 unfound.add(form)
     return sorted(unfound)
@@ -649,7 +825,8 @@ async def resolve_entities(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ResolvedEntities:
-    mentions = _collect_mentions(extractions)
+    stats: dict[str, int] = {}
+    mentions = _collect_mentions(extractions, stats=stats)
     groups = group_by_form(mentions)
     # Un seul cache d'extraits pour toute la réduction : chaque surface est
     # scannée une fois dans le corpus, partagée entre variantes, splits et types.
@@ -739,11 +916,13 @@ async def resolve_entities(
                 resolved.append(
                     _resolved_from_group([m for m in group if m.type == t], t, split=split)
                 )
+    resolved = deduplicate_resolved(resolved)
     _apply_alias_links(resolved, extractions)
     # Ordre décroissant de fréquence (stabilité : puis forme canonique).
     resolved.sort(key=lambda e: (-e.frequency, e.canonical_form))
     outcome = ResolvedEntities(resolved)
     outcome.reliquat = len(verdicts.undecided)
+    outcome.filtered_generic = stats.get("generic_labels", 0)
     return outcome
 
 
@@ -790,6 +969,63 @@ def _resolved_from_group(
 
 
 _ROLE_RANK = {"protagonist": 3, "antagonist": 2, "secondary": 1, "mention": 0}
+
+
+def deduplicate_resolved(entities: list[ResolvedEntity]) -> list[ResolvedEntity]:
+    """Dédoublonne les entités résolues et fusionne leurs alias (w002, point 2).
+
+    Deux entités de **même clé compacte et même type** sont la même entité :
+    elles fusionnent (alias, chapitres, fréquence, genre, rôle) au lieu de
+    dériver le même `entity_id` et de s'écraser à la persistance. Les entités de
+    même surface mais de **types distincts** restent séparées ; leur forme
+    canonique reçoit un suffixe de type explicite (`X [place]`) pour que leurs
+    IDs restent distincts — jamais deux identités qui s'écrasent en silence.
+
+    La fusion est déterministe (ordre `-fréquence, forme, type`) : le survivant
+    ne dépend pas de l'ordre d'ingestion.
+    """
+    ordered = sorted(
+        entities, key=lambda e: (-e.frequency, e.canonical_form, e.type.value)
+    )
+    merged: dict[tuple[str, EntityType], ResolvedEntity] = {}
+    out: list[ResolvedEntity] = []
+    for ent in ordered:
+        key = (_compact(ent.canonical_form), ent.type)
+        survivor = merged.get(key)
+        if survivor is None:
+            merged[key] = ent
+            out.append(ent)
+            continue
+        for form, chapters in ent.aliases.items():
+            target = survivor.aliases.setdefault(form, [])
+            for chapter in chapters:
+                if chapter not in target:
+                    target.append(chapter)
+            target.sort()
+        for chapter in ent.chapters:
+            if chapter not in survivor.chapters:
+                survivor.chapters.append(chapter)
+        survivor.chapters.sort()
+        survivor.frequency = len(survivor.chapters)
+        survivor.first_chapter = min(survivor.first_chapter, ent.first_chapter)
+        survivor.revealed_at_chapter = min(
+            survivor.revealed_at_chapter, ent.revealed_at_chapter
+        )
+        if survivor.gender is None:
+            survivor.gender = ent.gender
+            survivor.gender_from_chapter = ent.gender_from_chapter
+        if survivor.role is None:
+            survivor.role = ent.role
+        if survivor.disambiguator is None:
+            survivor.disambiguator = ent.disambiguator
+    canonical_counts: dict[str, int] = {}
+    for ent in out:
+        key = _compact(ent.canonical_form)
+        canonical_counts[key] = canonical_counts.get(key, 0) + 1
+    for ent in out:
+        if canonical_counts[_compact(ent.canonical_form)] > 1:
+            ent.canonical_form = f"{ent.canonical_form} [{ent.type.value}]"
+    return out
 
 
 def _reduce_role(group: list[_Mention]) -> str | None:
@@ -1307,7 +1543,7 @@ async def persist_person_markers(
                 (
                     eid_by_canonical[canonical],
                     "gender",
-                    strip_segment_id_prefix(ent.form),
+                    normalize_entity_form(ent.form),
                     chapter_index,
                     ent.gender,
                     None,

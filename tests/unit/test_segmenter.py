@@ -97,3 +97,40 @@ def test_segment_chapter_raises_on_unbalanced() -> None:
 def test_empty_lines_skipped() -> None:
     chapter = segment_chapter("w001", 1, "第一段\n\n\n第二段")
     assert len(chapter.segments) == 2
+
+
+# --- w002 (4) : typage dialogue/narration et systeme ------------------------
+
+
+def test_type_dialogue_chinese_curly_quotes() -> None:
+    """w002 (4) : les guillemets courbes et crochets chinois sont du dialogue."""
+    assert classify_segment("他说：“你好。”") == SegmentType.DIALOGUE
+    assert classify_segment("「你来了。」他说。") == SegmentType.DIALOGUE
+    assert classify_segment("“你来了。”他说。") == SegmentType.DIALOGUE
+
+
+def test_quoted_term_in_narration_is_not_dialogue() -> None:
+    """w002 (4) : un terme cite au fil d'une narration n'est pas un dialogue."""
+    assert classify_segment("他被称为“剑圣”的称号。") == SegmentType.NARRATION
+    assert classify_segment("江湖人称其为“剑圣”。") == SegmentType.NARRATION
+
+
+def test_long_narration_with_quote_is_not_dialogue() -> None:
+    """w002 (4) : une longue narration qui cite une phrase reste narration."""
+    text = (
+        "他想起父亲说过的那句话：“吃得苦中苦，方为人上人。”于是继续赶路。"
+    )
+    assert classify_segment(text) == SegmentType.NARRATION
+
+
+def test_dialogue_with_leading_quote_after_attribution() -> None:
+    """w002 (4) : une incise d'attribution courte ouvre bien un dialogue."""
+    assert classify_segment("他说：“你好。”") == SegmentType.DIALOGUE
+    assert classify_segment("她低声道，“别动。”") == SegmentType.DIALOGUE
+
+
+def test_system_message_variants() -> None:
+    """w002 (4) : les formules systeme web-novel restent typees `system`."""
+    assert classify_segment("恭喜宿主完成任务，获得一百灵石。") == SegmentType.SYSTEM
+    assert classify_segment("任务完成：击败三名敌人。") == SegmentType.SYSTEM
+
