@@ -170,10 +170,11 @@ def invented_labels(text: str, reference: str) -> list[str]:
     labels: dict[str, str] = {}
     folded_reference = reference.casefold()
     for label in _label_candidates(text):
-        if _is_cjk(label):
-            found = label in reference
-        else:
-            found = label.casefold() in folded_reference
+        found = (
+            label in reference
+            if _is_cjk(label)
+            else label.casefold() in folded_reference
+        )
         if not found:
             labels.setdefault(label, label)
     return sorted(labels, key=lambda item: (-len(item), item))
