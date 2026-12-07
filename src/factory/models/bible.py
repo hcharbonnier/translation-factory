@@ -113,9 +113,10 @@ class TermDecision(BaseModel):
     valid_to_chapter: int | None = None
     version: int = 1
     auteur: str = "nomenclature"  # nomenclature | namer | council | human | inherited
-    # Confiance déclarée par le namer (colonne `term_decisions.confidence`,
-    # migration 0020, plan nommage N5) : `None` pour une décision mécanique, une
-    # correction du conseil ou une édition humaine.
+    # Confiance déclarée par le namer ou le conseil (colonne
+    # `term_decisions.confidence`, migration 0020, plan nommage N5) : `None`
+    # pour une décision mécanique ou une édition humaine. Une correction du
+    # conseil déclare sa confiance comme le namer.
     confidence: float | None = None
     origin_work_id: str | None = None
     origin_ref_id: str | None = None

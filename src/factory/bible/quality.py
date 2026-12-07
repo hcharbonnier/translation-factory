@@ -178,10 +178,16 @@ def _within_range(chapter: int, from_chapter: int | None, to_chapter: int | None
 
 
 def _bare_strategy(strategie: str | None) -> str:
-    """Stratégie nue d'une décision persistée (`namer : keep` → `keep`)."""
+    """Stratégie nue d'une décision persistée (`namer : keep` → `keep`).
+
+    Les corrections du conseil portent le préfixe `council : ` : elles sont
+    reconnues comme les décisions du namer (une conservation reste un `keep`
+    quel que soit l'auteur qui l'a tranchée).
+    """
     value = (strategie or "").strip().lower()
-    if value.startswith("namer : "):
-        value = value[len("namer : ") :].strip()
+    for prefix in ("namer : ", "council : "):
+        if value.startswith(prefix):
+            value = value[len(prefix) :].strip()
     return value
 
 

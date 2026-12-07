@@ -257,9 +257,10 @@ class TermDecision(Base):
     valid_to_chapter: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
     auteur: Mapped[str] = mapped_column(String(32), default="nomenclature")
-    # Confiance déclarée par le namer (migration 0020, plan nommage N5) : `None`
-    # pour une décision mécanique, une correction du conseil ou une édition
-    # humaine — la revue ne route jamais celles-ci sur la confiance.
+    # Confiance déclarée par le namer **ou le conseil** (migration 0020, plan
+    # nommage N5) : `None` pour une décision mécanique ou une édition humaine —
+    # jamais pour une décision `council` (stratégie et confiance exigées par
+    # `prepass.review.persist_corrections`).
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.

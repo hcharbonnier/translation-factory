@@ -18,7 +18,8 @@ def _council_stub(
     """Réponse du conseil pour un lot de points (une décision par point).
 
     Le lot est lu dans la requête : le stub répond pour chaque `entity_id`
-    transmis, comme le ferait le modèle.
+    transmis, comme le ferait le modèle. Chaque décision déclare sa stratégie
+    et sa confiance, exigées par le schéma (traçabilité alignée sur le namer).
     """
     payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
     return json.dumps(
@@ -27,6 +28,8 @@ def _council_stub(
                 {
                     "entity_id": item["entity_id"],
                     "target_form": target_of.get(item["entity_id"], item["entity_id"]),
+                    "strategie": "translate",
+                    "confidence": 0.9,
                     "justification": justification,
                 }
                 for item in payload
@@ -117,7 +120,10 @@ async def test_review_judge_agree_no_council(session, tmp_path) -> None:
         system = body["messages"][0]["content"]
         if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
             calls["council"] += 1
-            return '{"target_form": "X", "justification": "ok"}'
+            return (
+                '{"target_form": "X", "strategie": "translate", '
+                '"confidence": 0.9, "justification": "ok"}'
+            )
         calls["judge"] += 1
         return '{"verdicts": [{"entity_id": "w1.e1", "agree": true}]}'
 
@@ -148,19 +154,21 @@ async def test_review_disagreement_routes_to_council(session, tmp_path) -> None:
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
 
+    eid = entity_id("w1", "甲")
+
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
-            return _council_stub(body, {"w1.e1": "Jia corrige"})
+            return _council_stub(body, {eid: "Jia corrige"})
         return (
-            '{"verdicts": [{"entity_id": "w1.e1", "agree": false, '
+            '{"verdicts": [{"entity_id": "' + eid + '", "agree": false, '
             '"proposed_target_form": "Jia bis", "reason": "ambigu"}]}'
         )
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
     decisions = [_dec("甲", "Jia")]
-    await _seed(session, work, ["w1.e1"])
+    await _seed(session, work, [eid])
     outcome = await review_mod.review_decisions(
         gateway,
         session,
@@ -173,12 +181,127 @@ async def test_review_disagreement_routes_to_council(session, tmp_path) -> None:
     assert len(outcome.corrections) == 1
     assert outcome.corrections[0].target_form == "Jia corrige"
     assert outcome.corrections[0].auteur == "council"
+    assert outcome.corrections[0].strategie == "council : translate"
+    assert outcome.corrections[0].confidence == 0.9
+    assert outcome.corrections[0].valid_from_chapter == 1
     await session.commit()
     rows = (await session.execute(select(TermDecision))).scalars().all()
     assert len(rows) == 1
     assert rows[0].target_form == "Jia corrige"
     assert rows[0].auteur == "council"
     assert rows[0].version == 1
+    assert rows[0].strategie == "council : translate"
+    assert rows[0].confidence == 0.9
+    assert rows[0].valid_from_chapter == 1
+    assert rows[0].valid_to_chapter is None
+    assert rows[0].justification == "choix du conseil"
+    assert rows[0].origin_work_id is None
+    assert rows[0].origin_ref_id is None
+
+
+def test_council_schema_requires_strategy_and_confidence() -> None:
+    """Une décision du conseil sans stratégie ni confiance est invalide au schéma."""
+    import pytest
+    from pydantic import ValidationError
+
+    from factory.models.prepass import CouncilVerdict
+
+    with pytest.raises(ValidationError):
+        CouncilVerdict(entity_id="w1.e1", target_form="Jia")
+    with pytest.raises(ValidationError):
+        CouncilVerdict(entity_id="w1.e1", target_form="Jia", strategie="translate")
+    with pytest.raises(ValidationError):
+        CouncilVerdict(
+            entity_id="w1.e1", target_form="Jia", strategie="translate", confidence=None
+        )
+    # Stratégie hors vocabulaire : refusée, jamais persistée telle quelle.
+    with pytest.raises(ValidationError):
+        CouncilVerdict(
+            entity_id="w1.e1", target_form="Jia", strategie="identity", confidence=0.9
+        )
+    valid = CouncilVerdict(
+        entity_id="w1.e1", target_form="Jia", strategie="translate", confidence=0.9
+    )
+    assert valid.strategie == "translate"
+    assert valid.confidence == 0.9
+
+
+async def test_persist_corrections_rejects_untraced_council(session) -> None:
+    """La persistance refuse une décision council sans stratégie ni confiance."""
+    import pytest
+
+    from factory.models.ir import Work
+    from factory.prepass.review import Correction, persist_corrections
+
+    work = Work(id="w1", title="T")
+    with pytest.raises(ValueError, match="sans stratégie ni confiance"):
+        await persist_corrections(
+            session,
+            work,
+            [Correction(entity_id="w1.e1", target_form="Jia", justification="j", auteur="council")],
+        )
+    with pytest.raises(ValueError, match="sans stratégie ni confiance"):
+        await persist_corrections(
+            session,
+            work,
+            [
+                Correction(
+                    entity_id="w1.e1",
+                    target_form="Jia",
+                    justification="j",
+                    auteur="council",
+                    strategie="council : translate",
+                )
+            ],
+        )
+    # Confiance hors bornes : refusée aussi (défense en profondeur).
+    with pytest.raises(ValueError, match="sans stratégie ni confiance"):
+        await persist_corrections(
+            session,
+            work,
+            [
+                Correction(
+                    entity_id="w1.e1",
+                    target_form="Jia",
+                    justification="j",
+                    auteur="council",
+                    strategie="council : translate",
+                    confidence=1.5,
+                )
+            ],
+        )
+
+
+def test_corrections_for_source_less_verdict_degrades_safely() -> None:
+    """Verdict hors périmètre : jamais de correction council non tracée.
+
+    Sans décision source, aucune stratégie n'est dérivable : une proposition du
+    relecteur est ignorée, une décision du conseil garde sa propre traçabilité
+    (valid_from inconnu, résolu plus tard depuis l'entité en base).
+    """
+    from factory.models.prepass import CouncilVerdict
+    from factory.prepass.review import Arbitration, ReviewVerdict, _corrections_for
+
+    verdict = ReviewVerdict(
+        entity_id="w1.e1",
+        agree=False,
+        proposed_target_form="Jia bis",
+        reason="ambigu",
+    )
+    arbitration = Arbitration(verdict, None, ["désaccord du relecteur"])
+    assert _corrections_for([arbitration], {}) == []
+
+    decided = CouncilVerdict(
+        entity_id="w1.e1",
+        target_form="Jia",
+        strategie="translate",
+        confidence=0.8,
+    )
+    out = _corrections_for([arbitration], {"w1.e1": decided})
+    assert len(out) == 1
+    assert out[0].strategie == "council : translate"
+    assert out[0].confidence == 0.8
+    assert out[0].valid_from_chapter is None, "chapitre résolu depuis l'entité en base"
 
 
 async def test_review_idempotent_no_duplicate_correction(session, tmp_path) -> None:
@@ -330,6 +453,8 @@ async def test_review_parallel_chunks_and_council_keep_order(
                         {
                             "entity_id": item["entity_id"],
                             "target_form": f"C-{item['entity_id'][-4:]}",
+                            "strategie": "translate",
+                            "confidence": 0.9,
                             "justification": "ok",
                         }
                         for item in payload
@@ -1066,6 +1191,8 @@ async def test_review_collision_left_identical_is_justified(session, tmp_path) -
                         {
                             "entity_id": item["entity_id"],
                             "target_form": "Jia",
+                            "strategie": "keep",
+                            "confidence": 0.9,
                             "justification": "Identité délibérée.",
                         }
                         for item in payload
@@ -1371,6 +1498,8 @@ async def test_review_decision_returns_council_but_never_persists(session, tmp_p
                         {
                             "entity_id": item["entity_id"],
                             "target_form": "Jia corrige",
+                            "strategie": "translate",
+                            "confidence": 0.9,
                             "justification": "sens retenu",
                         }
                         for item in payload
@@ -1440,6 +1569,8 @@ async def test_review_decision_collision_uses_full_bible_table(session, tmp_path
                         {
                             "entity_id": item["entity_id"],
                             "target_form": "Yi distinct",
+                            "strategie": "translate",
+                            "confidence": 0.9,
                             "justification": "collision résolue",
                         }
                         for item in payload

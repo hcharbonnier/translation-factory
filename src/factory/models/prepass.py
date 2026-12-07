@@ -192,10 +192,22 @@ class ReviewResult(BaseModel):
     verdicts: list[ReviewVerdict] = Field(default_factory=list)
 
 
-class CouncilDecision(BaseModel):
-    """Décision du conseil (rôle `council`) sur un désaccord de la revue croisée."""
+NamingStrategy = Literal["keep", "translate", "transliterate", "hybrid"]
 
-    target_form: str
+
+class CouncilDecision(BaseModel):
+    """Décision du conseil (rôle `council`) sur un désaccord de la revue croisée.
+
+    Même régime de traçabilité que le namer : le conseil déclare sa stratégie
+    (une valeur de `NamingStrategy`) et sa confiance (0..1), en plus de la forme
+    cible et de la justification. Une décision du conseil sans stratégie ni
+    confiance est invalide au schéma (invariant 2 : une décision n'existe que
+    si elle a été tranchée et tracée).
+    """
+
+    target_form: str = Field(min_length=1)
+    strategie: NamingStrategy
+    confidence: float = Field(ge=0.0, le=1.0)
     justification: str | None = None
 
 
@@ -300,9 +312,6 @@ class SummaryFold(BaseModel):
     """Réduction de résumés (rôle `analyst`) : chapitre → arc → œuvre."""
 
     summary: str
-
-
-NamingStrategy = Literal["keep", "translate", "transliterate", "hybrid"]
 
 
 class NamingDecision(BaseModel):
