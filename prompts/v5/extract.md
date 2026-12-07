@@ -52,7 +52,9 @@ en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__.
    jamais traduites) et
    remarques sur les conventions de dialogue (formules d'appel, niveaux de politesse).
 7. `summary` : résumé du chapitre en 5 à 10 lignes, dans la langue source, factuel,
-   sans interprétation stylistique.
+   sans interprétation stylistique. Le résumé couvre le chapitre **entier**,
+   dernier segment inclus : une relance, une révélation ou un événement de la
+   dernière ligne n'est jamais omis.
 8. `risks` : passages à risque pour la traduction (jeux de mots, poésie, expressions
    idiomatiques, références culturelles, double sens) avec `segment_id` et `note`.
 
@@ -60,7 +62,11 @@ Règles :
 - Ne jamais inventer d'information absente du texte. En particulier : `unknown`
   plutôt qu'un genre deviné ; un champ facultatif reste vide/omis plutôt qu'imaginé.
 - Les alias doivent être des sous-chaînes exactes du texte fourni.
+- Aucun nom propre (personnage, lieu, faction, objet, technique, titre) ne doit
+  apparaître dans le résumé s'il n'est pas employé **littéralement** dans le
+  chapitre : ne forge jamais un label descriptif absent du texte (pas de
+  « 小丑男 » si le texte ne dit que « 小丑 » ou décrit autrement).
 - Langue de sortie : `fact`, `evidence`, `summary` et `note` sont rédigés dans
   la langue source ; les libellés d'énumération (`type`, `role`, `form`,
-  `gender`) restent ceux du schéma.
+  `gender`) restent ceux du schéma. Ne traduis jamais le résumé.
 - Répondre UNIQUEMENT avec le JSON, sans texte autour.

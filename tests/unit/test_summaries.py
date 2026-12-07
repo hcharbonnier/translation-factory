@@ -12,9 +12,20 @@ from factory.db.orm import Summary
 from factory.db.persist import save_work
 from factory.llm.client import LlmTruncatedError
 from factory.llm.roles import ModelsConfig, RoleConfig
-from factory.models.ir import Arc, Chapter, Work
+from factory.models.ir import Arc, Chapter, Segment, Work, source_hash
 from factory.prepass import summaries as summaries_mod
 from tests.helpers import build_stub_gateway, default_models, make_transport, never_called
+
+
+def _segment(chapter_index: int, index: int, text: str) -> Segment:
+    return Segment(
+        id=f"w1.c{chapter_index:04d}.p{index:05d}",
+        chapter_index=chapter_index,
+        index=index,
+        source_text=text,
+        source_hash=source_hash(text),
+        char_count=len(text),
+    )
 
 
 def _work(n_chapters: int = 4) -> Work:
@@ -76,7 +87,7 @@ async def test_arc_summaries_unlimited_keeps_chunk_folds_unlimited(
 
     async def fake_fold(gateway, fold_session, work, label, entries, **kwargs):
         captured.append((kwargs["concurrency"], kwargs["session_factory"]))
-        return "Resume de synthese.", False, 0
+        return "Resume de synthese.", False, 0, False
 
     async def fake_store(*args, **kwargs):
         return None
@@ -465,3 +476,204 @@ async def test_fold_uses_the_given_role(session: AsyncSession, tmp_path: Path) -
         gateway, session, work, prompt_version="v1", model="m", role="summarizer"
     )
     assert roles == ["anthropic/claude-sonnet-4-5"]
+
+
+# --- couverture et ancrage des résumés (w002) ---------------------------------------
+
+
+def test_chapter_source_text_covers_the_last_segment() -> None:
+    """La fenêtre de contrôle est le chapitre entier, dernier segment inclus.
+
+    Régression w002 : le résumé du chapitre 20 s'arrêtait avant le segment final
+    (la relance de fin de chapitre), absent de la couverture.
+    """
+    chapter = Chapter(
+        index=20,
+        segments=[
+            _segment(20, 0, "Chapitre 20"),
+            _segment(20, 1, "Le combat commence."),
+            _segment(20, 2, "Le dernier coup tombe."),
+        ],
+    )
+    text = summaries_mod.chapter_source_text(chapter)
+    assert text.splitlines() == ["Chapitre 20", "Le combat commence.", "Le dernier coup tombe."]
+    assert text.endswith("Le dernier coup tombe.")
+
+
+def test_invented_labels_detects_a_label_absent_from_the_source() -> None:
+    """Un label absent verbatim de la source est signalé ; une forme réelle passe."""
+    source = "李耀遇见了对手。"
+    assert summaries_mod.invented_labels("李耀遇见了「小丑男」。", source) == ["小丑男"]
+    assert summaries_mod.invented_labels("李耀遇见了对手。", source) == []
+
+
+def test_invented_labels_accepts_latin_spelling_variants() -> None:
+    """Les variantes d'écriture d'un nom latin ne sont pas des inventions."""
+    reference = "Le vaisseau de Li Yao et de O'Brien arrive."
+    assert summaries_mod.invented_labels("Li-Yao et OBrien sont là.", reference) == []
+    assert (
+        summaries_mod.invented_labels("Li Yao rencontre Joker ici.", reference)
+        == ["Joker"]
+    )
+
+
+def test_chapter_summary_issues_flags_missing_last_segment() -> None:
+    """Le dernier segment distinctif omis du résumé est une anomalie de couverture."""
+    chapter = Chapter(
+        index=20,
+        segments=[
+            _segment(20, 1, "李耀进入格斗室。"),
+            _segment(20, 2, "最后一击落在胸口。"),
+        ],
+    )
+    partial = "李耀进入格斗室，准备接受三分钟考验。"
+    issue = summaries_mod.chapter_summary_issues("w1", chapter, partial)
+    assert issue is not None
+    assert issue.missing_last_segment is True
+    assert issue.invented == ()
+
+    complete = "李耀进入格斗室。最后一击落在胸口。"
+    assert summaries_mod.chapter_summary_issues("w1", chapter, complete) is None
+
+
+def test_chapter_summary_issues_skips_an_inconclusive_last_segment() -> None:
+    """Un dernier segment sans jeton distinctif ne produit aucun faux signal."""
+    chapter = Chapter(
+        index=1,
+        segments=[_segment(1, 1, "Le calme revient."), _segment(1, 2, "……")],
+    )
+    assert summaries_mod.chapter_summary_issues("w1", chapter, "Le calme revient.") is None
+
+
+async def test_audit_chapter_summaries_reports_unanchored_chapters(
+    session: AsyncSession,
+) -> None:
+    """L'audit déterministe signale un label inventé et un dernier segment omis."""
+    work = Work(
+        id="w1",
+        title="T",
+        chapters=[
+            Chapter(
+                index=20,
+                segments=[
+                    _segment(20, 1, "李耀进入格斗室。"),
+                    _segment(20, 2, "最后一击落在胸口。"),
+                ],
+            )
+        ],
+        arcs=[Arc(index=1, chapter_start=20, chapter_end=20)],
+    )
+    await _store_chapters(session, work)
+    await summaries_mod.store_summary(
+        session,
+        work.id,
+        "chapter",
+        "w1.c0020",
+        "李耀遇见了「小丑男」。",
+    )
+    issues = await summaries_mod.audit_chapter_summaries(session, work)
+    assert len(issues) == 1
+    assert issues[0].ref_id == "w1.c0020"
+    assert issues[0].invented == ("小丑男",)
+    assert issues[0].missing_last_segment is True
+
+
+async def test_fold_repairs_an_invented_label(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Un label inventé par le pliage est réparé (appel distinct, clé propre)."""
+    work = _work(n_chapters=1)
+    await _store_chapters(session, work)
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        if len(bodies) == 1:
+            return json.dumps({"summary": "李耀遇见了「小丑男」。"})
+        return json.dumps({"summary": "李耀遇见了对手。"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert len(bodies) == 2, "label inventé → un appel de réparation"
+    assert "小丑男" in bodies[1]["messages"][1]["content"]
+    assert outcome.unanchored == 0
+    rows = (await session.execute(select(Summary))).scalars().all()
+    assert [r.text for r in rows if r.scope == "arc"] == ["李耀遇见了对手。"]
+
+
+async def test_fold_anchor_repair_is_idempotent(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Le rejeu d'un pliage ancre reutilise nominal et reparation (aucun appel)."""
+    work = _work(n_chapters=1)
+    await _store_chapters(session, work)
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return json.dumps({"summary": "李耀遇见了「小丑男」。"})
+        return json.dumps({"summary": "李耀遇见了对手。"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    first = calls["n"]
+    await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert first == 2
+    assert calls["n"] == first, "nominal et reparation sont caches (cle anchor)"
+
+
+async def test_fold_anchor_repair_truncation_is_not_fatal(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une reparation d'ancrage tronquee garde le nominal et signale (non fatal)."""
+    work = _work(n_chapters=1)
+    await _store_chapters(session, work)
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return json.dumps({"summary": "李耀遇见了「小丑男」。"})
+        raise LlmTruncatedError("réponse d'ancrage tronquée")
+
+    models = ModelsConfig(
+        version=1, roles={"analyst": RoleConfig(model="anthropic/claude-sonnet-4-5")}
+    )
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, models=models
+    )
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.units == 1
+    assert outcome.unanchored == 1
+    rows = (await session.execute(select(Summary))).scalars().all()
+    assert [r.text for r in rows if r.scope == "arc"] == ["李耀遇见了「小丑男」。"]
+    assert calls["n"] == 2
+
+
+async def test_fold_signals_an_invented_label_it_cannot_repair(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une violation persistante est signalée, jamais fatale (invariant 9)."""
+    work = _work(n_chapters=1)
+    await _store_chapters(session, work)
+
+    def handler(model: str, body: dict) -> str:
+        return json.dumps({"summary": "李耀遇见了「小丑男」。"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.units == 1
+    assert outcome.unanchored == 1
+    rows = (await session.execute(select(Summary))).scalars().all()
+    assert [r.text for r in rows if r.scope == "arc"] == ["李耀遇见了「小丑男」。"]

@@ -17,11 +17,24 @@ et le pliage final d'un arc part en boucle de génération jusqu'à la troncatur
 donc **repris par une réparation** (demande resserrée, clé d'idempotence
 propre) puis, en dernier recours, **borné mécaniquement** — jamais laissé tel
 quel, jamais fatal pour le run.
+
+**Couverture et ancrage.** Deux défauts sont contrôlés :
+
+- *couverture* : le texte d'un chapitre est **tous ses segments, dernier
+  inclus** (`chapter_source_text`). Un résumé de chapitre qui ignore le dernier
+  segment (relance ou révélation finale) est signalé (`chapter_summary_issues`) ;
+- *ancrage* : un résumé ne doit pas forger de nom propre absent des textes dont
+  il dérive. Le pliage teste chaque label du résumé contre ses entrées
+  (`invented_labels`) et, sur violation, le **régénère** par une réparation
+  dédiée ; une violation persistante est signalée (`FoldOutcome.unanchored`)
+  sans jamais être fatale (invariant 9). Les résumés restent dans la langue
+  source (spec `prompts/{version}/extract.md`) : aucune traduction ici.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -30,9 +43,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
 from factory.languages import get_profile, truncate_head
-from factory.llm.client import CallPlan, LlmGateway, idempotency_key
+from factory.llm.client import CallPlan, LlmGateway, LlmTruncatedError, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
-from factory.models.ir import Arc, Work
+from factory.models.ir import Arc, Chapter, Segment, Work
 from factory.models.prepass import SummaryFold
 
 # Taille d'un lot de réduction (map-reduce hiérarchique au-delà).
@@ -54,7 +67,11 @@ MAX_SUMMARY_CHARS = 6000
 #: d'idempotence et le cache servirait un résumé produit par un autre prompt
 #: (invariant 6). La version globale (`prompts_version`) reste dans la clé : elle
 #: versionne le reste de la pré-passe.
-FOLD_PROMPT_VERSION = "v2"
+#:
+#: v3 : consigne de couverture (dernier événement fourni inclus) et d'ancrage
+#: (aucun nom propre absent des résumés fournis) — les sorties antérieures ne
+#: doivent pas être resservies.
+FOLD_PROMPT_VERSION = "v3"
 
 # Palier de progression d'un pliage : libellé de l'appel de pliage terminé.
 FoldProgressFn = Callable[[str], Awaitable[None]]
@@ -69,12 +86,186 @@ class FoldOutcome:
     est utilisable mais amputé (invariant 9 : la dégradation est visible).
     `dropped_chars` cumule les caractères amputés par cette borne (A-8) :
     le repli mécanique est mesuré, pas seulement signalé.
+    `unanchored` > 0 : des résumés contenaient encore, après réparation, un
+    nom propre absent de leurs entrées — signalés, jamais fatals.
+    `chapter_issues` > 0 : des résumés de chapitre stockés ont été signalés par
+    l'audit de couverture/ancrage (dernier segment manquant ou label inventé).
     """
 
     units: int
     degraded: int = 0
     dropped_chars: int = 0
+    unanchored: int = 0
+    chapter_issues: int = 0
     summary: str | None = None
+
+
+#: Label CJK : suite de deux idéogrammes ou plus (nom propre ou terme forgé).
+_CJK = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_CJK_LABEL = re.compile(rf"[{_CJK}]{{2,}}")
+
+#: Label CJK délimité (non adjacent à d'autres idéogrammes) : forme courte
+#: exploitable comme nom propre. Les noms noyés dans une phrase continue ne
+#: peuvent pas être isolés sans lexique : ils sont couverts par le guillemetage.
+_CJK_DELIMITED_LABEL = re.compile(rf"(?<![{_CJK}])[{_CJK}]{{2,4}}(?![{_CJK}])")
+
+#: Contenu entre guillemets (droit, typographique, CJK) : label cité.
+_QUOTED_LABEL = re.compile(r"[「『“\"]([^」』”\"\n]{1,40})[」』”\"]")
+
+#: Label latin : mot capitalisé de deux lettres ou plus (nom propre probable).
+_LATIN_LABEL = re.compile(r"(?<![A-Za-zÀ-ÖØ-Þà-öø-ÿ'’-])[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-Þà-öø-ÿ'’-]+")
+
+#: Séparateurs ignorés pour comparer un nom latin à ses variantes d'écriture
+#: (« Li-Yao » / « Li Yao » / « LiYao » ; « O'Brien » / « OBrien »).
+_LATIN_SEPARATORS = re.compile(r"[\s'’\-]")
+
+#: Fin de phrase : une majuscule en tête de phrase n'est pas un signal de nom.
+_SENTENCE_END = ".!?…。！？"
+
+
+@dataclass(frozen=True)
+class SummaryIssues:
+    """Anomalies déterministes d'un résumé de chapitre (couverture + ancrage).
+
+    `invented` : labels du résumé absents verbatim du chapitre source.
+    `missing_last_segment` : le dernier segment du chapitre n'a laissé aucune
+    trace dans le résumé (relance ou révélation finale omise).
+    """
+
+    ref_id: str
+    invented: tuple[str, ...] = ()
+    missing_last_segment: bool = False
+
+    @property
+    def has_issues(self) -> bool:
+        return bool(self.invented) or self.missing_last_segment
+
+
+def _is_cjk(label: str) -> bool:
+    return _CJK_LABEL.fullmatch(label) is not None
+
+
+def _label_candidates(text: str) -> list[str]:
+    """Candidats « nom propre » d'un texte, sans dépendre de la langue cible.
+
+    Trois familles, volontairement conservatrices (un faux label déclencherait
+    une réparation inutile) : contenu guillemeté, runs CJK courts délimités, et
+    mots latins capitalisés hors tête de phrase (la majuscule y est grammaticale).
+    Un nom CJK noyé dans une phrase continue reste indétectable sans lexique :
+    la spec du prompt d'extraction exige déjà qu'aucun label ne soit forgé.
+    """
+    candidates = [match.group(1).strip() for match in _QUOTED_LABEL.finditer(text)]
+    candidates.extend(_CJK_DELIMITED_LABEL.findall(text))
+    for match in _LATIN_LABEL.finditer(text):
+        prefix = text[: match.start()].rstrip()
+        if not prefix or prefix[-1] in _SENTENCE_END:
+            continue
+        candidates.append(match.group(0))
+    return [candidate for candidate in candidates if candidate]
+
+
+def invented_labels(text: str, reference: str) -> list[str]:
+    """Labels de `text` absents de `reference` (ancrage strict, verbatim).
+
+    CJK : présence exacte de la sous-chaîne. Latin : comparaison insensible à la
+    casse et aux séparateurs (`_LATIN_SEPARATORS`), pour ne pas signaler une
+    variante d'écriture d'un nom réellement présent. Retour trié du plus long au
+    plus court (un label composé prime sur ses fragments), dédupliqué.
+    """
+    labels: dict[str, str] = {}
+    normalized_reference = _LATIN_SEPARATORS.sub("", reference.casefold())
+    for label in _label_candidates(text):
+        found = (
+            label in reference
+            if _is_cjk(label)
+            else _LATIN_SEPARATORS.sub("", label.casefold()) in normalized_reference
+        )
+        if not found:
+            labels.setdefault(label, label)
+    return sorted(labels, key=lambda item: (-len(item), item))
+
+
+def _coverage_tokens(text: str) -> set[str]:
+    """Jetons distinctifs d'un segment pour juger sa couverture par un résumé.
+
+    Trigrammes CJK et mots latins de quatre lettres et plus : assez spécifiques
+    pour qu'une simple reprise d'un mot creux ne suffise pas, assez larges pour
+    qu'une reformulation légitime d'un segment couvert ne soit pas signalée.
+    """
+    tokens: set[str] = set()
+    for run in _CJK_LABEL.findall(text):
+        tokens.update(run[index : index + 3] for index in range(len(run) - 2))
+    tokens.update(re.findall(r"[A-Za-zÀ-ÖØ-Þà-öø-ÿ]{4,}", text))
+    return tokens
+
+
+def chapter_segments(chapter: Chapter) -> list[Segment]:
+    """Segments du chapitre dans leur ordre d'index (titre inclus, dernier inclus)."""
+    return sorted(chapter.segments, key=lambda segment: segment.index)
+
+
+def chapter_source_text(chapter: Chapter) -> str:
+    """Texte complet d'un chapitre : **tous** ses segments, dernier inclus.
+
+    Fenêtre d'entrée unique des contrôles de couverture. Toute sélection
+    partielle (`[:-1]`, borne de boucle exclusive) omettrait le dernier segment —
+    précisément le cas du chapitre 20 de w002, dont la relance finale avait
+    disparu du résumé.
+    """
+    return "\n".join(segment.source_text for segment in chapter_segments(chapter))
+
+
+def _missing_last_segment(chapter: Chapter, summary: str) -> bool:
+    """Vrai si le dernier segment porte des jetons distinctifs tous absents.
+
+    Un dernier segment sans jeton distinctif (ponctuation, onomatopée seule) ne
+    permet pas de conclure : il n'est pas signalé.
+    """
+    segments = chapter_segments(chapter)
+    if not segments:
+        return False
+    tokens = _coverage_tokens(segments[-1].source_text)
+    if not tokens:
+        return False
+    return not any(token in summary for token in tokens)
+
+
+def chapter_summary_issues(
+    work_id: str, chapter: Chapter, summary: str
+) -> SummaryIssues | None:
+    """Anomalies d'un résumé de chapitre face à son texte source complet.
+
+    `None` si le résumé est ancré et couvre le dernier segment.
+    """
+    ref_id = f"{work_id}.c{chapter.index:04d}"
+    invented = tuple(invented_labels(summary, chapter_source_text(chapter)))
+    missing = _missing_last_segment(chapter, summary)
+    if not invented and not missing:
+        return None
+    return SummaryIssues(ref_id=ref_id, invented=invented, missing_last_segment=missing)
+
+
+async def audit_chapter_summaries(
+    session: AsyncSession, work: Work
+) -> list[SummaryIssues]:
+    """Audit déterministe des résumés de chapitre stockés (aucun appel LLM).
+
+    Vérifie chaque résumé contre le texte **complet** de son chapitre : labels
+    inventés et couverture du dernier segment. Retourne les anomalies triées par
+    `ref_id` ; un chapitre sans résumé n'est pas signalé ici (absence déjà
+    visible dans les entrées de pliage).
+    """
+    entries = await _latest_summaries(session, work.id, "chapter")
+    by_ref = {ref: text for ref, _version, text in entries}
+    issues: list[SummaryIssues] = []
+    for chapter in sorted(work.chapters, key=lambda item: item.index):
+        summary = by_ref.get(f"{work.id}.c{chapter.index:04d}")
+        if summary is None:
+            continue
+        issue = chapter_summary_issues(work.id, chapter, summary)
+        if issue is not None:
+            issues.append(issue)
+    return issues
 
 
 
@@ -118,7 +309,11 @@ def build_fold_messages(
     Le **budget de sortie** est annoncé : sans plafond, le modèle reproduit les
     résumés au lieu de les condenser (mesuré : 15 710 à 19 593 caractères pour un
     arc de 80 chapitres, w009). `correction` porte la reprise après un résumé
-    hors budget (« ton résumé faisait N caractères »).
+    hors budget (« ton résumé faisait N caractères ») ou après un label inventé.
+
+    Deux gardes sont demandées explicitement : la synthèse couvre **toute** la
+    portion fournie, dernier événement inclus ; elle n'emploie aucun nom propre
+    absent des résumés fournis (ancrage vérifié ensuite dans le code).
     """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
@@ -126,7 +321,10 @@ def build_fold_messages(
         f"Tu rédiges un résumé de synthèse pour un pipeline de traduction d'une œuvre "
         f"en {src} vers {tgt}. À partir des résumés fournis ({label}), produis un résumé "
         "condensé qui conserve les faits marquants, l'évolution des personnages et l'état "
-        "du récit à la fin de la partie couverte. N'invente rien. Condense : ne réécris "
+        "du récit à la fin de la partie couverte. Couvre toute la portion fournie, "
+        "y compris le dernier événement : une relance ou une révélation finale n'est "
+        "jamais omise. N'invente rien et n'emploie aucun nom propre absent des résumés "
+        "fournis : reprends les formes exactes. Condense : ne réécris "
         "pas les événements un par un, ne reprends pas les détails secondaires. "
         f"Le résumé ne doit pas dépasser {budget_chars} caractères. "
         "Réponds dans la même langue que les résumés fournis, UNIQUEMENT en JSON "
@@ -212,6 +410,17 @@ async def store_summary(
     await session.flush()
 
 
+def _anchor_correction(labels: list[str]) -> str:
+    """Correction de réparation : noms propres absents des résumés fournis."""
+    shown = " », « ".join(labels[:10])
+    more = "" if len(labels) <= 10 else f" (+{len(labels) - 10} autres)"
+    return (
+        "Ta réponse précédente contenait des noms propres absents des résumés "
+        f"fournis : « {shown} »{more}. N'emploie aucun nom propre qui ne figure "
+        "pas littéralement dans les résumés fournis ; reprends les formes exactes."
+    )
+
+
 async def _fold_call(
     gateway: LlmGateway,
     session: AsyncSession,
@@ -223,18 +432,22 @@ async def _fold_call(
     key: str,
     role: str,
     thinking: bool | None = None,
-) -> tuple[str, bool, int]:
-    """Un pliage : résumés → résumé condensé. `(texte, dégradé, caractères retirés)`.
+) -> tuple[str, bool, int, bool]:
+    """Un pliage : résumés → résumé condensé.
 
-    Le pliage est **borné** et **réparé** :
+    Retourne `(texte, dégradé, caractères retirés, non ancré)`.
 
-    1. appel nominal (budget annoncé dans le prompt) ;
-    2. si la sortie est tronquée (`LlmTruncatedError`) ou hors budget, **réparation** :
-       même demande, budget resserré et mention de l'échec — c'est un *appel
+    Le pliage est **borné**, **réparé** et **ancré** :
+
+    1. appel nominal (budget et ancrage annoncés dans le prompt) ;
+    2. si la sortie est tronquée (`LlmTruncatedError`), hors budget, ou contient
+       un nom propre absent des entrées, **réparation** : c'est un *appel
        différent*, il porte donc **sa propre clé d'idempotence** (invariant 6) ;
     3. en dernier recours, le résumé est **borné mécaniquement** (`bound_summary`) :
        le pliage reste complet, le résumé est amputé — la dégradation est
-       signalée (`degraded=True`) et comptée dans le bilan de la phase.
+       signalée (`degraded=True`) et comptée dans le bilan de la phase ;
+    4. un label inventé qui résiste à la réparation est **signalé**
+       (`unanchored=True`) sans être fatal : le résumé reste utilisable.
 
     Une troncature qui résiste à la réparation remonte : on ne fabrique pas de
     résumé à partir d'une sortie incomplète (invariant 4).
@@ -243,6 +456,7 @@ async def _fold_call(
     etrangere en attente) ; le commit avant la reparation est volontaire et
     preserve le cache d'idempotence (le nominal commite est reutilise).
     """
+    reference = "\n".join(text for _ref, text in entries)
     nominal = CallPlan(
         role=role,
         messages=build_fold_messages(
@@ -251,8 +465,8 @@ async def _fold_call(
         key=key,
         thinking=thinking,
     )
-    # Réparation : budget resserré + mention de l'échec. Appelé en repli d'une
-    # troncature, puis explicitement si la sortie nominale dépasse le budget.
+    # Réparation budget : budget resserré + mention de l'échec. Appelée en repli
+    # d'une troncature, puis explicitement si la sortie nominale dépasse le budget.
     repair = CallPlan(
         role=role,
         messages=build_fold_messages(
@@ -278,30 +492,62 @@ async def _fold_call(
         replays=[repair],
     )
     summary = decision.summary
-    if len(summary) <= MAX_SUMMARY_CHARS:
-        return summary, False, 0
+    over_budget = len(summary) > MAX_SUMMARY_CHARS
+    invented = invented_labels(summary, reference) if reference else []
+    if not over_budget and not invented:
+        return summary, False, 0, False
 
-    # Hors budget malgre tout : le modele a reproduit au lieu de condenser. On lui
-    # redemande un resume plus court (appel distinct, cle distincte).
+    # Réparation (budget ou ancrage) : appel distinct, clé distincte.
     #
-    # Commit **avant** l'appel de reparation : le resume nominal a deja journalise
+    # Commit **avant** l'appel de réparation : le résumé nominal a déjà journalisé
     # sa ligne `llm_calls` (flush). Garder cette transaction ouverte pendant le
-    # second appel HTTP tiendrait le verrou d'ecriture SQLite (les autres
-    # ecrivains attendent puis echouent en `database is locked`). Le nominal est
+    # second appel HTTP tiendrait le verrou d'écriture SQLite (les autres
+    # écrivains attendent puis échouent en `database is locked`). Le nominal est
     # un appel valide et mis en cache : le committer ne perd rien, la reprise le
-    # reutilise et ne rejoue que la reparation (invariant 6).
+    # réutilise et ne rejoue que la réparation (invariant 6).
     await session.commit()
-    decision, _call = await gateway.complete_resilient(
-        session=session,
-        plan=repair,
-        schema=SummaryFold,
-        prompt_version=prompt_version,
-    )
+    if over_budget:
+        plan = repair
+        decision, _call = await gateway.complete_resilient(
+            session=session,
+            plan=plan,
+            schema=SummaryFold,
+            prompt_version=prompt_version,
+        )
+    else:
+        plan = CallPlan(
+            role=role,
+            messages=build_fold_messages(
+                label,
+                entries,
+                work.source_language,
+                work.target_language,
+                correction=_anchor_correction(invented),
+            ),
+            key=idempotency_key(key, "anchor"),
+            thinking=thinking,
+        )
+        try:
+            decision, _call = await gateway.complete_resilient(
+                session=session,
+                plan=plan,
+                schema=SummaryFold,
+                prompt_version=prompt_version,
+            )
+        except LlmTruncatedError:
+            # Le nominal est utilisable (dans le budget) : une réparation
+            # d'ancrage tronquée ne doit pas faire échouer le pliage. On garde
+            # le nominal et on signale le label non ancré (invariant 9).
+            return summary, False, 0, True
     summary = decision.summary
-    if len(summary) <= MAX_SUMMARY_CHARS:
-        return summary, False, 0
-    bounded, dropped = bound_summary(summary)
-    return bounded, True, dropped
+    over_budget = len(summary) > MAX_SUMMARY_CHARS
+    invented = invented_labels(summary, reference) if reference else []
+    if not over_budget and not invented:
+        return summary, False, 0, False
+    if over_budget:
+        bounded, dropped = bound_summary(summary)
+        return bounded, True, dropped, bool(invented)
+    return summary, False, 0, True
 
 
 async def _fold(
@@ -319,7 +565,7 @@ async def _fold(
     progress: FoldProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = 1,
-) -> tuple[str, int, int]:
+) -> tuple[str, int, int, int]:
     """Réduction d'une liste de résumés (map-reduce par lots de `CHUNK`).
 
     La clé du pliage final est chaînée sur l'empreinte des **entrées réelles**
@@ -330,12 +576,13 @@ async def _fold(
     Les lots d'un même niveau sont indépendants : ils tournent en parallèle
     (`concurrency`, session DB par lot) ; les niveaux restent séquentiels (un
     niveau pliage le précédent). Retourne `(résumé, résumés bornés, caractères
-    retirés)`.
+    retirés, résumés non ancrés)`.
     """
     planned = fold_call_count(len(entries))
     done = 0
     degraded = 0
     dropped_chars = 0
+    unanchored = 0
 
     async def _tick() -> None:
         nonlocal done
@@ -353,7 +600,7 @@ async def _fold(
 
         async def _one(
             indexed: tuple[int, int, list[tuple[str, int, str]]],
-        ) -> tuple[str, int, str, bool, int]:
+        ) -> tuple[str, int, str, bool, int, bool]:
             step_idx, i, chunk = indexed
             digest = _inputs_digest(chunk)
             key = idempotency_key(
@@ -361,7 +608,7 @@ async def _fold(
                 FOLD_PROMPT_VERSION, prompt_version, model,
             )
             async with unit_session(session_factory, session) as s:
-                summary, bounded, dropped = await _fold_call(
+                summary, bounded, dropped, not_anchored = await _fold_call(
                     gateway,
                     s,
                     work,
@@ -376,17 +623,28 @@ async def _fold(
                 # arrêt — la reprise rejoue sans re-générer (invariant 6).
                 await s.commit()
             await _tick()
-            return (f"{key_tag}.s{step_idx}.{i}", 1, summary, bounded, dropped)
+            return (
+                f"{key_tag}.s{step_idx}.{i}",
+                1,
+                summary,
+                bounded,
+                dropped,
+                not_anchored,
+            )
 
         folded = await fan_out(indexed_chunks, _one, limit=unit_limit(session_factory, concurrency))
         degraded += sum(1 for item in folded if item[3])
         dropped_chars += sum(item[4] for item in folded)
-        current = [(ref, version, text) for ref, version, text, _bounded, _dropped in folded]
+        unanchored += sum(1 for item in folded if item[5])
+        current = [
+            (ref, version, text)
+            for ref, version, text, _bounded, _dropped, _not_anchored in folded
+        ]
         step += 1
     key = idempotency_key(
         "prepass-fold", work.id, key_tag, root_digest, FOLD_PROMPT_VERSION, prompt_version, model
     )
-    summary, bounded, dropped = await _fold_call(
+    summary, bounded, dropped, not_anchored = await _fold_call(
         gateway,
         session,
         work,
@@ -399,7 +657,12 @@ async def _fold(
     )
     await session.commit()
     await _tick()
-    return summary, degraded + (1 if bounded else 0), dropped_chars + dropped
+    return (
+        summary,
+        degraded + (1 if bounded else 0),
+        dropped_chars + dropped,
+        unanchored + (1 if not_anchored else 0),
+    )
 
 
 def _arc_entries(
@@ -465,6 +728,10 @@ async def build_arc_summaries(
     """
     chapters = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: (version, text) for ref, version, text in chapters}
+    # Audit déterministe des résumés de chapitre (couverture du dernier segment
+    # et ancrage des labels) : signalé au bilan, sans re-génération ici — leur
+    # production appartient au map, dont le prompt est corrigé séparément.
+    chapter_issues = len(await audit_chapter_summaries(session, work))
     active: list[tuple[Arc, list[tuple[str, int, str]]]] = []
     for arc in work.arcs:
         entries = _arc_entries(work, arc, by_ref)
@@ -476,11 +743,11 @@ async def build_arc_summaries(
         0 if limit <= 0 else max(1, limit // min(limit, max(1, len(active))))
     )
 
-    async def _one(item: tuple[Arc, list[tuple[str, int, str]]]) -> tuple[int, int, int]:
+    async def _one(item: tuple[Arc, list[tuple[str, int, str]]]) -> tuple[int, int, int, int]:
         arc, entries = item
         label = f"l'arc {arc.name or arc.index}, chapitres {arc.chapter_start}-{arc.chapter_end}"
         async with unit_session(session_factory, session) as s:
-            summary, degraded, dropped = await _fold(
+            summary, degraded, dropped, unanchored = await _fold(
                 gateway,
                 s,
                 work,
@@ -497,13 +764,15 @@ async def build_arc_summaries(
             )
             await store_summary(s, work.id, "arc", arc_ref_id(work.id, arc.index), summary)
             await s.commit()
-        return 1, degraded, dropped
+        return 1, degraded, dropped, unanchored
 
     counts = await fan_out(active, _one, limit=limit)
     return FoldOutcome(
-        units=sum(unit for unit, _degraded, _dropped in counts),
-        degraded=sum(degraded for _unit, degraded, _dropped in counts),
-        dropped_chars=sum(dropped for _unit, _degraded, dropped in counts),
+        units=sum(unit for unit, _degraded, _dropped, _unanchored in counts),
+        degraded=sum(degraded for _unit, degraded, _dropped, _unanchored in counts),
+        dropped_chars=sum(dropped for _unit, _degraded, dropped, _unanchored in counts),
+        unanchored=sum(unanchored for _unit, _degraded, _dropped, unanchored in counts),
+        chapter_issues=chapter_issues,
     )
 
 
@@ -528,7 +797,7 @@ async def build_work_summary(
         label = "l'œuvre entière, par chapitres"
     if not entries:
         return FoldOutcome(units=0)
-    summary, degraded, dropped = await _fold(
+    summary, degraded, dropped, unanchored = await _fold(
         gateway,
         session,
         work,
@@ -546,5 +815,9 @@ async def build_work_summary(
     await store_summary(session, work.id, "work", work_ref_id(work.id), summary)
     await session.commit()
     return FoldOutcome(
-        units=1, degraded=degraded, dropped_chars=dropped, summary=summary
+        units=1,
+        degraded=degraded,
+        dropped_chars=dropped,
+        unanchored=unanchored,
+        summary=summary,
     )
