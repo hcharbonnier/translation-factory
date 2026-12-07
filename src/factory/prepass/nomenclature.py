@@ -18,7 +18,7 @@ reste justifiée (stratégie + justification).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -356,11 +356,63 @@ def mechanical_candidates(
     return _dedupe_capped(forms)
 
 
+def disambiguate_collisions(
+    proposals: list[NomenclatureProposal],
+) -> list[NomenclatureProposal]:
+    """Marque **explicitement** les collisions de forme cible (w002, point 3).
+
+    Deux entités distinctes peuvent produire la même forme mécanique (小明 et
+    肖明 → « Xiao Ming »). La forme cible reste **inchangée** : elle est rendue
+    telle quelle dans le prompt de traduction (`context.assembler`) et contrôlée
+    par la QA, donc aucun marquage ne doit y entrer. Le marquage est porté par la
+    `justification`, interne aux décisions et à l'affichage admin (elle n'entre
+    ni dans le prompt de traduction, ni dans le texte exporté).
+
+    Chaque membre du groupe reçoit son rang déterministe (`-fréquence`, puis
+    forme canonique) : l'identité de forme est signalée, jamais silencieuse. Les
+    propositions non tranchées et les formes uniques sont rendues inchangées ;
+    l'ordre d'entrée est préservé.
+    """
+    by_form: dict[str, list[int]] = {}
+    for index, proposal in enumerate(proposals):
+        if proposal.target_form:
+            by_form.setdefault(proposal.target_form, []).append(index)
+    adjusted = list(proposals)
+    for form, indices in sorted(by_form.items()):
+        if len(indices) < 2:
+            continue
+        ordered = sorted(
+            indices,
+            key=lambda i: (
+                -proposals[i].entity.frequency,
+                proposals[i].entity.canonical_form,
+            ),
+        )
+        total = len(ordered)
+        for rank, index in enumerate(ordered, start=1):
+            justification = proposals[index].justification or ""
+            note = (
+                f"collision de forme cible « {form} » : {total} entité(s) la "
+                f"partagent ; marquage interne (rang {rank}/{total})"
+            )
+            separator = " ; " if justification else ""
+            adjusted[index] = replace(
+                proposals[index],
+                justification=f"{justification}{separator}{note}",
+            )
+    return adjusted
+
+
 def build_decisions(
     entities: list[ResolvedEntity], source_language: str = "zh-s"
 ) -> list[NomenclatureProposal]:
-    """Propositions dans l'ordre décroissant de fréquence (entités déjà triées)."""
-    return [decide(e, source_language) for e in entities]
+    """Propositions dans l'ordre décroissant de fréquence (entités déjà triées).
+
+    Les collisions de forme cible sont désambiguïsées par un marquage explicite
+    (`disambiguate_collisions`, w002 point 3) : jamais deux entités distinctes
+    avec la même forme nue.
+    """
+    return disambiguate_collisions([decide(e, source_language) for e in entities])
 
 
 async def persist_decisions(

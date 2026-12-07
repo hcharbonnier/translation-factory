@@ -240,3 +240,52 @@ async def test_mechanical_decision_persists_null_confidence(session: AsyncSessio
     assert rows[0].auteur == "nomenclature"
     assert rows[0].confidence is None
 
+
+# --- w002 (3) : collisions de forme cible -----------------------------------
+
+
+def test_mechanical_collision_is_marked_without_leaking_in_target_form() -> None:
+    """小明 et 肖明 partagent « Xiao Ming » : marquage interne, cible non annotee.
+
+    Le marquage vit dans la `justification` (décisions / admin), jamais dans
+    `target_form` : celui-ci entre tel quel dans le prompt de traduction, la QA
+    et l'export.
+    """
+    entities = [
+        _ent("小明", EntityType.CHARACTER, freq=5),
+        _ent("肖明", EntityType.CHARACTER, freq=2),
+    ]
+    decisions = build_decisions(entities)
+    by_source = {d.entity.canonical_form: d for d in decisions}
+    assert by_source["小明"].target_form == "Xiao Ming"
+    assert by_source["肖明"].target_form == "Xiao Ming"
+    assert "collision de forme cible" in (by_source["小明"].justification or "")
+    assert "collision de forme cible" in (by_source["肖明"].justification or "")
+    for decision in decisions:
+        assert "(" not in decision.target_form
+        assert "#" not in decision.target_form
+
+
+def test_collision_marks_are_order_independent() -> None:
+    """Le rang dépend de la fréquence, jamais de l'ordre d'entrée."""
+    winner = _ent("小明", EntityType.CHARACTER, freq=5)
+    loser = _ent("肖明", EntityType.CHARACTER, freq=2)
+    forward = {
+        d.entity.canonical_form: d.justification for d in build_decisions([winner, loser])
+    }
+    backward = {
+        d.entity.canonical_form: d.justification for d in build_decisions([loser, winner])
+    }
+    assert forward == backward
+    assert "rang 1/2" in (forward["小明"] or "")
+    assert "rang 2/2" in (forward["肖明"] or "")
+
+
+def test_unique_target_forms_are_untouched() -> None:
+    """Aucune collision : les formes mecaniques restent inchangees."""
+    decisions = build_decisions(
+        [_ent("林黛玉", EntityType.CHARACTER), _ent("贾宝玉", EntityType.CHARACTER)]
+    )
+    assert [d.target_form for d in decisions] == ["Lin Daiyu", "Jia Baoyu"]
+
+

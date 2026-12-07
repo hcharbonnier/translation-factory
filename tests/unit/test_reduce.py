@@ -917,3 +917,189 @@ async def test_alias_of_link_dropped_when_unresolved(
     )
     assert resolved[0].alias_of_form is None
     assert resolved[0].alias_of_chapter is None
+
+# --- w002 : normalisation des formes, deduplication, labels generiques --------
+
+
+def test_normalize_entity_form_strips_decorative_wrappers() -> None:
+    """w002 (1) : `《X》`, `「X」`, `"X"` et `X` sont la meme surface."""
+    assert reduce_mod.normalize_entity_form("《青云宗》") == "青云宗"
+    assert reduce_mod.normalize_entity_form("「林黛玉」") == "林黛玉"
+    assert reduce_mod.normalize_entity_form("“林黛玉”") == "林黛玉"
+    assert reduce_mod.normalize_entity_form('"Lin Daiyu"') == "Lin Daiyu"
+    assert reduce_mod.normalize_entity_form("《「林黛玉」》") == "林黛玉"
+    assert reduce_mod.normalize_entity_form("[w1.c0001.p00001] 《青云宗》") == "青云宗"
+    # Forme non appariee : jamais tronquee.
+    assert reduce_mod.normalize_entity_form("《青云宗") == "《青云宗"
+
+
+def test_title_mark_variants_group_together() -> None:
+    """w002 (1) : `《X》` et `X` rejoignent le meme groupe de mentions."""
+    extractions = {
+        1: _ext([ExtractedEntity(form="《青云宗》", type=EntityType.FACTION, role="mention")]),
+        2: _ext([ExtractedEntity(form="青云宗", type=EntityType.FACTION, role="mention")]),
+    }
+    groups = reduce_mod.group_by_form(reduce_mod._collect_mentions(extractions))
+    assert list(groups) == ["青云宗"]
+    assert len(groups["青云宗"]) == 2
+
+
+async def test_title_mark_variants_resolve_to_one_entity(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """w002 (1) : la normalisation est appliquee a la resolution, sans LLM."""
+    gateway = build_stub_gateway(session, never_called(), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([ExtractedEntity(form="《青云宗》", type=EntityType.FACTION, role="mention")]),
+        2: _ext([ExtractedEntity(form="青云宗", type=EntityType.FACTION, role="mention")]),
+    }
+    resolved = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    assert len(resolved) == 1
+    assert resolved[0].canonical_form == "青云宗"
+    assert resolved[0].frequency == 2
+
+
+async def test_fact_with_title_marks_attaches_to_normalized_entity(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """w002 (1) : un fait sur `《X》` rejoint l'entite `X` (pas d'ID orphelin)."""
+    gateway = build_stub_gateway(session, never_called(), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: ChapterExtraction(
+            entities=[_char("林黛玉")],
+            facts=[ExtractedFact(entity="《林黛玉》", fact="soeur cadette")],
+            register_info=RegisterInfo(dominant="martial"),
+            summary="Resume.",
+        )
+    }
+    resolved = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    await reduce_mod.persist_entities(session, work, resolved)
+    await reduce_mod.persist_facts(session, work, extractions, resolved)
+    await session.commit()
+
+    from sqlalchemy import select
+
+    from factory.db.orm import CharacterFact
+
+    facts = (await session.execute(select(CharacterFact))).scalars().all()
+    assert len(facts) == 1
+    assert facts[0].entity_id == reduce_mod.entity_id("w1", "林黛玉")
+
+
+def test_deduplicate_resolved_merges_same_type_aliases() -> None:
+    """w002 (2) : meme cle compacte et meme type -> une entite, alias fusionnes."""
+    first = reduce_mod.ResolvedEntity(
+        canonical_form="Lin Daiyu",
+        type=EntityType.CHARACTER,
+        first_chapter=1,
+        revealed_at_chapter=1,
+        frequency=1,
+        chapters=[1],
+        aliases={"Lin Daiyu": [1]},
+    )
+    second = reduce_mod.ResolvedEntity(
+        canonical_form="LIN DAIYU",
+        type=EntityType.CHARACTER,
+        first_chapter=2,
+        revealed_at_chapter=2,
+        frequency=1,
+        chapters=[2],
+        aliases={"LIN DAIYU": [2]},
+    )
+    merged = reduce_mod.deduplicate_resolved([first, second])
+    assert len(merged) == 1
+    assert set(merged[0].aliases) == {"Lin Daiyu", "LIN DAIYU"}
+    assert merged[0].chapters == [1, 2]
+    assert merged[0].frequency == 2
+
+
+def test_deduplicate_resolved_keeps_disambiguated_homonyms() -> None:
+    """w002 (2) : des homonymes distincts (désambiguïsant versé) ne fusionnent pas."""
+    mendiant = reduce_mod.ResolvedEntity(
+        canonical_form="Han le mendiant",
+        type=EntityType.CHARACTER,
+        first_chapter=1,
+        revealed_at_chapter=1,
+        frequency=1,
+        chapters=[1],
+        aliases={"Han le mendiant": [1]},
+        disambiguator="le mendiant",
+    )
+    empereur = reduce_mod.ResolvedEntity(
+        canonical_form="Han l'empereur",
+        type=EntityType.CHARACTER,
+        first_chapter=2,
+        revealed_at_chapter=2,
+        frequency=1,
+        chapters=[2],
+        aliases={"Han l'empereur": [2]},
+        disambiguator="l'empereur",
+    )
+    merged = reduce_mod.deduplicate_resolved([mendiant, empereur])
+    assert len(merged) == 2
+    assert {e.canonical_form for e in merged} == {"Han le mendiant", "Han l'empereur"}
+
+
+def test_deduplicate_resolved_keeps_distinct_types_separate() -> None:
+    """w002 (2) : deux types sur la meme surface restent distincts, sans marqueur.
+
+    La forme canonique reste une surface reelle (elle entre dans le prompt de
+    traduction et l'export) : aucun suffixe interne n'y est ajoute.
+    """
+    place = reduce_mod.ResolvedEntity(
+        canonical_form="LaCroix",
+        type=EntityType.PLACE,
+        first_chapter=1,
+        revealed_at_chapter=1,
+        frequency=1,
+        chapters=[1],
+        aliases={"LaCroix": [1]},
+    )
+    faction = reduce_mod.ResolvedEntity(
+        canonical_form="LaCroix",
+        type=EntityType.FACTION,
+        first_chapter=2,
+        revealed_at_chapter=2,
+        frequency=1,
+        chapters=[2],
+        aliases={"LaCroix": [2]},
+    )
+    merged = reduce_mod.deduplicate_resolved([place, faction])
+    assert len(merged) == 2
+    assert {e.canonical_form for e in merged} == {"LaCroix"}
+    assert all("[" not in e.canonical_form for e in merged)
+
+
+def test_generic_descriptive_labels_are_recognized() -> None:
+    """w002 (5) : descriptions generiques filtrees, noms propres preserves."""
+    for form in ("一名阔少", "两名阔少", "体操男", "中年修真者", "阔少"):
+        assert reduce_mod.is_generic_descriptive_label(form, EntityType.CHARACTER), form
+    for form in ("林黛玉", "小明", "Xiao Ming", "青云宗", "Han Solo"):
+        assert not reduce_mod.is_generic_descriptive_label(form, EntityType.CHARACTER), form
+    # Le filtre ne s'applique qu'aux personnages.
+    assert not reduce_mod.is_generic_descriptive_label("一名阔少", EntityType.PLACE)
+
+
+async def test_generic_labels_do_not_become_characters(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """w002 (5) : les labels descriptifs sortent de la liste des personnages."""
+    gateway = build_stub_gateway(session, never_called(), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([_char("林黛玉"), _char("一名阔少"), _char("体操男")]),
+    }
+    resolved = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    assert {e.canonical_form for e in resolved} == {"林黛玉"}
+    assert resolved.filtered_generic == 2
