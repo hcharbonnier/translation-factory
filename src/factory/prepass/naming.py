@@ -332,6 +332,7 @@ def _validate_batch(
     translation_policy: dict[str, Any] | None = None,
     stats: dict[str, int] | None = None,
     resolve_collisions: bool = False,
+    existing_forms: set[str] | None = None,
 ) -> list[tuple[ResolvedEntity, Any]]:
     """Validation mécanique d'une réponse du namer (jamais d'entité perdue).
 
@@ -356,6 +357,10 @@ def _validate_batch(
     modifiée). Le namer termine donc toujours sur son périmètre ; la revue
     ciblée route ensuite les collisions au conseil.
 
+    `existing_forms` : formes déjà décidées **hors périmètre** (pour distinguer,
+    dans le marquage, une collision avec une décision existante d'une collision
+    avec une décision du run courant acceptée dans un lot précédent).
+
     La politique `translate` n'est **pas** appliquée ici : la revue route les
     violations ; `meaningful`/`auto` ne contraignent rien.
 
@@ -363,6 +368,7 @@ def _validate_batch(
     """
     by_id = {entity_id(work_id, e.canonical_form): e for e in batch}
     policy = normalize_policy(translation_policy)
+    existing_forms = existing_forms or set()
     seen_forms: set[str] = set()
     validated: list[tuple[ResolvedEntity, Any]] = []
     for decision in result.decisions:
@@ -403,7 +409,7 @@ def _validate_batch(
         if form in seen_forms or form in taken_forms:
             if not resolve_collisions:
                 continue
-            if form in taken_forms and form not in seen_forms:
+            if form in existing_forms and form not in seen_forms:
                 decision = _with_collision_note(
                     decision,
                     f"collision de forme cible « {form} » avec une décision "
@@ -926,6 +932,7 @@ async def rename_entities(
             translation_policy=policy,
             stats=validation_stats,
             resolve_collisions=resolve_collisions,
+            existing_forms=set(retained),
         )
         validated_batches.append(validated)
         taken.update(decision.target_form for _entity, decision in validated)

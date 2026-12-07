@@ -1154,6 +1154,64 @@ async def test_name_delta_entities_resolves_target_collision(
     assert second_run.renamed == 0
 
 
+async def test_name_delta_entities_resolves_collision_across_batches(
+    session: AsyncSession, tmp_path: Path, monkeypatch
+) -> None:
+    """Collision inter-lots : rang global, sans la confondre avec une décision existante."""
+    from factory.prepass import naming as naming_mod
+
+    monkeypatch.setattr(naming_mod, "NAMING_CHUNK", 1)
+    work = _work_zh()
+    await persist.save_work(session, work)
+    first = await _seed_entity(session, "小明", author="delta", type_=EntityType.CHARACTER)
+    second = await _seed_entity(session, "肖明", author="delta", type_=EntityType.CHARACTER)
+    await session.commit()
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "nommeur" in system:
+            payload = json.loads(user)
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": entity["entity_id"],
+                            "strategie": "translate",
+                            "target_form": "Xiao Ming",
+                            "confidence": 0.9,
+                            "justification": "Deux homophones, même forme cible.",
+                        }
+                        for entity in payload["entites_a_trancher"]
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        if "Décisions à relire :\n" in user:
+            return '{"verdicts": []}'
+        if "Points à trancher :\n" in user:
+            return '{"decisions": []}'
+        raise AssertionError(f"appel LLM inattendu : {model}")
+
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, run_id="audit-w1"
+    )
+    result = await rename_mod.name_delta_entities(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+    assert result.renamed == 2
+    assert result.not_renamed == 0
+
+    rows = await _rows_by_entity(session)
+    for eid, rank in ((first, "rang 1/2"), (second, "rang 2/2")):
+        justification = rows[eid][-1].justification
+        assert justification.startswith("Deux homophones, même forme cible.")
+        assert "collision de forme cible" in justification
+        assert rank in justification
+        assert "décision existante" not in justification
+
+
 async def test_name_delta_entities_never_overwrites_existing_decision(
     session: AsyncSession, tmp_path: Path
 ) -> None:
