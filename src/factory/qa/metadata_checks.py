@@ -22,9 +22,6 @@ from factory.models.ir import Segment, SegmentType, source_hash
 from factory.models.qa import DeterministicCheck
 from factory.qa.deterministic import check_numbers
 
-#: Prefixe d'identifiant du segment synthetique (aucun ID reel ne le reprend).
-METADATA_SEGMENT_ID = "metadata.title"
-
 
 def _metadata_window(field: str, source_text: str) -> Window:
     """Fenetre synthetique minimale : un segment `title` porte le texte source."""
@@ -89,7 +86,7 @@ def title_decision(bible: Bible | None, work_title: str) -> TermDecision | None:
         if entity.type is not EntityType.TITLE:
             continue
         decision = decision_by_entity.get(entity.id)
-        if decision is None or not decision.target_form:
+        if decision is None or not decision.target_form.strip():
             continue
         forms = [entity.canonical_form, *aliases_by_entity.get(entity.id, [])]
         if any(compact_form_key(form) == key for form in forms):

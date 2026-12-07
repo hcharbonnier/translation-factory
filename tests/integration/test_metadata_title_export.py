@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from factory.db import persist
 from factory.db.orm import Base
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Entity as EntityRow
@@ -25,6 +26,8 @@ from factory.db.orm import Work as WorkRow
 from factory.db.orm import WorkMetadata as WorkMetadataRow
 from factory.export.epub import build_epub
 from factory.models.ir import source_hash
+from factory.translation.metadata import WorkMetadataResult, translate_work_metadata
+from tests.helpers import default_models
 
 WORK_ID = "wmeta"
 TITLE_SOURCE = "修真四万年"
@@ -153,3 +156,84 @@ async def test_export_falls_back_to_work_metadata_without_bible_decision(
     assert TITLE_WRONG in opf
     assert 'name="factory:title-provenance"' in opf
     assert 'content="work_metadata"' in opf
+
+
+class _FakeGateway:
+    """Passerelle hermétique : rend le titre cible fourni, sans appel réseau."""
+
+    def __init__(self, title: str) -> None:
+        self.title = title
+        self.plans: list[object] = []
+
+    async def complete_resilient(
+        self,
+        *,
+        session: AsyncSession,
+        plan: object,
+        schema: object,
+        prompt_version: str | None = None,
+        **_kwargs: object,
+    ) -> tuple[WorkMetadataResult, None]:
+        self.plans.append(plan)
+        assert schema is WorkMetadataResult
+        return WorkMetadataResult(title=self.title, author="Auteur"), None
+
+
+async def _run_metadata(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    with_bible_title: bool,
+    model_title: str,
+) -> tuple[WorkMetadataResult, str, _FakeGateway]:
+    async with session_factory() as session:
+        await _seed(session, with_bible_title=with_bible_title)
+    gateway = _FakeGateway(model_title)
+    async with session_factory() as session:
+        result = await translate_work_metadata(
+            session,
+            gateway,  # type: ignore[arg-type]
+            default_models(),
+            work_id=WORK_ID,
+            title=TITLE_SOURCE,
+            author="Auteur",
+            source_language="zh-s",
+            target_language="fr",
+        )
+        persisted = (await persist.latest_work_metadata(session, WORK_ID))["title"]
+    return result, persisted.target_text, gateway
+
+
+async def test_metadata_step_uses_bible_decision(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Une décision de bible tranche le titre, même si le modèle produit 4 000."""
+    result, persisted, gateway = await _run_metadata(
+        session_factory, with_bible_title=True, model_title=TITLE_WRONG
+    )
+    assert result.title == TITLE_CORRECT
+    assert persisted == TITLE_CORRECT
+    prompt = gateway.plans[0].messages[1]["content"]  # type: ignore[attr-defined]
+    assert "Décision de bible" in prompt
+    assert TITLE_CORRECT in prompt
+
+
+async def test_metadata_step_falls_back_to_source_on_wrong_quantity(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Sans décision, 4 000 est rejeté : le titre source est persisté."""
+    result, persisted, _gateway = await _run_metadata(
+        session_factory, with_bible_title=False, model_title=TITLE_WRONG
+    )
+    assert result.title == TITLE_SOURCE
+    assert persisted == TITLE_SOURCE
+
+
+async def test_metadata_step_accepts_french_word_quantity(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """`quarante mille` vaut 40 000 : pas de faux négatif, pas de repli."""
+    result, persisted, _gateway = await _run_metadata(
+        session_factory, with_bible_title=False, model_title=TITLE_CORRECT
+    )
+    assert result.title == TITLE_CORRECT
+    assert persisted == TITLE_CORRECT
