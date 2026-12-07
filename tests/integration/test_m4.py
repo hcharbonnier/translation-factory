@@ -26,10 +26,17 @@ from factory.db import persist
 from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import Arc as ArcRow
-from factory.db.orm import AuditFindingRow, Base, Segment, SegmentTerm, TermDecision, Translation
+from factory.db.orm import (
+    AuditFindingRow,
+    Base,
+    QaResult,
+    Segment,
+    SegmentTerm,
+    TermDecision,
+    Translation,
+)
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Entity as EntityRow
-from factory.db.orm import QaResult
 from factory.ingestion import pipeline
 from factory.llm.client import Usage
 from factory.orchestration.errors import AuditIncomplete
@@ -565,12 +572,18 @@ async def test_audit_stage_never_marks_done_with_unresolved_blocking(db_setup) -
         await _break_term_variant(session)
 
     settings = _settings(tmp_path).model_copy(update={"style_audit_enabled": False})
+    build_gateway = _audit_gateway(tmp_path, "Elle parla.")
+
+    async def gateway_factory(run_id: str) -> Any:
+        del run_id
+        return await build_gateway()
+
     ctx = StageContext(
         work_id="w1",
         params={},
         session_factory=factory,
         settings=settings,
-        gateway_factory=_audit_gateway(tmp_path, "Elle parla."),
+        gateway_factory=gateway_factory,
     )
     with pytest.raises(AuditIncomplete, match="écart\\(s\\) blocking"):
         await run_audit_stage(ctx)
