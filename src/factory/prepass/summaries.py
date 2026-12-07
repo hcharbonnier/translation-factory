@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
 from factory.languages import get_profile, truncate_head
-from factory.llm.client import CallPlan, LlmGateway, idempotency_key
+from factory.llm.client import CallPlan, LlmGateway, LlmTruncatedError, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.ir import Arc, Chapter, Segment, Work
 from factory.models.prepass import SummaryFold
@@ -115,6 +115,10 @@ _QUOTED_LABEL = re.compile(r"[「『“\"]([^」』”\"\n]{1,40})[」』”\"]"
 #: Label latin : mot capitalisé de deux lettres ou plus (nom propre probable).
 _LATIN_LABEL = re.compile(r"(?<![A-Za-zÀ-ÖØ-Þà-öø-ÿ'’-])[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-Þà-öø-ÿ'’-]+")
 
+#: Séparateurs ignorés pour comparer un nom latin à ses variantes d'écriture
+#: (« Li-Yao » / « Li Yao » / « LiYao » ; « O'Brien » / « OBrien »).
+_LATIN_SEPARATORS = re.compile(r"[\s'’\-]")
+
 #: Fin de phrase : une majuscule en tête de phrase n'est pas un signal de nom.
 _SENTENCE_END = ".!?…。！？"
 
@@ -164,16 +168,17 @@ def invented_labels(text: str, reference: str) -> list[str]:
     """Labels de `text` absents de `reference` (ancrage strict, verbatim).
 
     CJK : présence exacte de la sous-chaîne. Latin : comparaison insensible à la
-    casse. Retour trié du plus long au plus court (un label composé prime sur
-    ses fragments), dédupliqué.
+    casse et aux séparateurs (`_LATIN_SEPARATORS`), pour ne pas signaler une
+    variante d'écriture d'un nom réellement présent. Retour trié du plus long au
+    plus court (un label composé prime sur ses fragments), dédupliqué.
     """
     labels: dict[str, str] = {}
-    folded_reference = reference.casefold()
+    normalized_reference = _LATIN_SEPARATORS.sub("", reference.casefold())
     for label in _label_candidates(text):
         found = (
             label in reference
             if _is_cjk(label)
-            else label.casefold() in folded_reference
+            else _LATIN_SEPARATORS.sub("", label.casefold()) in normalized_reference
         )
         if not found:
             labels.setdefault(label, label)
@@ -503,6 +508,12 @@ async def _fold_call(
     await session.commit()
     if over_budget:
         plan = repair
+        decision, _call = await gateway.complete_resilient(
+            session=session,
+            plan=plan,
+            schema=SummaryFold,
+            prompt_version=prompt_version,
+        )
     else:
         plan = CallPlan(
             role=role,
@@ -516,12 +527,18 @@ async def _fold_call(
             key=idempotency_key(key, "anchor"),
             thinking=thinking,
         )
-    decision, _call = await gateway.complete_resilient(
-        session=session,
-        plan=plan,
-        schema=SummaryFold,
-        prompt_version=prompt_version,
-    )
+        try:
+            decision, _call = await gateway.complete_resilient(
+                session=session,
+                plan=plan,
+                schema=SummaryFold,
+                prompt_version=prompt_version,
+            )
+        except LlmTruncatedError:
+            # Le nominal est utilisable (dans le budget) : une réparation
+            # d'ancrage tronquée ne doit pas faire échouer le pliage. On garde
+            # le nominal et on signale le label non ancré (invariant 9).
+            return summary, False, 0, True
     summary = decision.summary
     over_budget = len(summary) > MAX_SUMMARY_CHARS
     invented = invented_labels(summary, reference) if reference else []
