@@ -356,6 +356,32 @@ def test_numbers_grouped_omission_still_flagged() -> None:
     assert check.segment_ids == ["s1"]
 
 
+def test_numbers_grouping_does_not_cross_line_breaks() -> None:
+    """Un saut de ligne n'est pas un groupement : `8\\n000` ne vaut pas 8000."""
+    window = _window(_seg("s1", "Il y avait 8 000 soldats."))
+    check = det.check_numbers(window, {"s1": "Il y avait 8\n000 soldats."})
+    assert not check.passed
+    assert check.segment_ids == ["s1"]
+
+
+def test_numbers_approximate_idiom_not_exact_value() -> None:
+    """FP w005 : `万儿八千` (approximatif) n'exige pas la valeur exacte 8000.
+
+    La traduction `huit ou dix mille` (ellipse de `mille`) est légitime ; un
+    nombre exact hors idiome reste contrôlé (contre-exemple).
+    """
+    window = _window(_seg("s1", "怎么着也卖个万儿八千的。"))
+    check = det.check_numbers(window, {"s1": "J'en tire huit ou dix mille."})
+    assert check.passed, check.details
+    check_digits = det.check_numbers(window, {"s1": "8 000 ou 10 000."})
+    assert check_digits.passed, check_digits.details
+    # Contre-exemple : sans le marqueur approximatif, 8000 reste exigé.
+    exact = _window(_seg("s2", "他有八千名士兵。"))
+    check_exact = det.check_numbers(exact, {"s2": "Il avait huit soldats."})
+    assert not check_exact.passed
+    assert check_exact.segment_ids == ["s2"]
+
+
 def test_numbers_model_year_suffix_is_not_a_quantity() -> None:
     """FP w003 : `11款` (millesime/modele) n'est pas la quantite 11."""
     window = _window(_seg("s1", "这是11款新车。"))
