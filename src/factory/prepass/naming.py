@@ -48,6 +48,7 @@ from factory.orchestration.progress import counter, progress_event
 from factory.prepass.nomenclature import (
     MECHANICAL_CANDIDATE_VERSION,
     NomenclatureDecision,
+    collision_rank_note,
     decide,
     mechanical_candidates,
 )
@@ -312,6 +313,15 @@ def _lot_digest(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _with_collision_note(decision: Any, note: str) -> Any:
+    """Ajoute un marquage interne de collision à la justification d'une décision."""
+    justification = (decision.justification or "").strip()
+    separator = " ; " if justification else ""
+    return decision.model_copy(
+        update={"justification": f"{justification}{separator}{note}"}
+    )
+
+
 def _validate_batch(
     work_id: str,
     batch: list[ResolvedEntity],
@@ -321,6 +331,7 @@ def _validate_batch(
     source_language: str = "zh-s",
     translation_policy: dict[str, Any] | None = None,
     stats: dict[str, int] | None = None,
+    resolve_collisions: bool = False,
 ) -> list[tuple[ResolvedEntity, Any]]:
     """Validation mécanique d'une réponse du namer (jamais d'entité perdue).
 
@@ -337,6 +348,13 @@ def _validate_batch(
       l'emporte, les suivantes restent non décidées ;
     - collision avec une forme déjà tranchée (`taken_forms`) : écartée ;
     - `short_form` hors personnage : ignoré.
+
+    `resolve_collisions` (routage automatique des entités `delta`, w003) : une
+    collision n'écarte plus la décision. La forme reste inchangée, la
+    justification porte le rang déterministe (intra-périmètre, calculé après
+    validation) ou la mention d'une décision existante (hors périmètre, jamais
+    modifiée). Le namer termine donc toujours sur son périmètre ; la revue
+    ciblée route ensuite les collisions au conseil.
 
     La politique `translate` n'est **pas** appliquée ici : la revue route les
     violations ; `meaningful`/`auto` ne contraignent rien.
@@ -383,7 +401,14 @@ def _validate_batch(
                 decision = decision.model_copy(update={"target_form": default})
                 form = default
         if form in seen_forms or form in taken_forms:
-            continue
+            if not resolve_collisions:
+                continue
+            if form in taken_forms and form not in seen_forms:
+                decision = _with_collision_note(
+                    decision,
+                    f"collision de forme cible « {form} » avec une décision "
+                    "existante ; marquage interne (décision existante conservée)",
+                )
         seen_forms.add(form)
         validated.append((entity, decision))
     return validated
@@ -448,6 +473,69 @@ async def _persist_naming_decisions(
             )
         )
     await session.flush()
+
+
+def _annotate_collision_ranks(
+    work_id: str,
+    validated_batches: list[list[tuple[ResolvedEntity, Any]]],
+) -> list[list[tuple[ResolvedEntity, Any]]]:
+    """Marque les collisions de forme cible intra-périmètre (w003).
+
+    Le rang est calculé sur l'ensemble du périmètre validé, pas lot par lot :
+    l'ordre est `-fréquence`, puis forme canonique — le même que
+    `nomenclature.disambiguate_collisions`. La forme cible n'est jamais
+    modifiée ; seule la justification porte le marquage interne.
+    """
+    entries: list[tuple[str, int, str, str]] = []
+    for validated in validated_batches:
+        for entity, decision in validated:
+            entries.append(
+                (
+                    entity_id(work_id, entity.canonical_form),
+                    entity.frequency,
+                    entity.canonical_form,
+                    decision.target_form.strip(),
+                )
+            )
+    by_form: dict[str, list[tuple[str, int, str, str]]] = {}
+    for entry in entries:
+        by_form.setdefault(entry[3], []).append(entry)
+    notes: dict[tuple[str, str], str] = {}
+    for form, group in by_form.items():
+        if len(group) < 2:
+            continue
+        ordered = sorted(group, key=lambda item: (-item[1], item[2]))
+        total = len(ordered)
+        for rank, (eid, _frequency, _canonical, _form) in enumerate(ordered, start=1):
+            notes[(eid, form)] = collision_rank_note(form, rank, total)
+    if not notes:
+        return validated_batches
+    annotated: list[list[tuple[ResolvedEntity, Any]]] = []
+    for validated in validated_batches:
+        annotated.append(
+            [
+                (
+                    entity,
+                    _with_collision_note(
+                        decision,
+                        notes[
+                            (
+                                entity_id(work_id, entity.canonical_form),
+                                decision.target_form.strip(),
+                            )
+                        ],
+                    )
+                    if (
+                        entity_id(work_id, entity.canonical_form),
+                        decision.target_form.strip(),
+                    )
+                    in notes
+                    else decision,
+                )
+                for entity, decision in validated
+            ]
+        )
+    return annotated
 
 
 async def _work_summary(session: AsyncSession, work_id: str) -> str | None:
@@ -711,6 +799,7 @@ async def rename_entities(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
     progress_message: str = "re-nommage des décisions identité héritées",
+    resolve_collisions: bool = False,
 ) -> list[NomenclatureDecision]:
     """Re-tranche un périmètre **fixé** (migration N7) : le namer écrit une v+1.
 
@@ -732,6 +821,10 @@ async def rename_entities(
     Dégradation sûre : une entité absente de la réponse, une forme vide, un ID
     inconnu ou une forme en collision **garde sa décision courante** (jamais
     d'entité perdue, jamais de forme vide) — le run suivant la re-sélectionne.
+    `resolve_collisions` (routage delta, w003) : une collision n'écarte plus la
+    décision, elle est conservée et marquée dans sa justification (rang
+    déterministe intra-périmètre, ou décision existante hors périmètre jamais
+    modifiée) ; le namer termine toujours, la revue route au conseil.
     La réponse d'un lot est mise en cache par sa clé (invariant 6) : un re-jeu
     de même contenu re-paie le lot.
 
@@ -822,6 +915,7 @@ async def rename_entities(
     taken = set(retained)
     renamed: list[NomenclatureDecision] = []
     validation_stats: dict[str, int] = {}
+    validated_batches: list[list[tuple[ResolvedEntity, Any]]] = []
     for batch, result in zip(batches, results, strict=True):
         validated = _validate_batch(
             work.id,
@@ -831,11 +925,16 @@ async def rename_entities(
             source_language=work.source_language,
             translation_policy=policy,
             stats=validation_stats,
+            resolve_collisions=resolve_collisions,
         )
+        validated_batches.append(validated)
+        taken.update(decision.target_form for _entity, decision in validated)
+    if resolve_collisions:
+        validated_batches = _annotate_collision_ranks(work.id, validated_batches)
+    for validated in validated_batches:
         lot_decisions = [_decision_row(work, e, d) for e, d in validated]
         await _persist_rename_decisions(session, work, lot_decisions)
         await session.commit()
-        taken.update(d.target_form for d in lot_decisions)
         renamed.extend(lot_decisions)
     return renamed
 

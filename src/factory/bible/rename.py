@@ -348,6 +348,7 @@ async def run_rename(
     checkpoint: Callable[[], Awaitable[None]] | None = None,
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     concurrency: int | None = None,
+    resolve_collisions: bool = False,
 ) -> RenameResult:
     """Re-nommage complet (N7.2–N7.5, N6) : sélection → namer v+1 → revue ciblée → invalidation.
 
@@ -363,6 +364,11 @@ async def run_rename(
     (entités sans décision courante, N6 — le namer écrit leur v1).
     `entity_ids` : borne interne à un sous-ensemble du périmètre (routage delta
     automatique) ; jamais exposé comme option de job.
+    `resolve_collisions` : routage automatique des entités `delta` (w003) —
+    une collision de forme cible n'écarte plus la décision, elle est conservée
+    et marquée en justification (rang déterministe) puis soumise au conseil ;
+    le namer termine toujours sur son périmètre. Jamais activé pour les jobs
+    manuels (comportement historique conservé).
     """
     _validate_scope(scope)
     if concurrency is None:
@@ -479,6 +485,7 @@ async def run_rename(
             session_factory=session_factory,
             concurrency=concurrency,
             progress_message=naming_message,
+            resolve_collisions=resolve_collisions,
         )
         await session.commit()
         result.renamed = len(renamed)
@@ -562,8 +569,12 @@ async def name_delta_entities(
     Idempotence : un re-jeu retrouve zéro entité delta non décidée et
     n'appelle **aucun** modèle. L'invalidation est portée par la boucle d'audit
     (segments `blocking` ciblés) : on ne marque pas ici des chapitres `stale`
-    que l'audit ne re-traduirait pas. Échec explicite (`NamingIncomplete`) si le
-    namer laisse des entités non décidées.
+    que l'audit ne re-traduirait pas. Une collision de forme cible (w003) ne
+    laisse plus l'entité non décidée : elle est conservée, marquée en
+    justification (rang déterministe) et routée au conseil — le namer termine
+    **toujours** sur le périmètre delta. Échec explicite (`NamingIncomplete`)
+    seulement si une entité reste réellement sans décision (forme vide ou
+    réponse muette).
     """
     from factory.prepass.delta import delta_undecided_entity_ids
 
@@ -582,6 +593,7 @@ async def name_delta_entities(
         entity_ids=set(pending),
         checkpoint=checkpoint,
         progress=progress,
+        resolve_collisions=True,
     )
     remaining = await delta_undecided_entity_ids(session, work.id)
     if remaining:

@@ -1064,3 +1064,136 @@ def test_rename_stage_booleans_and_locking() -> None:
     assert STAGE_CONFLICTS["audit"] == frozenset(
         {"ingest", "prepass", "rename", "translate", "audit", "export", "bench", "pipeline"}
     )
+
+
+# ------------------------------------- routage delta : collisions (w003)
+
+
+def _work_zh(text: str = "小明和肖明来了。") -> Work:
+    return Work(
+        id="w1",
+        title="T",
+        source_language="zh-s",
+        target_language="fr",
+        chapters=[Chapter(index=1, segments=[_seg(1, 0, text)])],
+    )
+
+
+async def test_name_delta_entities_resolves_target_collision(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """w003 : une collision de forme cible ne laisse plus d'entité non décidée.
+
+    Le namer rend la même forme pour deux entités distinctes ; avant le
+    correctif la seconde restait non décidée et `NamingIncomplete` interrompait
+    l'audit. Désormais les deux décisions sont conservées, le rang est marqué
+    dans la justification, et la revue route la collision au conseil.
+    """
+    work = _work_zh()
+    await persist.save_work(session, work)
+    first = await _seed_entity(session, "小明", author="delta", type_=EntityType.CHARACTER)
+    second = await _seed_entity(session, "肖明", author="delta", type_=EntityType.CHARACTER)
+    await session.commit()
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "nommeur" in system:
+            payload = json.loads(user)
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": entity["entity_id"],
+                            "strategie": "translate",
+                            "target_form": "Xiao Ming",
+                            "confidence": 0.9,
+                            "justification": "Deux homophones, même forme cible.",
+                        }
+                        for entity in payload["entites_a_trancher"]
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        if "Décisions à relire :\n" in user:
+            return '{"verdicts": []}'
+        if "Points à trancher :\n" in user:
+            return '{"decisions": []}'
+        raise AssertionError(f"appel LLM inattendu : {model}")
+
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, run_id="audit-w1"
+    )
+    result = await rename_mod.name_delta_entities(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+    assert result.selected == 2
+    assert result.renamed == 2
+    assert result.not_renamed == 0
+
+    rows = await _rows_by_entity(session)
+    for eid in (first, second):
+        assert [(r.auteur, r.target_form) for r in rows[eid]] == [("namer", "Xiao Ming")]
+        justification = rows[eid][-1].justification
+        assert "collision de forme cible" in justification
+        assert "rang " in justification
+    ranks = {rows[eid][-1].justification for eid in (first, second)}
+    assert any("rang 1/2" in note for note in ranks)
+    assert any("rang 2/2" in note for note in ranks)
+
+
+async def test_name_delta_entities_never_overwrites_existing_decision(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Collision avec une décision hors périmètre : l'existante reste intacte."""
+    work = _work_zh("Suzhou和Sūzhōu是同一个地方。")
+    await persist.save_work(session, work)
+    existing = await _seed_entity(
+        session, "Suzhou", author="prepass", decided="human"
+    )
+    delta = await _seed_entity(session, "Sūzhōu", author="delta")
+    await session.commit()
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "nommeur" in system:
+            payload = json.loads(user)
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": entity["entity_id"],
+                            "strategie": "translate",
+                            "target_form": "Suzhou",
+                            "confidence": 0.9,
+                            "justification": "Même lieu, forme déjà décidée.",
+                        }
+                        for entity in payload["entites_a_trancher"]
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        if "Décisions à relire :\n" in user:
+            return '{"verdicts": []}'
+        if "Points à trancher :\n" in user:
+            return '{"decisions": []}'
+        raise AssertionError(f"appel LLM inattendu : {model}")
+
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, run_id="audit-w1"
+    )
+    result = await rename_mod.name_delta_entities(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+    assert result.renamed == 1
+
+    rows = await _rows_by_entity(session)
+    assert [(r.auteur, r.target_form) for r in rows[existing]] == [
+        ("human", "Suzhou")
+    ], "la décision existante n'est jamais écrasée"
+    assert rows[delta][-1].auteur == "namer"
+    assert rows[delta][-1].target_form == "Suzhou"
+    assert "avec une décision existante" in rows[delta][-1].justification

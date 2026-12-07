@@ -27,14 +27,18 @@ Sémantique d'écriture (append-only, invariant 9) :
   (déjà vrai par construction) et les lignes `delta` sont écrites en `version`
   1, sans faire avancer le `bible_version` agrégé.
 
-Écart assumé : aucune fusion de variantes (`Han` ⊂ `Hannah` n'est pas une
-variante) — une forme non résolue devient sa propre entité, comme le reliquat
-du pré-passe ; le namer et les outils de fusion arbitrent ensuite.
+Écarts assumés : une fusion de variantes arbitraire n'est pas tentée (`Han` ⊂
+`Hannah` n'est pas une variante). Seule une forme nue reliée à une forme plus
+spécifique par un bord **purement quantifié** (`野马GT` ⊂ `11款野马GT`, w003) est
+fusionnée comme alias ; toute autre contenance (`福特野马GT`, `野马GT赛车`) reste
+deux entités que le namer tranche. Les surfaces décorées (`《X》`) sont
+normalisées à l'entrée, comme dans le pré-passe.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,7 +52,13 @@ from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import Alias, Entity, TermDecision
-from factory.languages import compact_form_key, form_uses_spaces, get_profile
+from factory.languages import (
+    alias_form_word_bounded_anywhere,
+    alias_match_word_bounded,
+    compact_form_key,
+    form_uses_spaces,
+    get_profile,
+)
 from factory.llm.budget import BudgetExceeded
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint
 from factory.llm.parallel import fan_out, unit_limit, unit_session
@@ -59,7 +69,7 @@ from factory.models.prepass import DeltaExtraction
 from factory.models.translation import SceneAnalysis
 from factory.orchestration.errors import JobCanceled
 from factory.prepass.map import MAP_INPUT_VERSION, ProgressFn, _chapter_text
-from factory.prepass.reduce import entity_id, strip_segment_id_prefix
+from factory.prepass.reduce import entity_id, normalize_entity_form
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +100,17 @@ _NON_NAME_FORMS = frozenset(
 
 #: Longueur maximale d'une surface candidate (garde-fou anti-bruit).
 _MAX_FORM_LEN = 120
+
+#: Bord quantifié d'une forme plus spécifique (w003) : millésime, édition,
+#: numéro de modèle (`11款野马GT`, `2011款野马GT`, `三代野马GT`). Seul un bord
+#: fait exclusivement d'un nombre et, éventuellement, d'un classificateur
+#: borné relie une forme nue à une forme plus spécifique ; tout autre ajout
+#: (`福特野马GT`, `野马GT赛车`) est un vrai désaccord de surface que le namer
+#: tranche.
+_QUANTIFIED_EDGE_RE = re.compile(
+    r"^\s*(?:[0-9０-９]+|[一二两俩三四五六七八九十百千万几数])\s*"
+    r"(?:款|年|式|代|型|届|号|期|版|季|批)?\s*$"
+)
 
 
 @dataclass(frozen=True)
@@ -154,8 +175,15 @@ class DeltaPhaseResult:
 
 
 def clean_form(raw: str) -> str | None:
-    """Normalise une surface candidate : `None` si non exploitable."""
-    form = strip_segment_id_prefix(raw or "").strip()
+    """Normalise une surface candidate : `None` si non exploitable.
+
+    Même normalisation de surface que le pré-passe (`normalize_entity_form`) :
+    préfixe d'identifiant de segment et délimiteurs décoratifs (`《X》`, `「X」`,
+    guillemets) retirés. Sans elle, le delta créait une forme canonique
+    `《修真40000年》` distincte de la mention `修真40000年` (w003) : deux
+    entités pour une seule surface, puis collision au nommage.
+    """
+    form = normalize_entity_form(raw or "").strip()
     if not form or form.casefold() in _NON_FORMS:
         return None
     if "\n" in form or len(form) > _MAX_FORM_LEN:
@@ -169,6 +197,69 @@ def clean_form(raw: str) -> str | None:
     if not form_uses_spaces(form) and len(key) < 2:
         return None
     return form
+
+
+def is_quantified_variant(short_key: str, long_key: str) -> bool:
+    """Vrai si `short_key` est une forme nue d'une forme plus spécifique (w003).
+
+    `long_key` doit être `short_key` précédé ou suivi d'un bord **purement
+    quantifié** (`_QUANTIFIED_EDGE_RE`) : `野马GT` ⊂ `11款野马GT` est une
+    variante de surface (millésime), tandis que `福特野马GT` (marque) ou
+    `野马GT赛车` (modèle distinct) restent deux entités que le namer tranche.
+
+    Gardes de sûreté : la forme nue porte au moins une lettre (un nombre seul
+    n'est jamais fusionné), sa clé compacte fait au moins deux caractères, et
+    une forme de script à espaces doit être un **mot entier** de la forme
+    longue (`GT` ⊂ `GTX` n'est pas une variante).
+    """
+    if not short_key or short_key == long_key or len(short_key) < 2:
+        return False
+    if not any(char.isalpha() for char in short_key):
+        return False
+    if len(long_key) <= len(short_key) or short_key not in long_key:
+        return False
+    if long_key.endswith(short_key):
+        extra = long_key[: len(long_key) - len(short_key)]
+    elif long_key.startswith(short_key):
+        extra = long_key[len(short_key) :]
+    else:
+        return False
+    if not extra or _QUANTIFIED_EDGE_RE.match(extra) is None:
+        return False
+    if alias_match_word_bounded(short_key) and not alias_form_word_bounded_anywhere(
+        long_key, short_key
+    ):
+        return False
+    return True
+
+
+def _merge_quantified_groups(
+    groups: dict[str, list[DeltaObservation]],
+) -> dict[str, list[DeltaObservation]]:
+    """Fusionne les groupes reliés par un bord quantifié (union déterministe)."""
+    keys = sorted(groups)
+    parent = {key: key for key in keys}
+
+    def find(key: str) -> str:
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    for index, first in enumerate(keys):
+        for second in keys[index + 1 :]:
+            if not (
+                is_quantified_variant(first, second)
+                or is_quantified_variant(second, first)
+            ):
+                continue
+            root_first, root_second = find(first), find(second)
+            if root_first != root_second:
+                parent[root_first] = root_second
+    merged: dict[str, list[DeltaObservation]] = {}
+    for key in keys:
+        merged.setdefault(find(key), []).extend(groups[key])
+    return merged
 
 
 def _is_foreign_surface(form: str, source_language: str | None) -> bool:
@@ -261,6 +352,11 @@ def candidate_entities(
         if not key or key in known_forms:
             continue
         groups.setdefault(key, []).append(obs)
+    # Quasi-doublons générique/spécifique (w003) : une forme nue reliée à une
+    # forme plus spécifique par un bord quantifié rejoint le même candidat.
+    # Les groupes restent triés par clé, donc le résultat est indépendant de
+    # l'ordre des canaux.
+    groups = _merge_quantified_groups(groups)
     candidates: list[_Candidate] = []
     for key in sorted(groups):
         obs_group = groups[key]
@@ -326,7 +422,10 @@ async def known_form_targets(session: AsyncSession, work_id: str) -> dict[str, l
     ).all()
     targets: dict[str, set[str]] = {}
     for form, eid in (*alias_rows, *canonical_rows):
-        key = compact_form_key(form)
+        # Même normalisation que `clean_form` : une surface historique décorée
+        # (`《X》`) et sa mention nue partagent la clé — un re-jeu sur une bible
+        # créée avant le correctif n'ajoute pas un doublon (w003).
+        key = compact_form_key(normalize_entity_form(form))
         if key:
             targets.setdefault(key, set()).add(eid)
     return {key: sorted(ids) for key, ids in targets.items()}
@@ -335,6 +434,27 @@ async def known_form_targets(session: AsyncSession, work_id: str) -> dict[str, l
 async def known_entity_forms(session: AsyncSession, work_id: str) -> set[str]:
     """Clés compactes de toutes les formes déjà connues (alias + formes canoniques)."""
     return set(await known_form_targets(session, work_id))
+
+
+def known_quantified_target(
+    candidate: _Candidate, targets: dict[str, list[str]]
+) -> str | None:
+    """Entité connue dont le candidat est une variante quantifiée (w003).
+
+    Retourne l'ID unique si exactement une entité connue est reliée au candidat
+    par `is_quantified_variant` (forme nue vs forme millésimée). Un homonyme
+    partagé (plusieurs IDs) reste ambigu : aucun rattachement, le namer tranche.
+    """
+    candidate_key = compact_form_key(candidate.canonical_form)
+    matches: set[str] = set()
+    for key, ids in targets.items():
+        if len(ids) != 1:
+            continue
+        if is_quantified_variant(candidate_key, key) or is_quantified_variant(
+            key, candidate_key
+        ):
+            matches.add(ids[0])
+    return matches.pop() if len(matches) == 1 else None
 
 
 async def delta_undecided_entity_ids(
@@ -394,7 +514,11 @@ async def persist_delta_entities(
     Une surface **exacte** nouvelle dont la clé compacte ne désigne qu'une
     entité connue (ex. `WANG LIN` pour `Wang Lin`) est rattachée à cette entité
     comme alias `delta` : sans cette ligne, la détection exacte ne verrait pas
-    la graphie et la fiche manquerait dans ces fenêtres.
+    la graphie et la fiche manquerait dans ces fenêtres. Une forme nue reliée à
+    une entité connue par un bord quantifié (`野马GT` pour `11款野马GT`, w003)
+    suit la même voie : alias, jamais un doublon d'entité. Les clés connues
+    sont normalisées (`《X》` ≡ `X`), donc un re-jeu sur une bible créée avant
+    le correctif ne recrée pas la forme décorée.
 
     Garde source (defense en profondeur) : une forme candidate sans aucune
     occurrence dans le texte source (surface cible, translitteration,
@@ -417,6 +541,20 @@ async def persist_delta_entities(
         forms = variants.setdefault(ids[0], [])
         if obs.form not in forms:
             forms.append(obs.form)
+    # Quasi-doublon d'une entité **connue** (w003) : la forme découverte
+    # rejoint l'entité existante comme alias daté au lieu de créer un doublon.
+    # Le rattachement est refusé si la clé connue est ambiguë (homonymes).
+    unlinked: list[_Candidate] = []
+    for cand in candidates:
+        linked = known_quantified_target(cand, targets)
+        if linked is None:
+            unlinked.append(cand)
+            continue
+        forms = variants.setdefault(linked, [])
+        for form in cand.forms:
+            if form not in alias_forms and form not in forms:
+                forms.append(form)
+    candidates = unlinked
     if not candidates and not variants:
         return DeltaPersistResult()
     usage = form_usage(
