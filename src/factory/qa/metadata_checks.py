@@ -84,7 +84,7 @@ def title_decision(bible: Bible | None, work_title: str) -> TermDecision | None:
     aliases_by_entity: dict[str, list[str]] = {}
     for alias in bible.aliases:
         aliases_by_entity.setdefault(alias.entity_id, []).append(alias.alias_form)
-    matches: list[tuple[int, int, TermDecision]] = []
+    matches: list[tuple[int, str, TermDecision]] = []
     for entity in bible.entities:
         if entity.type is not EntityType.TITLE:
             continue
