@@ -214,9 +214,33 @@ def _translation_query(work_id: str | None, since: datetime | None) -> Any:
     return stmt.group_by(TranslationRow.status)
 
 
+def _current_final_translation_ids() -> Any:
+    """Ids de la ligne finale **courante** de chaque segment.
+
+    Plusieurs lignes finales d'un meme segment (anomalie historique ou reprise
+    concurrente) ne doivent jamais etre agregees ensemble : la plus recente
+    (tentative puis id) est la seule courante.
+    """
+    ranked = (
+        select(
+            TranslationRow.id.label("id"),
+            func.row_number()
+            .over(
+                partition_by=TranslationRow.segment_id,
+                order_by=(TranslationRow.attempt.desc(), TranslationRow.id.desc()),
+            )
+            .label("rank"),
+        )
+        .where(TranslationRow.status.in_(FINAL_STATUSES))
+        .subquery()
+    )
+    return select(ranked.c.id).where(ranked.c.rank == 1)
+
+
 def _final_translation_query(work_id: str | None, since: datetime | None) -> Any:
     stmt = select(TranslationRow.model, TranslationRow.status, func.count(TranslationRow.id)).where(
-        TranslationRow.status.in_(FINAL_STATUSES)
+        TranslationRow.status.in_(FINAL_STATUSES),
+        TranslationRow.id.in_(_current_final_translation_ids()),
     )
     if work_id:
         stmt = (
@@ -230,8 +254,16 @@ def _final_translation_query(work_id: str | None, since: datetime | None) -> Any
 
 
 def _qa_query(column: Any, work_id: str | None, since: datetime | None) -> Any:
-    stmt = select(column, func.count(QaResultRow.id)).join(
-        TranslationRow, TranslationRow.id == QaResultRow.translation_id
+    stmt = (
+        select(column, func.count(QaResultRow.id))
+        .join(TranslationRow, TranslationRow.id == QaResultRow.translation_id)
+        # Seuls les verdicts de la traduction finale courante sont agrégés :
+        # les QA de lignes `stale` / `superseded` / `draft` décrivent un texte
+        # remplacé et ne doivent jamais gonfler le rapport (constat w007).
+        .where(
+            TranslationRow.status.in_(FINAL_STATUSES),
+            TranslationRow.id.in_(_current_final_translation_ids()),
+        )
     )
     if work_id:
         stmt = (

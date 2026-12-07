@@ -376,6 +376,115 @@ async def test_analytics_volumes_cost_quality_and_jobs(client: httpx.AsyncClient
         assert forbidden not in keys
 
 
+async def test_analytics_qa_excludes_stale_and_superseded(
+    client: httpx.AsyncClient, app
+) -> None:
+    """Les QA de lignes non finales ne gonflent jamais le rapport qualite.
+
+    Constat w007 : les verdicts d'anciennes tentatives (`stale` / `superseded`)
+    etaient agreges avec ceux de la traduction finale courante.
+    """
+    async with app.state.session_factory() as session:
+        session.add(
+            WorkRow(
+                id="w1",
+                title="Alpha",
+                source_language="zh-s",
+                target_language="fr",
+            )
+        )
+        session.add(_chapter("c1", "w1", 1, "flagged", 10))
+        await session.flush()
+        session.add(_segment("s1", "c1", 1))
+        await session.flush()
+        older_final = TranslationRow(
+            segment_id="s1",
+            attempt=2,
+            texte="finale precedente",
+            context_hash="ctx",
+            idempotency_key="t-older-final",
+            model="translator",
+            status="flagged",
+        )
+        current_final = TranslationRow(
+            segment_id="s1",
+            attempt=3,
+            texte="finale courante",
+            context_hash="ctx",
+            idempotency_key="t-current-final",
+            model="translator",
+            status="flagged",
+        )
+        stale = TranslationRow(
+            segment_id="s1",
+            attempt=1,
+            texte="ancienne",
+            context_hash="ctx",
+            idempotency_key="t-stale",
+            model="translator",
+            status="stale",
+        )
+        superseded = TranslationRow(
+            segment_id="s1",
+            attempt=0,
+            texte="supplantee",
+            context_hash="ctx",
+            idempotency_key="t-superseded",
+            model="translator",
+            status="superseded",
+        )
+        session.add_all([older_final, current_final, stale, superseded])
+        await session.flush()
+        session.add_all(
+            [
+                QaResultRow(
+                    translation_id=older_final.id,
+                    kind="deterministic",
+                    checks=[],
+                    verdict="flagged",
+                ),
+                QaResultRow(
+                    translation_id=older_final.id,
+                    kind="judge",
+                    checks={},
+                    verdict="flagged",
+                ),
+                QaResultRow(
+                    translation_id=current_final.id,
+                    kind="deterministic",
+                    checks=[],
+                    verdict="flagged",
+                ),
+                QaResultRow(
+                    translation_id=current_final.id,
+                    kind="judge",
+                    checks={},
+                    verdict="flagged",
+                ),
+                QaResultRow(
+                    translation_id=stale.id,
+                    kind="deterministic",
+                    checks=[],
+                    verdict="flagged",
+                ),
+                QaResultRow(
+                    translation_id=superseded.id,
+                    kind="judge",
+                    checks={},
+                    verdict="flagged",
+                ),
+            ]
+        )
+        await session.commit()
+
+    headers = await login(client, "admin", "admin")
+    response = await client.get("/api/analytics?days=0", headers=headers)
+    assert response.status_code == 200, response.text
+    quality = response.json()["quality"]
+    assert quality["qa"]["total"] == 2
+    assert quality["qa"]["by_kind"] == {"deterministic": 1, "judge": 1}
+
+
 async def test_analytics_work_filter_and_unknown(client: httpx.AsyncClient, app) -> None:
     await _seed(app)
     headers = await login(client, "admin", "admin")

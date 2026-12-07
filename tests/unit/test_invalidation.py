@@ -83,23 +83,33 @@ async def test_no_stale_when_bible_unchanged(db) -> None:
 
 
 async def test_mark_stale_marks_translations(db) -> None:
-    """mark_stale marque les traductions finales comme stale."""
+    """mark_stale marque les traductions finales comme stale et purge leur QA."""
     await _setup(db)
-    from factory.db.orm import Translation
+    from factory.db.orm import QaResult, Translation
 
+    translation_ids: list[int] = []
     async with db() as session:
         for i, (seg_id, _ch) in enumerate([("w1.c0001.p00001", 1), ("w1.c0002.p00001", 2)]):
+            translation = Translation(
+                segment_id=seg_id,
+                attempt=1,
+                texte="traduction",
+                context_hash="hash1",
+                idempotency_key=f"key-{i}",
+                model="m",
+                prompt_version="v1",
+                bible_version=1,
+                status="accepted",
+            )
+            session.add(translation)
+            await session.flush()
+            translation_ids.append(translation.id)
             session.add(
-                Translation(
-                    segment_id=seg_id,
-                    attempt=1,
-                    texte="traduction",
-                    context_hash="hash1",
-                    idempotency_key=f"key-{i}",
-                    model="m",
-                    prompt_version="v1",
-                    bible_version=1,
-                    status="accepted",
+                QaResult(
+                    translation_id=translation.id,
+                    kind="deterministic",
+                    checks=[],
+                    verdict="accepted",
                 )
             )
         await session.commit()
@@ -108,10 +118,18 @@ async def test_mark_stale_marks_translations(db) -> None:
         assert count == 2
 
     async with db() as session:
-        from sqlalchemy import select
+        from sqlalchemy import func, select
 
         rows = (await session.execute(select(Translation))).scalars().all()
         assert all(r.status == "stale" for r in rows)
+        qa_on_stale = (
+            await session.execute(
+                select(func.count(QaResult.id)).where(
+                    QaResult.translation_id.in_(translation_ids)
+                )
+            )
+        ).scalar_one()
+        assert qa_on_stale == 0, "un verdict ne reste jamais rattaché à une ligne stale"
         # W6 : les chapitres passent en `stale` (file de re-traduction visible).
         from factory.db.orm import Chapter
 

@@ -1739,15 +1739,9 @@ async def _translate_window_unit(
     await _sub_emit(sub, "traduction", "finalisation")
     # Une seule ligne courante par segment (invariant 9) : finales **et**
     # brouillons d'un contexte précédent (couture M4, invalidation, reprise,
-    # proposition humaine en attente) sont conservés mais supplantés.
-    await session.execute(
-        update(Translation)
-        .where(
-            Translation.segment_id.in_(window.segment_ids),
-            Translation.status.in_(OPEN_STATUSES),
-        )
-        .values(status="superseded")
-    )
+    # proposition humaine en attente) sont conservés mais supplantés. Leurs
+    # verdicts disparaissent avec le texte qu'ils décrivaient (règle unique).
+    await persist.supersede_open_translations_for_segments(session, window.segment_ids)
     published: dict[str, _AttemptRecord] = dict(repaired_rows)
     # Provenance complète pour la phase de seconde chance différée : l'équivalent
     # `_AttemptRecord` de chaque ligne persistée (clé, modèle, tentative, texte)
@@ -2346,6 +2340,11 @@ async def _run_second_chance_phase(
                         )
                         if superseded.rowcount != 1:
                             continue  # édition concurrente pendant la phase : abandon
+                        # La ligne épinglée est remplacée : son verdict ne décrit
+                        # plus le texte publié (règle unique de cycle de vie).
+                        await persist.delete_qa_for_translations(
+                            sc_session, [candidate.published_row_ids[seg_id]]
+                        )
                         record = published[seg_id]
                         row = await _persist_translation(
                             sc_session,
@@ -3454,6 +3453,32 @@ async def retranslate_segments(
                 await mark_segments_stale(
                     session, work.id, chapter.index, chapter_targets
                 )
+            # La fenêtre republiée remplace sa publication précédente : les QA
+            # de l'ancienne ancre et de ses lignes sœurs (même contexte) ne
+            # décrivent plus le texte final. Les cibles invalidées ont déjà
+            # perdu les leurs ; on purge aussi les lignes sœurs non re-traduites
+            # pour qu'aucune lecture n'agrège un verdict périmé (constat w007).
+            # Sans provenance (`stored_hash is None`), il n'existe pas d'ancienne
+            # publication à purger : les cibles restent couvertes par
+            # `mark_segments_stale` / `supersede_open_translations`.
+            old_window_ids = (
+                (
+                    await session.execute(
+                        select(Translation.id).where(
+                            Translation.segment_id.in_(
+                                [segment.id for segment in window.segments]
+                            ),
+                            Translation.status.in_(FINAL_STATUSES),
+                            Translation.context_hash == stored_hash,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+                if stored_hash is not None
+                else []
+            )
+            await persist.delete_qa_for_translations(session, old_window_ids)
             for seg_id in chapter_targets:
                 texte = window_texts[seg_id]
                 row_model = repair_model if seg_id in repaired else translator_model
