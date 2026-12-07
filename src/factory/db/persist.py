@@ -746,20 +746,77 @@ async def next_attempt(session: AsyncSession, segment_ids: list[str]) -> int:
     return int(current or 0) + 1
 
 
-async def supersede_open_translations(session: AsyncSession, segment_id: str) -> None:
-    """Supplante chaque ligne ouverte d'un segment (finales **et** brouillons).
+async def delete_qa_for_translations(
+    session: AsyncSession, translation_ids: Iterable[int]
+) -> int:
+    """Supprime les `qa_results` rattachés aux traductions remplacées.
+
+    Règle unique de cycle de vie : un verdict ne survit jamais à la ligne qu'il
+    décrivait. Les appelants suppriment les QA **avant** de republier une ligne
+    finale (ou juste après l'avoir supplantée), de sorte que seuls les verdicts
+    de la traduction finale courante restent visibles et agrégés. Les lignes
+    conservées pour la provenance (tentative de seconde chance écartée) gardent
+    leurs QA, exclues des lectures par `qa_rows_for_translation`.
+    """
+    ids = sorted({int(translation_id) for translation_id in translation_ids})
+    if not ids:
+        return 0
+    result = cast(
+        "CursorResult[Any]",
+        await session.execute(
+            delete(QaResultRow).where(QaResultRow.translation_id.in_(ids))
+        ),
+    )
+    return int(result.rowcount or 0)
+
+
+async def supersede_open_translations_for_segments(
+    session: AsyncSession, segment_ids: Iterable[str]
+) -> int:
+    """Supplante les lignes ouvertes d'un ensemble de segments et purge leur QA.
 
     Une seule ligne courante par segment (invariant 9) : les lignes remplacées
-    restent consultables avec `status="superseded"` (provenance intacte).
+    restent consultables avec `status="superseded"` (provenance intacte) mais
+    ne portent plus de verdict — celui-ci décrivait un texte qui n'est plus
+    courant. Retourne le nombre de lignes supplantées.
     """
+    ids = sorted({str(segment_id) for segment_id in segment_ids})
+    if not ids:
+        return 0
+    row_ids = (
+        (
+            await session.execute(
+                select(TranslationRow.id).where(
+                    TranslationRow.segment_id.in_(ids),
+                    TranslationRow.status.in_(OPEN_STATUSES),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not row_ids:
+        return 0
     await session.execute(
         update(TranslationRow)
         .where(
-            TranslationRow.segment_id == segment_id,
+            TranslationRow.id.in_(row_ids),
             TranslationRow.status.in_(OPEN_STATUSES),
         )
         .values(status="superseded")
     )
+    await delete_qa_for_translations(session, row_ids)
+    return len(row_ids)
+
+
+async def supersede_open_translations(session: AsyncSession, segment_id: str) -> int:
+    """Supplante chaque ligne ouverte d'un segment (finales **et** brouillons).
+
+    Une seule ligne courante par segment (invariant 9) : les lignes remplacées
+    restent consultables avec `status="superseded"` (provenance intacte) et
+    perdent leurs `qa_results` (règle unique de cycle de vie).
+    """
+    return await supersede_open_translations_for_segments(session, (segment_id,))
 
 
 async def qa_rows_for_translation(
@@ -786,6 +843,10 @@ async def qa_rows_for_translation(
             .scalars()
             .all()
         )
+    if row.status not in FINAL_STATUSES:
+        # `stale` / `superseded` / `rejected` : le texte n'est plus courant,
+        # son verdict ne doit jamais être présenté comme actuel (constat w007).
+        return []
     # Le chapitre est résolu par sous-requête scalaire : une seule requête par
     # ligne (pas de chargement préalable du segment — N+1 de la fusion V-16).
     chapter_of_row = (
@@ -837,15 +898,28 @@ async def revoke_unevaluated_drafts(session: AsyncSession) -> int:
     judged = select(QaResultRow.translation_id).where(
         QaResultRow.kind == "judge", QaResultRow.translation_id.is_not(None)
     )
-    result = cast(
-        "CursorResult[Any]",
-        await session.execute(
-            update(TranslationRow)
-            .where(TranslationRow.status == "draft", TranslationRow.id.notin_(judged))
-            .values(status="superseded")
-        ),
+    ids = (
+        (
+            await session.execute(
+                select(TranslationRow.id).where(
+                    TranslationRow.status == "draft", TranslationRow.id.notin_(judged)
+                )
+            )
+        )
+        .scalars()
+        .all()
     )
-    return int(result.rowcount or 0)
+    if not ids:
+        return 0
+    await session.execute(
+        update(TranslationRow)
+        .where(TranslationRow.id.in_(ids), TranslationRow.status == "draft")
+        .values(status="superseded")
+    )
+    # Un brouillon révoqué est une proposition remplacée : sa QA ne doit pas
+    # rester agrégée (règle unique de cycle de vie).
+    await delete_qa_for_translations(session, ids)
+    return len(ids)
 
 
 def _add_chapter(session: AsyncSession, work: WorkIR, chapter: Chapter) -> None:

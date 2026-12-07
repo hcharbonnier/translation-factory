@@ -230,8 +230,13 @@ def _final_translation_query(work_id: str | None, since: datetime | None) -> Any
 
 
 def _qa_query(column: Any, work_id: str | None, since: datetime | None) -> Any:
-    stmt = select(column, func.count(QaResultRow.id)).join(
-        TranslationRow, TranslationRow.id == QaResultRow.translation_id
+    stmt = (
+        select(column, func.count(QaResultRow.id))
+        .join(TranslationRow, TranslationRow.id == QaResultRow.translation_id)
+        # Seuls les verdicts de la traduction finale courante sont agrégés :
+        # les QA de lignes `stale` / `superseded` / `draft` décrivent un texte
+        # remplacé et ne doivent jamais gonfler le rapport (constat w007).
+        .where(TranslationRow.status.in_(FINAL_STATUSES))
     )
     if work_id:
         stmt = (

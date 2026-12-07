@@ -592,9 +592,90 @@ async def test_retranslate_goal_follows_known_defects(
     assert row_goals == ["reformulate"]
 
 
-async def test_rejudge_failure_preserves_previous_qa(
+async def test_retranslate_purges_old_window_qa_and_keeps_final_pair(
     file_engine, tmp_path: Path
 ) -> None:
+    """Reparation ciblee : les QA de l'ancienne publication de fenetre
+    disparaissent, la nouvelle paire est ancree sur la ligne finale courante.
+
+    Constat w007 : l'ancre de fenetre (premier segment, hors cibles) gardait la
+    QA de l'ancienne tentative ; les segments non re-traduits continuaient de la
+    resoudre et le rapport agregeait un verdict perime.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        chapter = work.chapters[0]
+        anchor = chapter.segments[0].id
+        target = next(s.id for s in chapter.segments if s.id != anchor)
+        old_anchor = (
+            await session.execute(
+                select(Translation).where(
+                    Translation.segment_id == anchor,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalars().one()
+        old_qa_ids = {
+            row.id
+            for row in (
+                await session.execute(
+                    select(QaResult).where(QaResult.translation_id == old_anchor.id)
+                )
+            ).scalars()
+        }
+        assert old_qa_ids, "la fenetre initiale porte une paire QA"
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="retranslate-w1"
+        )
+        await translation_pipeline.retranslate_segments(
+            session,
+            session_factory,
+            work,
+            gateway,
+            _settings(),
+            default_models(),
+            [target],
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        remaining_old = (
+            await session.execute(select(QaResult.id).where(QaResult.id.in_(old_qa_ids)))
+        ).scalars().all()
+        assert remaining_old == [], "aucune QA de l'ancienne publication ne survit"
+
+        new_final = (
+            await session.execute(
+                select(Translation).where(
+                    Translation.segment_id == target,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalars().one()
+        new_qa = (
+            await session.execute(
+                select(QaResult).where(QaResult.translation_id == new_final.id)
+            )
+        ).scalars().all()
+        assert {row.kind for row in new_qa} == {"deterministic", "judge"}
+
+
+
     """Un echec du juge ne supprime pas les paires QA precedentes.
 
     Le remplacement des paires du chapitre est une seule transaction, apres
@@ -3467,6 +3548,10 @@ async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
     kinds = sorted(q.kind for q in anchor_qa)
     assert kinds == ["deterministic", "judge"], "une seule paire QA par ligne et par nature"
     assert all(q.verdict == "accepted" for q in anchor_qa), "le verdict décrit le texte courant"
+    superseded_ids = {t.id for t in rows if t.status == "superseded"}
+    assert not [q for q in qa_rows if q.translation_id in superseded_ids], (
+        "une tentative supplantée par la seconde chance ne conserve pas de verdict"
+    )
 
 
 def _disagreement_handler(*, silent_confidence: float = 0.3):

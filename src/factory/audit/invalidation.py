@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
@@ -43,7 +43,7 @@ from factory.context.continuity import (
 )
 from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
-from factory.db.orm import QaResult, Segment, Translation
+from factory.db.orm import Segment, Translation
 from factory.db.orm import Work as WorkRow
 from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible
@@ -236,10 +236,10 @@ async def find_stale_chapters(
 async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index: int) -> int:
     """Marque les traductions finales d'un chapitre comme `stale` (sans commit)."""
     chapter_id = f"{work_id}.c{chapter_index:04d}"
-    n = (
+    stale_ids = (
         (
             await session.execute(
-                select(func.count(Translation.id)).where(
+                select(Translation.id).where(
                     Translation.status.in_(FINAL_STATUSES),
                     Translation.segment_id.in_(
                         select(Segment.id).where(Segment.chapter_id == chapter_id)
@@ -247,19 +247,22 @@ async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index
                 )
             )
         )
-        .scalar_one()
+        .scalars()
+        .all()
     )
+    n = len(stale_ids)
     if n:
         await session.execute(
             update(Translation)
             .where(
+                Translation.id.in_(stale_ids),
                 Translation.status.in_(FINAL_STATUSES),
-                Translation.segment_id.in_(
-                    select(Segment.id).where(Segment.chapter_id == chapter_id)
-                ),
             )
             .values(status="stale")
         )
+        # Un verdict ne reste jamais rattaché à une ligne invalidée : le texte
+        # qu'il décrivait n'est plus courant (règle unique, constat w007).
+        await persist.delete_qa_for_translations(session, stale_ids)
         # W6 : le compteur de chapitres reflete la file de re-traduction.
         await session.execute(
             update(ChapterRow).where(ChapterRow.id == chapter_id).values(status="stale")
@@ -277,17 +280,19 @@ async def _mark_chapters_stale_chunk(
     """
     chapter_ids = [f"{work_id}.c{int(ci):04d}" for ci in chapter_indices]
     target_segments = select(Segment.id).where(Segment.chapter_id.in_(chapter_ids))
-    n = (
+    stale_ids = (
         (
             await session.execute(
-                select(func.count(Translation.id)).where(
+                select(Translation.id).where(
                     Translation.status.in_(FINAL_STATUSES),
                     Translation.segment_id.in_(target_segments),
                 )
             )
         )
-        .scalar_one()
+        .scalars()
+        .all()
     )
+    n = len(stale_ids)
     if n:
         # Chapitres a marquer : calcules **avant** l'UPDATE des traductions
         # (apres, plus aucune ligne n'est finale).
@@ -309,11 +314,13 @@ async def _mark_chapters_stale_chunk(
         await session.execute(
             update(Translation)
             .where(
+                Translation.id.in_(stale_ids),
                 Translation.status.in_(FINAL_STATUSES),
-                Translation.segment_id.in_(target_segments),
             )
             .values(status="stale")
         )
+        # Les verdicts des lignes invalidées ne décrivent plus le texte courant.
+        await persist.delete_qa_for_translations(session, stale_ids)
         # Seuls les chapitres qui avaient des lignes finales passent `stale`
         # (meme semantique que la boucle historique, sans faux marquage).
         await session.execute(
@@ -417,9 +424,7 @@ async def mark_segments_stale(
     )
     # Le verdict attaché à une ligne remplacée n'a plus de texte courant :
     # le supprimer évite une QA orpheline sur une traduction `stale`.
-    await session.execute(
-        delete(QaResult).where(QaResult.translation_id.in_(stale_ids))
-    )
+    await persist.delete_qa_for_translations(session, stale_ids)
     await session.execute(
         update(ChapterRow).where(ChapterRow.id == chapter_id).values(status="stale")
     )
