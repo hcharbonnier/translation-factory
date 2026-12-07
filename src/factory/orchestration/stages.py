@@ -23,7 +23,7 @@ from factory.llm.artifacts import artifact_id
 from factory.llm.client import LlmGateway, role_usage
 from factory.llm.config_store import effective_models
 from factory.llm.roles import SECOND_CHANCE_ROLE, ModelsConfig
-from factory.orchestration.errors import JobCanceled
+from factory.orchestration.errors import AuditIncomplete, JobCanceled
 from factory.orchestration.guards import ModelDriftGuard
 from factory.orchestration.progress import counter, progress_event
 
@@ -756,7 +756,9 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
     `audit_max_rounds`, arrêt si les écarts ne baissent plus). Les rondes sont
     persistées dans `audit_findings`. Progression fine (W6) : un palier par
     chapitre pour les contrôles, phase `tu/vous`, puis une phase par ronde de
-    correction.
+    correction. Un écart `blocking` encore présent en fin de boucle lève
+    `AuditIncomplete` : le job échoue explicitement au lieu d'être marqué
+    `done` avec un audit non concluant (constat w002).
     """
     from factory.audit import closed_loop
 
@@ -806,6 +808,16 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
             job_id=ctx.job_id,
         )
         await session.commit()
+    # Un job d'audit ne peut pas être `done` avec des écarts `blocking` non
+    # résolus (constat w002) : la boucle bornée a fait ce qu'elle pouvait
+    # (invalidation ciblée, re-traduction, ré-audit) ; l'état final est un échec
+    # explicite, jamais un `done` trompeur. Les warnings restent rapportés.
+    if result.unresolved_findings:
+        raise AuditIncomplete(
+            f"audit incomplet : {result.unresolved_findings} écart(s) blocking "
+            f"non résolu(s), {len(result.unresolved)} segment(s) ciblé(s), "
+            f"{result.rounds} ronde(s), arrêt « {result.stop_reason} »"
+        )
     # Empreinte des entrées **après** la boucle : la correction change les
     # traductions, donc l'état sur lequel l'audit s'est conclu. Une exécution
     # suivante sur ce même état saute l'étape (`_work_inputs_stamp`).

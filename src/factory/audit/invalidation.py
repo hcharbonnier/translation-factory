@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
@@ -43,7 +43,7 @@ from factory.context.continuity import (
 )
 from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
-from factory.db.orm import Segment, Translation
+from factory.db.orm import QaResult, Segment, Translation
 from factory.db.orm import Work as WorkRow
 from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible
@@ -384,30 +384,41 @@ async def mark_segments_stale(
     et re-traduirait bien plus que les écarts constatés. Le chapitre passe en
     `stale` pour refléter la file, `sync_chapter_status` le refixe après
     publication.
+
+    Les `qa_results` des lignes invalidées sont supprimés : un verdict ne doit
+    jamais rester rattaché à une traduction `stale` (constat w002 : 42 lignes).
+    La re-traduction republie une paire QA sur la nouvelle ligne finale ; les
+    autres segments de la fenêtre la résolvent par `context_hash`
+    (`persist.qa_rows_for_translation`).
     """
     targets = sorted({str(segment_id) for segment_id in segment_ids})
     if not targets:
         return 0
     chapter_id = f"{work_id}.c{chapter_index:04d}"
-    count = int(
+    stale_ids = (
         (
             await session.execute(
-                select(func.count(Translation.id)).where(
+                select(Translation.id).where(
                     Translation.status.in_(FINAL_STATUSES),
                     Translation.segment_id.in_(targets),
                 )
             )
-        ).scalar_one()
+        )
+        .scalars()
+        .all()
     )
+    count = len(stale_ids)
     if not count:
         return 0
     await session.execute(
         update(Translation)
-        .where(
-            Translation.status.in_(FINAL_STATUSES),
-            Translation.segment_id.in_(targets),
-        )
+        .where(Translation.id.in_(stale_ids))
         .values(status="stale")
+    )
+    # Le verdict attaché à une ligne remplacée n'a plus de texte courant :
+    # le supprimer évite une QA orpheline sur une traduction `stale`.
+    await session.execute(
+        delete(QaResult).where(QaResult.translation_id.in_(stale_ids))
     )
     await session.execute(
         update(ChapterRow).where(ChapterRow.id == chapter_id).values(status="stale")

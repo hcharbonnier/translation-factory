@@ -25,6 +25,7 @@ from factory.db import persist
 from factory.db.engine import session_scope
 from factory.llm.budget import BudgetExceeded
 from factory.llm.config_store import effective_models, effective_settings
+from factory.orchestration.errors import AuditIncomplete
 from factory.prepass.delta import DeltaObservation, DeltaPhaseResult, run_delta_phase
 from factory.temporal.deps import get_deps
 from factory.translation.pipeline import ChapterResult, translate_chapter
@@ -35,7 +36,7 @@ RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     backoff_coefficient=2.0,
     maximum_interval=timedelta(seconds=30),
-    non_retryable_error_types=[BudgetExceeded.__name__],
+    non_retryable_error_types=[BudgetExceeded.__name__, AuditIncomplete.__name__],
 )
 
 #: Le balayage delta enchaîne un appel `extractor` par chapitre du lot —
@@ -109,6 +110,14 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
             _gateway,
         )
         findings = loop.findings
+        # Même règle que l'étape webui : jamais un run `done` avec des écarts
+        # `blocking` non résolus. Erreur non réessayable (état déterministe).
+        if loop.unresolved_findings:
+            raise AuditIncomplete(
+                f"audit incomplet : {loop.unresolved_findings} écart(s) blocking "
+                f"non résolu(s), {len(loop.unresolved)} segment(s) ciblé(s), "
+                f"{loop.rounds} ronde(s), arrêt « {loop.stop_reason} »"
+            )
         return AuditSummary(
             work_id=work_id,
             total_findings=len(findings),

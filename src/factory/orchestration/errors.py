@@ -13,4 +13,14 @@ class JobCanceled(Exception):
     """Arrêt demandé : le job est annulé, l'unité en cours n'est pas coupée."""
 
 
-__all__ = ["JobCanceled"]
+class AuditIncomplete(Exception):
+    """Audit terminé mais des écarts `blocking` restent non résolus.
+
+    Un job d'audit ne doit jamais être marqué `done` dans cet état (constat
+    w002 : 105 écarts `blocking` restants sur un job `done`). L'exception rend
+    l'état final explicite (`failed`) et empêche l'enchaînement silencieux vers
+    l'export.
+    """
+
+
+__all__ = ["AuditIncomplete", "JobCanceled"]

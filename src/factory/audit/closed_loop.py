@@ -11,7 +11,11 @@ le nombre d'écarts `blocking` ne baisse plus.
 Chaque ronde est persistée dans `audit_findings` (`round`, `kind`,
 `segment_id`, `status`) : `reported` (warning, jamais réécrit), `repaired`
 (absent de la ronde suivante), `remaining` (toujours présent à la fin de la
-boucle). Append-only, invariant 9.
+boucle). Append-only, invariant 9. **Une finding n'est écrite qu'une fois** :
+la clé stable `(kind, entity_id, segment_id)` déduplique les rondes successives
+— `round` garde la première détection, `status` porte le devenir final. Sans
+cette déduplication, une même finding présente en ronde 0 et 1 était comptée
+deux fois (constat w002 : 428 lignes pour 214 findings).
 
 Aucune décision de bible n'est prise ici : une entité sans décision reste un
 `warning` (`new_entity`), un `tu_vous` agrégé sans segment reste rapporté —
@@ -40,6 +44,7 @@ from factory.db import persist
 from factory.db.orm import AuditFindingRow
 from factory.llm.client import LlmGateway
 from factory.models.ir import Work
+from factory.models.qa import QaCategory, QaIssue, QaSeverity
 from factory.orchestration.progress import counter, progress_event
 from factory.translation.pipeline import retranslate_segments
 
@@ -91,14 +96,87 @@ def _finding_key(
     return (kind, entity_id or "", segment_id or "")
 
 
-def _keys(findings: list[AuditFinding]) -> set[tuple[str, str, str]]:
-    return {_finding_key(f.kind, f.entity_id, f.segment_id) for f in findings}
+def _unique_findings(findings: list[AuditFinding]) -> list[AuditFinding]:
+    """Une seule entrée par locus stable `(type, entité, segment)`.
+
+    Les contrôles peuvent produire plusieurs fois la même finding (plusieurs
+    alias d'une entité sur un segment, même écart relu après une ronde) : les
+    compteurs et la persistance ne doivent jamais la compter deux fois.
+    """
+    seen: set[tuple[str, str, str]] = set()
+    unique: list[AuditFinding] = []
+    for finding in findings:
+        key = _finding_key(finding.kind, finding.entity_id, finding.segment_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(finding)
+    return unique
+
+
+def _defect_instructions(
+    findings: list[AuditFinding],
+) -> dict[str, list[QaIssue]]:
+    """Défauts d'audit transmis à la réparation ciblée, par segment.
+
+    Une re-traduction d'audit n'est pas une reformulation aveugle : le modèle
+    doit connaître **le défaut déterministe** (terme absent/variante, règle
+    tu/vous) pour le corriger. Ces issues alimentent `retranslate_segments`
+    avec le but `repair` (et non `reformulate`).
+    """
+    by_segment: dict[str, list[QaIssue]] = {}
+    for finding in _unique_findings(findings):
+        if not finding.blocking or not finding.segment_id:
+            continue
+        category = (
+            QaCategory.TERMINOLOGY
+            if finding.kind == "term_variant"
+            else QaCategory.STYLE
+        )
+        by_segment.setdefault(finding.segment_id, []).append(
+            QaIssue(
+                segment_id=finding.segment_id,
+                category=category,
+                severity=QaSeverity.MAJOR,
+                description=finding.details or finding.kind,
+            )
+        )
+    return by_segment
 
 
 async def _persist_round(
     session: AsyncSession, work_id: str, round_no: int, findings: list[AuditFinding]
 ) -> int:
-    """Écrit une ronde de signalements (append-only)."""
+    """Écrit une ronde de signalements (append-only, sans doublon).
+
+    Une finding déjà persistée pour l'œuvre (toutes rondes confondues) n'est
+    jamais réinsérée : son `status` est mis à jour par `_sync_findings`. Une
+    régression après réparation ré-ouvre la même ligne plutôt que d'en créer
+    une seconde.
+    """
+    unique = _unique_findings(findings)
+    if not unique:
+        return 0
+    existing = {
+        _finding_key(row.kind, row.entity_id, row.segment_id)
+        for row in (
+            await session.execute(
+                select(
+                    AuditFindingRow.kind,
+                    AuditFindingRow.entity_id,
+                    AuditFindingRow.segment_id,
+                ).where(AuditFindingRow.work_id == work_id)
+            )
+        ).all()
+    }
+    fresh = [
+        finding
+        for finding in unique
+        if _finding_key(finding.kind, finding.entity_id, finding.segment_id)
+        not in existing
+    ]
+    if not fresh:
+        return 0
     rows = [
         AuditFindingRow(
             work_id=work_id,
@@ -110,23 +188,29 @@ async def _persist_round(
             details=finding.details,
             status=STATUS_REPORTED if finding.severity == WARNING else STATUS_OPEN,
         )
-        for finding in findings
+        for finding in fresh
     ]
     session.add_all(rows)
     await session.flush()
     return len(rows)
 
 
-async def _resolve_round(
-    session: AsyncSession, work_id: str, round_no: int, findings: list[AuditFinding]
+async def _sync_findings(
+    session: AsyncSession, work_id: str, findings: list[AuditFinding]
 ) -> None:
-    """Solde la ronde précédente : `repaired` si l'écart a disparu, sinon `remaining`.
+    """Solde **toutes** les lignes persistées selon les findings courants.
 
-    Résolution **en masse** : deux `UPDATE` par ronde, jamais une requête par
-    signalement (le nombre de lignes d'une ronde est borné par la taille du
-    corpus).
+    Résolution en masse (une lecture, un `UPDATE` par statut) : une finding
+    présente reste `remaining` (blocking) ou `reported` (warning), une finding
+    disparue devient `repaired`. Une régression ré-ouvre la ligne existante
+    (`repaired` → `remaining`/`reported`) sans dupliquer l'historique.
     """
-    current = _keys(findings)
+    desired_by_key = {
+        _finding_key(finding.kind, finding.entity_id, finding.segment_id): (
+            STATUS_REPORTED if finding.severity == WARNING else STATUS_REMAINING
+        )
+        for finding in _unique_findings(findings)
+    }
     rows = (
         await session.execute(
             select(
@@ -134,25 +218,19 @@ async def _resolve_round(
                 AuditFindingRow.kind,
                 AuditFindingRow.entity_id,
                 AuditFindingRow.segment_id,
-            ).where(
-                AuditFindingRow.work_id == work_id,
-                AuditFindingRow.round == round_no,
-                AuditFindingRow.status == STATUS_OPEN,
-            )
+                AuditFindingRow.status,
+            ).where(AuditFindingRow.work_id == work_id)
         )
     ).all()
-    resolved = {
-        STATUS_REPAIRED: [
-            row.id
-            for row in rows
-            if _finding_key(row.kind, row.entity_id, row.segment_id) not in current
-        ],
-        STATUS_REMAINING: [
-            row.id
-            for row in rows
-            if _finding_key(row.kind, row.entity_id, row.segment_id) in current
-        ],
-    }
+    resolved: dict[str, list[int]] = {}
+    for row in rows:
+        desired = desired_by_key.get(_finding_key(row.kind, row.entity_id, row.segment_id))
+        if desired is None:
+            if row.status not in (STATUS_OPEN, STATUS_REMAINING):
+                continue
+            desired = STATUS_REPAIRED
+        if row.status != desired:
+            resolved.setdefault(desired, []).append(row.id)
     for status, ids in resolved.items():
         if ids:
             await session.execute(
@@ -256,29 +334,29 @@ async def run_audit_correction(
             )
         await session.commit()
 
-    round0 = deterministic.findings + style_findings
+    round0 = _unique_findings(deterministic.findings + style_findings)
     result = deterministic
     loop = AuditLoopResult(
         work_id=work_id,
         segments_checked=result.segments_checked,
         initial_findings=len(round0),
         final_findings=len(round0),
-        initial_blocking=len(result.blocking_findings()),
-        final_blocking=len(result.blocking_findings()),
+        initial_blocking=len([finding for finding in round0 if finding.blocking]),
+        final_blocking=len([finding for finding in round0 if finding.blocking]),
         findings=round0,
         persisted=await _persist_round(session, work_id, 0, round0),
     )
     await session.commit()
     while True:
         targets = result.blocking_targets()
-        loop.findings = result.findings
-        loop.final_findings = len(result.findings)
-        loop.final_blocking = len(result.blocking_findings())
+        loop.findings = _unique_findings(result.findings)
+        loop.final_findings = len(loop.findings)
+        loop.final_blocking = len([finding for finding in loop.findings if finding.blocking])
         loop.segments_checked = result.segments_checked
         if not targets:
             # Des écarts non localisés (tu/vous agrégé, G-3) ne peuvent pas
             # être rouverts : ils sont rapportés, la boucle n'est pas « propre ».
-            loop.stop_reason = "clean" if not result.blocking_findings() else "reported"
+            loop.stop_reason = "clean" if not loop.final_blocking else "reported"
             break
         if limit == 0:
             loop.stop_reason = "disabled"
@@ -323,8 +401,15 @@ async def run_audit_correction(
             progress=progress,
             invalidate=True,
             job_id=job_id,
+            issues_by_segment=_defect_instructions(result.findings),
         )
         loop.retranslated_segments += int(summary.get("segments", 0))
+        # `repaired_segments` reflète les re-traductions **réellement
+        # effectuées** (segments ciblés non manquants), pas seulement celles qui
+        # ont fait disparaître l'écart : une réparation tentée sans succès est
+        # une réparation tentée (constat w002 : 95 re-traductions, compteur 0).
+        attempted = set(targets) - set(summary.get("missing") or [])
+        loop.repaired_segments = sorted(set(loop.repaired_segments) | attempted)
 
         # Les sessions de re-traduction ont commité : la nôtre termine sa
         # transaction avant de rejouer l'audit (aucun instantané périmé).
@@ -338,27 +423,27 @@ async def run_audit_correction(
             style_z=settings.style_drift_z,
             style_min_arcs=settings.style_drift_min_arcs,
         )
-        # Un segment n'est « réparé » que si aucun écart `blocking` ne le vise
-        # plus : une re-traduction qui n'a pas corrigé l'écart reste comptée
-        # comme non résolue (le statut persisté le dit aussi).
-        after = set(current.blocking_targets())
-        loop.repaired_segments = sorted(set(loop.repaired_segments) | (set(targets) - after))
-        await _resolve_round(session, work_id, loop.rounds - 1, current.findings)
+        await _sync_findings(session, work_id, current.findings)
         loop.persisted += await _persist_round(session, work_id, loop.rounds, current.findings)
         await session.commit()
 
         previous_blocking = loop.final_blocking
         result = current
-        if len(result.blocking_findings()) >= previous_blocking:
+        new_blocking = len(
+            [finding for finding in _unique_findings(result.findings) if finding.blocking]
+        )
+        if new_blocking >= previous_blocking:
             loop.stop_reason = "no_progress"
             break
 
     await _close_open(session, work_id)
     await session.commit()
-    loop.findings = result.findings + style_findings
+    loop.findings = _unique_findings(result.findings + style_findings)
     loop.final_findings = len(loop.findings)
-    loop.final_blocking = len(result.blocking_findings())
+    loop.final_blocking = len([finding for finding in loop.findings if finding.blocking])
     loop.segments_checked = result.segments_checked
     loop.unresolved = result.blocking_targets()
-    loop.unresolved_findings = len(result.blocking_findings())
+    loop.unresolved_findings = len(
+        [finding for finding in _unique_findings(result.findings) if finding.blocking]
+    )
     return loop
