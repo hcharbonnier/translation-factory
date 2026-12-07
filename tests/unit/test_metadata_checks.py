@@ -114,11 +114,18 @@ def test_repair_refuses_ambiguous_multiple_candidates() -> None:
     assert repair.text == "Quatre mille ans, trois cents chapitres"
 
 
-def test_repair_keeps_value_present_as_word_component() -> None:
-    """Une valeur source portee par un composant de run n'est pas \"manquante\"."""
-    repair = repair_metadata_numbers("修真四万年4", "Quatre mille royaumes")
+def test_repair_preserves_legitimate_number_present_in_target() -> None:
+    """Un nombre source deja present dans la cible n'est jamais remplace."""
+    repair = repair_metadata_numbers("修真四万年4", "Quatre mille ans, 4 royaumes")
     assert repair.repaired
-    assert repair.text == "40 000 royaumes"
+    assert repair.text == "40 000 ans, 4 royaumes"
+
+
+def test_repair_refuses_to_drop_word_component() -> None:
+    """Une valeur portee par un composant de run n'est pas sacrifiee (repli)."""
+    repair = repair_metadata_numbers("修真四万年4", "Quatre mille royaumes")
+    assert not repair.repaired
+    assert repair.text == "Quatre mille royaumes"
 
 
 def test_repair_handles_expression_at_end() -> None:
@@ -156,6 +163,13 @@ def test_repair_replaces_wrong_roman_quantity() -> None:
     repair = repair_metadata_numbers("修真2025年", "MMXXIV")
     assert repair.repaired
     assert repair.text == "2 025"
+
+
+def test_repair_replaces_wrong_ideographic_target() -> None:
+    """Un numeral ideographique cible fautif est localise et remplace."""
+    repair = repair_metadata_numbers("修真四万年", "四千年", "zh-s", "zh-t")
+    assert repair.repaired
+    assert repair.text == "40,000"
 
 
 def test_repair_w003_title_exact() -> None:
