@@ -29,6 +29,15 @@ quel, jamais fatal pour le run.
   dédiée ; une violation persistante est signalée (`FoldOutcome.unanchored`)
   sans jamais être fatale (invariant 9). Les résumés restent dans la langue
   source (spec `prompts/{version}/extract.md`) : aucune traduction ici.
+
+**Réparation du résumé de chapitre.** Un résumé de chapitre stocké qui manque
+son dernier segment ou forge un nom propre est repris **une seule fois** avant
+la réduction d'arc (`regenerate_chapter_summaries`) : appel distinct, prompt
+plus strict (dernier segment cité explicitement, ancrage rappelé) et clé
+d'idempotence propre. Une reprise qui reste défectueuse, ou qui échoue, n'est
+jamais fatale : le résumé d'origine est conservé et la dégradation est comptée
+(`FoldOutcome.chapter_unrepaired`). Aucune boucle : une reprise par chapitre et
+par exécution.
 """
 
 from __future__ import annotations
@@ -43,9 +52,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
 from factory.languages import get_profile, truncate_head
-from factory.llm.client import CallPlan, LlmGateway, LlmTruncatedError, idempotency_key
+from factory.llm.client import (
+    CallPlan,
+    LlmError,
+    LlmGateway,
+    LlmTruncatedError,
+    idempotency_key,
+    prompt_fingerprint,
+)
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
-from factory.models.ir import Arc, Chapter, Segment, Work
+from factory.models.ir import Arc, Chapter, Segment, Work, chapter_hash
 from factory.models.prepass import SummaryFold
 
 # Taille d'un lot de réduction (map-reduce hiérarchique au-delà).
@@ -88,8 +104,14 @@ class FoldOutcome:
     le repli mécanique est mesuré, pas seulement signalé.
     `unanchored` > 0 : des résumés contenaient encore, après réparation, un
     nom propre absent de leurs entrées — signalés, jamais fatals.
-    `chapter_issues` > 0 : des résumés de chapitre stockés ont été signalés par
-    l'audit de couverture/ancrage (dernier segment manquant ou label inventé).
+    `chapter_issues` > 0 : des résumés de chapitre stockés restent signalés par
+    l'audit de couverture/ancrage **après** la reprise bornée (dernier segment
+    manquant ou label inventé).
+    `chapter_regenerated` > 0 : des résumés de chapitre ont été repris avec
+    succès (le résumé stocké a été remplacé).
+    `chapter_unrepaired` > 0 : des reprises de résumé de chapitre ont échoué ou
+    sont restées défectueuses ; le résumé d'origine est conservé (dégradation
+    visible, non fatale).
     """
 
     units: int
@@ -97,6 +119,8 @@ class FoldOutcome:
     dropped_chars: int = 0
     unanchored: int = 0
     chapter_issues: int = 0
+    chapter_regenerated: int = 0
+    chapter_unrepaired: int = 0
     summary: str | None = None
 
 
@@ -122,6 +146,71 @@ _LATIN_SEPARATORS = re.compile(r"[\s'’\-]")
 #: Fin de phrase : une majuscule en tête de phrase n'est pas un signal de nom.
 _SENTENCE_END = ".!?…。！？"
 
+#: Caractères grammaticaux/mots fonctionnels CJK fréquents.
+#:
+#: Un run CJK qui en contient un n'est pas un nom propre : c'est une locution
+#: (« 修复后 », « 为了省钱 », « 跑步上学 », « 他使用 »). Le filtre est volontairement
+#: grossier (pas de segmentation lexicale) et peut manquer un nom rare contenant
+#: un de ces caractères : le compromis penche du côté « aucun faux positif ».
+#: Un label cité plus long (jusqu'à 6) reste examiné, mais doit lui aussi porter
+#: un marqueur de nom.
+_CJK_FUNCTION_CHARS = frozenset(
+    "的了是在和与就都也很不没有你我他她它这那们为从到会要能可被把让给对向过"
+    "用还又再只才更最已经正将等吗呢吧啊呀着得地"
+)
+
+#: Préfixes de patronymes chinois fréquents (forme de nom de personne).
+_CJK_SURNAMES = frozenset(
+    "李王张刘陈杨赵黄周吴徐孙胡朱高林何郭马罗梁宋郑谢韩唐冯于董萧程曹袁邓许"
+    "傅沈曾彭吕苏卢蒋蔡贾丁魏薛叶阎余潘杜戴夏钟汪田任姜范方石姚谭廖邹熊金陆"
+    "郝孔白崔康毛邱秦江史顾侯邵孟龙万段雷钱汤尹黎易常武乔贺赖龚文"
+)
+
+#: Préfixes de surnom (« 小丑男 », « 老王头 »).
+_CJK_NICKNAME_PREFIXES = frozenset("小老阿大")
+
+#: Suffixes de noms propres (lieux, factions, objets, techniques).
+_CJK_NAME_SUFFIXES = frozenset(
+    "城派宗帮门族国教盟殿阁楼山河湖谷峰洞岛村镇区宫寺塔剑刀社军团会家庄"
+)
+
+#: Locutions génériques dont la forme imite un nom (préfixe 小/老/大 ou suffixe
+#: 家/会) : elles ne sont jamais des labels inventés. Liste volontairement
+#: courte — les mots courants qui passeraient le filtre de forme par accident.
+_CJK_GENERIC_LABELS = frozenset(
+    {
+        "大家",
+        "老师",
+        "老板",
+        "老婆",
+        "老公",
+        "老家",
+        "老头",
+        "老太",
+        "老大",
+        "大爷",
+        "大妈",
+        "大叔",
+        "大伯",
+        "小姐",
+        "小子",
+        "小孩",
+        "大方",
+        "大概",
+        "大约",
+        "大量",
+        "大街",
+        "大会",
+        "大陆",
+        "大厅",
+        "大楼",
+        "大事",
+        "大师",
+        "大人",
+        "大王",
+    }
+)
+
 
 @dataclass(frozen=True)
 class SummaryIssues:
@@ -145,17 +234,60 @@ def _is_cjk(label: str) -> bool:
     return _CJK_LABEL.fullmatch(label) is not None
 
 
+def _looks_like_cjk_label(label: str, *, quoted: bool) -> bool:
+    """Vrai si un run CJK a la **forme** d'un nom propre, pas d'une locution.
+
+    Le détecteur ne dispose d'aucun lexique : il approxime par la forme. Un run
+    de 2 à 4 idéogrammes (jusqu'à 6 s'il est cité, les guillemets signalant un
+    label plus long) est retenu s'il ne contient aucun caractère grammatical
+    fréquent et s'il porte un marqueur de nom (patronyme initial, préfixe de
+    surnom, suffixe de lieu/faction/objet). Les locutions génériques de w006
+    (`靠近落点`, `修复后`, `为了省钱`, `跑步上学`, `他使用`) ne passent pas ce
+    filtre ; un nom inventé (`小丑男`, `李耀`, `千幻宗`) le passe. Compromis
+    assumé : un label court sans marqueur reconnaissable (ex. un objet cité
+    « 天雷珠 ») n'est plus signalé — aucun faux positif générique ne subsiste.
+    """
+    limit = 6 if quoted else 4
+    if not 2 <= len(label) <= limit:
+        return False
+    if any(char in _CJK_FUNCTION_CHARS for char in label):
+        return False
+    if label in _CJK_GENERIC_LABELS:
+        return False
+    return (
+        label[0] in _CJK_SURNAMES
+        or label[0] in _CJK_NICKNAME_PREFIXES
+        or label[-1] in _CJK_NAME_SUFFIXES
+    )
+
+
 def _label_candidates(text: str) -> list[str]:
     """Candidats « nom propre » d'un texte, sans dépendre de la langue cible.
 
     Trois familles, volontairement conservatrices (un faux label déclencherait
     une réparation inutile) : contenu guillemeté, runs CJK courts délimités, et
     mots latins capitalisés hors tête de phrase (la majuscule y est grammaticale).
-    Un nom CJK noyé dans une phrase continue reste indétectable sans lexique :
-    la spec du prompt d'extraction exige déjà qu'aucun label ne soit forgé.
+    Un run CJK non cité n'est retenu que s'il a la forme d'un nom propre
+    (`_looks_like_cjk_label`) : une locution générique ne doit pas être signalée
+    comme label inventé. Un nom CJK noyé dans une phrase continue reste
+    indétectable sans lexique : la spec du prompt d'extraction exige déjà qu'aucun
+    label ne soit forgé.
     """
-    candidates = [match.group(1).strip() for match in _QUOTED_LABEL.finditer(text)]
-    candidates.extend(_CJK_DELIMITED_LABEL.findall(text))
+    candidates: list[str] = []
+    for match in _QUOTED_LABEL.finditer(text):
+        label = match.group(1).strip()
+        if not label:
+            continue
+        if _is_cjk(label):
+            if _looks_like_cjk_label(label, quoted=True):
+                candidates.append(label)
+        else:
+            candidates.append(label)
+    candidates.extend(
+        label
+        for label in _CJK_DELIMITED_LABEL.findall(text)
+        if _looks_like_cjk_label(label, quoted=False)
+    )
     for match in _LATIN_LABEL.finditer(text):
         prefix = text[: match.start()].rstrip()
         if not prefix or prefix[-1] in _SENTENCE_END:
@@ -267,6 +399,224 @@ async def audit_chapter_summaries(
             issues.append(issue)
     return issues
 
+
+#: Version du prompt de reprise d'un résumé de chapitre (dédiée).
+#:
+#: Comme le prompt de pliage, il est construit dans le code : sans version
+#: propre, une édition du texte ne changerait pas la clé d'idempotence et le
+#: cache resservirait un résumé produit par un autre prompt (invariant 6).
+CHAPTER_SUMMARY_REPAIR_VERSION = "v1"
+
+
+@dataclass(frozen=True)
+class ChapterRepairOutcome:
+    """Bilan de la reprise bornée des résumés de chapitre.
+
+    `regenerated` : reprises propres, stockées comme nouvelle version.
+    `unrepaired` : reprises échouées ou restées défectueuses ; le résumé
+    d'origine est conservé (dégradation visible, jamais fatale).
+    """
+
+    regenerated: int = 0
+    unrepaired: int = 0
+
+
+def build_chapter_summary_repair_messages(
+    chapter: Chapter,
+    previous_summary: str,
+    issues: SummaryIssues,
+    source_language: str = "zh-s",
+    target_language: str = "fr",
+) -> list[dict[str, str]]:
+    """Messages de reprise d'un résumé de chapitre (une seule tentative).
+
+    Le prompt est plus strict que l'extraction : il **cite le dernier segment**
+    à couvrir, rappelle l'interdiction de forger un nom propre et exige la
+    langue source. Le texte complet du chapitre reste fourni pour que le modèle
+    puisse réécrire le résumé sans deviner.
+    """
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
+    segments = chapter_segments(chapter)
+    last_text = segments[-1].source_text if segments else ""
+    chapter_text = chapter_source_text(chapter)
+    defects: list[str] = []
+    if issues.missing_last_segment:
+        defects.append(
+            "Le résumé précédent omettait le dernier segment du chapitre. "
+            f"Le dernier segment est : « {last_text} ». Il doit être couvert "
+            "explicitement."
+        )
+    if issues.invented:
+        shown = " », « ".join(issues.invented[:10])
+        more = "" if len(issues.invented) <= 10 else f" (+{len(issues.invented) - 10} autres)"
+        defects.append(
+            "Le résumé précédent employait des labels absents du chapitre : "
+            f"« {shown} »{more}. N'emploie que des formes littéralement présentes "
+            "dans le texte."
+        )
+    system = (
+        f"Tu rédiges le résumé d'un chapitre d'une œuvre en {src} (traduction prévue "
+        f"vers {tgt}). Réécris le résumé du chapitre en 5 à 10 lignes, factuel, sans "
+        "interprétation stylistique. Le résumé couvre le chapitre ENTIER, dernier "
+        "segment inclus : une relance, une révélation ou un événement de la dernière "
+        "ligne n'est jamais omis. N'emploie aucun nom propre absent du texte du "
+        "chapitre : reprends les formes exactes. "
+        f"Rédige le résumé dans la langue source ({src}) ; ne le traduis pas. "
+        "Réponds UNIQUEMENT en JSON conforme au schéma."
+    )
+    user = "\n".join(
+        [
+            f"Chapitre {chapter.index} :",
+            chapter_text,
+            "",
+            "Résumé précédent à corriger :",
+            previous_summary,
+            "",
+            "Défauts à corriger :",
+            *defects,
+            "",
+            f"Dernier segment à couvrir impérativement : {last_text}",
+        ]
+    )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
+def _chapter_summary_repair_key(
+    work: Work,
+    chapter: Chapter,
+    previous_summary: str,
+    prompt_version: str,
+    model: str,
+) -> str:
+    """Clé d'idempotence dédiée à la reprise d'un résumé de chapitre.
+
+    Distincte de la clé du map (`map`) et de celle du pliage (`prepass-fold`) :
+    la reprise est un **appel différent**, elle porte donc sa propre clé
+    (invariant 6). Elle dépend du contenu du chapitre, de la version du prompt,
+    du modèle et de l'empreinte du résumé précédent — jamais du texte brut.
+    """
+    return idempotency_key(
+        "prepass-chapter-summary-repair",
+        work.id,
+        f"c{chapter.index:04d}",
+        chapter_hash(chapter),
+        work.source_language,
+        work.target_language,
+        CHAPTER_SUMMARY_REPAIR_VERSION,
+        prompt_version,
+        model,
+        prompt_fingerprint(previous_summary),
+    )
+
+
+async def _regenerate_chapter_summary(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    work: Work,
+    chapter: Chapter,
+    previous_summary: str,
+    issues: SummaryIssues,
+    *,
+    prompt_version: str,
+    model: str,
+    role: str,
+    thinking: bool | None,
+) -> str | None:
+    """Une reprise bornée ; `None` si elle échoue ou reste défectueuse.
+
+    Non fatal : toute erreur LLM est absorbée (la dégradation est comptée par
+    l'appelant), une annulation n'est jamais absorbée. Le résumé n'est retourné
+    que s'il ne porte plus aucune anomalie déterministe ; sinon l'original reste
+    en place.
+    """
+    plan = CallPlan(
+        role=role,
+        messages=build_chapter_summary_repair_messages(
+            chapter, previous_summary, issues, work.source_language, work.target_language
+        ),
+        key=_chapter_summary_repair_key(
+            work, chapter, previous_summary, prompt_version, model
+        ),
+        thinking=thinking,
+    )
+    try:
+        decision, _call = await gateway.complete_resilient(
+            session=session,
+            plan=plan,
+            schema=SummaryFold,
+            prompt_version=prompt_version,
+        )
+    except LlmError:
+        # La ligne `llm_calls` de l'échec doit survivre : la session est dédiée
+        # à cette phase, on la committe avant de rendre la main.
+        await session.commit()
+        return None
+    repaired = decision.summary.strip()
+    residual = (
+        chapter_summary_issues(work.id, chapter, repaired) if repaired else issues
+    )
+    if residual is not None:
+        # La réponse (même défectueuse) est un appel cacheable : la committer
+        # évite de la rejouer au prochain passage (invariant 6).
+        await session.commit()
+        return None
+    return repaired
+
+
+async def regenerate_chapter_summaries(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    work: Work,
+    *,
+    prompt_version: str,
+    model: str,
+    role: str = "analyst",
+    thinking: bool | None = None,
+) -> ChapterRepairOutcome:
+    """Reprise bornée des résumés de chapitre signalés (une par chapitre).
+
+    Appelée avant la réduction d'arc. Pour chaque chapitre dont le résumé stocké
+    manque son dernier segment ou forge un nom propre, **une seule** reprise est
+    tentée (clé dédiée). Une reprise propre remplace le résumé (nouvelle
+    version) ; une reprise échouée ou encore défectueuse conserve l'original et
+    est comptée, sans jamais faire échouer le run. Aucune boucle : le nombre de
+    tentatives est borné par le nombre de chapitres signalés.
+    """
+    entries = await _latest_summaries(session, work.id, "chapter")
+    by_ref = {ref: text for ref, _version, text in entries}
+    regenerated = 0
+    unrepaired = 0
+    for chapter in sorted(work.chapters, key=lambda item: item.index):
+        ref = f"{work.id}.c{chapter.index:04d}"
+        previous_summary = by_ref.get(ref)
+        if previous_summary is None:
+            continue
+        issues = chapter_summary_issues(work.id, chapter, previous_summary)
+        if issues is None:
+            continue
+        repaired = await _regenerate_chapter_summary(
+            gateway,
+            session,
+            work,
+            chapter,
+            previous_summary,
+            issues,
+            prompt_version=prompt_version,
+            model=model,
+            role=role,
+            thinking=thinking,
+        )
+        if repaired is None:
+            unrepaired += 1
+            continue
+        await store_summary(session, work.id, "chapter", ref, repaired)
+        await session.commit()
+        regenerated += 1
+    return ChapterRepairOutcome(regenerated=regenerated, unrepaired=unrepaired)
 
 
 def fold_call_count(entry_count: int) -> int:
@@ -684,7 +1034,10 @@ async def summary_fold_plan(session: AsyncSession, work: Work) -> int:
     """Nombre d'appels de pliage prévus (arcs + œuvre) : échelle de progression.
 
     Reproduit la sélection de `build_arc_summaries`/`build_work_summary` pour
-    que les paliers annoncés (`progress`) soient exactement ceux émis.
+    que les paliers annoncés (`progress`) soient exactement ceux émis. Les
+    reprises de résumés de chapitre sont hors de cette échelle : elles ont leur
+    propre bilan (`FoldOutcome.chapter_regenerated`/`chapter_unrepaired`) et ne
+    sont pas des pliages.
     """
     chapters = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: (version, text) for ref, version, text in chapters}
@@ -725,12 +1078,29 @@ async def build_arc_summaries(
     niveaux) ; `concurrency = 0` (illimité) n'a pas de borne de phase et suit le
     nombre d'items. Borne à connaître pour dimensionner le pool
     (`db.engine.make_engine`).
+
+    Avant la réduction, les résumés de chapitre signalés sont repris une seule
+    fois (`regenerate_chapter_summaries`) : le bilan expose les reprises
+    réussies (`chapter_regenerated`) et les échecs non fatals
+    (`chapter_unrepaired`).
     """
+    # Reprise bornée des résumés de chapitre signalés (dernier segment omis ou
+    # nom propre inventé) : une seule tentative par chapitre, avant la réduction.
+    # Le prompt d'extraction est corrigé séparément ; cette reprise rend le run
+    # réparable sans boucle et sans échec fatal.
+    repair = await regenerate_chapter_summaries(
+        gateway,
+        session,
+        work,
+        prompt_version=prompt_version,
+        model=model,
+        role=role,
+        thinking=thinking,
+    )
     chapters = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: (version, text) for ref, version, text in chapters}
-    # Audit déterministe des résumés de chapitre (couverture du dernier segment
-    # et ancrage des labels) : signalé au bilan, sans re-génération ici — leur
-    # production appartient au map, dont le prompt est corrigé séparément.
+    # Audit déterministe résiduel des résumés de chapitre (couverture du dernier
+    # segment et ancrage des labels) : signalé au bilan après la reprise.
     chapter_issues = len(await audit_chapter_summaries(session, work))
     active: list[tuple[Arc, list[tuple[str, int, str]]]] = []
     for arc in work.arcs:
@@ -773,6 +1143,8 @@ async def build_arc_summaries(
         dropped_chars=sum(dropped for _unit, _degraded, dropped, _unanchored in counts),
         unanchored=sum(unanchored for _unit, _degraded, _dropped, unanchored in counts),
         chapter_issues=chapter_issues,
+        chapter_regenerated=repair.regenerated,
+        chapter_unrepaired=repair.unrepaired,
     )
 
 
