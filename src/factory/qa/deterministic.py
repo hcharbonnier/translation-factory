@@ -36,7 +36,7 @@ from factory.bible.short_forms import outermost_match_forms as _outermost_match_
 from factory.bible.short_forms import outermost_matches as _outermost_matches
 from factory.bible.short_forms import present_short_runs as _present_short_runs
 from factory.bible.short_forms import short_alias_present as _short_alias_present
-from factory.context.alias_index import AliasIndex
+from factory.context.alias_index import AliasIndex, AliasMatch
 from factory.context.assembler import (
     Window,
     _address_rules_a_date,
@@ -535,6 +535,33 @@ def _ideographic_pattern(rules: NumberQaRules) -> re.Pattern[str] | None:
     )
 
 
+def _valid_ideographic_grammar(token: str, rules: NumberQaRules) -> bool:
+    """Numéral idéographique bien formé : deux chiffres non nuls jamais adjacents.
+
+    Dans la grammaire des numéraux structurés, deux chiffres non nuls ne se
+    suivent pas (« 三七 » n'est pas un nombre) ; `chinese_to_int` les
+    additionnerait pourtant (« 三七二十一 » → 21). Ces séquences sont des
+    idiomes (« 不管三七二十一 ») ou des juxtapositions, jamais des quantités.
+    Le zéro explicite (零/〇) reste admis entre deux chiffres.
+    """
+    zeros = frozenset(
+        char
+        for char in rules.ideographic_digits
+        if chinese_to_int(char) == 0
+    )
+    previous = ""
+    for char in token:
+        if (
+            previous in rules.ideographic_digits
+            and previous not in zeros
+            and char in rules.ideographic_digits
+            and char not in zeros
+        ):
+            return False
+        previous = char
+    return True
+
+
 def _ideographic_values(
     text: str,
     rules: NumberQaRules,
@@ -565,6 +592,8 @@ def _ideographic_values(
         # quantité : un numéral structuré porte au moins un chiffre
         # idéographique (三百, 十五, 一万). `百万` nu reste un FN assumé.
         if not any(digit in token for digit in rules.ideographic_digits):
+            continue
+        if not _valid_ideographic_grammar(token, rules):
             continue
         value = chinese_to_int(token)
         if value is not None and value > 0:
@@ -609,6 +638,8 @@ def _unit_alternatives(
             if not any(u in token for u in rules.ideographic_units):
                 continue
             if not any(digit in token for digit in rules.ideographic_digits):
+                continue
+            if not _valid_ideographic_grammar(token, rules):
                 continue
             ideographic_value = chinese_to_int(token)
             if ideographic_value is not None and ideographic_value > 0:
@@ -713,6 +744,9 @@ def check_numbers(
       约三百, 九十年代, 二十世纪) : le numéral n'est pas une quantité exacte —
       ignoré ; les **ordinaux** (第三十年) restent lus et la cible les satisfait
       par sa table de mots ordinaux (« la trentième année ») ou par chiffres ;
+    - **grammaire idéographique** : un token qui juxtapose deux chiffres non
+      nuls (« 三七二十一 ») est un idiome ou une juxtaposition, jamais une
+      quantité — `chinese_to_int` l'additionnerait pourtant (21) ;
     - **unités** convertibles du profil source (三千里 → 3 000 ou 1 500) : la
       valeur brute **ou** convertie satisfait ;
     - cible sans profil (`other`) : contrôle **inerte** (aucun lexique de
@@ -796,6 +830,29 @@ def _outermost_entities(alias_index: AliasIndex, text: str) -> list[str]:
     return _outermost_matches(alias_index.detect(text))
 
 
+def _drop_compound_embedded_matches(
+    matches: Sequence[AliasMatch],
+    text: str,
+    suffixes: frozenset[str],
+) -> list[AliasMatch]:
+    """Retire les occurrences suivies d'un suffixe nominal du script source.
+
+    Un script sans espaces n'a pas de frontière de mot : `小黑` matche dans
+    `小黑点` alors que le surnom n'y est pas une mention autonome. Les suffixes
+    viennent du profil **source** (`alias_compound_suffixes`, donnée de script
+    fermée) ; un profil sans liste laisse le comportement historique inchangé.
+    """
+    if not suffixes:
+        return list(matches)
+    kept: list[AliasMatch] = []
+    for match in matches:
+        following = text[match.end : match.end + 1]
+        if following and following in suffixes:
+            continue
+        kept.append(match)
+    return kept
+
+
 def _name_present(
     decision: TermDecision,
     entity: Entity | None,
@@ -859,12 +916,49 @@ def _name_present(
     )
 
 
+def _present_generic_tokens(
+    decision: TermDecision,
+    entity: Entity | None,
+    text: str,
+    target_language: str,
+    mode: term_check.MatchMode,
+    rules: NameQaRules,
+    source_forms: Sequence[str],
+) -> list[str]:
+    """Jetons génériques de la forme décidée présents, si le source a généricisé.
+
+    Un terme générique nu (« 联邦 » pour « 星耀联邦 ») ne doit pas exiger la
+    variante **spécifique** complète : lorsque **toutes** les formes source
+    matchées sont strictement plus courtes que la forme canonique, un jeton
+    distinctif de la forme décidée présent dans la cible est une trace admise.
+    Ces jetons couvrent les variantes d'alias qu'ils contiennent lors du contrôle
+    des insertions parasites (« la Fédération » pour « Fédération de Xingyao »),
+    au lieu de les signaler à tort. Une mention de la forme canonique complète
+    ou d'un alias de longueur égale/supérieure garde le comportement strict.
+    """
+    if entity is None or not source_forms:
+        return []
+    if not all(
+        _is_strict_short_form(form, entity.canonical_form) for form in source_forms
+    ):
+        return []
+    return [
+        token
+        for token in _distinctive_tokens(decision.target_form, rules)
+        if term_check.term_present(
+            token, text, mode, target_language=target_language
+        )
+    ]
+
+
 def check_names(
     window: Window,
     translations: dict[str, str],
     bible: Bible,
     alias_index: AliasIndex,
     target_language: str = "fr",
+    *,
+    source_language: str | None = None,
 ) -> DeterministicCheck:
     """Les termes de bible présents dans le source apparaissent dans la traduction.
 
@@ -888,11 +982,13 @@ def check_names(
     décidée (`expected`) et, pour un parasite, jeton réellement trouvé (`found`) ;
     jamais le segment entier.
 
-    **Limite CJK assumée** : un script sans espaces n'a pas de frontière de mot.
-    Un alias court peut donc encore matcher à l'intérieur d'un mot plus long
-    **absent de la bible** (`小黑` dans `小黑点`) ; le matcher supprime seulement
-    les alias **imbriqués dans un alias plus long de la bible**. Cette limite
-    n'est pas aggravée par cette version (même matcher, plus le filtrage daté).
+    **Limite CJK** : un script sans espaces n'a pas de frontière de mot. Le
+    matcher retire d'abord les alias **imbriqués dans un alias plus long de la
+    bible**, puis, lorsque le profil source déclare ses suffixes nominaux
+    (`alias_compound_suffixes`), les occurrences suivies d'un tel suffixe
+    (`小黑` dans `小黑点` forme un autre mot, pas une mention autonome). Un
+    suffixe inconnu du profil laisse la limite historique : un alias court peut
+    encore matcher à l'intérieur d'un mot absent de la bible.
 
     **Tolérance alias court** (FP mesuré sur `w001.c0001`) : le matcher conserve
     désormais la **forme** de chaque occurrence externe (`_outermost_match_forms`)
@@ -925,6 +1021,13 @@ def check_names(
     decided_forms = tuple(d.target_form for d in decision_by_entity.values())
     alias_forms_by_entity = _aliases_by_entity(bible, chapter_index)
     name_rules = get_profile(target_language).qa.names
+    #: Suffixes nominaux du script source (donnée de profil) : une occurrence
+    #: d'alias suivie d'un suffixe forme un autre mot, pas une mention autonome.
+    source_suffixes = (
+        get_profile(source_language).alias_compound_suffixes
+        if source_language is not None
+        else frozenset()
+    )
     # Visibilité datée : forme canonique + alias, entité révélée au chapitre.
     entity_visible = {
         entity_id: _entity_visible(entity, chapter_index)
@@ -957,7 +1060,11 @@ def check_names(
         seg_failure: str | None = None
         matches = [
             match
-            for match in alias_index.detect(seg.source_text)
+            for match in _drop_compound_embedded_matches(
+                alias_index.detect(seg.source_text),
+                seg.source_text,
+                source_suffixes,
+            )
             if entity_visible.get(match.entity_id, True)
             and visible_forms.get((match.entity_id, match.form), True)
         ]
@@ -992,10 +1099,16 @@ def check_names(
             covered_short = _present_short_runs(
                 decision, entity, fr, target_language, mode, name_rules, source_forms
             )
+            # Un générique nu admis ne doit pas être signalé comme insertion
+            # parasite : les jetons distinctifs déjà présents couvrent la
+            # variante d'alias générique qu'ils contiennent.
+            covered_generic = _present_generic_tokens(
+                decision, entity, fr, target_language, mode, name_rules, source_forms
+            )
             strays = term_check.find_stray_forms(
                 decision.target_form,
                 fr,
-                (*others, *covered_short),
+                (*others, *covered_short, *covered_generic),
                 target_language=target_language,
                 mode=mode,
                 alias_forms=tuple(alias_forms_by_entity.get(entity_id, ())),
@@ -1104,12 +1217,14 @@ def check_dialogue_punctuation(
     return _check("dialogue_punctuation", True)
 
 
-def _rule_pair(entity_a: str, entity_b: str) -> tuple[str, str]:
-    return (entity_a, entity_b) if entity_a <= entity_b else (entity_b, entity_a)
-
-
 def _scene_pairs(scene: SceneAnalysis, bible: Bible) -> dict[str, set[tuple[str, str]]]:
-    """Paires d'entités par segment, résolues via la table d'alias (jamais par LLM au runtime)."""
+    """Paires **dirigées** (locuteur, destinataire) par segment, résolues via la table d'alias.
+
+    La matrice d'appel est éditoriale et **dirigée** (`AddressRule.entity_a` =
+    locuteur, `entity_b` = destinataire) : deux couples symétriques (A→B « tu »,
+    B→A « vous ») doivent rester distincts. Résolution par alias, jamais par LLM
+    au runtime ; l'ordre des IDs est celui de la règle, jamais trié.
+    """
     forms: dict[str, set[str]] = {}
     for entity in bible.entities:
         forms.setdefault(entity.canonical_form, set()).add(entity.id)
@@ -1123,7 +1238,7 @@ def _scene_pairs(scene: SceneAnalysis, bible: Bible) -> dict[str, set[tuple[str,
             for entity_b in forms.get(speaker.addressed_to, set()):
                 if entity_a != entity_b:
                     pairs.setdefault(speaker.segment_id, set()).add(
-                        _rule_pair(entity_a, entity_b)
+                        (entity_a, entity_b)
                     )
     return pairs
 
@@ -1149,11 +1264,18 @@ def check_tu_vous(
     *,
     scene: SceneAnalysis | None = None,
 ) -> DeterministicCheck:
-    """Contrôle T-V par segment, règles à date et attribution de scène.
+    """Contrôle T-V par segment, règles **dirigées** à date et attribution de scène.
 
-    Sans scène, une seule règle applicable autorise un repli conservateur ;
-    plusieurs couples non attribués ne sont pas mélangés (ils seraient autant de
-    faux positifs/faux négatifs). Tous les segments fautifs sont collectés.
+    La matrice d'appel est une donnée **éditoriale** (pré-passe puis décisions
+    humaines) : le contrôle la **lit** via `_address_rules_a_date` (dernière
+    version à date, sans la modifier) et l'applique **dans le sens**
+    locuteur → destinataire. Deux couples symétriques ne se contaminent donc pas.
+
+    Sans scène, une seule règle applicable autorise un repli : il ne couvre que
+    les segments dont la source nomme **les deux** entités du couple (même
+    condition que l'audit), jamais la narration ou un autre locuteur. Plusieurs
+    couples non attribués ne sont pas mélangés (faux positifs/faux négatifs).
+    Tous les segments fautifs sont collectés.
     """
     profile = get_profile(target_language)
     if profile.politeness is None:
@@ -1173,13 +1295,18 @@ def check_tu_vous(
                 continue
             segment_pairs = pairs.get(segment.id, set())
             for rule in rules:
-                if _rule_pair(rule.entity_a, rule.entity_b) in segment_pairs:
+                if (rule.entity_a, rule.entity_b) in segment_pairs:
                     candidates.append((segment.id, rule))
     elif len(rules) == 1:
+        rule = rules[0]
         candidates = [
-            (segment.id, rules[0])
+            (segment.id, rule)
             for segment in window.segments
             if segment.id in translations
+            and {
+                rule.entity_a,
+                rule.entity_b,
+            }.issubset(set(alias_index.entities_in(segment.source_text)))
         ]
 
     failures: list[tuple[str, str, str]] = []
@@ -1268,6 +1395,57 @@ def _marker_matches(
         yield match
 
 
+#: Fenêtre de recherche de l'antécédent d'un pronom sujet (caractères) : couvre
+#: la phrase précédente pour distinguer l'entité d'un autre nom (objet, décor).
+_PRONOUN_ANTECEDENT_WINDOW = 240
+
+
+def _nearest_entity_form_end(window: str, entity_forms: Sequence[str]) -> int:
+    """Position de fin de la dernière mention explicite de l'entité (-1 sinon)."""
+    best = -1
+    for form in entity_forms:
+        if not form:
+            continue
+        for match in re.finditer(
+            rf"(?<!\w){re.escape(form)}(?!\w)", window, re.IGNORECASE
+        ):
+            best = max(best, match.end())
+    return best
+
+
+def _pronoun_antecedent_is_entity(
+    text: str,
+    pronoun_start: int,
+    rules: GenderRules,
+    entity_forms: Sequence[str],
+) -> bool:
+    """Le pronom sujet se rattache-t-il à l'entité du segment ?
+
+    Un pronom du genre opposé ne conclut que si son antécédent le plus proche
+    n'est pas un **autre** groupe nominal (« Li Yao regarda l'épée. Elle
+    scintillait » : « elle » reprend l'épée, pas Li Yao). La recherche couvre la
+    phrase précédente ; sans nom concurrent, l'attribution conservatrice à
+    l'entité du segment reste en vigueur. Aucun motif de langue ici : le groupe
+    nominal vient du profil `GenderRules`.
+    """
+    start = max(0, pronoun_start - _PRONOUN_ANTECEDENT_WINDOW)
+    window = text[start:pronoun_start]
+    entity_end = _nearest_entity_form_end(window, entity_forms)
+    noun_end = -1
+    noun_is_entity = False
+    if rules.noun_phrase is not None:
+        for noun_match in rules.noun_phrase.finditer(window):
+            if noun_match.end() >= noun_end:
+                noun_end = noun_match.end()
+                phrase = noun_match.group(0).casefold()
+                noun_is_entity = any(
+                    form and form.casefold() in phrase for form in entity_forms
+                )
+    if noun_end < 0 or noun_is_entity:
+        return True
+    return entity_end >= noun_end
+
+
 def _opposite_marker_attributed(
     text: str,
     match: re.Match[str],
@@ -1280,11 +1458,23 @@ def _opposite_marker_attributed(
     Attribution par **sujet le plus proche** (contrat QA du profil) : pronom
     sujet déclaré, sinon groupe nominal (déterminant + nom). Un groupe nominal
     qui n'est pas l'entité désigne un **autre référent** : le marqueur est exclu
-    (accord avec un autre nom). Sans candidat, repli conservateur : le marqueur
-    est attribué à l'entité (cas « Est tombé. » d'un segment à une seule
-    entité). Aucun motif de langue ici : pronoms et groupe nominal viennent du
-    profil `GenderRules`.
+    (accord avec un autre nom). Pour un **pronom** du genre opposé, son
+    antécédent est vérifié plus loin en arrière (`_pronoun_antecedent_is_entity`) :
+    un nom concurrent plus proche que l'entité exclut le marqueur (pronom
+    reprenant un objet), sinon l'attribution conservatrice à l'entité reste.
+    Aucun motif de langue ici : pronoms et groupe nominal viennent du profil
+    `GenderRules`.
     """
+    marker_text = match.group(0).strip().casefold()
+    if any(
+        marker_text == pronoun.casefold()
+        for pronoun in rules.subject_pronouns.get(opposite, ())
+    ):
+        # Le marqueur **est** le pronom sujet : son antécédent peut être un nom
+        # concurrent de la phrase précédente (pronom reprenant un objet).
+        return _pronoun_antecedent_is_entity(
+            text, match.start(), rules, entity_forms
+        )
     prefix = text[: match.start()]
     cutoff = max((prefix.rfind(char) for char in ".!?;"), default=-1)
     window = prefix[cutoff + 1 :]
@@ -1304,7 +1494,11 @@ def _opposite_marker_attributed(
     if best_pronoun is not None and (
         best_noun is None or best_pronoun[0] >= best_noun[0]
     ):
-        return best_pronoun[1] == opposite
+        if best_pronoun[1] != opposite:
+            return False
+        return _pronoun_antecedent_is_entity(
+            text, cutoff + 1 + best_pronoun[0], rules, entity_forms
+        )
     if best_noun is not None:
         phrase = best_noun[1].casefold()
         return any(form and form.casefold() in phrase for form in entity_forms)
@@ -1423,7 +1617,10 @@ def run_deterministic_checks(
             ratio_bounds=ratio_bounds,
         ),
         check_numbers(window, translations, source_language, target_language),
-        check_names(window, translations, bible, alias_index, target_language),
+        check_names(
+            window, translations, bible, alias_index, target_language,
+            source_language=source_language,
+        ),
         check_omission(window, translations, source_language),
         check_loops(window, translations),
         check_dialogue_punctuation(window, translations, source_language, target_language),
