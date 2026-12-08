@@ -13,7 +13,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -73,13 +73,15 @@ class SeriesContextState:
     """Etat du contexte de serie d'une oeuvre au moment du map.
 
     `context` est renseigne quand une relation `sequel`/`same_universe` porte un
-    resume d'oeuvre. `missing_related_work_id` signale une relation de serie dont
-    l'oeuvre de reference n'a pas encore de resume : degradation **visible**
-    (extraction sans contexte, jamais un echec du run).
+    resume d'oeuvre **non vide**. `missing_related_work_id` et `degradation`
+    signalent une relation de serie sans contexte exploitable : `absent` (aucun
+    resume d'oeuvre) ou `empty` (resume present mais vide/blanc). L'extraction
+    continue sans contexte (degradation **visible**, jamais un echec du run).
     """
 
     context: SeriesContext | None = None
     missing_related_work_id: str | None = None
+    degradation: Literal["absent", "empty"] | None = None
 
 
 def load_extract_prompt(prompts_dir: str | Path, version: str) -> str | None:
@@ -101,9 +103,9 @@ def _series_context_block(series: SeriesContext | None) -> str:
     reconnaissance des entites, jamais comme une source d'extraction : aucun
     fait non revele dans le chapitre ne doit fuiter (invariant 3).
     """
-    if series is None or not series.text:
+    if series is None or not series.text.strip():
         return ""
-    text = truncate_head(series.text, PRIOR_SUMMARY_CHARS)[0]
+    text = truncate_head(series.text.strip(), PRIOR_SUMMARY_CHARS)[0]
     if series.kind is RelationKind.SEQUEL:
         title = "RESUME DE L'OEUVRE PRECEDENTE"
         nature = "l'oeuvre precedente de la serie (suite directe)"
@@ -129,30 +131,40 @@ def _series_context_block(series: SeriesContext | None) -> str:
 async def load_series_context(session: AsyncSession, work_id: str) -> SeriesContextState:
     """Lit a travers le resume de l'oeuvre de reference (jamais copie).
 
-    La selection est celle de `db.persist.load_bible` : `sequel` prioritaire,
-    puis `same_universe` ; une prequelle ne sert aucun resume (anachronique,
-    profil D3). Une relation de serie sans resume d'oeuvre n'est pas une erreur :
-    elle est signalee (`missing_related_work_id`) et l'extraction continue sans
-    contexte (degradation visible, invariant 9).
+    La selection est celle de `db.persist.load_bible` : derniere version de
+    resume (`version.desc()`), `sequel` prioritaire, puis `same_universe` ; une
+    prequelle ne sert aucun resume (anachronique, profil D3). Une relation de
+    serie sans resume d'oeuvre, ou avec un resume vide/blanc, n'est pas une
+    erreur : elle est signalee (`missing_related_work_id` + `degradation`) et
+    l'extraction continue sans contexte (degradation visible, invariant 9).
     """
     from factory.db import persist
 
     bible = await persist.load_bible(session, work_id)
     if bible is not None and bible.prior_summary is not None and bible.prior_kind is not None:
-        return SeriesContextState(
-            context=SeriesContext(
-                ref_id=bible.prior_summary.ref_id,
-                version=bible.prior_summary.version,
-                kind=bible.prior_kind,
-                text=bible.prior_summary.text,
+        text = bible.prior_summary.text.strip()
+        if text:
+            return SeriesContextState(
+                context=SeriesContext(
+                    ref_id=bible.prior_summary.ref_id,
+                    version=bible.prior_summary.version,
+                    kind=bible.prior_kind,
+                    text=text,
+                )
             )
+        return SeriesContextState(
+            missing_related_work_id=bible.prior_summary.ref_id,
+            degradation="empty",
         )
     relations = await persist.list_work_relations(session, work_id)
     missing = next(
         (rel.related_work_id for rel in relations if rel.kind is not RelationKind.PREQUEL),
         None,
     )
-    return SeriesContextState(missing_related_work_id=missing)
+    return SeriesContextState(
+        missing_related_work_id=missing,
+        degradation="absent" if missing is not None else None,
+    )
 
 
 def format_extract_prompt(

@@ -17,7 +17,7 @@ from factory.config import Settings
 from factory.db.orm import CharacterFact, Entity, Run, StyleGuide, TermDecision, utcnow
 from factory.db.orm import Work as WorkRow
 from factory.languages import fallback_language_codes
-from factory.llm.client import LlmGateway, litellm_version
+from factory.llm.client import LlmGateway, litellm_version, prompt_fingerprint
 from factory.llm.roles import ModelsConfig, ModelWindowLimits, without_thinking
 from factory.models.ir import Work
 from factory.models.prepass import ChapterExtraction
@@ -263,8 +263,9 @@ async def run_prepass(
     series_state = await map_mod.load_series_context(session, work.id)
     series = series_state.context
     if series_state.missing_related_work_id is not None:
+        reason = "résumé vide" if series_state.degradation == "empty" else "résumé absent"
         map_message += (
-            " · contexte série indisponible (résumé d'œuvre absent pour "
+            f" · contexte série indisponible ({reason} pour "
             f"{series_state.missing_related_work_id})"
         )
     if series is not None:
@@ -281,6 +282,7 @@ async def run_prepass(
         work.target_language,
         series_context=series,
     )
+    extract_prompt_fingerprint = prompt_fingerprint(system_prompt)
     await _report(
         "map", 0, len(work.chapters), map_message, task_label="map", task_unit="chapters"
     )
@@ -572,7 +574,14 @@ async def run_prepass(
     await _tick()
     await _report("gel", 0, 1, "gel de la bible v0", task_label="freeze", task_unit="steps")
     bible_version, run_entry_id = await _freeze(
-        session, work, settings, models, run_id, extract_prompt_version
+        session,
+        work,
+        settings,
+        models,
+        run_id,
+        extract_prompt_version,
+        series_state=series_state,
+        extract_prompt_fingerprint=extract_prompt_fingerprint,
     )
     run_id = run_entry_id
     await session.commit()
@@ -612,6 +621,9 @@ async def _freeze(
     models: ModelsConfig,
     run_id: str,
     extract_prompt_version: str,
+    *,
+    series_state: map_mod.SeriesContextState | None = None,
+    extract_prompt_fingerprint: str | None = None,
 ) -> tuple[int, str]:
     """Gèle la bible : journal **append-only** des manifests de run (invariant 9).
 
@@ -626,7 +638,15 @@ async def _freeze(
     Retourne `(bible_version, id de l'entrée du journal)`.
     """
     bible_version = await _bible_version(session, work.id)
-    fields = _manifest_fields(models, settings, bible_version, work, extract_prompt_version)
+    fields = _manifest_fields(
+        models,
+        settings,
+        bible_version,
+        work,
+        extract_prompt_version,
+        series_state=series_state,
+        extract_prompt_fingerprint=extract_prompt_fingerprint,
+    )
     prefix = f"{run_id}#"
     rows = (
         (await session.execute(select(Run).where(or_(Run.id == run_id, Run.id.like(f"{prefix}%")))))
@@ -686,6 +706,9 @@ def _manifest_fields(
     bible_version: int,
     work: Work,
     extract_prompt_version: str,
+    *,
+    series_state: map_mod.SeriesContextState | None = None,
+    extract_prompt_fingerprint: str | None = None,
 ) -> dict[str, object]:
     # Manifeste enrichi (§3.2) : `backend_id` (id stable, D-M8) et réglages de
     # requête complets ; **sans** `fallback` (annexe 1a — le modèle de repli est
@@ -718,13 +741,28 @@ def _manifest_fields(
             "policy": name_policy_fingerprint(work.translation_policy),
         },
     }
-    # Contexte de série (S12.1) : la version de prompt d'extraction diffère de la
-    # version globale quand un résumé de série entre dans l'entrée. Portée au
-    # manifeste pour que la provenance du run (invariant 9) distingue un rejeu
-    # avec contexte série ; hors série, le manifeste reste identique (aucun
-    # doublon de journal).
-    if extract_prompt_version != settings.prompts_version:
+    # Contexte de série (S12.1) : la version de prompt d'extraction, la référence
+    # et la version du résumé lu à travers, ainsi que l'empreinte du prompt
+    # effectif sont portées au manifeste (provenance, invariant 9). Une nouvelle
+    # version de résumé ou une édition du prompt force ainsi une nouvelle entrée
+    # de journal. Une relation de série sans contexte exploitable (résumé absent
+    # ou vide) est aussi tracée : la dégradation devient durable, pas seulement
+    # un message de progression. Hors série, le manifeste reste identique.
+    if series_state is not None and series_state.context is not None:
+        series = series_state.context
         config["extract_prompt_version"] = extract_prompt_version
+        config["series_context"] = {
+            "ref_id": series.ref_id,
+            "version": series.version,
+            "kind": series.kind.value,
+        }
+        if extract_prompt_fingerprint is not None:
+            config["extract_prompt_fingerprint"] = extract_prompt_fingerprint
+    elif series_state is not None and series_state.degradation is not None:
+        config["series_degradation"] = {
+            "related_work_id": series_state.missing_related_work_id,
+            "reason": series_state.degradation,
+        }
     return {
         "models": {
             role: {

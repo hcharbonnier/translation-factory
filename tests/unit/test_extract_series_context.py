@@ -19,8 +19,8 @@ from factory.db.orm import LlmCall
 from factory.db.orm import Summary as SummaryRow
 from factory.db.orm import Work as WorkRow
 from factory.db.orm import WorkRelation as WorkRelationRow
-from factory.llm.client import prompt_fingerprint
-from factory.models.ir import Chapter, Segment, SegmentType, source_hash
+from factory.llm.client import idempotency_key, prompt_fingerprint
+from factory.models.ir import Chapter, Segment, SegmentType, chapter_hash, source_hash
 from factory.models.ir import Work as WorkIR
 from factory.models.relations import RelationKind
 from factory.prepass import map as map_mod
@@ -147,6 +147,22 @@ def test_map_key_changes_with_series_and_version() -> None:
     assert PARENT_SUMMARY not in with_series
 
 
+def test_map_key_non_series_is_unchanged() -> None:
+    """Hors serie, la cle reste exactement celle d'avant S12.1 (aucun rejeu)."""
+    work, chapter = _work(), _chapter()
+    expected = idempotency_key(
+        "map",
+        work.id,
+        f"c{chapter.index:04d}",
+        chapter_hash(chapter),
+        f"in{map_mod.MAP_INPUT_VERSION}",
+        "v5",
+        "m/x",
+        prompt_fingerprint("P"),
+    )
+    assert map_mod._map_key(work, chapter, "v5", "m/x", system_prompt="P") == expected
+
+
 def test_prompt_fingerprint_covers_series_text() -> None:
     text = map_mod.load_extract_prompt(PROMPTS_DIR, map_mod.EXTRACT_PROMPT_VERSION)
     assert text is not None
@@ -210,6 +226,55 @@ async def test_load_series_context_missing_parent_summary_is_visible(session: As
     state = await map_mod.load_series_context(session, CHILD)
     assert state.context is None
     assert state.missing_related_work_id == PARENT
+    assert state.degradation == "absent"
+
+
+async def test_load_series_context_empty_summary_is_degraded(session: AsyncSession) -> None:
+    await _seed_relation(session, RelationKind.SEQUEL, parent_summary="  \n\t ")
+    state = await map_mod.load_series_context(session, CHILD)
+    assert state.context is None, "un resume vide n'est pas un contexte exploitable"
+    assert state.missing_related_work_id == PARENT
+    assert state.degradation == "empty"
+
+
+async def test_load_series_context_uses_latest_summary_version(session: AsyncSession) -> None:
+    await _seed_relation(session, RelationKind.SEQUEL)
+    session.add(SummaryRow(work_id=PARENT, scope="work", ref_id=PARENT, text="Resume v2.", version=2))
+    await session.flush()
+    state = await map_mod.load_series_context(session, CHILD)
+    assert state.context is not None
+    assert state.context.version == 2, "une version plus recente n'est jamais ignoree (stale)"
+    assert state.context.text == "Resume v2."
+
+
+async def test_load_series_context_prequel_plus_same_universe(session: AsyncSession) -> None:
+    other = "w0b"
+    session.add(WorkRow(id=PARENT, title="T1", source_language="zh-s", target_language="fr"))
+    session.add(WorkRow(id=other, title="T2", source_language="zh-s", target_language="fr"))
+    session.add(WorkRow(id=CHILD, title="T3", source_language="zh-s", target_language="fr"))
+    await session.flush()
+    session.add(SummaryRow(work_id=PARENT, scope="work", ref_id=PARENT, text="prequel", version=1))
+    session.add(SummaryRow(work_id=other, scope="work", ref_id=other, text="univers", version=1))
+    session.add(WorkRelationRow(work_id=CHILD, related_work_id=PARENT, kind=RelationKind.PREQUEL.value))
+    session.add(WorkRelationRow(work_id=CHILD, related_work_id=other, kind=RelationKind.SAME_UNIVERSE.value))
+    await session.flush()
+    state = await map_mod.load_series_context(session, CHILD)
+    assert state.context is not None
+    assert state.context.ref_id == other
+    assert state.context.kind is RelationKind.SAME_UNIVERSE, "prequelle ignoree, same_universe retenu"
+
+
+async def test_load_series_context_does_not_copy_summary(session: AsyncSession) -> None:
+    await _seed_relation(session, RelationKind.SEQUEL)
+    await map_mod.load_series_context(session, CHILD)
+    child_rows = (
+        (await session.execute(select(SummaryRow).where(SummaryRow.work_id == CHILD))).scalars().all()
+    )
+    parent_rows = (
+        (await session.execute(select(SummaryRow).where(SummaryRow.work_id == PARENT))).scalars().all()
+    )
+    assert child_rows == [], "lecture a travers : aucun resume copie dans l'oeuvre enfant"
+    assert len(parent_rows) == 1 and parent_rows[0].text == PARENT_SUMMARY
 
 
 # --- Map : le prompt effectif et la provenance suivent la serie ----------------
@@ -266,6 +331,18 @@ async def test_map_chapter_uses_v6_and_series_prompt(session: AsyncSession, tmp_
     assert prompt_version == map_mod.EXTRACT_PROMPT_VERSION
 
 
+async def test_map_chapter_non_series_keeps_base_prompt_version(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    session.add(WorkRow(id=CHILD, title="T2", source_language="zh-s", target_language="fr"))
+    await session.flush()
+    base = _settings().prompts_version
+    system, prompt_version = await _run_map_chapter(session, tmp_path, series=None, version=base)
+    assert prompt_version == base, "hors serie : aucun label v6 ne fuit dans les appels"
+    assert PARENT_SUMMARY not in system
+    assert "Contexte de serie" not in system
+
+
 # --- Prompts de traduction inchanges ------------------------------------------
 
 
@@ -278,7 +355,7 @@ def test_translation_prompt_version_is_untouched() -> None:
     assert (PROMPTS_DIR / settings.prompts_version / "translate.md").exists()
 
 
-def test_manifest_records_extract_version_only_for_series() -> None:
+def test_manifest_records_series_context_and_fingerprint() -> None:
     from factory.prepass.pipeline import _manifest_fields
     from tests.helpers import default_models
 
@@ -286,6 +363,39 @@ def test_manifest_records_extract_version_only_for_series() -> None:
     models = default_models()
     work = _work()
     plain = _manifest_fields(models, settings, 1, work, settings.prompts_version)
-    assert "extract_prompt_version" not in plain["config"]
-    series = _manifest_fields(models, settings, 1, work, map_mod.EXTRACT_PROMPT_VERSION)
-    assert series["config"]["extract_prompt_version"] == map_mod.EXTRACT_PROMPT_VERSION
+    config = plain["config"]
+    assert "extract_prompt_version" not in config
+    assert "series_context" not in config
+    assert "series_degradation" not in config
+    assert "extract_prompt_fingerprint" not in config
+
+    series = _manifest_fields(
+        models,
+        settings,
+        1,
+        work,
+        map_mod.EXTRACT_PROMPT_VERSION,
+        series_state=map_mod.SeriesContextState(context=_series(RelationKind.SAME_UNIVERSE, version=3)),
+        extract_prompt_fingerprint="fp-123",
+    )
+    config = series["config"]
+    assert config["extract_prompt_version"] == map_mod.EXTRACT_PROMPT_VERSION
+    assert config["series_context"] == {
+        "ref_id": PARENT,
+        "version": 3,
+        "kind": RelationKind.SAME_UNIVERSE.value,
+    }
+    assert config["extract_prompt_fingerprint"] == "fp-123"
+
+    degraded = _manifest_fields(
+        models,
+        settings,
+        1,
+        work,
+        settings.prompts_version,
+        series_state=map_mod.SeriesContextState(missing_related_work_id=PARENT, degradation="empty"),
+    )
+    assert degraded["config"]["series_degradation"] == {
+        "related_work_id": PARENT,
+        "reason": "empty",
+    }
