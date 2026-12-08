@@ -19,9 +19,9 @@ Orchestration durable avec Temporal (workers Python)
 LangGraph, Celery, scripts maison
 Le problème est un workflow batch de plusieurs semaines : reprise, retries, quotas, signaux (pause, budget). Un framework d'agents n'apporte rien ici.
 D2
-PostgreSQL 16 + pgvector comme unique source de vérité
+PostgreSQL 16 comme unique source de vérité (pgvector optionnel, non activé par défaut)
 Neo4j, Qdrant
-Les relations utiles (entités, alias, dépendances) sont relationnelles. Les noms propres se retrouvent par correspondance exacte, pas par vecteur. pgvector ne sert que de secours (recherche de passages similaires).
+Les relations utiles (entités, alias, dépendances) sont relationnelles. Les noms propres se retrouvent par correspondance exacte, pas par vecteur. pgvector, non provisionné dans l'image par défaut, ne servirait que de secours optionnel (recherche de passages similaires).
 D3
 Pas de GraphRAG
 Graphe de connaissances
@@ -85,9 +85,9 @@ Limite le biais d'auto-préférence.
     └── 6. Export            → EPUB + typographie par langue cible
     │
     ├──► API LLM distante (OpenAI-compatible, hors périmètre du projet)
-    ├──► PostgreSQL (+ pgvector)
+    ├──► PostgreSQL 16 (pgvector optionnel)
     └──► Volume d'artefacts (content-addressed)
-Conteneurs Docker Compose : temporal, temporal-ui, postgres (deux bases : temporal et factory), worker (activités LLM, concurrence réglable), cli, web. Aucun composant LLM : les services pointent l'API OpenAI-compatible distante définie dans `.env`. Optionnel plus tard : grafana. La webui (service `web`, plan `docs/plan-webui.md`) inclut la vue bilingue de relecture ; sa page System vérifie la joignabilité réelle (DB `SELECT 1`, RPC de santé Temporal, une sonde HTTP par backend LLM configuré — pas par modèle), distingue `not_configured` de `down` et signale un statut global `degraded` (D-W5, `docs/plan-webui.md`).
+Conteneurs Docker Compose : temporal, temporal-ui, postgres (deux bases : temporal et factory), worker (activités LLM, concurrence réglable), cli, web. Aucun composant LLM : la connexion aux API de modèles se configure dans la webui (backends en base, `docs/plan-migration-litellm.md`) ; `.env` ne porte que la connexion par défaut des appels sans backend rattaché. Optionnel plus tard : grafana. La webui (service `web`, plan `docs/plan-webui.md`) inclut la vue bilingue de relecture ; sa page System vérifie la joignabilité réelle (DB `SELECT 1`, RPC de santé Temporal, une sonde HTTP par backend LLM configuré — pas par modèle), distingue `not_configured` de `down` et signale un statut global `degraded` (D-W5, `docs/plan-webui.md`).
 4. Ingestion et représentation intermédiaire
 Entrées : TXT (cas courant des web-novels) et EPUB.
 Nettoyage du source, appliqué par règles déterministes puis audité :
@@ -150,7 +150,7 @@ Hors nommage d'entités : les appellations de parenté et de statut (师兄, 大
 7.1 Assemblage déterministe du contexte
 Pour chaque fenêtre de traduction (une scène ou 2 000 à 4 000 caractères chinois, découpée sur frontières de paragraphes), l'activité construit le prompt ainsi :
 
-**État d'implémentation (26/10)** : la phase 3 utilise actuellement une fenêtre = chapitre ; la cible de 2 000–4 000 caractères n'est donc pas un découpage systématique appliqué par le code. Le lotissement dynamique de la section 8.2 concerne le juge, pas la segmentation IR ni le traducteur. Un repli analyse + traduction pour un chapitre qui dépasse réellement les limites techniques reste un chantier distinct (contexte de scène complet, continuité par lots et invalidation par segment).
+**État d'implémentation (09/12)** : le traducteur découpe un chapitre en fenêtres selon le budget de sortie estimé (`translation/translator.plan_translation_windows` : plafond du rôle et du modèle, marge de sécurité, continuité par `window_tail`) ; un chapitre court reste donc une seule fenêtre, un chapitre long est subdivisé. La cible historique de 2 000–4 000 caractères n'est pas une constante de découpage : le découpage est piloté par les limites techniques et les bornes qualité. Le lotissement dynamique de la section 8.2 reste propre au juge, pas à la segmentation IR.
 1. Préfixe stable (identique pour toute l'œuvre, placé en tête pour le prompt caching) : consignes, guide de style, résumé de l'œuvre (fold des résumés d'arc, tronqué au budget du préfixe), noyau de bible (personnages principaux, règles de nomenclature).
 2. Bloc d'arc : résumé d'arc et glossaire de l'arc (changent peu).
 3. Entités présentes : détection par correspondance exacte (Aho-Corasick) des alias dans la fenêtre ; injection des décisions de traduction, des fiches à date et des lignes de address_matrix pertinentes.
@@ -249,13 +249,23 @@ Exigences
 extractor
 Sorties structurées fiables, coût bas, parallélisable (Batch)
 analyst
-Raisonnement moyen, analyse de scène et décisions de bible
+Raisonnement moyen, analyse de corpus (alias, types, regroupements), repli du `namer`
+namer
+Décisions éditoriales de nommage (optionnel), famille distincte de `reviewer` et `council`
+summarizer
+Résumés chapitre -> arc -> œuvre
 translator
 Meilleur modèle disponible, long contexte, raisonnement activé
+second_chance_translator
+Re-traduction des fenêtres flaggées (optionnel), strictement plus fort que `translator`
 judge
-Famille différente du traducteur, sorties structurées
+Famille différente du traducteur, sorties structurées, calibrage MQM
+reviewer
+Relecture des décisions de bible, famille distincte du `namer`
 council
 Modèle le plus fort, pour les arbitrages rares
+chapter_rule_generator
+Assistant de règle de chapitres (appel ponctuel par œuvre)
 Capacités exigées du fournisseur : API OpenAI-compatible (chat completions ou Responses), JSON schema strict, contexte d'au moins 200 000 tokens, prompt caching. Souhaitées : API Batch, graine déterministe.
 Compatibilité OpenAI : les appels passent par le SDK LiteLLM, en chat completions (`litellm.acompletion`) ou en protocole Responses (`litellm.aresponses`) selon le backend configuré. Aucun appel spécifique à un fournisseur dans le code métier. Les différences (cache, raisonnement) sont encapsulées dans la passerelle (`factory/llm/client.py`) et l'adaptateur, testés par un jeu de contrats.
 Raisonnement par rôle : les réglages du modèle et du rôle en base (`llm_models`, `llm_roles`, édités dans la webui) pilotent la pensée des modèles hybrides — `thinking: true|false` (bascule de la pensée par requête) et `reasoning_effort: low|mid|high|xhigh` envoyé uniquement s'il est posé (sinon le backend choisit son niveau ; « mid » normalisé vers « medium »). La bascule et l'effort sont émis dans **deux vocabulaires**, car les backends ne parlent pas la même langue : `metadata.enable_thinking` (inférence locale : vLLM/SGLang/llama.cpp) et `reasoning` (objet unifié OpenRouter : `enabled` + `effort`). Un backend qui ignore un champ inconnu ne perd rien ; `thinking: false` est ainsi réellement opérant sur les deux (mesuré : `metadata` seul est ignoré par OpenRouter, qui produisait 122 tokens de raisonnement par appel de juge ; avec `reasoning` : 0). Un endpoint qui **exige** le raisonnement (OpenRouter : « Reasoning is mandatory ») voit la requête relâchée plutôt que l'appel échouer — dégradation de livraison assumée, mémorisée par modèle. Voix synchrone et batch identiques. L'identifiant effectif du rôle (modèle + raisonnement) entre dans `context_hash`, les clés d'idempotence et le manifeste : changer un réglage re-traite le rôle, comme dans un build (D8).

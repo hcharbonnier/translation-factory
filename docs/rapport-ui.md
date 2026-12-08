@@ -192,7 +192,7 @@ mode guidé, langue — comportement identique, présentation unifiée.
 
 ## 8. Parité fonctionnelle
 
-Aucune fonctionnalité supprimée. Inventaire exhaustif (14 pages, ~250 points
+Aucune fonctionnalité supprimée. Inventaire exhaustif (pages de l'interface, ~250 points
 d'interaction) vérifié fichier par fichier. Seuls des **déplacements** et quelques
 **corrections assumées** :
 
@@ -256,6 +256,6 @@ d'interaction) vérifié fichier par fichier. Seuls des **déplacements** et que
   `webui/src/components/WorkLayout.tsx`, `webui/src/components/BudgetBadge.tsx`,
   `webui/src/events.ts`, `locales/parts/70-redesign.en.json`.
 - Réécrits : `components/AppShell.tsx`, `components/{Theme,SimpleMode}Toggle.tsx`,
-  `help/index.tsx` (habillage), `pages/*` (14 fichiers), `App.tsx` (léger).
+  `help/index.tsx` (habillage), `pages/*` (composants de page), `App.tsx` (léger).
 - Inchangés : `api.ts`, `auth.tsx`, `theme.ts`, `i18n/*`, `help/content.ts`,
   l'intégralité du backend.

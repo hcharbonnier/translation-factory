@@ -18,7 +18,7 @@ Orchestrateur durable (Temporal)  ◄──►  Passerelle LLM (API OpenAI-compa
     └─ 6. Export EPUB + typographie déterministe par langue cible
     │
     ▼
-PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, logs LLM
+PostgreSQL 16 = source de vérité (pgvector optionnel, non activé par défaut)  ·   stockage objet : artefacts, logs LLM
 ```
 
 ## Documents
@@ -63,7 +63,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 |---|---|---|
 | Workflow durable | Temporal | Retries, quotas, budget cap, reprise après crash |
 | Passerelle LLM | **SDK LiteLLM (`litellm==1.106.3`, épinglé)** — enveloppe `factory/llm/client.py` | `acompletion` / `responses` ; retries, timeouts, mapping d'erreurs, usage et coût natifs ; multi-providers ; **aucun hébergement LLM dans ce projet**. La configuration (backends, modèles, rôles) vit **en base**, éditée par la webui (D-M1) ; `.env` se réduit à `FACTORY_DB_URL` + `FACTORY_SECRET_KEY` |
-| Mémoire | PostgreSQL + pgvector | Neo4j et Qdrant seulement si les requêtes de graphe deviennent réellement nécessaires |
+| Mémoire | PostgreSQL 16 (pgvector optionnel, non provisionné dans l'image par défaut) | Neo4j et Qdrant seulement si les requêtes de graphe deviennent réellement nécessaires |
 | Observabilité | Langfuse ou OpenTelemetry | Coût, latence et prompts par étape ; log de chaque appel |
 | Coût | Carte du SDK (`model_cost`) | Hors carte / local = 0 $ assumé ; pas de tarif maison |
 | UI | Web UI de pilotage et de retouche (FastAPI + React/TS/Vite, `webui/`) | Pas d'Open WebUI ; vue bilingue de relecture intégrée (W4) ; interface multilingue (W8) : un bundle JSON par langue (`locales/`), **anglais par défaut et langue source**, traduit par le modèle configuré depuis l'écran Système |
@@ -137,5 +137,5 @@ d'une phase ; la borne réelle reste `llm_max_concurrency` et la porte de débit
 - Tout appel LLM doit être journalisé (rôle, modèle, version de prompt, version de bible, coût, latence) via la couche observabilité.
 - Les clés de cache et d'idempotence sont toujours calculées sur les IDs et versions, jamais sur du texte brut.
 - Les tests couvrent en priorité : la déterminisme du contexte assemblé, l'invalidation par hash, la typographie de l'export (par profil de langue cible), et les checks QA déterministes.
-- Pas de dépendance vectorielle pour la détection d'entités (Aho-Corasick sur la table d'alias) ; pgvector reste disponible pour les requêtes de similarité secondaires.
+- Pas de dépendance vectorielle pour la détection d'entités (Aho-Corasick sur la table d'alias) ; pgvector reste une capacité optionnelle (non provisionnée dans l'image par défaut) pour les requêtes de similarité secondaires.
 - Tous les tests et controles couteux se lancent sur la machine distante `ai` (voir `.kilo/rules/remote-build-and-test.md`).

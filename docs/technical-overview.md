@@ -39,7 +39,7 @@ Durable orchestrator (Temporal)  <-->  LLM gateway (LiteLLM SDK, remote APIs)
     +- 6. EPUB export + deterministic typography per target language
     |
     v
-PostgreSQL (+ pgvector) = source of truth  |  object storage: artifacts, LLM logs
+PostgreSQL 16 = source of truth (pgvector optional, not enabled in the default image)  |  object storage: artifacts, LLM logs
 ```
 
 The authoritative overview, phase-by-phase description and ingestion /
@@ -92,7 +92,7 @@ are in [`docs/architecture.md`](architecture.md) section 2.
 The stack and version choices are maintained in
 [`docs/implementation-plan.md`](implementation-plan.md) section 2 (see also
 [`docs/architecture.md`](architecture.md) section 2 decisions): Python 3.12 and `uv`, Temporal,
-PostgreSQL 16 + pgvector, SQLAlchemy 2.0 async + Alembic, Pydantic v2, the LiteLLM SDK
+PostgreSQL 16 (pgvector optional, not provisioned in the default image), SQLAlchemy 2.0 async + Alembic, Pydantic v2, the LiteLLM SDK
 (`litellm`, pinned), FastAPI + React/TypeScript/Vite for the web UI, `pyahocorasick` for alias
 matching, and `ebooklib` for EPUB export. No LLM component is hosted in this project.
 
