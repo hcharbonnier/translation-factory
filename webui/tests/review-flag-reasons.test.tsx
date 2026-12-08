@@ -57,6 +57,51 @@ const FLAGGED_SEGMENT: SegmentInfo = {
   ],
 };
 
+// Forme exacte du signalement (handover bible/glossaire) : une traduction longue
+// suivie de trois raisons QA (statut + deux echecs deterministes). Avant le
+// separateur textuel, extraire la ligne collait "Flag reason ..." a la fin de la
+// traduction ; ce test verrouille la frontiere.
+const REPORTED_SEGMENT: SegmentInfo = {
+  ...BASE_SEGMENT,
+  source_text: "Source text with the place name",
+  translation: {
+    ...BASE_SEGMENT.translation!,
+    texte:
+      "Centre de traitement special des dechets no 23 de la Federation de l'Eclat Stellaire",
+    status: "flagged",
+  },
+  flag_severity: "warning",
+  flag_reasons: [
+    {
+      source: "status",
+      code: "status_flagged",
+      severity: "warning",
+      segment_id: null,
+      confidence: null,
+      count: null,
+      detail: "quality checks",
+    },
+    {
+      source: "deterministic",
+      code: "deterministic_check_failed",
+      severity: "warning",
+      segment_id: null,
+      confidence: null,
+      count: null,
+      detail: "gender_agreement",
+    },
+    {
+      source: "deterministic",
+      code: "deterministic_check_failed",
+      severity: "warning",
+      segment_id: null,
+      confidence: null,
+      count: null,
+      detail: "names",
+    },
+  ],
+};
+
 const DRAFT_SEGMENT: SegmentInfo = {
   ...BASE_SEGMENT,
   translation: { ...BASE_SEGMENT.translation!, status: "draft" },
@@ -193,6 +238,31 @@ describe("ReviewPage flag reasons", () => {
     // Le textContent de la ligne complète est délimité entre traduction et QA.
     const row = translationCell!.closest("tr");
     expect(row?.textContent).toMatch(/Translated text[\s\S]*\|\s*Window-level QA/);
+  });
+
+  it("keeps the reported translation plus three reasons unglued", () => {
+    renderRow(REPORTED_SEGMENT);
+    const translation = REPORTED_SEGMENT.translation!.texte;
+    const translationCell = screen.getByText(translation).closest("td");
+    const qaCell = screen.getByText("Window-level QA").closest("td");
+    expect(translationCell).not.toBeNull();
+    expect(qaCell).not.toBeNull();
+    // La cellule traduction porte le texte stocke, jamais les libelles QA.
+    expect(translationCell!.textContent).toContain(translation);
+    expect(translationCell!.textContent).not.toContain("Flag reason");
+    expect(translationCell!.textContent).not.toContain("Check failed");
+    // La cellule QA s'ouvre sur le separateur textuel, jamais sur la traduction.
+    expect(qaCell!.textContent?.trimStart()).toMatch(/^\|\s*Window-level QA/);
+    expect(screen.getByText("3 reason(s)")).toBeTruthy();
+    expect(screen.getAllByText("Check failed: gender_agreement").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Check failed: names").length).toBeGreaterThan(0);
+    // Le textContent de la ligne delimite explicitement les deux cellules : le
+    // separateur " | " precede le libelle QA, apres la traduction.
+    const rowText = translationCell!.closest("tr")?.textContent ?? "";
+    const translationAt = rowText.indexOf(translation);
+    const qaAt = rowText.indexOf("| Window-level QA");
+    expect(translationAt).toBeGreaterThanOrEqual(0);
+    expect(qaAt).toBeGreaterThan(translationAt);
   });
 
   it("labels paragraph-level QA for a draft", () => {
