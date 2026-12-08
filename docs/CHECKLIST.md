@@ -8,9 +8,12 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference mesuree le 06/12/2026 sur `ai` a HEAD `8cea1ad` (arbre de fusion ; l'image live
-`translation-factory:litellm-1f9265e` est **anterieure** : les lots fusionnes depuis ne
-sont pas deployes — voir §18 ; a reactualiser a chaque fusion).
+Reference de reconciliation au 08/12/2026 : HEAD `b701d59` (arbre de fusion, branche
+`main`). L'image live documentee `translation-factory:litellm-1f9265e` est **anterieure** :
+les lots fusionnes depuis ne sont pas deployes, voir §18 ; a reactualiser a chaque fusion.
+Les compteurs de tests ci-dessous restent la mesure du 06/12 a `8cea1ad`, non rejouee a
+`b701d59` dans cette reconciliation documentaire. La branche `main` existe desormais et
+pointe sur `b701d59` ; l'ancienne branche `master` a ete supprimee.
 Chemin par defaut SQLite : **2886 tests verts, 2 skips** :
 `tests/unit/test_generic.py::test_target_language_id_with_real_lingua` (module optionnel
 `lingua` non installe dans cet environnement ; skip attendu, pas un echec) et
@@ -1263,9 +1266,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `/responses` du SDK (mcp epingle) et rendu des couts (corrige).
 - [x] Gates VRAM / residence des poids + KV caches / template Nemotron : **non applicables** et
       clos comme tels (doctrine : aucun hebergement LLM dans ce projet, les modeles sont appeles
-      par API) ; seule la metrique de bascules reste un element de code futur
-- [ ] Metrique de bascules (nombre de changements de modele en cours de run) -- code futur, non
-      requis pour la validation actuelle
+      par API).
+- [x] Metrique de bascules (nombre de changements de modele en cours de run) : livree le
+      02/12/2026 (`ModelDriftGuard.model_switches`, `jobs.result.model_switches`, warning
+      seul, voir §15) ; non requise pour la validation actuelle.
 - [ ] A/B qualite/cout du fenetrage dynamique contre le mode fixe 25
 - [ ] **Seconde chance — avant activation par défaut** : A/B avec le gate ouvert (taux de flaggés
       resolus sans humain, cout par segment accepte, MQM en aveugle) + recalibration du juge.
@@ -1685,10 +1689,13 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       D-M9, ne pas utiliser le traducteur comme juge ;
       (e) ne changer ni seuil ni prompt. **Ne pas relancer hy4 ni tencent/hy4**
       (do not relaunch hy4 or tencent/hy4).
-- [ ] **Gate** : ne traiter qu'apres la fin du travail independant du juge. Unites
-      bloquantes : `feat/model-switch-metric`, `eval/prepass-collisions`,
-      `eval/style-drift-interval`, `eval/v12-aligner-decision`,
-      `chore/backup-drill-native`, `docs/roadmap-decisions`.
+- [ ] **Gate** : ne traiter qu'apres la fin du travail independant du juge (J9/R1 ouverts et
+      parques par D-J33). Toutes les unites listees comme bloquantes sont desormais fusionnees
+      dans `litellm` : `feat/model-switch-metric` (`35d9d77`, `c639903`),
+      `eval/prepass-collisions` (`45d143c`), `eval/style-drift-interval` (`b031c16`),
+      `eval/v12-aligner-decision` (`95cb86c`), `chore/backup-drill-native` (`f8447b8`),
+      `docs/roadmap-decisions` (`cb8a591`). Aucune unite de code ne bloque plus la suite ;
+      seul le travail juge reste ouvert et parque.
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] **Optionnel** : re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr **si mesure
@@ -1698,6 +1705,14 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       non applicable** (decision operateur du 02/12/2026) : aucune instance reelle/production du
       produit n'a jamais ete deployee, donc aucune base PostgreSQL ne porte de donnees historiques
       au niveau `0004`. A rouvrir uniquement si une telle instance venait a exister.
+- [!] **Note de reconciliation des etiquettes `R1` (08/12/2026)** : la forme `R1` est
+      surchargee dans les documents. (a) L'**Attestation R1** (coherence des donnees apres
+      migration `0004` sur PostgreSQL) est **close, non applicable** (decision operateur du
+      02/12/2026, ci-dessus et `docs/rapport.md` section 5). (b) La forme `J9/R1` employee dans
+      le dossier du juge (`docs/plan.md` section 5/J9, `docs/handover-judge.md`) est un libelle
+      combine dont le referent `R1` n'est pas defini separement dans les documents ; le dossier
+      du juge la porte comme ouverte et parquee par D-J33. Cette note ne tranche ni ne ferme
+      aucun des deux points.
 - [x] Scripts de sauvegarde/restauration livres : `scripts/backup_db.sh` (`--dry-run` sans
       ecriture) et `scripts/restore_db.sh` (dump non vide, archive validee par `pg_restore
       --list`, garde de base non vide, `--force` explicite) ; procedure et exercice de reprise
@@ -2094,11 +2109,13 @@ Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
       installation des unites systemd, autorisation de nettoyage des repertoires
       orphelins `.kilo/worktrees`, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**.
 
-## 18. Lots fusionnés au 06/12/2026 (HEAD `8cea1ad`)
+## 18. Lots fusionnés au 08/12/2026 (HEAD `b701d59`)
 
-Etat de référence : HEAD `8cea1ad`, image live `translation-factory:litellm-1f9265e`
-(antérieure). Les lots ci-dessous sont fusionnés dans `litellm` et **non déployés** ;
-aucune migration.
+Etat de référence : HEAD `b701d59`, image live documentée `translation-factory:litellm-1f9265e`
+(antérieure). Les lots ci-dessous sont fusionnés dans `litellm` et **non déployés** à la date
+de cette réconciliation. Les migrations `0033` (provenance des appels juge), `0034` (limite de
+débit par backend) et `0035` (confirmation de la politique de traduction des noms) sont
+fusionnées, voir `docs/plan.md` section 8 (et §9 pour `0034`).
 
 - [x] **Séquence pipeline côté serveur (06/12/2026)** : le run complet n'est plus une
       chaîne en processus mais un **coordinateur serveur** — la ligne `jobs` `stage=pipeline`
@@ -2189,9 +2206,37 @@ aucune migration.
       `webui/tests/work-page-translation-settings.test.tsx`. Verification sur `ai`
       (base `litellm` `2963ad5`) : tests cibles backend **80 passes** ; suite complete
       **2914 passes, 2 skips, 2 echecs preexistants** dans `test_inflight_completed.py`
-      (`llm_call_id` absent de `EXPECTED_KEYS`, fix non fusionne sur `litellm`, sans
-      rapport avec cette unite) ; `ruff` et `mypy` propres sur les modules touches ;
-      webui **22 fichiers / 164 tests**, `i18n:check` et `tsc --noEmit` verts.
+      (`llm_call_id` absent de `EXPECTED_KEYS`), sans rapport avec cette unite ; ce
+      correctif est depuis fusionne via `fix/inflight-completed-keys` (`df9c982` ;
+      `7914247` inclut `llm_call_id` dans les cles du snapshot) ; `ruff` et `mypy` propres
+      sur les modules touches ; webui **22 fichiers / 164 tests**, `i18n:check` et
+      `tsc --noEmit` verts.
+
+- [x] **Lots fusionnés du 06 au 08/12/2026 (HEAD `b701d59`)** : 130 commits et 32 fusions
+      au-dessus de `8cea1ad`. Lots principaux, avec leur commit de fusion :
+      `fix/repair-no-additions` `b701d59` et `fix/term-repair-enforcement` `c9baf07`
+      (réparation contrainte, sans ajout ni omission) ; précision QA/audit
+      `fix/qa-audit-precision` `98426e2`, `fix/detqa-more-precision` `a4e4e20`,
+      `fix/number-nbsp-grouping` `4f67bb8`, `fix/qa-stale-superseded-rows` `5f4eea5`
+      (verdicts `superseded` purgés) ; `fix/export-quote-conversion` `4262ef3`
+      (guillemets après apostrophe d'élision) ; normalisation des résumés
+      `fix/summary-quote-normalization` `0617fb9`,
+      `fix/summary-anchor-regeneration` `99e22cd` et
+      `fix/summaries-truncation` `83dff7b` ; pré-passe
+      `fix/prepass-entities` `e46e5df` et `fix/delta-source-entity-guard` `1ade0ec` ;
+      métadonnées `fix/metadata-title-repair` `c28f0a1` et `fix/metadata-title` `82e1b7d` ;
+      preuves de flag `feat/flag-evidence-highlight` `104fcbe` et
+      `fix/flag-evidence-backend` `44b8bd6` ; convention horaire `feat/work-time-format`
+      `99882fc` ; plan de modèles `fix/model-plan-remove-independence-warning` `9d34bcd`.
+      Autres fusions : `fix/delta-dedup-collisions` `452bd66`, `fix/audit-closed-loop`
+      `f8a7eb4`, `fix/deterministic-qa` `00c36b3`, `fix/council-decisions` `001bf47`,
+      `fix/audit-term-short-forms` `0edd899`, `fix/translate-retranslate-after-delta`
+      `3fb2051`, `fix/export-download-safeguards` `4120cbc`, `fix/inflight-completed-keys`
+      `df9c982`, `fix/names-short-alias-fp` `2963ad5`, `feat/live-llm-request-viewer`
+      `f06ef1a`, `feat/review-flagged-filter` `7e8a876`, `fix/bible-synonym-use-feedback`
+      `38fa889`, `docs/qa-bible-modelplan-sequence` `f83a7c8`, `fix/pipeline-goal-typing`
+      `e042410`. Preuves : les suites citées par chaque lot ; aucune suite complète
+      rejouée à `b701d59` dans cette réconciliation documentaire.
 
 - [x] **Vérification du 06/12/2026** : suite backend **2886 passés, 2 skips, 5 warnings** ;
       `ruff` propre sur les fichiers modifiés et `mypy` **198 fichiers** ; webui **21
@@ -2199,4 +2244,25 @@ aucune migration.
       76 libelles, 128 sujets d'aide). Le flake SQLite connu
       `test_sequence_failure_stops_active_child` est apparu une fois sous charge puis a
       passé isolément et au rerun complet.
+
+## 19. Vague de travail en cours (08/12/2026)
+
+- [!] **En cours, non fusionnée** : cette section trace la vague ouverte au 08/12/2026, à
+      HEAD `b701d59`. Les branches de travail ci-dessous existent ; à la date de cette
+      réconciliation elles partent de `b701d59` et aucun commit au-delà de `b701d59` n'est
+      encore fusionné dans `litellm`.
+- [ ] **S12.2 / S12.3 (J12 séries)** : export de glossaire hérité (S12.2) et vue groupée en
+      lecture seule (S12.3), branches `feat/series-glossary-export` et
+      `feat/series-bible-grouped-view` ; ordre et périmètre fixés par `docs/plan.md`
+      section 5/J12 (`S12.1 -> S12.2/S12.3 -> S12.4`).
+- [ ] **Revalidation du juge v9** : branche `eval/judge-revalidation-v9` ; toute expérience
+      exige une hypothèse pré-enregistrée et une approbation opérateur explicite (D-J33,
+      `docs/handover-judge.md`). J9/R1 restent ouverts et parqués.
+- [ ] **Réconciliation documentaire** : branche `docs/checklist-plan-reconcile` ; remise à
+      niveau de `docs/CHECKLIST.md` et `docs/plan.md` sur HEAD `b701d59` (cette unité).
+- [ ] **Déploiement** : en cours. Dernier état documenté : conteneur `tf-web` sur
+      `translation-factory:litellm-1f9265e` ; HEAD `b701d59` non déployé, aucune preuve de
+      déploiement postérieure dans le dépôt à la date de cette réconciliation.
+- [x] **Branche `main`** : existe désormais et pointe sur `b701d59` ; l'ancienne branche
+      `master` a été supprimée.
 

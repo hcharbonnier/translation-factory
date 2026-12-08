@@ -115,7 +115,9 @@ inchangees), la grille du juge, les prompts ni les invariants ; J9/R1 restent ou
   humaine (adjudication obligatoire), second annotateur et kappa inter-annotateurs,
   corpus `ja->fr` optionnel et non bloquant, traductions multi-arcs `w001` (budget
   dedie), installation des unites systemd, autorisation de nettoyage des repertoires
-  orphelins `.kilo/worktrees`, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**.
+  orphelins `.kilo/worktrees`, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**
+  (attestation de coherence post-migration `0004`, voir section 5 ; voir la note de
+  reconciliation du libelle `J9/R1` dans `docs/CHECKLIST.md` section 10).
 
 ---
 
@@ -270,9 +272,9 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 | T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ✔ (06/11 : locus probables ou warning) |
 | T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ✔ (06/11 : omission au premier passage) |
 | T8 | Seconde chance : statut publie, marge, `reasoning_effort` | A-6 | OK (marge mesuree 02/12 : 0,05 non atteint sur 23 fenetres ; gain brut +0,0097, IC95 -0,0113..+0,0292) |
-| T9 | `is_hard_window` : un segment escalade tout le chapitre ; heuristiques POEM/SYSTEM propres au zh | F-9 | ○ |
+| T9 | `is_hard_window` : un segment escalade tout le chapitre ; heuristiques POEM/SYSTEM propres au zh | F-9 | ✔ (06/11 : escalade proportionnelle `hard_window_steps`, `HARD_WINDOW_SHARE` = 0,2 ; typage poésie porté par `SegmentRules`, cf. CHECKLIST F-9 volets 1 et 3) |
 | T10 | Hardcodés zh→fr en chemin générique (tu/vous, politesse, `chengyu`) | F-10 | ✔ (06/11 ; typos A-7 ✔) |
-| T11 | Température 0,2 en dur | F-9 | ○ |
+| T11 | Température 0,2 en dur | F-9 | ✔ (06/11 : `RoleConfig.temperature` + `llm_roles.temperature`, migration `0027`, défauts `translator`/`second_chance_translator` = 0,2, cf. CHECKLIST F-9 volet 4) |
 
 ### 3.3 QA
 
@@ -319,7 +321,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 | V3 | Titres jamais traduits ; libellés d'export en français | E-4 | ✔ (segments `title` traduits ; libellés d'export par profil) |
 | V4 | Couture Temporal sautée pour le dernier lot | A-4 | ✔ |
 | V5 | `context_hash` : alias, textes de résumés ; `_prev_summary` dupliqué | A-1 | ✔ |
-| V6 | Typographie : dispatch en dur, pas de normalisation avant `: ; ! ?` | E-1/E-2 | ◐ |
+| V6 | Typographie : dispatch en dur, pas de normalisation avant `: ; ! ?` | E-1/E-2 | ✔ (E-1/E-2 : `export/typography.py` par profil, normalisation avant `: ; ! ?`, goldens fr/en/other, cf. CHECKLIST V-2 et §15) |
 | V7 | Seconde chance : voir T8 | A-6 | ✔ |
 | V8 | Budget : coutures non comptées ; `BudgetExceeded` retentée | A-5 | ✔ |
 | V9 | Notes d'auteur non persistées | E-5 | ✔ (04/11 : table + webui + export « section Notes ») |
@@ -1886,7 +1888,8 @@ test de sélection (la couverture est un test explicite, pas une convention impl
 *Etat au 27/10/2026 conserve comme historique. **Decision du 02/12/2026** : les pistes sont
 tranchees ci-dessous (deux tableaux, une par famille) et, pour les pistes retenues, ouvertes dans
 les jalons J10 a J12. Aucune piste ne reste ouverte sans proprietaire ni critere d'entree. Cette
-decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J29, aucun juge
+decision ne rouvre ni R1 (attestation post-migration `0004`, close NOT APPLICABLE ; voir la
+note sur le libelle `J9/R1` dans `docs/CHECKLIST.md` section 10) ni le panel juge (D-J19 a D-J29, aucun juge
 eligible ; D-J24 change la reference de calibration sans clore J9, D-J25 montre que
 l'alignement de prompt n'est pas le correctif, D-J26 confirme le juge en avis
 consultatif, D-J27 fixe cet avis consultatif comme etat de production cible, D-J28
@@ -2245,17 +2248,18 @@ les tranche pas.
 
 ## 8. Migrations et compatibilité
 
-Derniere migration fusionnee : **`0032`** (politique de traduction des noms par oeuvre,
-D-N10). La chaine **`0023`-`0032`** est fusionnee : `0023` notes d'auteur, `0024` metadonnees d'oeuvre +
+Derniere migration fusionnee : **`0035`** (confirmation de la politique de traduction
+des noms par oeuvre). La chaine **`0023`-`0035`** est fusionnee : `0023` notes d'auteur, `0024` metadonnees d'oeuvre +
 `prompt_fingerprint`, `0025` pre-passe v2, `0026` `address_matrix.niveau`/`entities.role`, `0027`
 `llm_roles.temperature`, `0028` `audit_findings`, `0029` index d'audit, `0030` reglages de
 raisonnement par role, `0031` payloads de debug `llm_calls`, `0032`
-`works.translation_policy`/`translation_policy_origin`. La migration **`0033`**
-(provenance des appels juge : `job_id`, `chapter_id`, `window_id`, `pass_index`,
-`judge_passes`, `batch_index`, `hard_window_reason`) est preparee sur la branche
-`feat/judge-call-provenance` : additive, nullable, sans backfill, patches SQLite
-idempotents. Elle rend la latence et la qualite attribuables par passe et par
-unite de travail ; **la mesure du taux de reussite par passe reste ouverte**.
+`works.translation_policy`/`translation_policy_origin`, `0033` provenance des appels juge
+(`job_id`, `chapter_id`, `window_id`, `pass_index`, `judge_passes`, `batch_index`,
+`hard_window_reason`), `0034` `llm_backends.rate_limit_per_second`, `0035`
+`works.translation_policy_confirmed_at`. Les migrations `0033`, `0034` et `0035` sont
+additives, nullables, sans backfill, patches SQLite idempotents. `0033` rend la latence et
+la qualite attribuables par passe et par unite de travail ; **la mesure du taux de
+reussite par passe reste ouverte**.
 L'hygiene de rejeu SQLite
 est livree : `llm_roles.temperature` (0027) et l'index composite (0029) rejoues par
 `SQLITE_COLUMN_PATCHES`/`SQLITE_INDEX_PATCHES` (01/12), puis les colonnes `llm_calls` de
@@ -2276,7 +2280,9 @@ sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 | J8 | `audit_findings` (G-1) : `0028` *(livré 06/11, rondes et statuts persistés)* ; index composite : `0029` *(livré, hygiène SQLite 01/12)* |
 | LLM | reglages de raisonnement par role : `0030` *(livre)* ; payloads de debug opt-in `llm_calls` : `0031` *(livre 02/12, defaut desactive, hygiene SQLite 03/12)* |
 | Nommage | politique de traduction des noms par oeuvre (D-N10) : `0032` *(livre 03/12, hygiene SQLite 03/12)* |
-| Provenance | provenance des appels juge : `0033` *(preparee sur branche, additive nullable, hygiene SQLite ; mesure du taux de reussite par passe encore ouverte)* |
+| Provenance | provenance des appels juge : `0033` *(livre, additive nullable, hygiene SQLite ; mesure du taux de reussite par passe encore ouverte)* |
+| Debit LLM | limite de debit par backend : `0034` *(livre, colonne nullable `llm_backends.rate_limit_per_second`)* |
+| Nommage (confirmation) | confirmation de la politique de traduction des noms : `0035` *(livre, colonne nullable `works.translation_policy_confirmed_at`)* |
 
 V-8a n'a pas de migration (champ JSON optionnel dans la provenance du juge).
 
