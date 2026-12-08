@@ -1957,8 +1957,9 @@ jalon**, soit **écartée par une décision écrite** :
   les cles d'idempotence ou l'invalidation.
   **Etat 08/12/2026** : harnais de faisabilite livre (`5287002`, `eval/qe1/README.md`) ;
   MetricX-24-Hybrid-Large Apache-2.0 recommande (reference-free), COMETKiwi rejete
-  (CC-BY-NC-SA-4.0). Le run neuronal reste **bloque** : `ai` injoignable et telechargement
-  de 2,29 GiB (checkpoint section 10). Aucun routage, seuil ou hash modifie.
+  (CC-BY-NC-SA-4.0). Le run neuronal n'est **pas execute** : telechargement du checkpoint
+  de 2,29 GiB et absence de GPU (checkpoint section 10) ; `ai` est joignable en fin de
+  session. Aucun routage, seuil ou hash modifie.
 - **Hors perimetre** : multi-candidats et refine source-ancre (rejetes, tableau J9 ci-dessus).
 - **Sortie** : rapport date, seuil pre-enregistre, verdict `integre` ou `rapport seul`.
 
