@@ -1,0 +1,6 @@
+# Optional, evaluation-only dependencies for the MetricX backend.
+# Not installed by the translation pipeline.
+torch>=2.4
+transformers>=4.40
+sentencepiece>=0.2
+protobuf>=4.25
