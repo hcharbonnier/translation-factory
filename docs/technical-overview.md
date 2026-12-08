@@ -20,6 +20,7 @@ there instead of duplicating that material.
 - [LLM configuration](#llm-configuration)
 - [Deployment](#deployment)
 - [Repository structure](#repository-structure)
+- [CLI commands](#cli-commands)
 - [Further documentation](#further-documentation)
 
 ## Pipeline overview
@@ -164,6 +165,26 @@ docs/            architecture, plans, reports and operational documentation
 
 The full, file-by-file layout is in [`docs/implementation-plan.md`](implementation-plan.md)
 section 1.
+
+## CLI commands
+
+The `translate-factory` CLI (`translate-factory = "factory.cli:app"`) exposes the pipeline
+steps:
+
+```bash
+uv run translate-factory ingest data/novel.txt                  # source language detected
+uv run translate-factory ingest data/novel.txt --source-lang en --target-lang fr
+uv run translate-factory status
+uv run translate-factory prepass <work_id>
+uv run translate-factory translate <work_id> --temporal         # durable orchestration
+uv run translate-factory audit <work_id>
+uv run translate-factory export <work_id>                       # EPUB + bilingual JSONL
+uv run translate-factory export-glossary <work_id> --format json --output out/
+```
+
+`ingest` accepts TXT and EPUB and can declare a literary-series relation with
+`--relation sequel|same_universe|prequel --of <work_id>`. Each command is idempotent;
+`prepass` and `translate` run as jobs that the web UI can follow, pause and restart.
 
 ## Further documentation
 
