@@ -13,7 +13,6 @@ available for reference-free triage.
 from __future__ import annotations
 
 import importlib
-import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -31,6 +30,10 @@ LATIN_RE = re.compile(r"[A-Za-z\u00c0-\u024f]")
 
 class BackendUnavailable(RuntimeError):
     """The optional backend dependencies or model files are not available."""
+
+
+class BackendExecutionError(RuntimeError):
+    """The backend was loaded but inference failed (for example, OOM)."""
 
 
 class QEBackend(Protocol):
@@ -135,6 +138,7 @@ class MetricXBackend:
         try:
             importlib.import_module("torch")
             importlib.import_module("transformers")
+            importlib.import_module("sentencepiece")
         except ImportError:
             return False
         return True
@@ -166,20 +170,28 @@ class MetricXBackend:
         try:
             torch = importlib.import_module("torch")
             transformers = importlib.import_module("transformers")
+            importlib.import_module("sentencepiece")
         except ImportError as exc:
             raise BackendUnavailable(
-                "MetricX needs torch and transformers. Install the optional "
-                "evaluation dependencies with: "
+                "MetricX needs torch, transformers and sentencepiece. Install the "
+                "optional evaluation dependencies with: "
                 "uv pip install -r eval/qe1/requirements-metricx.txt"
             ) from exc
         device = self._resolve_device(torch)
         dtype = self._resolve_dtype(torch)
-        tokenizer = transformers.AutoTokenizer.from_pretrained(
-            self.tokenizer_id, cache_dir=self.cache_dir
-        )
-        model = transformers.AutoModelForSeq2SeqLM.from_pretrained(
-            self.model_id, torch_dtype=dtype, cache_dir=self.cache_dir
-        )
+        if self.model_id is None:
+            raise BackendUnavailable("MetricX model_id is not configured")
+        try:
+            tokenizer = transformers.AutoTokenizer.from_pretrained(
+                self.tokenizer_id, cache_dir=self.cache_dir
+            )
+            model = transformers.AutoModelForSeq2SeqLM.from_pretrained(
+                self.model_id, torch_dtype=dtype, cache_dir=self.cache_dir
+            )
+        except OSError as exc:
+            raise BackendUnavailable(
+                f"could not load the MetricX model or tokenizer: {exc}"
+            ) from exc
         model.to(device)
         model.eval()
         self._torch = torch
@@ -222,6 +234,8 @@ class MetricXBackend:
         return input_ids_tensor, attention_mask
 
     def score(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        if not pairs:
+            return []
         self._load()
         torch = self._torch
         model = self._model
@@ -238,12 +252,17 @@ class MetricXBackend:
             decoder_input_ids = torch.zeros(
                 (len(batch), 1), dtype=torch.long, device=device
             )
-            with torch.no_grad():
-                output = model(
-                    input_ids=input_ids.to(device),
-                    attention_mask=attention_mask.to(device),
-                    decoder_input_ids=decoder_input_ids,
-                )
+            try:
+                with torch.no_grad():
+                    output = model(
+                        input_ids=input_ids.to(device),
+                        attention_mask=attention_mask.to(device),
+                        decoder_input_ids=decoder_input_ids,
+                    )
+            except RuntimeError as exc:
+                raise BackendExecutionError(
+                    f"MetricX inference failed: {exc}"
+                ) from exc
             logits = output.logits[:, 0, METRICX_SCORE_TOKEN_ID]
             batch_scores = torch.clamp(logits, 0, 25).float().cpu().tolist()
             scores.extend(float(value) for value in batch_scores)
@@ -278,13 +297,3 @@ def backend_info(backend: QEBackend) -> dict[str, Any]:
         "dtype": None,
         "vram_peak_gb": None,
     }
-
-
-def heuristic_ratio(source: str, target: str) -> float | None:
-    if not source:
-        return None
-    return len(target) / len(source)
-
-
-def score_is_finite(value: float) -> bool:
-    return math.isfinite(value)

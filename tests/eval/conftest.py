@@ -32,6 +32,13 @@ CHECK_PAYLOAD = [
         "segment_ids": [],
         "severity": "warning",
     },
+    {
+        "name": "window_check",
+        "passed": False,
+        "details": None,
+        "segment_ids": [],
+        "severity": "warning",
+    },
 ]
 
 JUDGE_PAYLOAD = {
@@ -45,14 +52,14 @@ JUDGE_PAYLOAD = {
                 "w1.c0001.p00004",
                 "w1.c0001.p00005",
             ],
-            "issue_keys": [["w1.c0001.p00003", "fluency", "minor"]],
+            "issue_keys": [["w1.c0001.p00003", "fluency", "Minor"]],
         }
     ],
     "issues": [
         {
             "segment_id": "w1.c0001.p00003",
             "category": "fluency",
-            "severity": "minor",
+            "severity": "Minor",
             "description": "maladroit",
         }
     ],

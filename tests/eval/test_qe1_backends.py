@@ -54,6 +54,17 @@ def test_metricx_reports_missing_dependency(monkeypatch: pytest.MonkeyPatch) -> 
         backend.score([("a", "b")])
 
 
+def test_metricx_rejects_invalid_sizes() -> None:
+    with pytest.raises(ValueError, match="max_input_length"):
+        MetricXBackend(max_input_length=8)
+    with pytest.raises(ValueError, match="batch_size"):
+        MetricXBackend(batch_size=0)
+
+
+def test_metricx_empty_pairs_does_not_load() -> None:
+    assert MetricXBackend().score([]) == []
+
+
 def test_backend_info_heuristic() -> None:
     info = backend_info(HeuristicBackend())
     assert info["backend"] == "heuristic"

@@ -52,6 +52,24 @@ def render_report(
     lines.append(f"- Seed: `{_number(manifest.get('seed'))}`")
     lines.append(f"- Selected segments: {_number(manifest.get('selected'))}")
     lines.append(f"- Windows: {_number(manifest.get('window_count'))}")
+    strata = manifest.get("strata")
+    if isinstance(strata, Mapping):
+        available = strata.get("available")
+        selected = strata.get("selected")
+        if isinstance(available, Mapping) and isinstance(selected, Mapping):
+            lines.append(
+                "- Strata available: "
+                + ", ".join(f"{key}={_number(value)}" for key, value in available.items())
+            )
+            lines.append(
+                "- Strata selected: "
+                + ", ".join(f"{key}={_number(value)}" for key, value in selected.items())
+            )
+    window_level = manifest.get("window_level_failures")
+    if isinstance(window_level, list) and window_level:
+        lines.append(
+            "- Window-level deterministic failures: " + ", ".join(str(item) for item in window_level)
+        )
     counts = manifest.get("label_counts")
     if isinstance(counts, Mapping):
         lines.append(
@@ -65,6 +83,20 @@ def render_report(
         "QE error score: lower is better. AUC treats a higher error score as a "
         "positive prediction; a useful instrument has AUC above 0.5."
     )
+    lines.append("")
+    lines.append(
+        f"- Bootstrap unit: `{_number(metrics.get('bootstrap_unit'))}`; "
+        f"permutation unit: `{_number(metrics.get('permutation_unit'))}`"
+    )
+    qe_summary = metrics.get("qe_error_summary")
+    if isinstance(qe_summary, Mapping):
+        lines.append(
+            "- QE error summary: min={min}, mean={mean}, max={max}".format(
+                min=_number(qe_summary.get("min")),
+                mean=_number(qe_summary.get("mean")),
+                max=_number(qe_summary.get("max")),
+            )
+        )
     lines.append("")
     lines.append(
         "| Target | n | Spearman | 95% CI | p (perm.) | Pearson | AUC | Best F1 |"
@@ -108,6 +140,9 @@ def render_report(
             )
         )
         lines.append(f"- Met: **{_number(gate.get('met'))}**")
+        reasons = gate.get("reasons")
+        if isinstance(reasons, list) and reasons:
+            lines.append("- Reasons: " + ", ".join(str(reason) for reason in reasons))
         lines.append("")
     lines.append(f"## Verdict: `{_number(metrics.get('verdict'))}`")
     lines.append("")
@@ -133,6 +168,14 @@ def render_report(
     lines.append(
         "- MetricX is independent of the translator and judge models, but it is "
         "trained on WMT data and may be biased toward the WMT domain."
+    )
+    lines.append(
+        "- The bootstrap resamples whole windows when window ids are available; "
+        "the permutation test is segment-level and may be anticonservative."
+    )
+    lines.append(
+        "- No model is fitted on the sample, so there is no train/test split and "
+        "no train/test leakage; the sample is used only for correlation."
     )
     lines.append("")
     return "\n".join(lines) + "\n"

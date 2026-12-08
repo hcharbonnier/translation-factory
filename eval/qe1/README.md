@@ -40,8 +40,8 @@ license-compatible reference-free model. The tokenizer is `google/mt5-large`.
 - No API cost: inference is local.
 - Disk: about 2.29 GB of weights plus a Python environment (PyTorch,
   Transformers, SentencePiece).
-- CPU: roughly tens of seconds to a few minutes for 60 short segments on a
-  modern CPU; the exact figure depends on sequence length and threads.
+- CPU: several minutes to tens of minutes for 60 short segments on a modern
+  CPU; the exact figure depends on sequence length and threads.
 - GPU: the bfloat16 weights fit in about 3-4 GB of VRAM at batch size 1 and
   `--max-input-length 512`; an FP16 cast is possible on older GPUs. On the
   project AMD host, run under `flock -w 7200 /tmp/radiance-gpu.lock`.
@@ -74,20 +74,26 @@ J1 set. Labels are proxy labels:
 
 The default strategy is `stratified`: it takes up to one third judge-positive
 segments, one third deterministic non-name-positive segments, and fills the
-rest with negatives. This over-represents positives and is not a prevalence
-estimate.
+rest with negatives. The three strata are disjoint; the selection is ordered by
+a seeded SHA-256 key over segment ids, so the same seed reproduces the same
+sample. The manifest records available and selected counts per stratum. This
+over-represents positives and is not a prevalence estimate. No model is fitted
+on the sample, so there is no train/test split and no train/test leakage; the
+sample is used only for correlation.
 
 ## Pre-registered analysis (evaluation only)
 
 - Primary target: `judge_any` (segment has at least one judge issue).
 - Secondary targets: `det_nonname_any`, `det_nonname_count`, `judge_issue_count`,
   `det_names_any`.
-- Metrics: Spearman rho (two-sided permutation p-value), bootstrap 95% CI,
-  AUC with the QE error score as the positive-class score, and best F1 over
-  thresholds.
+- Metrics: Spearman rho (two-sided segment-level permutation p-value),
+  bootstrap 95% CI (whole-window resampling when window ids are present, iid
+  otherwise), AUC with the QE error score as the positive-class score, and best
+  F1 over thresholds. Ties use average ranks.
 - Gate: `n >= 30`, `|Spearman| >= 0.30`, `AUC >= 0.65`, `p <= 0.05` on the
   primary target. Passing the gate yields `triage_candidate`; failing it yields
-  `report_only`. Neither value routes or repairs anything.
+  `report_only` and a machine-readable reason list. Neither value routes or
+  repairs anything.
 
 These constants are in `correlation.py` and are not production thresholds.
 
@@ -127,7 +133,13 @@ ssh <ai-user>@<ai-host> \
 ```
 
 Outputs per run: `sample.jsonl`, `scores.jsonl`, `manifest.json`,
-`metrics.json`, `report.md`.
+`metrics.json`, `report.md`. The manifest includes the database hash, the
+per-stratum counts, missing-row counters and window-level deterministic
+failures; the metrics include the bootstrap and permutation units, the QE error
+summary and the gate reasons.
+
+The CLI returns 2 for invalid arguments or unavailable dependencies, 1 for an
+empty sample or a backend execution failure, and 0 on success.
 
 ## Tests
 
@@ -146,7 +158,9 @@ not download a model.
 - The `names` deterministic check is often window-level and is not a clean
   segment label.
 - The sample is small and enriched for positives; confidence intervals are
-  wide and the result is not a population estimate.
+  wide and the result is not a population estimate. The bootstrap resamples
+  whole windows when window ids are available, but the permutation test is
+  segment-level and may be anticonservative.
 - MetricX is trained on WMT data and may not transfer perfectly to long-form
   Chinese web novels; this is exactly what the sample must measure.
 - License review is required before any production use; the prototype only

@@ -23,6 +23,7 @@ from typing import Any, cast
 from eval.qe1.backends import (
     METRICX_MODEL_DEFAULT,
     METRICX_TOKENIZER_DEFAULT,
+    BackendExecutionError,
     BackendUnavailable,
     HeuristicBackend,
     MetricXBackend,
@@ -102,9 +103,23 @@ def _scores_records(
     return records
 
 
+def _validate_args(args: argparse.Namespace) -> str | None:
+    if int(args.limit) < 1:
+        return "--limit must be at least 1"
+    if int(args.max_input_length) < 16:
+        return "--max-input-length must be at least 16"
+    if int(args.batch_size) < 1:
+        return "--batch-size must be at least 1"
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    validation_error = _validate_args(args)
+    if validation_error is not None:
+        print(validation_error, file=sys.stderr)
+        return 2
     run_id = str(args.run_id) if args.run_id else datetime.now(UTC).strftime(
         "%Y%m%dT%H%M%SZ"
     )
@@ -119,18 +134,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     except FileNotFoundError as exc:
         print(f"database not found: {exc}", file=sys.stderr)
         return 2
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     if not sample:
         print("no translated segment with QA labels found in the database", file=sys.stderr)
         return 1
 
-    backend = _build_backend(args)
     try:
+        backend = _build_backend(args)
         scores = backend.score([(segment.source, segment.target) for segment in sample])
     except BackendUnavailable as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    records = _scores_records(sample, scores)
-    metrics = summarize_correlations(records, seed=int(args.seed))
+    except BackendExecutionError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
+        records = _scores_records(sample, scores)
+        metrics = summarize_correlations(records, seed=int(args.seed))
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     info = backend_info(backend)
 
     output_root = Path(str(args.output_dir))

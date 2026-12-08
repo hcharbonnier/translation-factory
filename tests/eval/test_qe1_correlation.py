@@ -43,6 +43,26 @@ def test_best_f1_perfect_separation() -> None:
     assert result["recall"] == 1.0
 
 
+def test_best_f1_no_positives_is_undefined() -> None:
+    result = best_f1([1.0, 2.0, 3.0], [False, False, False])
+    assert result["f1"] is None
+    assert result["threshold"] is None
+
+
+def test_bootstrap_grouped_is_deterministic() -> None:
+    x = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    y = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    groups = ["w1", "w1", "w2", "w2", "w3", "w3"]
+    first = bootstrap_ci(x, y, spearman, groups=groups, replicates=100, seed=13)
+    second = bootstrap_ci(x, y, spearman, groups=groups, replicates=100, seed=13)
+    assert first == second
+    assert first[0] is not None and first[1] is not None
+    assert bootstrap_ci(x, y, spearman, groups=["w1"], replicates=10, seed=1) == (
+        None,
+        None,
+    )
+
+
 def test_bootstrap_and_permutation_are_deterministic() -> None:
     x = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
     y = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
@@ -93,3 +113,35 @@ def test_summarize_correlations_empty_sample() -> None:
     report = summarize_correlations([], seed=3)
     assert report["verdict"] == "report_only"
     assert report["reason"] == "empty_sample"
+
+
+def test_summarize_correlations_one_class_labels_are_undefined() -> None:
+    negatives = [_record(f"n{index}", float(index), 0, 0, []) for index in range(6)]
+    positives = [_record(f"p{index}", float(index), 1, 0, []) for index in range(6)]
+    for records in (negatives, positives):
+        report = summarize_correlations(records, seed=3)
+        assert report["targets"]["judge_any"]["auc"] is None
+        assert report["targets"]["judge_any"]["spearman"] is None
+        assert report["verdict"] == "report_only"
+        assert "undefined_auc" in report["analysis_gate"]["reasons"]
+
+
+def test_summarize_correlations_missing_field_raises() -> None:
+    record = _record("missing", 0.0, 0, 0, [])
+    del record["qe_error"]
+    with pytest.raises(ValueError, match="missing"):
+        summarize_correlations([record], seed=3)
+
+
+def test_summarize_correlations_uses_window_bootstrap() -> None:
+    records = [
+        _record("a", 0.0, 0, 0, []),
+        _record("b", 1.0, 0, 0, []),
+        _record("c", 2.0, 1, 0, []),
+        _record("d", 3.0, 1, 0, []),
+    ]
+    for index, record in enumerate(records):
+        record["window_id"] = index // 2
+    report = summarize_correlations(records, seed=3)
+    assert report["bootstrap_unit"] == "window"
+    assert report["permutation_unit"] == "segment"

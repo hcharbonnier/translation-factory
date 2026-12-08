@@ -174,7 +174,7 @@ def _judge_issues_by_segment(
         if segment_id not in segment_ids:
             continue
         category = str(issue_map.get("category") or "unknown")
-        severity = str(issue_map.get("severity") or "none")
+        severity = str(issue_map.get("severity") or "none").lower()
         description = str(issue_map.get("description") or "")
         key = (segment_id, category, severity, description)
         if key in seen:
@@ -190,7 +190,11 @@ def _judge_issues_by_segment(
             parts = _as_list(raw_key)
             if len(parts) < 3:
                 continue
-            segment_id, category, severity = (str(parts[0]), str(parts[1]), str(parts[2]))
+            segment_id, category, severity = (
+                str(parts[0]),
+                str(parts[1]),
+                str(parts[2]).lower(),
+            )
             if segment_id not in segment_ids:
                 continue
             key = (segment_id, category, severity, "")
@@ -206,7 +210,10 @@ def _judge_issues_by_segment(
 def _max_severity(issues: list[dict[str, str]]) -> str:
     if not issues:
         return "none"
-    rank = max(SEVERITY_RANK.get(issue.get("severity", "none"), 0) for issue in issues)
+    rank = max(
+        SEVERITY_RANK.get(str(issue.get("severity") or "none").lower(), 0)
+        for issue in issues
+    )
     return SEVERITY_BY_RANK.get(rank, "none")
 
 
@@ -229,7 +236,7 @@ def _find_translation(
 
 def _load_records(
     connection: sqlite3.Connection,
-) -> tuple[list[SampleSegment], dict[str, int]]:
+) -> tuple[list[SampleSegment], dict[str, Any]]:
     rows = connection.execute(
         """
         SELECT q.id AS qa_id, q.kind AS kind, q.translation_id AS translation_id,
@@ -250,6 +257,8 @@ def _load_records(
     records: list[SampleSegment] = []
     missing_translation = 0
     missing_segment = 0
+    missing_text = 0
+    window_level_failures: set[str] = set()
     for translation_id, window in windows.items():
         if "deterministic" not in window or "judge" not in window:
             continue
@@ -260,7 +269,8 @@ def _load_records(
         segment_ids = _window_segment_ids(judge_payload, det_checks)
         if not segment_ids:
             continue
-        det_flags, _window_level = _det_flags_by_segment(det_checks, segment_ids)
+        det_flags, window_level = _det_flags_by_segment(det_checks, segment_ids)
+        window_level_failures.update(window_level)
         judge_issues = _judge_issues_by_segment(judge_payload, segment_ids)
         model = str(det_row["model"])
         created_at = str(det_row["created_at"])
@@ -276,8 +286,13 @@ def _load_records(
             if segment is None:
                 missing_segment += 1
                 continue
-            source = str(segment["source_text"])
-            target = str(translation["texte"])
+            source_value = segment["source_text"]
+            target_value = translation["texte"]
+            if source_value is None or target_value is None:
+                missing_text += 1
+                continue
+            source = str(source_value)
+            target = str(target_value)
             source_chars = len(source)
             target_chars = len(target)
             ratio = (target_chars / source_chars) if source_chars else None
@@ -317,6 +332,8 @@ def _load_records(
         "records_available": len(records),
         "missing_translation": missing_translation,
         "missing_segment": missing_segment,
+        "missing_text": missing_text,
+        "window_level_failures": sorted(window_level_failures),
     }
     return records, stats
 
@@ -325,10 +342,22 @@ def _rank_key(seed: int, segment_id: str) -> str:
     return hashlib.sha256(f"{seed}:{segment_id}".encode()).hexdigest()
 
 
+def _stratum_name(record: SampleSegment) -> str:
+    if record.judge_issue_count > 0:
+        return "judge_positive"
+    if record.det_nonname_count > 0:
+        return "det_nonname_positive"
+    return "negative"
+
+
 def _select_sample(
     records: list[SampleSegment], limit: int, seed: int, strategy: SampleStrategy
 ) -> list[SampleSegment]:
-    if limit <= 0 or limit >= len(records):
+    if strategy not in ("stratified", "rank"):
+        raise ValueError(f"unknown sample strategy: {strategy!r}")
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
+    if limit >= len(records):
         return list(records)
     ordered = sorted(records, key=lambda record: record.segment_id)
     if strategy == "rank":
@@ -382,6 +411,8 @@ def extract_sample(
     strategy: SampleStrategy = "stratified",
 ) -> tuple[list[SampleSegment], dict[str, Any]]:
     """Extract a deterministic sample from a read-only SQLite database."""
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
     db_path = db_path.expanduser().resolve()
     if not db_path.exists():
         raise FileNotFoundError(db_path)
@@ -391,6 +422,14 @@ def extract_sample(
     finally:
         connection.close()
     sample = _select_sample(records, limit, seed, strategy)
+    strata_available = {
+        name: sum(1 for record in records if _stratum_name(record) == name)
+        for name in ("judge_positive", "det_nonname_positive", "negative")
+    }
+    strata_selected = {
+        name: sum(1 for record in sample if _stratum_name(record) == name)
+        for name in ("judge_positive", "det_nonname_positive", "negative")
+    }
     manifest: dict[str, Any] = {
         "schema": "qe1-sample",
         "schema_version": 1,
@@ -402,6 +441,10 @@ def extract_sample(
         "limit": limit,
         "selected": len(sample),
         **stats,
+        "strata": {
+            "available": strata_available,
+            "selected": strata_selected,
+        },
         "label_counts": {
             "judge_positive": sum(1 for record in sample if record.judge_issue_count > 0),
             "det_nonname_positive": sum(
