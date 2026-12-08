@@ -26,6 +26,7 @@ from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.client import LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
+from factory.llm.model_switches import collect_model_switches
 from factory.llm.rate_limit import RateLimitRegistry
 from factory.orchestration import guards
 from factory.orchestration.errors import JobCanceled
@@ -968,6 +969,10 @@ class JobManager:
         results: dict[str, dict[str, Any]] = {}
         model_switches = 0
         model_drift: list[Any] = []
+        effective_model_switches = 0
+        effective_metric_seen = False
+        model_switch_events: list[Any] = []
+        model_switch_by_phase: dict[str, int] = {}
         index = 0
         try:
             plan = await pipeline_plan(self._session_factory, work_id, params)
@@ -1078,6 +1083,23 @@ class JobManager:
                     drift = child_result.get("model_drift")
                     if isinstance(drift, list):
                         model_drift.extend(drift)
+                    if "effective_model_switches" in child_result:
+                        effective_metric_seen = True
+                        with contextlib.suppress(TypeError, ValueError):
+                            effective_model_switches += int(
+                                child_result.get("effective_model_switches") or 0
+                            )
+                    child_events = child_result.get("model_switch_events")
+                    if isinstance(child_events, list):
+                        model_switch_events.extend(child_events)
+                    child_phases = child_result.get("model_switch_by_phase")
+                    if isinstance(child_phases, dict):
+                        for phase, count in child_phases.items():
+                            with contextlib.suppress(TypeError, ValueError):
+                                model_switch_by_phase[str(phase)] = (
+                                    model_switch_by_phase.get(str(phase), 0)
+                                    + int(count)
+                                )
                     index += 1
                     await self._write_sequence_progress(
                         coordinator_id,
@@ -1127,6 +1149,12 @@ class JobManager:
             }
             if model_drift:
                 summary["model_drift"] = model_drift
+            if effective_metric_seen:
+                summary["effective_model_switches"] = effective_model_switches
+            if model_switch_events:
+                summary["model_switch_events"] = model_switch_events
+            if model_switch_by_phase:
+                summary["model_switch_by_phase"] = model_switch_by_phase
             if executed:
                 summary["completed"] = " → ".join(executed)
             if skipped:
@@ -1407,6 +1435,21 @@ class JobManager:
             if model_guard.divergences:
                 summary = {**summary, "model_drift": model_guard.divergences}
             summary = {**summary, "model_switches": model_guard.model_switches}
+            # Metric of effective model changes observed in `llm_calls` for
+            # this job. Fail-open: an unreadable provenance journal must never
+            # fail a run that already succeeded.
+            try:
+                async with self._session_factory() as switch_session:
+                    switch_report = await collect_model_switches(
+                        switch_session, job_id=job_id
+                    )
+            except Exception:
+                logger.warning(
+                    "effective model switch metric skipped: llm_calls unreadable",
+                    exc_info=True,
+                )
+            else:
+                summary = {**summary, **switch_report.result_fields()}
             # Finalisation (BF-07) : l'état demandé pendant la dernière unité fait
             # foi — jamais un `done` qui écraserait un arrêt ou une pause en cours.
             current = (await self.get(job_id)).status

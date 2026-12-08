@@ -30,6 +30,7 @@ from factory.ingestion.parser import parse_text
 from factory.ingestion.suggest import build_candidate_payload, build_ruleset, suggest_chapter_rule
 from factory.llm.config_store import effective_models
 from factory.llm.factory import build_gateway
+from factory.llm.model_switches import collect_model_switches
 from factory.logging import configure_logging
 from factory.models.ir import WORK_ID_PATTERN
 from factory.orchestration.manager import CLI_TRIGGERED_BY, JobError, JobManager
@@ -400,6 +401,51 @@ def cost() -> None:
         typer.echo(f"appels LLM : {n_calls} · coût : {total:.4f} USD")
 
     asyncio.run(_with_db(run))
+
+
+@app.command()
+def model_switches(
+    work_id: Annotated[
+        str | None, typer.Option("--work-id", help="Restreindre a une oeuvre")
+    ] = None,
+    run_id: Annotated[
+        str | None, typer.Option("--run-id", help="Restreindre a un run logique")
+    ] = None,
+    job_id: Annotated[
+        int | None, typer.Option("--job-id", help="Restreindre a un job")
+    ] = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Sortie JSON (evenements complets)")
+    ] = False,
+) -> None:
+    """Commutations de modele effectif observees dans un run (llm_calls)."""
+    if work_id is None and run_id is None and job_id is None:
+        typer.echo("preciser --work-id, --run-id ou --job-id")
+        raise typer.Exit(code=1)
+
+    async def run(session: AsyncSession) -> None:
+        report = await collect_model_switches(
+            session, work_id=work_id, run_id=run_id, job_id=job_id
+        )
+        if as_json:
+            typer.echo(json.dumps(report.as_dict(), ensure_ascii=False))
+            return
+        if report.calls == 0:
+            typer.echo("aucun appel LLM pour ce perimetre")
+            return
+        typer.echo(
+            f"appels LLM : {report.calls} · commutations effectives : {report.count}"
+        )
+        for event in report.events:
+            phase = event.phase or "-"
+            timestamp = event.timestamp.isoformat() if event.timestamp else "-"
+            typer.echo(
+                f"  {event.role} : {event.from_model} -> {event.to_model}"
+                f" · appel {event.call_id} · phase {phase} · {timestamp}"
+            )
+
+    asyncio.run(_with_db(run))
+
 
 
 async def _run_job(
