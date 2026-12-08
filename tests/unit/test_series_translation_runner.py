@@ -81,6 +81,13 @@ def test_model_pricing_reads_models_dev_card() -> None:
     assert runner._model_pricing("not json") is None
 
 
+def test_missing_artifact_row_ids_detects_lost_payloads() -> None:
+    runner = _load_runner()
+    rows = [(1, "a"), (2, "b"), (3, None), (4, "c")]
+    assert runner._missing_artifact_row_ids(rows, lambda ref: ref != "b") == [2]
+    assert runner._missing_artifact_row_ids(rows, lambda ref: True) == []
+
+
 def test_prompt_observer_flags_prior_and_leaks() -> None:
     runner = _load_runner()
     prior = runner._prompt_head("PRIOR WORK SUMMARY TEXT")

@@ -44,6 +44,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -246,6 +247,17 @@ def _context_hash_record(recomputed: str, stored: list[str]) -> dict[str, Any]:
         "stored": sorted(stored_set),
         "matches": bool(recomputed) and recomputed in stored_set,
     }
+
+
+def _missing_artifact_row_ids(
+    rows: list[tuple[int, str | None]], exists: Callable[[str], bool]
+) -> list[int]:
+    """Cache rows whose payload artifact is gone (DB copied without its store)."""
+    return [
+        row_id
+        for row_id, payload_ref in rows
+        if payload_ref and not exists(payload_ref)
+    ]
 
 
 def _failed_work_record(
@@ -710,6 +722,40 @@ async def _configure_settings(
     return changes
 
 
+async def _demote_missing_artifact_calls(
+    session: Any, artifacts_dir: str | Path
+) -> int:
+    """Mark cache rows whose payload artifact is absent as non-replayable.
+
+    The isolated corpus DB is copied from another run directory; its
+    ``llm_calls`` rows may point at artifacts that were never copied. A stale
+    pointer must not crash the run nor be replayed as a cache hit: demoting the
+    row to ``error`` lets the gateway issue a real call and log a fresh ``ok``.
+    """
+    from sqlalchemy import select
+
+    from factory.db.orm import LlmCall
+    from factory.llm.artifacts import ArtifactStore
+
+    store = ArtifactStore(artifacts_dir)
+    rows = (
+        await session.execute(
+            select(LlmCall.id, LlmCall.payload_ref).where(
+                LlmCall.status == "ok", LlmCall.payload_ref.is_not(None)
+            )
+        )
+    ).all()
+    missing = _missing_artifact_row_ids(
+        [(int(row[0]), row[1]) for row in rows], store.exists
+    )
+    if not missing:
+        return 0
+    for row in await session.scalars(select(LlmCall).where(LlmCall.id.in_(missing))):
+        row.status = "error"
+    await session.commit()
+    return len(missing)
+
+
 async def _max_ids(session: Any, work_id: str) -> dict[str, int]:
     from sqlalchemy import func, select
 
@@ -1046,6 +1092,15 @@ async def _run(args: argparse.Namespace) -> int:
             role_changes = await _configure_roles(session, args.target_model)
             setting_changes = await _configure_settings(session, args.max_usd)
         settings = await resolve_effective_settings(get_settings())
+        async with sessions() as session:
+            demoted = await _demote_missing_artifact_calls(
+                session, settings.artifacts_dir
+            )
+        if demoted:
+            print(
+                f"[artifacts] {demoted} cache row(s) demoted (missing payload)",
+                flush=True,
+            )
         async with sessions() as session:
             models = await effective_models(session)
             totals = await _call_totals(session)
