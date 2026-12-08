@@ -1985,6 +1985,18 @@ class AnalyticsJobsOut(BaseModel):
     avg_duration_s: float = 0.0
 
 
+class AnalyticsModelSwitchOut(BaseModel):
+    """One effective model change observed during a run (provenance only)."""
+
+    role: str
+    from_model: str
+    to_model: str
+    call_id: int | None = None
+    run_id: str | None = None
+    phase: str | None = None
+    timestamp: datetime | None = None
+
+
 class AnalyticsRunOut(BaseModel):
     """Manifeste de run (metadonnees seulement, aucun prompt ni texte)."""
 
@@ -1995,6 +2007,11 @@ class AnalyticsRunOut(BaseModel):
     prompts_version: str | None = None
     bible_version: int | None = None
     git_commit: str | None = None
+    # Call-level effective model changes, distinct from the config-drift
+    # `ModelDriftGuard` count carried by job results.
+    effective_model_switches: int = 0
+    model_switch_by_phase: dict[str, int] = Field(default_factory=dict)
+    model_switch_events: list[AnalyticsModelSwitchOut] = Field(default_factory=list)
 
 
 class AnalyticsRunsOut(BaseModel):

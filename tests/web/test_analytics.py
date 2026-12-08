@@ -370,6 +370,10 @@ async def test_analytics_volumes_cost_quality_and_jobs(client: httpx.AsyncClient
     assert "hunter2" not in failed_error
     assert "[redacted]" in failed_error
     assert body["throughput"]["runs"]["latest"]["id"] == "translate-w1"
+    latest_run = body["throughput"]["runs"]["latest"]
+    assert latest_run["effective_model_switches"] == 1
+    assert latest_run["model_switch_by_phase"] == {"unknown": 1}
+    assert latest_run["model_switch_events"][0]["role"] == "second_chance_translator"
 
     keys = _walk_keys(body)
     for forbidden in ("prompt", "api_key", "password", "headers", "source_text"):

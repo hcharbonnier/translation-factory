@@ -69,6 +69,7 @@ from factory.db.orm import (
 from factory.db.orm import (
     utcnow,
 )
+from factory.llm.model_switches import collect_model_switches
 from factory.web import audit, budgetstate
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
@@ -79,6 +80,7 @@ from factory.web.schemas import (
     AnalyticsEntityVolumesOut,
     AnalyticsFailedJobOut,
     AnalyticsJobsOut,
+    AnalyticsModelSwitchOut,
     AnalyticsOut,
     AnalyticsQaQualityOut,
     AnalyticsQualityOut,
@@ -185,7 +187,8 @@ def _error_summary(raw: str | None) -> str | None:
     return f"{text[:ERROR_SUMMARY_MAX]}..."
 
 
-def _run_out(row: RunRow) -> AnalyticsRunOut:
+async def _run_out(session: AsyncSession, row: RunRow) -> AnalyticsRunOut:
+    report = await collect_model_switches(session, run_id=row.id)
     return AnalyticsRunOut(
         id=row.id,
         started_at=row.started_at,
@@ -194,6 +197,20 @@ def _run_out(row: RunRow) -> AnalyticsRunOut:
         prompts_version=row.prompts_version,
         bible_version=row.bible_version,
         git_commit=row.git_commit,
+        effective_model_switches=report.count,
+        model_switch_by_phase=report.by_phase(),
+        model_switch_events=[
+            AnalyticsModelSwitchOut(
+                role=event.role,
+                from_model=event.from_model,
+                to_model=event.to_model,
+                call_id=event.call_id,
+                run_id=event.run_id,
+                phase=event.phase,
+                timestamp=event.timestamp,
+            )
+            for event in report.events
+        ],
     )
 
 
@@ -630,8 +647,8 @@ async def _throughput(
         ),
         runs=AnalyticsRunsOut(
             count=runs_total,
-            latest=_run_out(run_items[0]) if run_items else None,
-            items=[_run_out(row) for row in run_items],
+            latest=(await _run_out(session, run_items[0])) if run_items else None,
+            items=[await _run_out(session, row) for row in run_items],
         ),
         failed_jobs=[
             AnalyticsFailedJobOut(

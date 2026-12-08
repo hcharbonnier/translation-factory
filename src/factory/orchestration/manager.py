@@ -26,6 +26,7 @@ from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.client import LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
+from factory.llm.model_switches import collect_model_switches
 from factory.llm.rate_limit import RateLimitRegistry
 from factory.orchestration import guards
 from factory.orchestration.errors import JobCanceled
@@ -1127,6 +1128,23 @@ class JobManager:
             }
             if model_drift:
                 summary["model_drift"] = model_drift
+            # Cross-job metric: one tracker over every child call, ordered
+            # together, so a model change between two stages of the sequence is
+            # still one switch of the run. Fail-open, like the per-job metric.
+            if children:
+                try:
+                    async with self._session_factory() as switch_session:
+                        switch_report = await collect_model_switches(
+                            switch_session, job_ids=list(children.values())
+                        )
+                except Exception:
+                    logger.warning(
+                        "sequence effective model switch metric skipped: "
+                        "llm_calls unreadable",
+                        exc_info=True,
+                    )
+                else:
+                    summary = {**summary, **switch_report.result_fields()}
             if executed:
                 summary["completed"] = " → ".join(executed)
             if skipped:
@@ -1407,6 +1425,21 @@ class JobManager:
             if model_guard.divergences:
                 summary = {**summary, "model_drift": model_guard.divergences}
             summary = {**summary, "model_switches": model_guard.model_switches}
+            # Metric of effective model changes observed in `llm_calls` for
+            # this job. Fail-open: an unreadable provenance journal must never
+            # fail a run that already succeeded.
+            try:
+                async with self._session_factory() as switch_session:
+                    switch_report = await collect_model_switches(
+                        switch_session, job_id=job_id
+                    )
+            except Exception:
+                logger.warning(
+                    "effective model switch metric skipped: llm_calls unreadable",
+                    exc_info=True,
+                )
+            else:
+                summary = {**summary, **switch_report.result_fields()}
             # Finalisation (BF-07) : l'état demandé pendant la dernière unité fait
             # foi — jamais un `done` qui écraserait un arrêt ou une pause en cours.
             current = (await self.get(job_id)).status
