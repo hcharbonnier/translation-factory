@@ -80,6 +80,17 @@ def test_deterministic_blocking_failure() -> None:
     assert all("raw story" not in (reason.detail or "") for reason in reasons)
 
 
+def test_target_language_id_flag_severity_is_read_from_payload() -> None:
+    """UI contract: the persisted check severity drives the review flag level.
+    Active target_language_id failures are blocking; a warning row stays warning."""
+    blocking = _qa(
+        "deterministic", [_det_failed("target_language_id", "blocking")]
+    )
+    assert derive_flag_severity("flagged", [blocking]) == "blocking"
+    warning = _qa("deterministic", [_det_failed("target_language_id", "warning")])
+    assert derive_flag_severity("flagged", [warning]) == "warning"
+
+
 def test_flag_severity_distinguishes_warning_from_blocking() -> None:
     """`blocking` seulement pour un contrôle déterministe bloquant en échec.
 

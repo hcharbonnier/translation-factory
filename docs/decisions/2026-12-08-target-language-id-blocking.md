@@ -60,7 +60,10 @@ is supported. Its severity is computed from the actual active state inside
 A `target_language_id` failure now joins the same deterministic repair path as
 the other blocking controls: it names its suspect `segment_ids`, so
 `factory.qa.routing.route` returns `repair` and `repair_targets` re-translates
-only those segments. `target_script` stays `blocking` and is unchanged.
+only those segments. The repair loop is bounded by `repair.MAX_REPAIR_ATTEMPTS`
+(2 rounds) in the pipeline; a failure that names no segment degrades to a
+warning and targets nothing, so the control can never repair the whole window or
+loop indefinitely. `target_script` stays `blocking` and is unchanged.
 
 ## Known false positive (documented, not hidden)
 
@@ -90,22 +93,44 @@ comparison across the flip is already versioned.
 
 ## Verification
 
-- `tests/unit/test_generic.py`: default-off unchanged (warning), active
-  promotion blocks, missing-`lingua` unchanged, documented wpilot interjection
-  FP visible, no effect on `target_script`, severity visible in serialized check.
+- `tests/unit/test_generic.py`: default-off unchanged (warning), flag alone is the
+  gate, active promotion blocks, active pass accepts, missing-`lingua` unchanged,
+  unsupported target language inert, documented wpilot interjection FP visible,
+  no effect on `target_script` or any other generic check, severity visible in
+  the serialized check (`model_dump`), and an active failure routes only its
+  named segment ids.
+- `tests/unit/test_routing.py`: an unnamed blocking failure targets nothing and
+  only named/risk segments are ever repaired (bounded loop).
+- `tests/unit/test_flag_reasons.py`: the persisted severity drives the review
+  flag level (`blocking` for an active failure, `warning` otherwise).
 - `tests/eval/test_target_controls.py`: active measurement reports severity
   `blocking` for `target_language_id`; `target_script` unaffected.
-- Targeted pytest (QA/generic, deterministic, probes, thresholds, config store)
-  and `ruff` / `mypy` on the changed modules: see the unit report.
+- Targeted pytest (398 passed, 1 skipped: real `lingua` absent) and `ruff` /
+  `mypy` on the changed modules: see the unit report.
 
 ## Reproduction
 
 ```
+# zh->fr published segments (JSONL: source, target)
 uv run python scripts/eval/measure_target_controls.py \
   --jsonl <wpilot-zh-fr.jsonl> \
   --source-language zh --target-language fr \
+  --json-out artifacts/probes/target-controls/wpilot-zh-fr.json
+
+# zh->en paired chapters
+uv run python scripts/eval/measure_target_controls.py \
+  --parallel-source <zh.epub> --parallel-target <en.epub> \
+  --source-language zh --target-language en \
+  --json-out artifacts/probes/target-controls/example-zh-en.json
+
+# pool into one bound
+uv run python scripts/eval/measure_target_controls.py \
+  --combine artifacts/probes/target-controls/wpilot-zh-fr.json \
+            artifacts/probes/target-controls/example-zh-en.json \
   --json-out artifacts/probes/target-controls/combined.json \
   --markdown-out artifacts/probes/target-controls/combined.md
 ```
 
-No LLM, no database, no network.
+No LLM, no database, no network. The archived `combined.json` records the
+severity observed at measurement time (`warning`); the promotion is the code
+change in this unit, not a rewrite of the historical artifact.

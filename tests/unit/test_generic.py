@@ -21,7 +21,9 @@ from factory.context.assembler import Window
 from factory.languages import get_profile
 from factory.models.bible import Bible, TermDecision
 from factory.models.ir import Segment, SegmentType
+from factory.models.qa import RoutingDecision
 from factory.qa import generic as gen
+from factory.qa import routing
 
 
 def _seg(seg_id: str, text: str, seg_type: SegmentType = SegmentType.NARRATION) -> Segment:
@@ -282,6 +284,7 @@ def test_target_language_id_active_pass_is_blocking_clean(fake_lingua: None) -> 
     )
     assert check.passed
     assert check.severity.value == "blocking"
+    assert routing.route([check], None) == RoutingDecision.ACCEPTED
 
 
 def test_target_language_id_known_wpilot_interjection_fp_is_visible(
@@ -316,6 +319,88 @@ def test_target_language_id_promotion_does_not_affect_target_script(
     assert correct.passed and correct.severity.value == "blocking"
     assert not wrong.passed and wrong.severity.value == "blocking"
     assert wrong.segment_ids == ["s1"]
+
+
+def test_target_language_id_unsupported_target_language_is_inert(
+    fake_lingua: None,
+) -> None:
+    """An unsupported target keeps the control inert and warning, flag or not."""
+    w = _window(_seg("s1", "German output segment long enough to be judged."))
+    other = get_profile("other")
+    for enabled in (False, True):
+        check = gen.check_target_language_id(
+            w, {"s1": "German output segment long enough."}, other, enabled=enabled
+        )
+        assert check.passed
+        assert check.severity.value == "warning"
+        assert check.details is not None and "inactif" in check.details
+
+
+def _active_pair_window() -> tuple[Window, dict[str, str]]:
+    w = _window(
+        _seg("s1", "Il entra dans la piece sans un mot et regarda par la fenetre."),
+        _seg("s2", "Er betrat den Raum ohne ein Wort und sah hinaus."),
+    )
+    translations = {
+        "s1": "French output segment one long enough to be judged.",
+        "s2": "German output segment two long enough to be judged.",
+    }
+    return w, translations
+
+
+def test_target_language_id_flag_toggles_severity(fake_lingua: None) -> None:
+    """The flag alone toggles the grading: off inert warning, on blocking failure."""
+    w, translations = _active_pair_window()
+    off = gen.run_generic_checks(
+        w, translations, "fr", "fr", gen.GenericThresholds(lingua_enabled=False)
+    )
+    off_check = next(c for c in off if c.name == "target_language_id")
+    assert off_check.passed and off_check.severity.value == "warning"
+
+    on = gen.run_generic_checks(
+        w, translations, "fr", "fr", gen.GenericThresholds(lingua_enabled=True)
+    )
+    on_check = next(c for c in on if c.name == "target_language_id")
+    assert not on_check.passed and on_check.segment_ids == ["s2"]
+    assert on_check.severity.value == "blocking"
+
+
+def test_target_language_id_active_failure_routes_only_named_segments(
+    fake_lingua: None,
+) -> None:
+    """A blocking wrong-language failure repairs only its named segment, bounded."""
+    w, translations = _active_pair_window()
+    checks = gen.run_generic_checks(
+        w, translations, "fr", "fr", gen.GenericThresholds(lingua_enabled=True)
+    )
+    language = next(c for c in checks if c.name == "target_language_id")
+    assert not language.passed
+    assert language.segment_ids == ["s2"], "failure is localized, never window-wide"
+    assert routing.route(checks, None) == RoutingDecision.REPAIR
+    targets = routing.repair_targets(w.segment_ids, [], checks)
+    assert targets == ["s2"]
+    assert targets == routing.repair_targets(w.segment_ids, [], checks), (
+        "repair targets are deterministic: no growth or oscillation across calls"
+    )
+
+
+def test_target_language_id_active_promotion_leaves_other_checks_unchanged(
+    fake_lingua: None,
+) -> None:
+    """Only target_language_id is regraded; every other generic check is identical."""
+    w, translations = _active_pair_window()
+    off = gen.run_generic_checks(
+        w, translations, "fr", "fr", gen.GenericThresholds(lingua_enabled=False)
+    )
+    on = gen.run_generic_checks(
+        w, translations, "fr", "fr", gen.GenericThresholds(lingua_enabled=True)
+    )
+    off_sev = {c.name: c.severity.value for c in off if c.name != "target_language_id"}
+    on_sev = {c.name: c.severity.value for c in on if c.name != "target_language_id"}
+    assert on_sev == off_sev
+    assert {c.name for c in on} == {c.name for c in off}
+    target_script_on = next(c for c in on if c.name == "target_script")
+    assert target_script_on.severity.value == "blocking"
 
 
 def test_encoding_detects_mojibake() -> None:
