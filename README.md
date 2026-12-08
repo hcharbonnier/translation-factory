@@ -33,6 +33,19 @@ uv run translate-factory ingest data/novel.txt --source-lang en --target-lang fr
 uv run translate-factory status
 ```
 
+Export EPUB + JSONL, et glossaire herite d'une serie litteraire :
+
+```bash
+uv run translate-factory export <work_id>
+uv run translate-factory export-glossary <work_id>                    # JSON + CSV
+uv run translate-factory export-glossary <work_id> --format json --output out/
+```
+
+`export-glossary` (S12.2) projette les decisions de la bible : entrees locales et
+entrees heritees (`auteur="inherited"`, provenance `origin_work_id` /
+`origin_ref_id`). L'export est deterministe et sans impact sur les hashes de
+traduction.
+
 ## Déploiement
 
 `docker-compose.yml` : `temporal`, `temporal-ui`, `postgres` (bases `temporal` +

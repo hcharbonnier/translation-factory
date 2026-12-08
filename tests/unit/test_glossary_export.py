@@ -8,14 +8,18 @@ read-only guarantee (no row and no hash input changes).
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.bible.inherit import declare_relation, inherit_bible
 from factory.db import persist
+from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Entity as EntityRow
+from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import TermDecision as TermDecisionRow
+from factory.db.orm import Translation as TranslationRow
 from factory.db.orm import Work as WorkRow
 from factory.export.glossary import (
     INHERITED_AUTHOR,
@@ -86,10 +90,14 @@ async def _snapshot(session: AsyncSession, work_id: str) -> tuple[object, ...]:
     decisions = tuple(
         sorted((d.id, d.entity_id, d.target_form, d.version, d.auteur) for d in bible.decisions)
     )
-    count = (
-        await session.execute(select(func.count(TermDecisionRow.id)))
-    ).scalar_one()
-    return (bible.version, decisions, int(count))
+    count = (await session.execute(select(func.count(TermDecisionRow.id)))).scalar_one()
+    hashes = tuple(
+        sorted(
+            (row.segment_id, row.attempt, row.context_hash)
+            for row in (await session.execute(select(TranslationRow))).scalars()
+        )
+    )
+    return (bible.version, decisions, int(count), hashes)
 
 
 async def test_sequel_chain_marks_ultimate_origin(session: AsyncSession) -> None:
@@ -163,9 +171,7 @@ async def test_local_divergence_is_not_overwritten(session: AsyncSession) -> Non
     assert entry.inherited is False
 
 
-async def test_ordering_and_files_are_deterministic(
-    session: AsyncSession, tmp_path
-) -> None:
+async def test_ordering_and_files_are_deterministic(session: AsyncSession, tmp_path: Path) -> None:
     for work_id in (W0, W1, W2):
         await _seed_work(session, work_id)
     await _seed_term(session, W0, "w0.e1", "Zulu", "Zulu FR")
@@ -200,6 +206,31 @@ async def test_export_is_read_only(session: AsyncSession) -> None:
     await _seed_term(session, W0, "w0.e1", "Alpha", "Alpha FR")
     await _seed_term(session, W2, "w2.e1", "Beta", "Beta FR", auteur="namer")
     await _inherit_chain(session)
+
+    session.add(ChapterRow(id="w2.c0001", work_id=W2, index=1, title="c1"))
+    await session.flush()
+    session.add(
+        SegmentRow(
+            id="w2.c0001.p00001",
+            chapter_id="w2.c0001",
+            index=1,
+            source_text="Alpha",
+            source_hash="a" * 64,
+            char_count=5,
+        )
+    )
+    await session.flush()
+    session.add(
+        TranslationRow(
+            segment_id="w2.c0001.p00001",
+            attempt=1,
+            texte="Alpha FR",
+            context_hash="deadbeef" * 8,
+            idempotency_key="read-only-check",
+            status="accepted",
+        )
+    )
+    await session.flush()
 
     before = await _snapshot(session, W2)
     export = await build_glossary(session, W2)
