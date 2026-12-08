@@ -1050,6 +1050,33 @@ async def test_idempotent_replay_skips_the_backend(session: AsyncSession, tmp_pa
     assert replayed.id == call.id
 
 
+async def test_error_row_with_payload_is_not_a_cache(session: AsyncSession, tmp_path) -> None:
+    """Une ligne demotee (status error) garde son artefact mais n'est pas un cache."""
+    session.add(
+        LlmCall(
+            role="extractor",
+            model="m/e",
+            status="error",
+            payload_ref="deadbeef",
+            idempotency_key="k1",
+        )
+    )
+    await session.flush()
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    parsed, call = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert parsed.a == 1
+    assert calls["n"] == 1, "une ligne error n'est jamais rejouee comme cache"
+    assert call.status == "ok"
+
+
 async def test_budget_blocks_further_calls(session: AsyncSession, tmp_path) -> None:
     session.add(
         LlmCall(

@@ -88,6 +88,95 @@ def test_missing_artifact_row_ids_detects_lost_payloads() -> None:
     assert runner._missing_artifact_row_ids(rows, lambda ref: True) == []
 
 
+def test_context_hash_record_reports_match_and_mismatch() -> None:
+    runner = _load_runner()
+    matched = runner._context_hash_record("a", ["a", "b"])
+    assert matched == {"recomputed": "a", "stored": ["a", "b"], "matches": True}
+    assert runner._context_hash_record("a", ["b"])["matches"] is False
+    assert runner._context_hash_record("", [""])["matches"] is False
+
+
+async def test_global_cap_guard_stops_at_call_cap() -> None:
+    runner = _load_runner()
+    from factory.llm.budget import BudgetExceeded
+
+    class _Result:
+        def __init__(self, values: tuple[int, float, int, int, int]) -> None:
+            self._values = values
+
+        def one(self) -> tuple[int, float, int, int, int]:
+            return self._values
+
+    class _Session:
+        def __init__(self, values: tuple[int, float, int, int, int]) -> None:
+            self._values = values
+
+        async def execute(self, statement: object) -> _Result:
+            del statement
+            return _Result(self._values)
+
+    cap = runner.GlobalCap(10, 0.0, 0, 0, 0, 11, 100.0, None)
+    calls, usd = await cap.guard(_Session((20, 0.0, 0, 0, 0)))
+    assert calls == 10 and usd == 0.0
+    with pytest.raises(BudgetExceeded):
+        await cap.guard(_Session((21, 0.0, 0, 0, 0)))
+
+
+async def test_demote_missing_artifact_calls_marks_only_missing(session, tmp_path) -> None:
+    runner = _load_runner()
+    from sqlalchemy import select
+
+    from factory.db.orm import LlmCall
+    from factory.llm.artifacts import ArtifactStore
+
+    artifacts = tmp_path / "art"
+    valid = ArtifactStore(artifacts).store({"ok": True})
+    session.add_all(
+        [
+            LlmCall(
+                role="extractor",
+                model="m/e",
+                status="ok",
+                payload_ref=valid,
+                idempotency_key="valid",
+            ),
+            LlmCall(
+                role="extractor",
+                model="m/e",
+                status="ok",
+                payload_ref="missing",
+                idempotency_key="missing",
+            ),
+            LlmCall(
+                role="extractor",
+                model="m/e",
+                status="error",
+                payload_ref="missing",
+                idempotency_key="error",
+            ),
+            LlmCall(
+                role="extractor",
+                model="m/e",
+                status="ok",
+                payload_ref=None,
+                idempotency_key="null",
+            ),
+        ]
+    )
+    await session.flush()
+
+    assert await runner._demote_missing_artifact_calls(session, artifacts) == 1
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    statuses = {row.idempotency_key: row.status for row in rows}
+    assert statuses == {
+        "valid": "ok",
+        "missing": "error",
+        "error": "error",
+        "null": "ok",
+    }
+    assert await runner._demote_missing_artifact_calls(session, artifacts) == 0
+
+
 def test_prompt_observer_flags_prior_and_leaks() -> None:
     runner = _load_runner()
     prior = runner._prompt_head("PRIOR WORK SUMMARY TEXT")
