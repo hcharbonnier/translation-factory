@@ -2,14 +2,17 @@
 
 L'EPUB est reconstruit depuis l'IR : métadonnées DC (titre, auteur, langue cible
 ``work.target_language``, langue source ``work.source_language``), TOC
-hiérarchique arc → chapitre (E-7) et un fichier XHTML par chapitre (``lang`` =
-langue cible), balisage inline préservé (``<i>``, ``<b>``, ``</b>``, ``<br/>``),
-glossaire optionnel en annexe (décisions de la bible), annexe « Notes »
-optionnelle (paratexte retiré à l'ingestion, non traduit — E-5). Un JSONL
-bilingue d'alignement (un objet par segment traduit, clés ``source``/``target``
-+ provenance E-7 : ``context_hash``, ``model``, ``status``, ``author``) est
-écrit à côté. L'export est idempotent : il reconstruit depuis l'IR sans LLM,
-typographie pilotée par le profil de langue cible.
+hiérarchique arc/volume → chapitre (E-7), un fichier XHTML par chapitre rendu
+(``lang`` = langue cible) et des ancres stables (section ``chapter-NNNN``,
+paragraphes portant l'ID de segment). Balisage inline préservé (``<i>``,
+``<b>``, ``</b>``, ``<br/>``), glossaire optionnel en annexe (décisions de la
+bible), annexe « Notes » optionnelle (paratexte retiré à l'ingestion, non
+traduit - E-5). Un JSONL bilingue d'alignement (un objet par segment publié,
+clés ``source``/``target`` + provenance E-7 : ``context_hash``, ``model``,
+``status``, ``author``) est écrit à côté, avec un schéma versionné et un ordre
+stable (``factory.export.jsonl``, documenté dans ``docs/export-format.md``).
+L'export est idempotent : il reconstruit depuis l'IR sans LLM, typographie
+pilotée par le profil de langue cible.
 
 Règle de sélection : la « traduction finale » d'un segment est la tentative la plus
 haute parmi les statuts ``accepted`` / ``flagged`` (même règle que l'audit M4).
@@ -17,10 +20,12 @@ haute parmi les statuts ``accepted`` / ``flagged`` (même règle que l'audit M4)
 
 from __future__ import annotations
 
-import json
-import re
+import os
+import tempfile
+import zipfile
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +35,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
 from factory.db.orm import Chapter, Segment, Translation
+from factory.export import jsonl as jsonl_export
+from factory.export.jsonl import (
+    chapter_anchor,
+    chapter_file_name,
+    chapter_href,
+    rendered_chapter_indices,
+)
 from factory.export.typography import apply_typography
 from factory.languages import get_profile
 from factory.models.bible import Bible, TermDecision
@@ -42,6 +54,9 @@ from factory.qa.metadata_checks import (
 )
 
 FINAL_STATUSES = ("accepted", "flagged")
+
+#: Horodatage EPUB fixe (OPF ``dcterms:modified`` + membres ZIP) : determinisme.
+EPUB_MTIME = datetime(1980, 1, 1)
 
 # Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -56,7 +71,8 @@ async def _report(
     if message:
         payload["message"] = message
     await progress(payload)
-_INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
+
+
 # Ré-implantation du balisage inline autorisé, après échappement XML.
 _ALLOWED_TAGS = (
     ("&lt;i&gt;", "<i>"),
@@ -123,18 +139,12 @@ def _escape_html(text: str) -> str:
     )
 
 
-def _render_paragraph(text: str) -> str:
-    """Un paragraphe en XHTML : échappement XML puis ré-implantation du balisage inline."""
+def _render_paragraph(text: str, anchor: str) -> str:
+    """Un paragraphe XHTML : échappement XML, balisage inline, ancre de segment."""
     escaped = _escape_html(text)
     for src, dst in _ALLOWED_TAGS:
         escaped = escaped.replace(src, dst)
-    return f"<p>{escaped}</p>"
-
-
-def _clean(text: str) -> str:
-    """Texte net (balisage inline retiré) pour le JSONL d'alignement."""
-    text = _INLINE_TAG_RE.sub(" ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return f'<p id="{_escape_html(anchor)}">{escaped}</p>'
 
 
 def _chapter_heading(
@@ -188,46 +198,29 @@ async def _load_final_translations(session: AsyncSession, work_id: str) -> dict[
     return {sid: v[2] for sid, v in best.items()}
 
 
-def _translation_author(row: Translation) -> str:
-    """Auteur de la décision de publication : ``human`` (édition) ou ``machine``.
-
-    Les éditions humaines portent un modèle ``human``/``human|<modèle>``
-    (`db.persist`) ; tout le reste vient du modèle de traduction.
-    """
-    return "human" if persist.is_human_model(row.model) else "machine"
-
-
-def _arc_by_chapter(arcs: Sequence[Arc], chapters: Sequence[ChapterIR]) -> dict[int, Arc]:
-    """Arc de chaque chapitre : premier arc dont la tranche le contient (déterministe)."""
-    out: dict[int, Arc] = {}
-    for ch in chapters:
-        for arc in arcs:
-            if arc.chapter_start <= ch.index <= arc.chapter_end:
-                out[ch.index] = arc
-                break
-    return out
-
-
 def _toc_by_arc(
     arc_of: dict[int, Arc],
-    chapter_items: Sequence[tuple[int, Any]],
-    annex_items: Sequence[Any],
+    chapter_entries: Sequence[tuple[int, str, str]],
+    annex_links: Sequence[Any],
 ) -> list[Any]:
-    """TOC hiérarchique (E-7) : une section par arc contenant ses chapitres.
+    """TOC hiérarchique (E-7) : une section par arc/volume, puis ses chapitres.
 
-    Les chapitres hors de toute tranche d'arc restent au premier niveau ; les
+    ``chapter_entries`` porte ``(index, titre, href)`` dans l'ordre de lecture ;
+    chaque chapitre est un lien vers son ancre stable (``#chapter-NNNN``). Les
+    chapitres hors de toute tranche d'arc restent au premier niveau ; les
     annexes (glossaire, notes) sont hors sections. Un arc sans nom reprend le
     repli générique ``#N`` (convention des libellés sans profil) ; le cas
-    dégénéré — un arc unique non nommé couvrant tout — reste à plat (aucune
+    dégénéré - un arc unique non nommé couvrant tout - reste à plat (aucune
     structure à afficher).
     """
     groups: list[tuple[Arc | None, list[Any]]] = []
-    for ch_index, item in chapter_items:
-        arc = arc_of.get(ch_index)
+    for chapter_index, title, href in chapter_entries:
+        link = epub.Link(href, title, f"toc-ch-{chapter_index:04d}")
+        arc = arc_of.get(chapter_index)
         if groups and groups[-1][0] is arc:
-            groups[-1][1].append(item)
+            groups[-1][1].append(link)
         else:
-            groups.append((arc, [item]))
+            groups.append((arc, [link]))
     toc: list[Any] = []
     if len(groups) == 1 and (groups[0][0] is None or not groups[0][0].name):
         toc.extend(groups[0][1])
@@ -237,7 +230,7 @@ def _toc_by_arc(
                 toc.extend(kids)
             else:
                 toc.append((epub.Section(arc.name or f"#{arc.index}"), tuple(kids)))
-    toc.extend(annex_items)
+    toc.extend(annex_links)
     return toc
 
 
@@ -259,9 +252,12 @@ def _glossary_item(bible: Bible, css: Any, language: str = "fr") -> Any:
         rows.append(f"<li><b>{_escape_html(src)}</b> — {_escape_html(d.target_form)}</li>")
     content = (
         '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
-        f"<h1>{label}</h1><p>{len(rows)} termes.</p><ul>{''.join(rows)}</ul></body></html>"
+        f'<section id="glossary"><h1>{label}</h1>'
+        f"<p>{len(rows)} termes.</p><ul>{''.join(rows)}</ul></section></body></html>"
     )
-    item = epub.EpubHtml(title=label, file_name="glossaire.xhtml", lang=language)
+    item = epub.EpubHtml(
+        uid="glossary", title=label, file_name="glossaire.xhtml", lang=language
+    )
     item.content = content
     item.add_item(css)
     return item
@@ -293,12 +289,74 @@ def _notes_item(work: Work, css: Any) -> Any:
         )
     content = (
         '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
-        f"<h1>{label}</h1><p>{len(rows)} note(s).</p><ul>{''.join(rows)}</ul></body></html>"
+        f'<section id="notes"><h1>{label}</h1>'
+        f"<p>{len(rows)} note(s).</p><ul>{''.join(rows)}</ul></section></body></html>"
     )
-    item = epub.EpubHtml(title=label, file_name="notes.xhtml", lang=language)
+    item = epub.EpubHtml(uid="notes", title=label, file_name="notes.xhtml", lang=language)
     item.content = content
     item.add_item(css)
     return item
+
+
+async def _no_final_translations_error(session: AsyncSession, work_id: str) -> ValueError:
+    """Erreur d'export explicite, avec la cause ``stale`` quand elle est connue."""
+    stale_count = int(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(Chapter)
+                .where(Chapter.work_id == work_id, Chapter.status == "stale")
+            )
+        ).scalar_one()
+    )
+    cause = (
+        f" ({stale_count} chapitre(s) stale : relancer la traduction)" if stale_count else ""
+    )
+    return ValueError(
+        f"aucune traduction finale a exporter pour {work_id} : "
+        f"lancer l'etape Translate avant l'Export{cause}"
+    )
+
+
+def _write_deterministic_epub(path: Path) -> None:
+    """Reecrit le ZIP EPUB avec des metadonnees fixes (idempotence octet pour octet).
+
+    ``ebooklib`` horodate chaque membre avec l'heure courante et ecrit
+    ``dcterms:modified`` a la date du jour : deux exports successifs du meme IR
+    differeraient. On fige ``mtime`` a l'ecriture puis on normalise l'archive :
+    ``mimetype`` en premier et non compresse (exigence EPUB), autres membres
+    tries par nom, horodatage fixe et droits fixes. Le contenu des membres est
+    preserve tel quel.
+    """
+    with zipfile.ZipFile(path) as source:
+        members = [
+            (info.filename, source.read(info.filename)) for info in source.infolist()
+        ]
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.stem}.", suffix=".tmp", dir=path.parent
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with zipfile.ZipFile(
+            tmp_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9
+        ) as target:
+            ordered = sorted(members, key=lambda item: (item[0] != "mimetype", item[0]))
+            for name, data in ordered:
+                is_dir = name.endswith("/")
+                info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.create_system = 0
+                info.compress_type = (
+                    zipfile.ZIP_STORED
+                    if name == "mimetype" or is_dir
+                    else zipfile.ZIP_DEFLATED
+                )
+                info.external_attr = (0o755 if is_dir else 0o644) << 16
+                target.writestr(info, data)
+        tmp_path.replace(path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 async def build_epub(
@@ -401,59 +459,49 @@ async def build_epub(
     book.add_item(css)
 
     items: list[Any] = []
-    chapter_items: list[tuple[int, Any]] = []
+    chapter_toc: list[tuple[int, str, str]] = []
     annex_items: list[Any] = []
-    jsonl_lines: list[str] = []
-    segment_count = 0
+    annex_links: list[Any] = []
     chapter_count = 0
 
     chapters = sorted(work.chapters, key=lambda c: c.index)
-    arc_of = _arc_by_chapter(work.arcs, chapters)
+    arc_of = jsonl_export.arc_by_chapter(work.arcs, chapters)
     await _report(progress, "chapitres", 0, len(chapters))
     for done, ch in enumerate(chapters, start=1):
         title = _chapter_heading(ch, translations, work.target_language)
+        title_seg = next((s for s in ch.segments if s.type == SegmentType.TITLE), None)
+        heading_anchor = (
+            title_seg.id
+            if title_seg is not None and title_seg.id in translations
+            else chapter_anchor(ch.index)
+        )
         paragraphs: list[str] = []
-        for seg in sorted(ch.segments, key=lambda s: s.index):
+        for seg in sorted(ch.segments, key=lambda s: (s.index, s.id)):
             row = translations.get(seg.id)
             if row is None:
                 continue
-            texte = row.texte
-            published = apply_typography(texte, language=work.target_language)
             if seg.type != SegmentType.TITLE:
                 # Le segment `title` est rendu comme titre (h1), jamais paragraphe.
-                paragraphs.append(_render_paragraph(published))
-            jsonl_lines.append(
-                json.dumps(
-                    {
-                        "id": seg.id,
-                        "chapter": seg.chapter_index,
-                        "segment": seg.index,
-                        "type": seg.type,
-                        "source": _clean(seg.source_text),
-                        "target": _clean(published),
-                        # E-7 : provenance de la ligne publiée (invariant 9).
-                        "context_hash": row.context_hash,
-                        "model": row.model,
-                        "status": row.status,
-                        "author": _translation_author(row),
-                    },
-                    ensure_ascii=False,
-                )
-            )
-            segment_count += 1
+                published = apply_typography(row.texte, language=work.target_language)
+                paragraphs.append(_render_paragraph(published, seg.id))
         if paragraphs:
-            # chapitre sans texte traduit → exclu de l'EPUB
+            # chapitre sans texte traduit -> exclu de l'EPUB (et du JSONL)
             item = epub.EpubHtml(
-                title=title, file_name=f"chapter_{ch.index:04d}.xhtml", lang=work.target_language
+                uid=f"chapter_{ch.index:04d}",
+                title=title,
+                file_name=chapter_file_name(ch.index),
+                lang=work.target_language,
             )
             item.content = (
                 '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
-                f"<h1>{_escape_html(title)}</h1>{''.join(paragraphs)}</body></html>"
+                f'<section id="{_escape_html(chapter_anchor(ch.index))}">'
+                f'<h1 id="{_escape_html(heading_anchor)}">{_escape_html(title)}</h1>'
+                f"{''.join(paragraphs)}</section></body></html>"
             )
             item.add_item(css)
             book.add_item(item)
             items.append(item)
-            chapter_items.append((ch.index, item))
+            chapter_toc.append((ch.index, title, chapter_href(ch.index)))
             chapter_count += 1
         await _report(progress, "chapitres", done, len(chapters), f"chapitre {ch.index}")
 
@@ -461,24 +509,7 @@ async def build_epub(
     # toute écriture (une sortie vide ne remplace jamais une exportation
     # valide précédente). Le glossaire seul ne fait pas une œuvre exportable.
     if chapter_count == 0:
-        stale_count = int(
-            (
-                await session.execute(
-                    select(func.count())
-                    .select_from(Chapter)
-                    .where(Chapter.work_id == work_id, Chapter.status == "stale")
-                )
-            ).scalar_one()
-        )
-        cause = (
-            f" ({stale_count} chapitre(s) stale : relancer la traduction)"
-            if stale_count
-            else ""
-        )
-        raise ValueError(
-            f"aucune traduction finale a exporter pour {work_id} : "
-            f"lancer l'etape Translate avant l'Export{cause}"
-        )
+        raise await _no_final_translations_error(session, work_id)
 
     if notes:
         await _report(progress, "notes", 0, 1)
@@ -487,6 +518,9 @@ async def build_epub(
             book.add_item(notes_item)
             items.append(notes_item)
             annex_items.append(notes_item)
+            annex_links.append(
+                epub.Link(f"{notes_item.file_name}#notes", notes_item.title, "toc-notes")
+            )
         await _report(progress, "notes", 1, 1)
 
     if glossary:
@@ -497,28 +531,35 @@ async def build_epub(
                 book.add_item(gloss)
                 items.append(gloss)
                 annex_items.append(gloss)
+                annex_links.append(
+                    epub.Link(f"{gloss.file_name}#glossary", gloss.title, "toc-glossary")
+                )
         await _report(progress, "glossaire", 1, 1)
 
     if not items:
         raise ValueError(f"aucun contenu traduit à exporter pour {work_id}")
 
     book.spine = items
-    # E-7 : TOC hiérarchique arc → chapitre ; les annexes restent hors sections
-    # et les chapitres hors de toute tranche d'arc au premier niveau.
-    book.toc = tuple(
-        _toc_by_arc(arc_of, chapter_items, annex_items)
-    )
+    # E-7 : TOC hiérarchique arc/volume -> chapitre ; les annexes restent hors
+    # sections et les chapitres hors de toute tranche d'arc au premier niveau.
+    book.toc = tuple(_toc_by_arc(arc_of, chapter_toc, annex_links))
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
+
+    records = jsonl_export.records_for_work(
+        work, translations, chapter_indices={index for index, _, _ in chapter_toc}
+    )
+    segment_count = len(records)
 
     await _report(progress, "écriture", 0, 1, "EPUB + JSONL")
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     epub_path = out_dir / f"{work_id}.epub"
-    epub.write_epub(str(epub_path), book, {})
+    epub.write_epub(str(epub_path), book, {"mtime": EPUB_MTIME})
+    _write_deterministic_epub(epub_path)
 
     jsonl_path = out_dir / f"{work_id}.jsonl"
-    jsonl_path.write_text("\n".join(jsonl_lines) + ("\n" if jsonl_lines else ""), encoding="utf-8")
+    jsonl_export.write_records(jsonl_path, records)
     await _report(
         progress,
         "écriture",
@@ -534,3 +575,38 @@ async def build_epub(
         chapter_count=chapter_count,
         segment_count=segment_count,
     )
+
+
+async def build_jsonl(
+    session: AsyncSession,
+    work_id: str,
+    output_dir: str | Path,
+    *,
+    progress: ProgressFn | None = None,
+) -> Path:
+    """Écrit uniquement ``<output_dir>/<work_id>.jsonl`` depuis l'IR (aucun LLM).
+
+    Même précondition que l'EPUB : au moins un chapitre rendu (un segment de
+    corps publié). L'ordre, le schéma et l'échappement sont ceux de
+    :mod:`factory.export.jsonl` ; une ré-exportation est octet pour octet
+    idempotente.
+    """
+    work = await persist.load_work(session, work_id)
+    if work is None:
+        raise ValueError(f"œuvre introuvable : {work_id}")
+    translations = await _load_final_translations(session, work_id)
+    chapters = sorted(work.chapters, key=lambda chapter: chapter.index)
+    rendered = rendered_chapter_indices(chapters, translations)
+    if not rendered:
+        raise await _no_final_translations_error(session, work_id)
+    records = jsonl_export.records_for_work(
+        work, translations, chapter_indices=rendered
+    )
+
+    await _report(progress, "écriture", 0, 1, "JSONL")
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{work_id}.jsonl"
+    jsonl_export.write_records(path, records)
+    await _report(progress, "écriture", 1, 1, f"{len(records)} segment(s)")
+    return path

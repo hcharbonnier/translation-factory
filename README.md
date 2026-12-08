@@ -11,6 +11,7 @@ traduction de qualité éditoriale, reproductible et comparable à une traductio
 
 - `docs/architecture.md` — architecture complète (décisions, modèle de données, jalons).
 - `docs/implementation-plan.md` — plan d'implémentation SOTA, module par module.
+- `docs/export-format.md` — format d'export EPUB (TOC, ancres) et schéma JSONL.
 - `docs/CHECKLIST.md` — avancement par jalon M0–M6.
 
 ## Démarrage (développement)

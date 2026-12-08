@@ -749,6 +749,10 @@ def export(
     notes: Annotated[
         bool, typer.Option(help="Avec l'annexe « Notes » (paratexte retiré, non traduit)")
     ] = False,
+    jsonl_only: Annotated[
+        bool,
+        typer.Option("--jsonl-only", help="Écrire uniquement le JSONL d'alignement (pas d'EPUB)"),
+    ] = False,
 ) -> None:
     """Export (M5) : reconstruction EPUB + JSONL bilingue depuis l'IR."""
 
@@ -759,9 +763,16 @@ def export(
         sessions = make_session_factory(engine)
         try:
             async with session_scope(sessions) as session:
+                out = output if output is not None else settings.artifacts_dir / "export"
+                if jsonl_only:
+                    from factory.export.epub import build_jsonl
+
+                    path = await build_jsonl(session, work_id, out)
+                    typer.echo(f"JSONL : {path}")
+                    return
+
                 from factory.export.epub import build_epub
 
-                out = output if output is not None else settings.artifacts_dir / "export"
                 result = await build_epub(
                     session, work_id, out, glossary=not no_glossary, notes=notes
                 )
