@@ -310,6 +310,48 @@ async def test_export_title_segment_heading(db_setup) -> None:
     assert "<p>Il Vint.</p>" not in ch1
 
 
+async def test_export_reimplants_inline_tags_after_escaping(db_setup) -> None:
+    """Regression V11 : le balisage inline inventorie est reimplante, le reste echappe.
+
+    Les tags connus (imbriques et adjacents) redeviennent du markup XHTML ; les
+    tags inconnus restent du texte echappe, jamais interpretes.
+    """
+    from sqlalchemy import select
+
+    from factory.db.orm import Segment as SegmentRow
+    from factory.db.orm import Translation as TranslationRow
+
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        row = (
+            await session.execute(
+                select(TranslationRow)
+                .join(SegmentRow, TranslationRow.segment_id == SegmentRow.id)
+                .where(
+                    TranslationRow.status.in_(("accepted", "flagged")),
+                    SegmentRow.type != "title",
+                )
+                .order_by(TranslationRow.segment_id)
+            )
+        ).scalars().first()
+        assert row is not None
+        segment_id = row.segment_id
+        row.texte = "<i><b>Un</b></i> <b>deux</b><br/>trois & <u>quatre</u>"
+        await session.commit()
+        result = await build_epub(session, "w1", tmp_path / "export_inline")
+
+    with zipfile.ZipFile(result.epub_path) as z:
+        xhtml = "\n".join(
+            z.read(name).decode("utf-8")
+            for name in z.namelist()
+            if name.endswith(".xhtml")
+        )
+    assert (
+        f'<p id="{segment_id}"><i><b>Un</b></i> <b>deux</b>'
+        "<br/>trois &amp; &lt;u&gt;quatre&lt;/u&gt;</p>"
+    ) in xhtml
+
+
 async def test_export_refuses_title_only_work(db_setup) -> None:
     """Un chapitre dont seul le titre est traduit ne rend aucun contenu : refus.
 
