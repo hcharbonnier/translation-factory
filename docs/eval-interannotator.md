@@ -46,12 +46,33 @@ grille discrete est acceptee par l'outil.
 | > 2 annotateurs, donnees manquantes | alpha nominal de Krippendorff (`krippendorff_alpha_nominal`) |
 | `auto` | Cohen si 2 annotateurs, sinon Krippendorff |
 
+Formules (notations usuelles) :
+
+- Cohen : `kappa = (po - pe) / (1 - pe)`, `pe` = somme des produits des
+  marginaux par categorie.
+- Fleiss : `P_i = somme_c n_ic (n_ic - 1) / (m (m - 1))`, `P_bar` = moyenne
+  des `P_i`, `p_c` = part de la categorie `c`, `P_e = somme_c p_c^2`,
+  `kappa = (P_bar - P_e) / (1 - P_e)`.
+- Krippendorff nominal : `alpha = 1 - D_o / D_e` avec
+  `D_o = (1/n) somme_u somme_c n_uc (m_u - n_uc) / (m_u - 1)` et
+  `D_e = somme_c n_c (n - n_c) / (n (n - 1))`.
+- IC bootstrap : re-echantillonnage des items, percentiles `alpha / 2` et
+  `1 - alpha / 2`.
+- Cohen `d_z = moyenne(delta) / ecart-type(delta)`.
+- Rang-biserial apparie : `(W+ - W-) / (W+ + W-)`, rangs moyens pour les
+  ties, zeros exclus.
+- Test du signe : binomial exact bilateral sur les deltas non nuls.
+- Permutation de signe : `p = (1 + #extremes) / (B + 1)` ou un extreme est
+  `|moyenne(signe * delta)| >= |moyenne(delta)|`.
+
 `interannotator_agreement(..., method="auto")` rapporte :
 
 - l'estimation globale ;
-- les strates `witness` et `non_witness` ;
+- les strates `witness` et `non_witness` (une strate sans aucun item est
+  omise ; une strate non mesurable est listee dans `unmeasured_strata`) ;
 - chaque paire de Cohen (exploratoire pour > 2 annotateurs) ;
-- les strates non mesurables (moins de deux annotateurs).
+- les strates non mesurables (moins de deux annotateurs, ou contrainte de
+  methode).
 
 Kappa / alpha **indefini** (une seule classe observee, `pe == 1` ou
 `D_e == 0`) vaut `None`, jamais 1. Les replicats bootstrap indefinis sont
@@ -101,15 +122,18 @@ annotateur. `score` doit etre fini ; doublon `(item_id, system)` refuse ;
 - moyenne, mediane, ecart-type et IC bootstrap par systeme ;
 - difference appariee `system_b - system_a` : moyenne, mediane, ecart-type, IC ;
 - tailles d'effet : `cohens_dz` (difference appariee) et correlation
-  rang-biseriale appariee ;
+  rang-biseriale appariee (ties en rangs moyens, zeros exclus) ;
 - test du signe exact bilateral ;
 - test de permutation par retournement de signe (graine fixe) ;
-- comptes de manquants par systeme (jamais remplaces par zero) ;
+- comptes de manquants : `missing_a` = items ou `system_a` manque (score de B
+  seul), `missing_b` = items ou `system_b` manque (score de A seul) ; jamais
+  remplaces par zero ;
 - `ci_excludes_zero` : l'IC de la difference exclut-il zero ?
 
 `cohens_dz` vaut `None` si l'ecart-type des differences est nul (aucune taille
 d'effet finie n'est inventee). Les tests de permutation utilisent
-`permutations` (defaut 2000).
+`permutations` (defaut 2000). Les valeurs non finies et les differences qui
+deborderaient vers `inf` sont refusees explicitement.
 
 ### 2.3 CLI
 

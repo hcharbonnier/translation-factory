@@ -94,6 +94,16 @@ def test_cohen_kappa_known_value() -> None:
     assert cohen_kappa(COHEN_PAIRS) == pytest.approx(0.6)
 
 
+def test_cohen_kappa_two_by_two_table() -> None:
+    pairs = (
+        [("Y", "Y")] * 20
+        + [("Y", "N")] * 5
+        + [("N", "Y")] * 10
+        + [("N", "N")] * 15
+    )
+    assert cohen_kappa(pairs) == pytest.approx(0.4)
+
+
 def test_fleiss_kappa_known_value() -> None:
     units = [["A", "A", "A"], ["A", "A", "B"], ["A", "B", "B"], ["B", "B", "B"]]
     assert fleiss_kappa(units) == pytest.approx(1.0 / 3.0)
@@ -110,6 +120,58 @@ def test_undefined_agreement_is_none_not_one() -> None:
     assert cohen_kappa([("A", "A")] * 5) is None
     assert fleiss_kappa([["A", "A"], ["A", "A"]]) is None
     assert krippendorff_alpha_nominal([["A", "A"], ["A", "A"]]) is None
+
+
+def test_single_unit_agreement_edges() -> None:
+    assert cohen_kappa([("A", "B")]) == pytest.approx(0.0)
+    assert fleiss_kappa([["A", "B"]]) == pytest.approx(-1.0)
+    assert krippendorff_alpha_nominal([["A", "B"]]) == pytest.approx(0.0)
+
+
+def test_perfect_agreement_with_mixed_labels_is_one() -> None:
+    pairs = [("Y", "Y"), ("N", "N"), ("Y", "Y"), ("N", "N")]
+    units = [["Y", "Y", "Y"], ["N", "N", "N"], ["Y", "Y", "Y"], ["N", "N", "N"]]
+    assert cohen_kappa(pairs) == pytest.approx(1.0)
+    assert fleiss_kappa(units) == pytest.approx(1.0)
+    assert krippendorff_alpha_nominal(units) == pytest.approx(1.0)
+
+
+def test_empty_inputs() -> None:
+    assert cohen_kappa([]) is None
+    assert fleiss_kappa([]) is None
+    assert krippendorff_alpha_nominal([]) is None
+    with pytest.raises(AgreementError, match="aucune"):
+        interannotator_agreement([])
+    with pytest.raises(ScoreError, match="aucun"):
+        mqm_score_report([], system_a="A", system_b="B")
+
+
+def test_is_witness_defaults_to_false() -> None:
+    assert Rating("s1", "alice", "Y").is_witness is False
+    assert ScoreRow("s1", "A", 1.0).is_witness is False
+    assert loads_ratings(
+        json.dumps({"item_id": "s1", "annotator": "alice", "label": "Y"})
+    )[0].is_witness is False
+    assert loads_scores(
+        json.dumps({"item_id": "s1", "system": "A", "score": 1.0})
+    )[0].is_witness is False
+
+
+def test_identifiers_are_stripped_and_empty_systems_rejected() -> None:
+    rating = Rating(" s1 ", " alice ", " accepted ")
+    assert (rating.item_id, rating.annotator, rating.label) == (
+        "s1",
+        "alice",
+        "accepted",
+    )
+    score = ScoreRow(" s1 ", " A ", 1)
+    assert (score.item_id, score.system, score.score) == ("s1", "A", 1.0)
+    with pytest.raises(ScoreError, match="non vides"):
+        mqm_score_report(
+            [ScoreRow("s1", "A", 1.0), ScoreRow("s1", "B", 2.0)],
+            system_a=" ",
+            system_b="B",
+        )
 
 
 def test_auto_method_and_pairwise_cohen() -> None:
@@ -133,6 +195,13 @@ def test_auto_method_and_pairwise_cohen() -> None:
         ("alice", "carol"),
         ("bob", "carol"),
     }
+    values = {
+        (pair.annotator_a, pair.annotator_b): pair.estimate.value
+        for pair in report.pairwise
+    }
+    assert values[("alice", "bob")] == pytest.approx(0.5)
+    assert values[("alice", "carol")] == pytest.approx(0.2)
+    assert values[("bob", "carol")] == pytest.approx(0.5)
     two = interannotator_agreement(_ratings_from_pairs(COHEN_PAIRS))
     assert two.method == "cohen_kappa"
     assert two.overall.value == pytest.approx(0.6)
@@ -193,6 +262,25 @@ def test_witness_stratification_agreement() -> None:
     assert report.by_witness["non_witness"].n_units == 2
 
 
+def test_absent_witness_strata_are_omitted() -> None:
+    ratings = _ratings_from_pairs([("Y", "Y"), ("N", "N")])
+    report = interannotator_agreement(ratings, seed=1, replicates=50)
+    assert "witness" not in report.by_witness
+    assert "non_witness" in report.by_witness
+    assert report.unmeasured_strata == ()
+
+    score_report = mqm_score_report(
+        _score_rows({"s1": 0.0}, {"s1": 1.0}),
+        system_a="A",
+        system_b="B",
+        seed=1,
+        replicates=50,
+        permutations=50,
+    )
+    assert "witness" not in score_report.by_witness
+    assert "non_witness" in score_report.by_witness
+
+
 def test_bootstrap_ci_is_deterministic_and_tracks_skips() -> None:
     ratings = _ratings_from_pairs([("Y", "Y")] * 5 + [("N", "N")] * 5)
     first = interannotator_agreement(ratings, seed=7, replicates=200)
@@ -203,6 +291,15 @@ def test_bootstrap_ci_is_deterministic_and_tracks_skips() -> None:
     assert first.overall.ci.high == pytest.approx(1.0)
     assert first.overall.ci.n_defined + first.overall.ci.n_skipped == 200
     assert first.overall.ci.n_skipped > 0
+
+
+def test_bootstrap_mean_ci_known_two_point_distribution() -> None:
+    estimate = mean_estimate("A", [0.0, 1.0], seed=123, replicates=2000)
+    assert estimate.mean == pytest.approx(0.5)
+    assert estimate.ci.low == pytest.approx(0.0)
+    assert estimate.ci.high == pytest.approx(1.0)
+    assert estimate.ci.n_defined == 2000
+    assert estimate.ci.n_skipped == 0
 
 
 def test_method_validation() -> None:
@@ -380,6 +477,82 @@ def test_paired_score_comparison_known_effect_sizes() -> None:
     assert 0.0 < paired.permutation_p <= 0.2
 
 
+def test_paired_single_pair_edges() -> None:
+    report = mqm_score_report(
+        _score_rows({"s1": 0.0}, {"s1": 1.0}),
+        system_a="A",
+        system_b="B",
+        seed=1,
+        replicates=50,
+        permutations=50,
+    )
+    paired = report.overall.paired
+    assert paired is not None
+    assert paired.n_pairs == 1
+    assert paired.mean_delta == pytest.approx(1.0)
+    assert paired.stdev_delta is None
+    assert paired.cohens_dz is None
+    assert paired.rank_biserial == pytest.approx(1.0)
+    assert paired.sign_test_p == pytest.approx(1.0)
+    assert paired.permutation_p == pytest.approx(1.0)
+    assert paired.ci.low == pytest.approx(1.0)
+    assert paired.ci.high == pytest.approx(1.0)
+    assert paired.ci_excludes_zero is True
+
+
+def test_paired_ties_and_zero_deltas_effect_sizes() -> None:
+    tied = mqm_score_report(
+        _score_rows(
+            {"s1": 0.0, "s2": 0.0, "s3": 0.0},
+            {"s1": 2.0, "s2": 1.0, "s3": -1.0},
+        ),
+        system_a="A",
+        system_b="B",
+        seed=7,
+        replicates=100,
+        permutations=100,
+    )
+    tied_paired = tied.overall.paired
+    assert tied_paired is not None
+    assert tied_paired.rank_biserial == pytest.approx(0.5)
+
+    zeros = mqm_score_report(
+        _score_rows(
+            {"s1": 0.0, "s2": 0.0, "s3": 0.0},
+            {"s1": 1.0, "s2": -1.0, "s3": 0.0},
+        ),
+        system_a="A",
+        system_b="B",
+        seed=7,
+        replicates=100,
+        permutations=100,
+    )
+    zero_paired = zeros.overall.paired
+    assert zero_paired is not None
+    assert zero_paired.rank_biserial == pytest.approx(0.0)
+    assert zero_paired.sign_test_p == pytest.approx(1.0)
+    assert zero_paired.permutation_p == pytest.approx(1.0)
+
+
+def test_non_finite_values_are_rejected() -> None:
+    with pytest.raises(ValueError, match="non finie"):
+        mean_estimate("A", [0.0, float("nan")], replicates=10)
+    with pytest.raises(ValueError, match="non finie"):
+        mean_estimate("A", [1e308, 1e308], replicates=10)
+    rows = [
+        ScoreRow("s1", "A", 1e308),
+        ScoreRow("s1", "B", -1e308),
+    ]
+    with pytest.raises(ScoreError, match="difference non finie"):
+        mqm_score_report(
+            rows,
+            system_a="A",
+            system_b="B",
+            replicates=10,
+            permutations=10,
+        )
+
+
 def test_paired_score_comparison_counts_missing_items() -> None:
     system_a = {"s1": 1.0, "s2": 2.0, "s3": 3.0}
     system_b = {"s2": 2.5, "s3": 3.5, "s4": 4.5}
@@ -442,6 +615,44 @@ def test_zero_variance_effect_size_is_none() -> None:
     assert paired.sign_test_p == pytest.approx(0.5)
 
 
+def test_score_report_is_deterministic() -> None:
+    rows = _score_rows(
+        {"s1": 0.0, "s2": 0.0, "s3": 0.0},
+        {"s1": 1.0, "s2": 3.0, "s3": 2.0},
+    )
+    first = mqm_score_report(
+        rows,
+        system_a="A",
+        system_b="B",
+        seed=9,
+        replicates=200,
+        permutations=200,
+    )
+    second = mqm_score_report(
+        rows,
+        system_a="A",
+        system_b="B",
+        seed=9,
+        replicates=200,
+        permutations=200,
+    )
+    assert first.to_dict() == second.to_dict()
+
+
+def test_format_scores_without_pairs() -> None:
+    report = mqm_score_report(
+        _score_rows({"s1": 0.0}, {"s2": 1.0}),
+        system_a="A",
+        system_b="B",
+        seed=1,
+        replicates=50,
+        permutations=50,
+    )
+    text = format_scores(report)
+    assert "n_pairs=0" in text
+    assert "ci_excludes_zero=n/a" in text
+
+
 def test_mqm_validation() -> None:
     with pytest.raises(ScoreError, match="aucun score"):
         mqm_score_report([], system_a="A", system_b="B")
@@ -472,6 +683,7 @@ def test_formats_are_ascii_and_contain_key_fields() -> None:
     assert score_text.isascii()
     assert "effect sizes" in score_text
     assert "sign_test_p" in score_text
+    assert "ci_excludes_zero=" in score_text
 
 
 def test_interannotator_cli_writes_json(tmp_path: Path) -> None:
@@ -565,6 +777,34 @@ def test_interannotator_cli_rejects_invalid_input(tmp_path: Path) -> None:
     )
     assert result.returncode != 0
     assert "error" in result.stderr
+
+
+def test_clis_reject_missing_inputs(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.jsonl"
+    cases = [
+        ("scripts/eval/interannotator.py", ["--ratings", str(missing)]),
+        (
+            "scripts/eval/mqm_stats.py",
+            [
+                "--scores",
+                str(missing),
+                "--system-a",
+                "A",
+                "--system-b",
+                "B",
+            ],
+        ),
+    ]
+    for script, arguments in cases:
+        result = subprocess.run(
+            [sys.executable, script, *arguments],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode != 0
+        assert "introuvable" in result.stderr
 
 
 def test_mqm_stats_cli_writes_json(tmp_path: Path) -> None:

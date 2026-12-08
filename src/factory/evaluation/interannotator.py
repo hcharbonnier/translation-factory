@@ -128,6 +128,9 @@ class Rating:
             raise AgreementError("label non vide attendu")
         if not isinstance(self.is_witness, bool):
             raise AgreementError("is_witness booleen attendu")
+        object.__setattr__(self, "item_id", self.item_id.strip())
+        object.__setattr__(self, "annotator", self.annotator.strip())
+        object.__setattr__(self, "label", self.label.strip())
 
 
 @dataclass(frozen=True)
@@ -149,6 +152,8 @@ class ScoreRow:
         value = float(self.score)
         if not math.isfinite(value):
             raise ScoreError("score fini attendu")
+        object.__setattr__(self, "item_id", self.item_id.strip())
+        object.__setattr__(self, "system", self.system.strip())
         object.__setattr__(self, "score", value)
         if not isinstance(self.is_witness, bool):
             raise ScoreError("is_witness booleen attendu")
@@ -270,7 +275,12 @@ class MeanEstimate:
 
 @dataclass(frozen=True)
 class PairedScoreComparison:
-    """Comparaison appariee de scores MQM (`system_b - system_a`)."""
+    """Comparaison appariee de scores MQM (`system_b - system_a`).
+
+    `missing_a` compte les items ou `system_a` manque (score de B seul) ;
+    `missing_b` compte les items ou `system_b` manque (score de A seul). Les
+    items sans les deux scores ne sont jamais remplaces par zero.
+    """
 
     system_a: str
     system_b: str
@@ -940,12 +950,14 @@ def interannotator_agreement(
 
     `method` : `auto` (Cohen pour deux annotateurs, Krippendorff sinon),
     `cohen`, `fleiss` ou `krippendorff`. Les IC sont des bootstrap par
-    percentiles sur les items, graine fixe. Les strates sans au moins deux
-    annotateurs sont listees dans `unmeasured_strata`.
+    percentiles sur les items, graine fixe. Les strates non mesurables (moins
+    de deux annotateurs, ou contrainte de methode) sont listees dans
+    `unmeasured_strata` ; une strate sans aucun item est simplement omise.
     """
     _check_parameters(replicates, alpha)
     if not ratings:
         raise AgreementError("aucune etiquette fournie")
+    method = method.strip().lower()
     by_item, _witness = _group_ratings(ratings)
     annotators = _annotators(by_item)
     if len(annotators) < 2:
@@ -969,13 +981,18 @@ def interannotator_agreement(
         if len({rating.annotator for rating in subset}) < 2:
             unmeasured.append(key)
             continue
-        by_witness[key] = _estimate(
-            resolved,
-            subset,
-            seed=_derive_seed(seed, key),
-            replicates=replicates,
-            alpha=alpha,
-        )
+        try:
+            by_witness[key] = _estimate(
+                resolved,
+                subset,
+                seed=_derive_seed(seed, key),
+                replicates=replicates,
+                alpha=alpha,
+            )
+        except AgreementError:
+            # Contrainte de methode sur cette strate (ex. Fleiss incomplet) :
+            # la strate est signalee, le rapport global reste exploitable.
+            unmeasured.append(key)
     pairwise: list[PairwiseAgreement] = []
     for index, first in enumerate(annotators):
         for second in annotators[index + 1 :]:
@@ -1035,7 +1052,10 @@ def _bootstrap_mean(
         total = 0.0
         for _ in range(n):
             total += values[rng.randrange(n)]
-        samples.append(total / n)
+        mean = total / n
+        if not math.isfinite(mean):
+            raise ValueError("moyenne bootstrap non finie")
+        samples.append(mean)
     return BootstrapInterval(
         low=_percentile(samples, alpha / 2.0),
         high=_percentile(samples, 1.0 - alpha / 2.0),
@@ -1055,8 +1075,15 @@ def mean_estimate(
     replicates: int = DEFAULT_REPLICATES,
     alpha: float = DEFAULT_ALPHA,
 ) -> MeanEstimate:
-    """Moyenne, mediane, ecart-type et IC bootstrap d'un systeme."""
+    """Moyenne, mediane, ecart-type et IC bootstrap d'un systeme.
+
+    Toute valeur non finie est refusee : une moyenne ou un IC silencieusement
+    `nan` / `inf` serait pire qu'une erreur explicite.
+    """
     _check_parameters(replicates, alpha)
+    for value in values:
+        if not math.isfinite(value):
+            raise ValueError(f"valeur non finie pour {label!r}")
     return MeanEstimate(
         label=label,
         n=len(values),
@@ -1162,7 +1189,10 @@ def _paired_from_grouped(
         has_a = system_a in scores
         has_b = system_b in scores
         if has_a and has_b:
-            deltas.append(scores[system_b] - scores[system_a])
+            delta = scores[system_b] - scores[system_a]
+            if not math.isfinite(delta):
+                raise ScoreError(f"item {item_id!r} : difference non finie")
+            deltas.append(delta)
         elif has_b:
             missing_a += 1
         elif has_a:
@@ -1313,6 +1343,10 @@ def mqm_score_report(
         raise ValueError(f"permutations doit etre >= 1 (recu {permutations})")
     if not rows:
         raise ScoreError("aucun score fourni")
+    system_a = system_a.strip()
+    system_b = system_b.strip()
+    if not system_a or not system_b:
+        raise ScoreError("les deux systemes doivent etre non vides")
     if system_a == system_b:
         raise ScoreError("les deux systemes doivent differer")
     systems_present = {row.system for row in rows}
@@ -1356,6 +1390,10 @@ def _fmt(value: float | None, digits: int = 3) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}"
 
 
+def _fmt_bool(value: bool | None) -> str:
+    return "n/a" if value is None else str(value).lower()
+
+
 def _format_estimate(estimate: AgreementEstimate, alpha: float) -> str:
     ci = (
         f"[{_fmt(estimate.ci.low)}, {_fmt(estimate.ci.high)}]"
@@ -1371,7 +1409,7 @@ def _format_estimate(estimate: AgreementEstimate, alpha: float) -> str:
 
 
 def format_agreement(report: InterAnnotatorReport) -> str:
-    """Rend le rapport d'accord documentable (ASCII)."""
+    """Rend le rapport d'accord documentable (texte brut)."""
     alpha = report.overall.ci.alpha
     lines = [
         f"inter-annotator agreement: {report.method}",
@@ -1430,6 +1468,7 @@ def _format_paired(paired: PairedScoreComparison, alpha: float) -> list[str]:
         f"  tests: sign_test_p={_fmt(paired.sign_test_p, 4)}, "
         f"permutation_p={_fmt(paired.permutation_p, 4)} "
         f"({paired.permutations} permutations)",
+        f"  ci_excludes_zero={_fmt_bool(paired.ci_excludes_zero)}",
     ]
 
 
@@ -1443,7 +1482,7 @@ def _format_stratum(stratum: ScoreStratum, alpha: float) -> list[str]:
 
 
 def format_scores(report: MqmScoreReport) -> str:
-    """Rend le rapport de scores MQM documentable (ASCII)."""
+    """Rend le rapport de scores MQM documentable (texte brut)."""
     first_system = next(iter(report.overall.systems.values()))
     alpha = first_system.ci.alpha
     lines = [
