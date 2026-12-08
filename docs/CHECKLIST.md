@@ -1266,9 +1266,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `/responses` du SDK (mcp epingle) et rendu des couts (corrige).
 - [x] Gates VRAM / residence des poids + KV caches / template Nemotron : **non applicables** et
       clos comme tels (doctrine : aucun hebergement LLM dans ce projet, les modeles sont appeles
-      par API) ; seule la metrique de bascules reste un element de code futur
-- [ ] Metrique de bascules (nombre de changements de modele en cours de run) -- code futur, non
-      requis pour la validation actuelle
+      par API).
+- [x] Metrique de bascules (nombre de changements de modele en cours de run) : livree le
+      02/12/2026 (`ModelDriftGuard.model_switches`, `jobs.result.model_switches`, warning
+      seul, voir §15) ; non requise pour la validation actuelle.
 - [ ] A/B qualite/cout du fenetrage dynamique contre le mode fixe 25
 - [ ] **Seconde chance — avant activation par défaut** : A/B avec le gate ouvert (taux de flaggés
       resolus sans humain, cout par segment accepte, MQM en aveugle) + recalibration du juge.
@@ -1688,12 +1689,13 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       D-M9, ne pas utiliser le traducteur comme juge ;
       (e) ne changer ni seuil ni prompt. **Ne pas relancer hy4 ni tencent/hy4**
       (do not relaunch hy4 or tencent/hy4).
-- [ ] **Gate** : ne traiter qu'apres la fin du travail independant du juge. Seule unite
-      encore bloquante : `feat/model-switch-metric` (metrique de bascules, code futur).
-      Unites eval et chore desormais fusionnees dans `litellm`, retirees du gate :
+- [ ] **Gate** : ne traiter qu'apres la fin du travail independant du juge (J9/R1 ouverts et
+      parques par D-J33). Toutes les unites listees comme bloquantes sont desormais fusionnees
+      dans `litellm` : `feat/model-switch-metric` (`35d9d77`, `c639903`),
       `eval/prepass-collisions` (`45d143c`), `eval/style-drift-interval` (`b031c16`),
       `eval/v12-aligner-decision` (`95cb86c`), `chore/backup-drill-native` (`f8447b8`),
-      `docs/roadmap-decisions` (`cb8a591`).
+      `docs/roadmap-decisions` (`cb8a591`). Aucune unite de code ne bloque plus la suite ;
+      seul le travail juge reste ouvert et parque.
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] **Optionnel** : re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr **si mesure
