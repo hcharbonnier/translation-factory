@@ -65,6 +65,104 @@ class AlignmentResult:
     kind_counts: dict[str, int]
 
 
+@dataclass(frozen=True)
+class AlignmentValidation:
+    """Alignement d'un chapitre et son verdict, sans exception sur entree vide.
+
+    ``degraded`` est vrai des qu'un cote n'est pas couvert ou que l'ordre cible
+    recule ; ``reason`` porte alors une explication stable. Le contrat est
+    deterministe et ne depend d'aucun etat externe (ni config, ni cache, ni DB).
+    """
+
+    groups: tuple[AlignGroup, ...]
+    kind_counts: dict[str, int]
+    source_units: int
+    target_units: int
+    aligned_source: int
+    aligned_target: int
+    monotonicity_violations: int
+    degraded: bool
+    reason: str | None = None
+
+    @property
+    def alignment_rate(self) -> float:
+        """Part des unites source couvertes par un groupe (1.0 si source vide)."""
+        return self.aligned_source / self.source_units if self.source_units else 1.0
+
+    @property
+    def target_coverage(self) -> float:
+        """Part des paragraphes cible couverts (1.0 si cible vide)."""
+        return self.aligned_target / self.target_units if self.target_units else 1.0
+
+
+def _monotonicity_violations(groups: Sequence[AlignGroup]) -> int:
+    """Groupes dont le premier index cible ne suit pas le precedent."""
+    violations = 0
+    previous_last = -1
+    for group in groups:
+        if not group.target_indices:
+            violations += 1
+            continue
+        if group.target_indices[0] <= previous_last:
+            violations += 1
+        previous_last = group.target_indices[-1]
+    return violations
+
+
+def validate_alignment(
+    source_units: Sequence[tuple[str, str]],
+    target_paragraphs: Sequence[str],
+    *,
+    max_merge: int = 2,
+) -> AlignmentValidation:
+    """Aligne puis valide un chapitre ; ne leve jamais sur une entree vide.
+
+    Degradation explicite, jamais silencieuse : une cible vide, un pavage
+    infaisable, une couverture partielle ou un ordre cible non monotone rendent
+    ``degraded=True`` avec une raison stable. Le repli ne modifie pas
+    l'aligneur : il expose seulement son resultat ou son echec.
+    """
+    n, m = len(source_units), len(target_paragraphs)
+    if n == 0 and m == 0:
+        return AlignmentValidation((), {}, 0, 0, 0, 0, 0, False, "chapitre vide")
+    if n == 0:
+        return AlignmentValidation(
+            (), {}, 0, m, 0, 0, 0, True, "source vide : cible non alignee"
+        )
+    if m == 0:
+        return AlignmentValidation(
+            (), {}, n, 0, 0, 0, 0, True, "traduction vide : aucun paragraphe cible"
+        )
+    try:
+        result = align_paragraphs(source_units, target_paragraphs, max_merge=max_merge)
+    except ValueError as exc:
+        return AlignmentValidation((), {}, n, m, 0, 0, 0, True, str(exc))
+    aligned_source = sum(len(group.source_ids) for group in result.groups)
+    aligned_target = sum(len(group.target_indices) for group in result.groups)
+    violations = _monotonicity_violations(result.groups)
+    coverage_ok = aligned_source == n and aligned_target == m
+    if not coverage_ok:
+        reason = (
+            f"couverture incomplete : source {aligned_source}/{n}, "
+            f"cible {aligned_target}/{m}"
+        )
+    elif violations:
+        reason = f"alignement non monotone : {violations} violation(s)"
+    else:
+        reason = None
+    return AlignmentValidation(
+        groups=result.groups,
+        kind_counts=dict(result.kind_counts),
+        source_units=n,
+        target_units=m,
+        aligned_source=aligned_source,
+        aligned_target=aligned_target,
+        monotonicity_violations=violations,
+        degraded=not coverage_ok or violations > 0,
+        reason=reason,
+    )
+
+
 def align_paragraphs(
     source_units: Sequence[tuple[str, str]],
     target_paragraphs: Sequence[str],
