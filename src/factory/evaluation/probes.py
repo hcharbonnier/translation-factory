@@ -19,6 +19,12 @@ from rapidfuzz import fuzz
 from factory.context import assembler
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
+from factory.evaluation.probe_types import (
+    ProbeResult as ProbeResult,
+)
+from factory.evaluation.probe_types import (
+    ProbeVerdict as ProbeVerdict,
+)
 from factory.export.typography import apply_typography
 from factory.ingestion import cleaner
 from factory.languages import get_profile
@@ -28,32 +34,6 @@ from factory.models.qa import DeterministicCheck
 from factory.prepass import reduce
 from factory.qa import generic, judge
 from factory.qa.deterministic import _DEFAULT_RATIO, RATIO_BOUNDS, check_names, check_ratio
-
-ProbeVerdict = Literal["ok", "alert", "skipped"]
-
-
-@dataclass(frozen=True)
-class ProbeResult:
-    name: str
-    value: float | None
-    threshold: float | None
-    verdict: ProbeVerdict
-    n: int
-    detail: dict[str, object]
-    version: int = 1
-    threshold_fixed_on: str | None = "2026-10-26"
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "value": self.value,
-            "threshold": self.threshold,
-            "verdict": self.verdict,
-            "n": self.n,
-            "detail": self.detail,
-            "version": self.version,
-            "threshold_fixed_on": self.threshold_fixed_on,
-        }
 
 
 def probe_variant_cap(

@@ -24,8 +24,10 @@ The aligner is wired into a production **read-only** measurement path:
 - `factory.evaluation.alignment_probe` aligns two versions of the same work by
   chapter and reports source/target coverage, merge/split groups and degraded
   chapters. It is exposed as `translate-factory probe alignment-coverage`.
-- No translation, LLM, config or database layer is imported by the aligner or
-  the probe; a test asserts this direct-import boundary.
+- The shared probe result contract lives in `factory.evaluation.probe_types`
+  (standard library only), so the probe loads neither the translation, LLM,
+  config nor database layer, directly or transitively. A fresh-interpreter test
+  asserts that boundary.
 
 ## Hash impact
 

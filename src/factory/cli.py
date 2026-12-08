@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import zipfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -1925,7 +1926,7 @@ def probe_alignment_coverage_cmd(
         rows = parallel_corpus.parallel_chapter_texts(
             source, target, target_language=target_language
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         raise typer.BadParameter(
             f"EPUB illisible : {source} / {target} ({exc})"
         ) from exc

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from factory.evaluation.alignment import validate_alignment
-from factory.evaluation.probes import ProbeResult
+from factory.evaluation.probe_types import ProbeResult
 
 #: Version du contrat de sonde (schema stable du rapport).
 ALIGNMENT_PROBE_VERSION = 1
@@ -118,8 +118,8 @@ def probe_alignment(
     """
     if not 0.0 <= min_coverage <= 1.0:
         raise ValueError("min_coverage doit etre dans [0, 1]")
-    if max_merge < 1:
-        raise ValueError("max_merge doit etre >= 1")
+    if not 1 <= max_merge <= 100:
+        raise ValueError("max_merge doit etre dans [1, 100]")
     chapters = align_chapters(rows, max_merge=max_merge)
     if not chapters:
         return ProbeResult(

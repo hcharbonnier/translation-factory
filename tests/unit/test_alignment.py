@@ -6,6 +6,7 @@ import pytest
 
 from factory.evaluation.alignment import (
     AlignGroup,
+    AlignmentResult,
     align_paragraphs,
     split_paragraphs,
     validate_alignment,
@@ -152,3 +153,40 @@ def test_validate_alignment_empty_chapter_is_not_a_degradation() -> None:
     assert validation.degraded is False
     assert validation.reason == "chapitre vide"
     assert validation.groups == ()
+
+
+def test_validate_alignment_degrades_on_infeasible_tiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_args: object, **_kwargs: object) -> AlignmentResult:
+        raise ValueError("alignement infaisable : stub")
+
+    monkeypatch.setattr("factory.evaluation.alignment.align_paragraphs", boom)
+
+    validation = validate_alignment(_src("aaaa"), ["bbbb"])
+
+    assert validation.degraded is True
+    assert validation.groups == ()
+    assert validation.reason is not None
+    assert "infaisable" in validation.reason
+
+
+def test_validate_alignment_detects_monotonicity_violation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    groups = (
+        AlignGroup(("s1",), "aaaa", (1,), "bbbb"),
+        AlignGroup(("s2",), "cccc", (1,), "dddd"),
+    )
+
+    def fake_align(*_args: object, **_kwargs: object) -> AlignmentResult:
+        return AlignmentResult(groups=groups, kind_counts={"1-1": 2})
+
+    monkeypatch.setattr("factory.evaluation.alignment.align_paragraphs", fake_align)
+
+    validation = validate_alignment(_src("aaaa", "cccc"), ["bbbb", "dddd"])
+
+    assert validation.degraded is True
+    assert validation.monotonicity_violations == 1
+    assert validation.reason is not None
+    assert "non monotone" in validation.reason

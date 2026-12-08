@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from factory.evaluation.probes import ProbeResult
+from factory.evaluation.probe_types import ProbeResult
 from factory.models.ir import WORK_ID_PATTERN
 from factory.provenance import git_commit
 
