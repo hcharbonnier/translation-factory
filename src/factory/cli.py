@@ -20,9 +20,9 @@ from factory.db.engine import ensure_schema, make_engine, make_session_factory, 
 from factory.db.migrate import upgrade_schema_sync
 from factory.db.orm import LlmCall, Segment
 from factory.db.orm import Work as WorkRow
+from factory.evaluation import alignment_probe, parallel_corpus, probe_report, probes, proxy_annotation
 from factory.evaluation import bench as bench_mod
 from factory.evaluation import chapter_ab as chab_mod
-from factory.evaluation import probe_report, probes, proxy_annotation
 from factory.evaluation import repair_eval as repair_eval_mod
 from factory.ingestion import pipeline
 from factory.ingestion.encoding import decode_text
@@ -1882,6 +1882,71 @@ def probe_ratio_calibration_cmd(
         result,
         work=work,
         parameters={"threshold": threshold, "parallel_file": str(parallel_file)},
+        artifacts_dir=artifacts_dir,
+        force=force,
+    )
+
+
+@probe_app.command("alignment-coverage")
+def probe_alignment_coverage_cmd(
+    source: Annotated[
+        Path,
+        typer.Argument(exists=True, help="EPUB source (version de reference)"),
+    ],
+    target: Annotated[
+        Path,
+        typer.Argument(exists=True, help="EPUB cible (autre version ou traduction)"),
+    ],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    target_language: Annotated[
+        str | None,
+        typer.Option(help="Langue cible si l'EPUB ne la declare pas"),
+    ] = None,
+    min_coverage: Annotated[
+        float, typer.Option(help="Couverture minimale exigee (0-1)")
+    ] = 1.0,
+    max_merge: Annotated[
+        int, typer.Option(help="Taille maximale d'un groupe m-n")
+    ] = 2,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
+) -> None:
+    """Couverture de l'aligneur paragraphe entre deux versions (V13, lecture seule)."""
+    try:
+        rows = parallel_corpus.parallel_chapter_texts(
+            source, target, target_language=target_language
+        )
+    except (OSError, ValueError) as exc:
+        raise typer.BadParameter(
+            f"EPUB illisible : {source} / {target} ({exc})"
+        ) from exc
+    try:
+        result = alignment_probe.probe_alignment(
+            [(index, source_text, target_text) for index, source_text, target_text, _lang in rows],
+            min_coverage=min_coverage,
+            max_merge=max_merge,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    _probe_output(
+        result,
+        work=work,
+        parameters={
+            "source": str(source),
+            "target": str(target),
+            "target_language": target_language,
+            "min_coverage": min_coverage,
+            "max_merge": max_merge,
+        },
         artifacts_dir=artifacts_dir,
         force=force,
     )

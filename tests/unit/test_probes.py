@@ -1140,6 +1140,7 @@ def test_cli_probe_rejects_work_path_traversal(tmp_path: Path) -> None:
         ("hard-window-rate", ["windows_file", "bible_file", "--work"]),
         ("typography-delta", ["records_file", "--language", "--work"]),
         ("ratio-calibration", ["parallel_file", "--work"]),
+        ("alignment-coverage", ["source", "target", "--work"]),
         ("ratio-bounds", ["records_file", "--work"]),
         ("names", ["records_file", "bible_file", "--work"]),
         ("judge-severity", ["records_file", "--work"]),
@@ -1166,7 +1167,7 @@ def test_cli_probe_every_subcommand_exposes_force() -> None:
     names = sorted(
         command.name for command in probe_app.registered_commands if command.name
     )
-    assert len(names) == 11, names
+    assert len(names) == 12, names
     for name in names:
         outcome = CliRunner().invoke(app, ["probe", name, "--help"])
         assert outcome.exit_code == 0, (name, outcome.output)

@@ -8,6 +8,7 @@ from factory.evaluation.alignment import (
     AlignGroup,
     align_paragraphs,
     split_paragraphs,
+    validate_alignment,
 )
 
 
@@ -97,3 +98,57 @@ def test_ratio_beyond_four_to_one_is_still_aligned() -> None:
 
     assert [sid for g in result.groups for sid in g.source_ids] == ["s1", "s2"]
     assert [i for g in result.groups for i in g.target_indices] == list(range(9))
+
+
+def test_validate_alignment_reports_full_coverage() -> None:
+    validation = validate_alignment(
+        _src("aaaa", "bbbb", "cccc"), ["aaaa", "bbbb", "cccc"]
+    )
+
+    assert validation.degraded is False
+    assert validation.reason is None
+    assert validation.alignment_rate == 1.0
+    assert validation.target_coverage == 1.0
+    assert validation.monotonicity_violations == 0
+    assert validation.kind_counts == {"1-1": 3}
+
+
+def test_validate_alignment_keeps_merge_and_split_groups() -> None:
+    validation = validate_alignment(
+        _src("aaaa", "bbbb", "cccc dddd"), ["aaaa bbbb", "cccc dddd"]
+    )
+
+    assert validation.degraded is False
+    assert validation.kind_counts == {"2-1": 1, "1-1": 1}
+    assert [sid for g in validation.groups for sid in g.source_ids] == [
+        "s1",
+        "s2",
+        "s3",
+    ]
+
+
+def test_validate_alignment_degrades_on_empty_target() -> None:
+    validation = validate_alignment(_src("aaaa"), [])
+
+    assert validation.degraded is True
+    assert validation.groups == ()
+    assert validation.reason is not None
+    assert "traduction vide" in validation.reason
+    assert validation.alignment_rate == 0.0
+
+
+def test_validate_alignment_degrades_when_source_is_empty_and_target_is_not() -> None:
+    validation = validate_alignment([], ["aaaa"])
+
+    assert validation.degraded is True
+    assert validation.reason is not None
+    assert "source vide" in validation.reason
+    assert validation.target_coverage == 0.0
+
+
+def test_validate_alignment_empty_chapter_is_not_a_degradation() -> None:
+    validation = validate_alignment([], [])
+
+    assert validation.degraded is False
+    assert validation.reason == "chapitre vide"
+    assert validation.groups == ()
