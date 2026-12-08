@@ -129,7 +129,7 @@ GPU lock:
 ```sh
 bash .kilo/scripts/ai-sync.sh --worktree <worktree>
 ssh <ai-user>@<ai-host> \
-  'cd <remote-workspace>/workspaces/<name> && flock -w 7200 /tmp/radiance-gpu.lock bash -c "uv run python -m eval.qe1 ..."'
+  'cd <remote-workspace>/<name> && flock -w 7200 /tmp/radiance-gpu.lock bash -c "uv run python -m eval.qe1 ..."'
 ```
 
 Outputs per run: `sample.jsonl`, `scores.jsonl`, `manifest.json`,
