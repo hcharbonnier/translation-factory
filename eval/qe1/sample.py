@@ -375,9 +375,11 @@ def _select_sample(
         for record in ordered
         if record.judge_issue_count == 0 and record.det_nonname_count == 0
     ]
-    quota_judge = min(len(judge_positive), max(1, limit // 3))
-    quota_det = min(len(det_positive), max(1, limit // 3))
-    quota_negative = max(0, min(len(negative), limit - quota_judge - quota_det))
+    quota_judge = min(len(judge_positive), max(1, limit // 3), limit)
+    remaining_slots = limit - quota_judge
+    quota_det = min(len(det_positive), max(1, limit // 3), remaining_slots)
+    remaining_slots -= quota_det
+    quota_negative = min(len(negative), remaining_slots)
 
     selected: list[SampleSegment] = []
     selected_ids: set[str] = set()
@@ -393,10 +395,12 @@ def _select_sample(
                 selected_ids.add(record.segment_id)
 
     if len(selected) < limit:
-        remaining = [
+        remaining_records = [
             record for record in ordered if record.segment_id not in selected_ids
         ]
-        ranked = sorted(remaining, key=lambda record: _rank_key(seed, record.segment_id))
+        ranked = sorted(
+            remaining_records, key=lambda record: _rank_key(seed, record.segment_id)
+        )
         for record in ranked[: limit - len(selected)]:
             selected.append(record)
             selected_ids.add(record.segment_id)

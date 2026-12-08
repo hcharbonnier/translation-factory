@@ -132,3 +132,28 @@ def test_cli_backend_unavailable(
         ]
     )
     assert exit_code == 2
+
+
+def test_cli_rejects_non_finite_score(
+    monkeypatch: pytest.MonkeyPatch, sample_db: Path, tmp_path: Path
+) -> None:
+    class BadBackend:
+        name = "bad"
+        model_id = None
+        license = "test"
+
+        def score(self, pairs: list[tuple[str, str]]) -> list[float]:
+            return [float("nan") for _ in pairs]
+
+    monkeypatch.setattr(cli, "_build_backend", lambda args: BadBackend())
+    exit_code = main(
+        [
+            "--db",
+            str(sample_db),
+            "--backend",
+            "heuristic",
+            "--output-dir",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert exit_code == 1

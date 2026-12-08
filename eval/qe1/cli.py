@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shlex
 import sys
 from collections.abc import Sequence
@@ -97,8 +98,13 @@ def _scores_records(
         )
     records: list[dict[str, Any]] = []
     for segment, score in zip(sample, scores, strict=True):
+        value = float(score)
+        if not math.isfinite(value):
+            raise ValueError(
+                f"backend returned a non-finite score for {segment.segment_id}: {value!r}"
+            )
         record = segment.to_dict()
-        record["qe_error"] = float(score)
+        record["qe_error"] = value
         records.append(record)
     return records
 

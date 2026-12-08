@@ -127,6 +127,8 @@ def test_stratified_selection_respects_quotas_and_has_no_duplicates() -> None:
     ) == 3
     other = _select_sample(records, 9, 6, "stratified")
     assert [record.segment_id for record in other] != first_ids
+    for limit in (1, 2):
+        assert len(_select_sample(records, limit, 5, "stratified")) == limit
 
 
 def test_select_sample_rejects_zero_limit(sample_db: Path) -> None:

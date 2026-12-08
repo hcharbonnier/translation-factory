@@ -287,7 +287,7 @@ def summarize_correlations(
     det_names_labels = ["names" in flags for flags in flag_sets]
     window_groups = (
         [str(record["window_id"]) for record in records]
-        if all("window_id" in record for record in records)
+        if all(record.get("window_id") is not None for record in records)
         else None
     )
     bootstrap_unit = "window" if window_groups is not None else "segment"
