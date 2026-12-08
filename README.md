@@ -26,19 +26,21 @@ PostgreSQL (+ pgvector) = source of truth  |  object storage: artifacts, LLM log
 ## Core design invariants
 
 - **Stable IDs, never raw text.** Every segment, entity and term is addressed by a stable ID
-  generated at ingestion. Cache keys, prompts and idempotency keys never use raw text.
+  generated at ingestion. Cache keys, idempotency keys and context lookups are always computed
+  from IDs and versions, never from raw text.
 - **The bible decides before translation.** Key-term translations are fixed by the corpus
   pre-pass (map-reduce over the whole work, by frequency order), not by chapter 1. The bible
-  is versioned and append-only. A decision exists only once it has been made: an entity with
-  no deterministic rule stays explicitly undecided, and keeping a source form is a traced
-  choice, never a silent default.
+  is versioned; term decisions and the style guide are append-only. An identity fallback is
+  never persisted as a decision: an entity without a deterministic rule stays explicitly
+  undecided, and keeping a source form is a traced choice, never a silent default.
 - **Deterministic context.** Alias detection uses exact matching (Aho-Corasick) on the alias
   table, not vectors. Character sheets are dated (no spoilers), summaries are hierarchical
   (chapter -> arc -> work), and a stable prefix (style guide + bible core) sits at the top of
-  every prompt to benefit from prompt caching.
+  the translation prompt to benefit from prompt caching.
 - **Direct source -> target translation, no pivot.** A scene analysis pass runs upstream, then
   the translator produces segment-aligned JSON. There is no systematic stylistic rewrite:
-  only flagged segments are revised.
+  targeted repair is reserved for segments with blocking deterministic findings, and flagged
+  segments are published with their score.
 - **Two-tier QA.** Deterministic checks (alignment, numbers, names vs bible, residual source
   script, length ratio, repetitions, omissions, dialogue punctuation) plus an LLM judge using
   an MQM grid. The judge is **consultative**: its verdicts signal and score only and never
@@ -63,7 +65,7 @@ PostgreSQL (+ pgvector) = source of truth  |  object storage: artifacts, LLM log
 |---|---|---|
 | Durable workflow | Temporal | Retries, quotas, budget cap, crash recovery |
 | LLM gateway | LiteLLM SDK (`litellm==1.106.3`, pinned) wrapped in `src/factory/llm/client.py` | `acompletion` / `responses`; native timeouts, usage and cost; applicative retries; multi-provider; no LLM hosting in this project |
-| Memory | PostgreSQL 16 + pgvector | Single source of truth; pgvector reserved for secondary similarity queries |
+| Database | PostgreSQL 16 + pgvector | Single source of truth; pgvector reserved for secondary similarity queries |
 | ORM / migrations | SQLAlchemy 2.0 async + Alembic | `psycopg` driver |
 | Validation | Pydantic v2 | Strict JSON schemas for LLM output |
 | Web UI | FastAPI + React/TypeScript/Vite (`webui/`) | Pipeline control, bible editing, bilingual review, admin |
@@ -98,7 +100,7 @@ only needed to build the web UI.
 ```bash
 uv sync --all-groups          # install the environment (see uv.lock)
 cp .env.example .env          # then edit the values
-uv run pytest                 # unit and integration tests (SQLite, no LLM)
+uv run pytest                 # unit and integration tests (SQLite, LLM stubbed)
 uv run ruff check src tests   # lint
 uv run mypy                   # strict typing
 ```
@@ -174,7 +176,7 @@ for Caddy and nginx examples, health checks, backup and restore.
 src/factory/     pipeline code: ingestion, prepass, context, translation, qa, audit,
                  export, llm, temporal, web, db, models
 prompts/         versioned prompts (one directory per version)
-tests/           unit, integration, qa, web, orchestration and evaluation tests
+tests/           unit, integration, qa, web, orchestration and eval tests
 webui/           React/TypeScript/Vite front end served by FastAPI
 docs/            architecture, plans, reports and operational documentation
 ```
