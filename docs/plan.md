@@ -113,13 +113,12 @@ inchangees), la grille du juge, les prompts ni les invariants ; J9/R1 restent ou
   0031/0032** idempotents.
 - **Restent ouverts** (aucun n'est clos par ces lots) : panel juge / J9 / relecture
   humaine (adjudication obligatoire), second annotateur et kappa inter-annotateurs,
-  corpus `ja->fr` optionnel et non bloquant, traductions multi-arcs `w001` (budget
-  dedie ; continuation en cours au 08/12, `docs/CHECKLIST.md` §21), installation des
-  unites systemd, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**
+  corpus `ja->fr` optionnel et non bloquant, installation des unites systemd,
+  J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**
   (attestation de coherence post-migration `0004`, voir section 5 ; voir la note de
   reconciliation du libelle `J9/R1` dans `docs/CHECKLIST.md` section 10). Le nettoyage
-  des repertoires orphelins `.kilo/worktrees` a ete fait le 08/12 (`docs/CHECKLIST.md`
-  §21).
+  des repertoires orphelins `.kilo/worktrees` a ete fait le 08/12, et le corpus serie est
+  complet (20 chapitres) a la meme date (`docs/CHECKLIST.md` §21).
 
 ---
 
@@ -2000,8 +1999,17 @@ inchanges, re-invalidation serie documentee. Un re-run avec le contexte corrige 
 `feat/series-multiarc-final`, fusionnee en `dd59fa6`) atteint proprement le plafond de
 500 appels (aucun 402) : 11/17 chapitres, 499 nouveaux segments, 500 appels / 0,309364 USD
 enregistres ; resume anterieur a 1000 caracteres (w007 729/729), 5/6 `context_hash`
-concordants (w007 perime par le plafond), 6/6 sans fuite ; continuation des 7 chapitres
-restants en cours. Preuves : `6476e82`, `289bc32`, `dd59fa6`, `docs/CHECKLIST.md` §21.
+concordants (w007 perime par le plafond), 6/6 sans fuite. La continuation (copie isolee,
+`--only-chapters 14,15,17,18,19,20`, `--max-calls 600 --max-usd 30`) finalise les 6
+chapitres restants (w005 14-15, w006 17-18, w007 19-20 ; pas de w007 ch21), portant le
+corpus a 20 chapitres : 383/383 segments acceptes ou flagges, 460 appels / 0,278638 USD
+enregistres (0,542889 estimes), cumul base 1388 appels / 0,988994 USD ; blocs anterieurs
+w005 1000/2465, w006 1000/3047, w007 729/729, hash match 3/3 en preuve et 8/8 par
+chapitre, 0 fuite ; audits bornes (w005 `no_progress` 2, w006 `max_rounds` 1, w007
+`no_progress` 5 bloquants restants), juge consultatif seulement. w001, traduit avant le
+correctif, n'a pas de bloc anterieur. Preuves : `caff891`, `dd4c348`, `6476e82`,
+`289bc32`, `dd59fa6`, `.kilo/reports/series-multiarc-complete.md`, `docs/CHECKLIST.md`
+§21.
 
 - **S12.1 - contexte serie dans `extract`** : le resume de serie (lu a travers, P3) entre dans
   l'entree d'extraction, dans une nouvelle version de prompt (numero attribue a la livraison) et

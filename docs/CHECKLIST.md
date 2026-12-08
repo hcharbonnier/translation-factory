@@ -2395,7 +2395,7 @@ live documentée restait `translation-factory:litellm-1f9265e`.
       `.kilo/reports/series-multiarc-translation.md`.
 
 Statut au 08/12/2026 (session post-déploiement, §21) : QE-1 exécuté sur `ai`, répertoires
-orphelins nettoyés, traduction série relancée avec le contexte corrigé puis poursuivie.
+orphelins nettoyés, traduction série terminée (20 chapitres) avec le contexte corrigé.
 
 ## 20. Déploiement final et correction de régression (08/12/2026, HEAD `69ed523`)
 
@@ -2448,8 +2448,9 @@ Cette section ne crée ni plan ni décision : elle enregistre l'état et les pre
       style -> noyau -> œuvre -> antérieur ; dépassement borné documenté. Hashes non-série
       et préquelle inchangés ; re-invalidation série documentée (le texte antérieur retenu
       change -> nouveau `context_hash`/`scene_hash`). Décision :
-      `docs/decisions/2026-12-08-prior-summary-minimum.md`. Preuves : `6476e82`,
-      `tests/unit/test_prefix_budget.py`, `tests/unit/test_series_inheritance.py`.
+      `docs/decisions/2026-12-08-prior-summary-minimum.md`. Preuves : `caff891`,
+      `dd4c348`, `6476e82`, `tests/unit/test_prefix_budget.py`,
+      `tests/unit/test_series_inheritance.py`.
 - [x] **Image `litellm-6476e82` déployée** : id
       `sha256:4bee3c938f2b37bde8cfed1b30a1f85db13b48b92305f3322c34f1843a3d3cb1` ; `tf-web`
       sain, HTTP 200 ; rollback `tf-web-prev-69ed523` ; sauvegarde base
@@ -2460,15 +2461,38 @@ Cette section ne crée ni plan ni décision : elle enregistre l'état et les pre
 - [x] **Re-run de traduction série avec le contexte corrigé** (branche
       `feat/series-multiarc-final`, fusionnée en `dd59fa6`) : plafond de **500 appels**
       atteint proprement (aucun 402) ; w002-w004 entièrement re-traduits, w005/w006
-      chapitre 1, w007 non finalisé ; **11/17 chapitres, 499 nouveaux segments** ;
+      chapitre 1, w007 non finalisé à ce stade ; **11/17 chapitres, 499 nouveaux segments** ;
       **500 appels / 0,309364 USD** enregistrés (0,655777 USD estimés) ; résumé antérieur
       désormais à 1000 caractères (w007 729/729), **5/6 `context_hash` concordants**
       (w007 périmé par le plafond), **6/6 sans fuite** ; audits w002/w003 `no_progress`,
       w004 interrompu, w005-w007 non audités. Correctif cache-artefact du runner
       (`289bc32`) et tests (`dd59fa6`). Preuves : `289bc32`, `dd59fa6`,
       `.kilo/reports/series-multiarc-translation.md`.
-- [ ] **Continuation des 7 chapitres restants en cours** : w005 c14-15, w006 c17-18,
-      w007 c19-21 ; aucun résultat à la date de cette mise à jour.
+- [x] **Continuation terminée — corpus série entièrement traduit** : les 6 chapitres
+      restants sont finalisés (w005 14-15, w006 17-18, w007 19-20), portant w005 à
+      13-15, w006 à 16-18 et w007 à 19-20 ; la base n'a pas de w007 ch21. Run sur copie
+      isolée (`--only-chapters 14,15,17,18,19,20`, `--max-calls 600 --max-usd 30`,
+      `audit_max_rounds=2`, seconde chance désactivée) : **383/383 segments acceptés ou
+      flaggés**, **460 appels / 0,278638 USD** enregistrés (0,542889 USD estimés), plafonds
+      non atteints (`stopped=None`) ; cumul base **1388 appels / 0,988994 USD** enregistrés.
+      Blocs antérieurs : w005 1000/2465, w006 1000/3047, w007 729/729 ; hash match
+      **3/3** en preuve et **8/8** en appartenance par chapitre, **0 fuite**. Audits
+      2 rondes : w005 `no_progress` 2 bloquants restants, w006 `max_rounds` 1 restant,
+      w007 `no_progress` 5 restants ; déterministes : w005 warnings, w006 aucun, w007
+      `numbers` bloquant 1 + `gender` warning ; juge consultatif seulement. Les lignes
+      périmées de w007 ch19 sont marquées `superseded` puis re-finalisées à de nouveaux
+      hashes (`e8ce...`/`f004...`, 38 lignes) ; ch20 est neuf (`b11f...`/`9a51...`).
+      Aucun changement de code ni commit dans la continuation. Preuve :
+      `.kilo/reports/series-multiarc-complete.md`.
+- [x] **Corpus série complet avec le contexte corrigé** : 20 chapitres traduits ; w001 a
+      été traduit avant le correctif mais n'a pas de bloc antérieur (prequel), donc son
+      contexte reste inchangé.
+- [!] **Observation dual-hash (6 chapitres)** : six chapitres portent un second hash
+      stocké sur des segments non réparés par l'audit (phase delta vs phase audit après
+      décisions de nommage). Le recalcul concorde avec le hash de phase audit courant ;
+      même motif qu'au run partiel w002-w004 : ordre de pipeline attendu, pas le
+      correctif de résumé ; un futur run idempotent re-traduirait ces segments non
+      réparés.
 - [x] **Nettoyage des répertoires orphelins `.kilo/worktrees`** : 8 répertoires non
       enregistrés supprimés (~3,1 Go), plus 2 après la fin des sessions actives ; seul le
       worktree de continuation actif reste. Aucun `git worktree prune`, aucune suppression
@@ -2476,5 +2500,7 @@ Cette section ne crée ni plan ni décision : elle enregistre l'état et les pre
 - [!] **Blocages maintenus** : unités systemd de sauvegarde exclues par l'opérateur (pas de
       sudo + unités orientées PostgreSQL incompatibles avec SQLite ; sauvegarde SQLite
       utilisateur déjà installée, cron `15 3 * * *`, rétention 14 jours, `integrity_check=ok`,
-      §0/§10) ; continuation du corpus complet en cours ; QE-1 terminé.
+      §0/§10) ; audits série bornés par `audit_max_rounds=2` avec findings bloquants
+      rapportés (w005 2, w006 1, w007 5) ; flags juge élevés (w005 12 majeurs / 14
+      mineurs) ; QE-1 terminé ; répertoires orphelins nettoyés.
 
