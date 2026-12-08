@@ -62,6 +62,23 @@ def _ratio(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
 
 
+def wilson_interval(
+    successes: int,
+    total: int,
+    z: float = 1.959963984540054,
+) -> tuple[float | None, float | None]:
+    """Wilson score interval for a binomial proportion (95% by default)."""
+    if total <= 0:
+        return (None, None)
+    if successes < 0 or successes > total:
+        raise ValueError("successes must be between 0 and total")
+    p = successes / total
+    denominator = 1.0 + z * z / total
+    center = (p + z * z / (2.0 * total)) / denominator
+    half = z * math.sqrt(p * (1.0 - p) / total + z * z / (4.0 * total * total)) / denominator
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
 def cohen_kappa(reference: Sequence[bool], prediction: Sequence[bool]) -> float | None:
     if not reference:
         return None
@@ -231,10 +248,12 @@ def select_sample(connection: sqlite3.Connection) -> list[Window]:
 def load_qa(connection: sqlite3.Connection) -> list[sqlite3.Row]:
     return connection.execute(
         """
-        select id, translation_id, kind, checks, score, score_version, verdict,
-               judge_model, created_at, threshold_set
-        from qa_results
-        order by id
+        select q.id, q.translation_id, q.kind, q.checks, q.score, q.score_version,
+               q.verdict, q.judge_model, q.created_at, q.threshold_set,
+               t.status as translation_status
+        from qa_results q
+        join translations t on t.id = q.translation_id
+        order by q.id
         """
     ).fetchall()
 
@@ -269,19 +288,26 @@ def _issue_keys(pass_row: Mapping[str, Any]) -> set[tuple[str, str, str]]:
     return result
 
 
+def _pass_batch_key(pass_row: Mapping[str, Any]) -> tuple[str, int] | None:
+    batch_index = pass_row.get("batch_index")
+    if not isinstance(batch_index, (int, float)):
+        return None
+    return (str(pass_row.get("batching_key") or ""), int(batch_index))
+
+
 def per_pass_stats(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
     passes_total = 0
     passes_empty = 0
     passes_with_issue = 0
     passes_dropped = 0
     confidences: list[float] = []
-    batch_passes: dict[tuple[int, int], int] = defaultdict(int)
-    windows_total = 0
-    windows_3of3 = 0
+    batch_passes: dict[tuple[int, str, int], int] = defaultdict(int)
+    qa_rows_total = 0
+    qa_rows_3of3 = 0
     for row in rows:
         if row["kind"] != "judge":
             continue
-        windows_total += 1
+        qa_rows_total += 1
         checks = decode_checks(row["checks"])
         window_passes = _passes(checks)
         for pass_row in window_passes:
@@ -302,34 +328,35 @@ def per_pass_stats(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
             dropped = pass_row.get("dropped_issues")
             if isinstance(dropped, (int, float)) and int(dropped) > 0:
                 passes_dropped += 1
-            batch_index = pass_row.get("batch_index")
-            if isinstance(batch_index, (int, float)):
-                batch_passes[(int(row["translation_id"]), int(batch_index))] += 1
+            batch_key = _pass_batch_key(pass_row)
+            if batch_key is not None:
+                batch_passes[(int(row["translation_id"]), batch_key[0], batch_key[1])] += 1
         if window_passes:
-            by_batch: dict[int, int] = defaultdict(int)
+            by_batch: dict[tuple[str, int], int] = defaultdict(int)
             for pass_row in window_passes:
-                batch_index = pass_row.get("batch_index")
-                if isinstance(batch_index, (int, float)):
-                    by_batch[int(batch_index)] += 1
+                batch_key = _pass_batch_key(pass_row)
+                if batch_key is not None:
+                    by_batch[batch_key] += 1
             if by_batch and all(count >= 3 for count in by_batch.values()):
-                windows_3of3 += 1
+                qa_rows_3of3 += 1
+    batches_3of3 = sum(1 for count in batch_passes.values() if count >= 3)
     return {
-        "windows_total": windows_total,
-        "windows_3of3": windows_3of3,
-        "windows_3of3_rate": _ratio(windows_3of3, windows_total),
+        "qa_rows_total": qa_rows_total,
+        "qa_rows_3of3": qa_rows_3of3,
+        "qa_rows_3of3_rate": _ratio(qa_rows_3of3, qa_rows_total),
+        "qa_rows_3of3_rate_ci": wilson_interval(qa_rows_3of3, qa_rows_total),
         "passes_total": passes_total,
         "passes_empty": passes_empty,
         "passes_empty_rate": _ratio(passes_empty, passes_total),
+        "passes_empty_rate_ci": wilson_interval(passes_empty, passes_total),
         "passes_with_issue": passes_with_issue,
         "passes_dropped": passes_dropped,
         "mean_confidence": _mean(confidences),
         "min_confidence": min(confidences) if confidences else None,
         "batches_total": len(batch_passes),
-        "batches_3of3": sum(1 for count in batch_passes.values() if count >= 3),
-        "batches_3of3_rate": _ratio(
-            sum(1 for count in batch_passes.values() if count >= 3),
-            len(batch_passes),
-        ),
+        "batches_3of3": batches_3of3,
+        "batches_3of3_rate": _ratio(batches_3of3, len(batch_passes)),
+        "batches_3of3_rate_ci": wilson_interval(batches_3of3, len(batch_passes)),
     }
 
 
@@ -357,6 +384,7 @@ def llm_call_stats(connection: sqlite3.Connection) -> dict[str, Any]:
         "judge_total_ok": total_ok,
         "judge_total_error": total_error,
         "judge_success_rate": _ratio(total_ok, total_ok + total_error),
+        "judge_success_rate_ci": wilson_interval(total_ok, total_ok + total_error),
         "all_calls": [dict(row) for row in rows],
     }
 
@@ -453,7 +481,11 @@ def chapter_pairs(connection: sqlite3.Connection, windows: Sequence[Window]) -> 
 
 
 def window_pairs(connection: sqlite3.Connection) -> list[dict[str, Any]]:
-    rows = load_qa(connection)
+    rows = [
+        row
+        for row in load_qa(connection)
+        if str(row["translation_status"]) in ("accepted", "flagged")
+    ]
     latest = latest_by_translation(rows)
     translation_ids = sorted({key[0] for key in latest})
     pairs: list[dict[str, Any]] = []
@@ -503,7 +535,9 @@ def segment_metrics(pairs: Sequence[Mapping[str, Any]], segment_universe: Iterab
             "fn": fn,
             "tn": len(universe - det_all - predicted),
             "precision": _ratio(tp, tp + fp),
+            "precision_ci": wilson_interval(tp, tp + fp),
             "recall": _ratio(tp, tp + fn),
+            "recall_ci": wilson_interval(tp, tp + fn),
             "f1": _ratio(2 * tp, 2 * tp + fp + fn),
         }
 
@@ -527,11 +561,9 @@ def stability(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
         checks = decode_checks(row["checks"])
         by_batch: dict[tuple[str, int], list[Mapping[str, Any]]] = defaultdict(list)
         for pass_row in _passes(checks):
-            batch_index = pass_row.get("batch_index")
-            batching_key = pass_row.get("batching_key")
-            if isinstance(batch_index, (int, float)):
-                group_key = (str(batching_key or ""), int(batch_index))
-                by_batch[group_key].append(pass_row)
+            batch_key = _pass_batch_key(pass_row)
+            if batch_key is not None:
+                by_batch[batch_key].append(pass_row)
         for passes in by_batch.values():
             if len(passes) < 2:
                 continue
@@ -561,6 +593,7 @@ def stability(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
         "batches": batches_total,
         "batches_unanimous_major": batches_unanimous_major,
         "unanimous_major_rate": _ratio(batches_unanimous_major, batches_total),
+        "unanimous_major_rate_ci": wilson_interval(batches_unanimous_major, batches_total),
         "issue_count_range_le_2_rate": _ratio(sum(1 for r in ranges if r <= 2), len(ranges)),
         "mean_issue_count_range": _mean([float(r) for r in ranges]),
         "mean_pairwise_jaccard": _mean(jaccards),
@@ -568,6 +601,7 @@ def stability(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
 
 
 def length_bias(pairs: Sequence[Mapping[str, Any]], windows: Sequence[Window]) -> dict[str, Any]:
+    segments_by_window = {window.key: window.segment_ids for window in windows}
     ratio_by_segment: dict[str, float] = {}
     for window in windows:
         for segment_id in window.segment_ids:
@@ -575,8 +609,11 @@ def length_bias(pairs: Sequence[Mapping[str, Any]], windows: Sequence[Window]) -
     flags: list[bool] = []
     values: list[float] = []
     for pair in pairs:
+        window_key = pair.get("window_key")
+        if window_key is None:
+            continue
         major_segments = _judge_segments(pair["judge_checks"], major_only=True)
-        for segment_id in ratio_by_segment:
+        for segment_id in segments_by_window.get(str(window_key), ()):
             flags.append(segment_id in major_segments)
             values.append(ratio_by_segment[segment_id])
     return {

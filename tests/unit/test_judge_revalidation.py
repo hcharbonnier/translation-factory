@@ -296,3 +296,215 @@ def test_compare_report_identical(tmp_path):
     assert report["after_pair_metrics"]["n"] == 11
     assert all(change["changed"] is False for change in report["verdict_changes"])
     assert report["after_stability"]["batches"] == 11
+
+
+def _pass(index, *, batch_index=0, issue_count=0, confidence=0.8, major=False, batching_key="b"):
+    return {
+        "index": index,
+        "judge_model": "model",
+        "idempotency_key": f"key-{batching_key}-{batch_index}-{index}",
+        "confidence": confidence,
+        "issue_count": issue_count,
+        "dropped_issues": 0,
+        "batch_index": batch_index,
+        "segment_ids": [],
+        "batching_version": 1,
+        "batching_key": batching_key,
+        "issue_keys": [["seg", "accuracy", "major"]] if major else [],
+    }
+
+
+def _checks(passes, issues=None):
+    return {"passes": passes, "issues": issues or [], "confidence": 0.8, "notes": ""}
+
+
+def _first_sample_anchor(connection, module):
+    sample = module.select_sample(connection)
+    window = sample[0]
+    row = connection.execute(
+        "select t.id from translations t join segments s on s.id = t.segment_id "
+        "where s.chapter_id = ? and t.status in ('accepted', 'flagged') order by t.id limit 1",
+        (module._chapter_id(window),),
+    ).fetchone()
+    return window, int(row["id"])
+
+
+def test_wilson_interval():
+    module = load_module()
+    low, high = module.wilson_interval(5, 51)
+    assert low == pytest.approx(0.043, abs=0.002)
+    assert high == pytest.approx(0.210, abs=0.002)
+    assert module.wilson_interval(0, 0) == (None, None)
+    low, high = module.wilson_interval(5, 5)
+    assert low == pytest.approx(0.566, abs=0.002)
+    assert high == 1.0
+
+
+def test_empty_pass_and_single_pass(tmp_path):
+    module = load_module()
+    db = tmp_path / "fixture.db"
+    build_db(db)
+    connection = sqlite3.connect(db)
+    connection.row_factory = sqlite3.Row
+    connection.execute(
+        "update qa_results set checks = ? where translation_id = 1 and kind = 'judge'",
+        (
+            _double_json(
+                _checks(
+                    [
+                        _pass(0, confidence=0.0, issue_count=0),
+                        _pass(1, issue_count=0),
+                        _pass(2, issue_count=0),
+                        _pass(0, batch_index=1, issue_count=0),
+                    ]
+                )
+            ),
+        ),
+    )
+    connection.commit()
+    rows = [row for row in module.load_qa(connection) if row["translation_id"] == 1]
+    connection.close()
+    stats = module.per_pass_stats(rows)
+    assert stats["passes_total"] == 4
+    assert stats["passes_empty"] == 1
+    assert stats["batches_total"] == 2
+    assert stats["batches_3of3"] == 1
+    assert stats["qa_rows_total"] == 1
+    assert stats["qa_rows_3of3"] == 0
+    stab = module.stability(rows)
+    assert stab["batches"] == 1
+    assert stab["batches_unanimous_major"] == 1
+
+
+def test_unanimous_vs_split_major(tmp_path):
+    module = load_module()
+    db = tmp_path / "fixture.db"
+    build_db(db)
+    connection = sqlite3.connect(db)
+    connection.row_factory = sqlite3.Row
+    connection.execute(
+        "update qa_results set checks = ? where translation_id = 1 and kind = 'judge'",
+        (_double_json(_checks([_pass(0, major=True), _pass(1, major=True), _pass(2, major=True)])),),
+    )
+    connection.execute(
+        "update qa_results set checks = ? where translation_id = 3 and kind = 'judge'",
+        (_double_json(_checks([_pass(0, major=True), _pass(1), _pass(2)])),),
+    )
+    connection.commit()
+    rows = [row for row in module.load_qa(connection) if row["translation_id"] in (1, 3)]
+    connection.close()
+    stab = module.stability(rows)
+    assert stab["batches"] == 2
+    assert stab["batches_unanimous_major"] == 1
+    assert stab["unanimous_major_rate"] == 0.5
+
+
+def test_no_deterministic_positives():
+    module = load_module()
+    result = module.confusion([False, False], [True, False])
+    assert result["tp"] == 0
+    assert result["fp"] == 1
+    assert result["fn"] == 0
+    assert result["tn"] == 1
+    assert result["sensitivity"] is None
+    assert result["kappa"] == 0.0
+    segments = module.segment_metrics(
+        [
+            {
+                "deterministic_checks": [
+                    {"passed": True, "severity": "blocking", "segment_ids": []}
+                ],
+                "judge_checks": {
+                    "issues": [{"segment_id": "s1", "severity": "major"}],
+                    "passes": [],
+                },
+            }
+        ],
+        ["s1", "s2"],
+    )
+    assert segments["deterministic_blocking_segments"] == 0
+    assert segments["major_issues"]["precision"] == 0.0
+    assert segments["major_issues"]["recall"] is None
+    assert segments["major_issues"]["f1"] == 0.0
+
+
+def test_missing_rows_skip_chapter(tmp_path):
+    module = load_module()
+    db = tmp_path / "fixture.db"
+    build_db(db)
+    connection = sqlite3.connect(db)
+    connection.row_factory = sqlite3.Row
+    _, anchor = _first_sample_anchor(connection, module)
+    connection.execute(
+        "delete from qa_results where translation_id = ? and kind = 'judge'", (anchor,)
+    )
+    connection.commit()
+    connection.close()
+    report = module.provenance_report(db)
+    assert report["sample_window_pairs"] == 10
+    assert report["sample_pair_metrics"]["n"] == 10
+
+
+def test_superseded_qa_excluded(tmp_path):
+    module = load_module()
+    db = tmp_path / "fixture.db"
+    build_db(db)
+    connection = sqlite3.connect(db)
+    connection.row_factory = sqlite3.Row
+    window, anchor = _first_sample_anchor(connection, module)
+    final = connection.execute(
+        "select q.verdict, q.score from qa_results q where q.translation_id = ? and q.kind = 'judge'",
+        (anchor,),
+    ).fetchone()
+    segment_id = connection.execute(
+        "select segment_id from translations where id = ?", (anchor,)
+    ).fetchone()["segment_id"]
+    connection.execute(
+        "insert into translations (id, segment_id, attempt, texte, context_hash, idempotency_key, "
+        "model, prompt_version, bible_version, status, created_at) "
+        "values (9000, ?, 1, 'old', 'ctx-old', 'key-old', 'old', 'v5', 'b1', 'superseded', '2026-12-08')",
+        (segment_id,),
+    )
+    connection.execute(
+        "insert into qa_results (id, translation_id, kind, checks, score, score_version, verdict, "
+        "judge_model, created_at, threshold_set) "
+        "values (9001, 9000, 'deterministic', ?, null, null, 'repair', null, '2026-12-08', 'ts')",
+        (_double_json(_deterministic_checks(segment_id)),),
+    )
+    connection.execute(
+        "insert into qa_results (id, translation_id, kind, checks, score, score_version, verdict, "
+        "judge_model, created_at, threshold_set) "
+        "values (9002, 9000, 'judge', ?, 0.123, 'mqm1-window', 'repair', 'old', '2026-12-08', 'ts')",
+        (_double_json(_judge_checks(segment_id)),),
+    )
+    connection.commit()
+    pairs = module.chapter_pairs(connection, [window])
+    connection.close()
+    assert len(pairs) == 1
+    assert pairs[0]["judge_verdict"] == str(final["verdict"])
+    assert pairs[0]["judge_score"] != 0.123
+
+
+def test_length_bias_no_duplication():
+    module = load_module()
+    first = module.Window("w", 1, "h1", ("s1", "s2"), 100, 400)
+    second = module.Window("w", 2, "h2", ("s3", "s4"), 100, 500)
+    pairs = [
+        {
+            "window_key": first.key,
+            "judge_checks": {
+                "issues": [{"segment_id": "s1", "severity": "major"}],
+                "passes": [],
+            },
+        },
+        {
+            "window_key": second.key,
+            "judge_checks": {
+                "issues": [{"segment_id": "s3", "severity": "major"}],
+                "passes": [],
+            },
+        },
+    ]
+    result = module.length_bias(pairs, [first, second])
+    assert result["segment_n"] == 4
+    assert result["segment_major_rate"] == 0.5

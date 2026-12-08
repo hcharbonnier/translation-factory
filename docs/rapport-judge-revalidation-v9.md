@@ -93,7 +93,7 @@ appels de juge et 0,164568/10 USD. Aucun 402, aucun arret de plafond.
 
 ### 5.1 Succes par passe
 
-| Population | Passes | Vides | Lots 3/3 | Fenetres 3/3 | Confiance moyenne |
+| Population | Passes | Vides | Lots 3/3 | Paires QA 3/3 | Confiance moyenne |
 |---|---:|---:|---:|---:|---:|
 | Provenance globale (avant) | 531 | 0 | 149/149 | 48/48 | 0,849 |
 | Echantillon avant (juge qwen) | 84 | 0 | 28/28 | 12/12 | 0,800 |
@@ -102,6 +102,8 @@ appels de juge et 0,164568/10 USD. Aucun 402, aucun arret de plafond.
 Provenance globale avant : 8 353 appels juge `ok`, 261 `error`, soit 96,97 %
 de succes par appel. Le run v9 est a 78/78 appels juge `ok` (100 %, IC95
 Wilson [0,953 ; 1,000]) et 54/54 passes presentes (IC95 [0,934 ; 1,000]).
+Les 48/48 de la provenance globale sont des paires QA (48 lignes juge), pas
+48 chapitres distincts ; le libelle est explicite pour eviter la confusion.
 
 ### 5.2 Accord avec les controles deterministes
 
@@ -128,8 +130,8 @@ deterministes. Ces 8 faux negatifs sont : `wpilot.c0011.p00017`,
 `wwitness.c0003.p00036`. Les 5 vrais positifs sont :
 `wpilot.c0004.p00017`, `wpilot.c0011.p00015`, `wwitness.c0001.p00006`,
 `wwitness.c0001.p00012`, `wwitness.c0001.p00065`. Les 46 faux positifs
-`major+` sont listes dans `/tmp/judge-revalidation/fp_fn.json` (identifiants
-seuls, sans texte).
+`major+` sont listes dans `docs/judge-revalidation-v9-fp-fn.json`
+(identifiants seuls, sans texte).
 
 Cette lecture doit rester prudente : les controles deterministes ne sont pas
 une verite humaine et couvrent surtout des defauts mecaniques (nombres, noms,
@@ -158,11 +160,12 @@ presence est stable, le comptage ne l'est pas.
 |---|---:|---:|
 | Spearman fenetre score / ratio longueur | 0,231 | -0,217 |
 | Delta |rho| contre l'historique | - | 0,014 |
-| Point-biserial segmentaire `major+` / ratio | -0,009 | -0,005 |
+| Point-biserial segmentaire `major+` / ratio (n=564) | -0,032 | -0,019 |
 
 Avec 12 fenetres, aucune correlation n'est significative (|rho| < 0,30,
 p > 0,4 approx.). Le changement de signe n'est pas materiel ; aucun biais de
-longueur exploitable n'est detecte.
+longueur exploitable n'est detecte. Le point-biserial est calcule sur les 564
+segments uniques (pas de duplication par paire de chapitre).
 
 ### 5.5 Comparaison au juge historique
 
@@ -192,6 +195,15 @@ derive du juge.
   complementarite operationnelle, pas la qualite editoriale. Le resultat ne
   permet pas de conclure a une regression du juge, ni de le valider comme
   indicateur autonome.
+
+Application exacte de la regle gelee : le point estime (0,098) declenche la
+clause **non valide** (precision < 0,10). L'IC95 Wilson [0,043 ; 0,210]
+traverse la zone grise (0,10 a 0,30) et la reference n'est pas une verite
+humaine ; la clause **inconclusif** ("metriques dans la zone grise") est donc
+appliquee a l'incertitude de la metrique, pas au seul point estime. Aucune
+hypothese, aucun seuil et aucune regle n'ont ete modifies apres le run. Le
+verdict ne surclasse pas le resultat : il ne valide pas le juge et ne conclut
+pas a une regression.
 
 Conclusion pratique : maintenir le juge en **avis consultatif** (D-J27/D-J30),
 ne pas l'utiliser comme porte de reparation automatique, et ne rien regler sur
@@ -238,5 +250,43 @@ la base de ce run. J9/R1 restent ouverts.
 - Script d'analyse en lecture seule : `scripts/eval/judge_revalidation.py`
   (commit `8e1a177`), tests `tests/unit/test_judge_revalidation.py`.
 - Ce rapport : `docs/rapport-judge-revalidation-v9.md`.
+- Liste bornee des vrais positifs, faux positifs et faux negatifs `major+` :
+  `docs/judge-revalidation-v9-fp-fn.json` (identifiants seuls, sans texte).
 - Aucun merge, aucun changement de branche, aucune ecriture dans `main`,
   `master` ou `litellm`, aucune modification de production.
+
+## 10. Revue attempt 2 : constats et correctifs
+
+- **Ordre des commits** : pre-enregistrement `366a2d3` a 13:47:37+01:00
+  (12:47 UTC), amendement `f27d2ec` a 13:53:19+01:00 (12:53 UTC), script
+  d'analyse `8e1a177` a 13:56:04+01:00 (12:56 UTC). Le premier appel juge est
+  date de 13:05:13 UTC dans `llm_calls`, soit apres les trois commits. Aucune
+  hypothese ni regle de decision n'a ete editee apres le premier appel.
+- **Gel de l'echantillon** : la regle de hash figure dans le pre-enregistrement
+  et `select_sample` la reproduit ; la liste des 12 fenetres etait figee avant
+  les appels.
+- **Cache** : la source `pilot.db` conserve 8 614 lignes `llm_calls` de role
+  `judge` (inchangee). Seule la copie `/tmp/judge-revalidation/pilot-run.db` a
+  ete videe de ses lignes juge, puis a recu 78 vrais appels.
+- **Defaut de metrique corrige** : `length_bias` repetait l'univers des 564
+  segments pour chaque paire de chapitre (6768 observations). Il itere
+  desormais les segments de la fenetre concernee ; le point-biserial corrige
+  est -0,032 (avant) et -0,019 (apres).
+- **Clarification** : les champs de `per_pass_stats` sont renommes en
+  `qa_rows_*` (48 paires QA globales, pas 48 chapitres) ; le regroupement des
+  passes inclut `batching_key` ; `window_pairs` et `chapter_pairs` excluent les
+  traductions `superseded`.
+- **IC reproductibles** : `wilson_interval` est dans le script et les IC de
+  precision, rappel, couverture et unanimite sont dans la sortie JSON.
+- **Tests ajoutes** : intervalle de Wilson, passe vide, passe unique, lot
+  unanimement `major+` contre lot partage, absence de positifs deterministes,
+  lignes manquantes, QA sur traduction `superseded`, absence de duplication du
+  biais de longueur. Total : 12 tests.
+- **Verdict inchange** : INCONCLUSIF, avec application explicite de la clause
+  non-valide au point estime et de la clause zone grise a l'IC95. Aucun reglage
+  du juge, aucun changement de seuil, aucun rejeu v8/v8.1.
+- **Verification** : `/tmp/tf-venv/bin/python -m pytest -q
+  tests/unit/test_judge_revalidation.py` (12 passed),
+  `/tmp/tf-venv/bin/ruff check scripts/eval/judge_revalidation.py
+  tests/unit/test_judge_revalidation.py` (clean),
+  `/tmp/tf-venv/bin/mypy scripts/eval/judge_revalidation.py` (clean).
