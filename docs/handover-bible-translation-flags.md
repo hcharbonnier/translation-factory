@@ -24,7 +24,7 @@ references numeriques et de points de code (voir section 2).
 - Date de reference : 2026-12-05.
 - Branche de reference : `litellm`, HEAD `4c909b5` au moment du handover.
 - Image deployee sur `ai` : `translation-factory:litellm-4c909b5`.
-- Machine : `ai` (`ssh <ai-user>@<ai-host>`), conteneur `tf-web`.
+- Machine : `ai` (`ssh '<ai-user>@<ai-host>'`), conteneur `tf-web`.
 - Base : SQLite, `<remote-workspace>/translation-factory-data/db/factory.db` sur l'hote,
   montee dans le conteneur sous `/data/db` (donc `/data/db/factory.db` dans `tf-web`).
 - Nature du probleme : affichage / extraction cote Review (ou Bible), **pas** le pool
@@ -172,7 +172,7 @@ lancer d'appel LLM. Travailler sur une copie ou avec `PRAGMA query_only=ON` /
 Base dans le conteneur : `/data/db/factory.db`. Exemple d'acces read-only :
 
 ```sh
-ssh <ai-user>@<ai-host> 'docker exec tf-web sqlite3 -readonly /data/db/factory.db ".tables"'
+ssh '<ai-user>@<ai-host>' 'docker exec tf-web sqlite3 -readonly /data/db/factory.db ".tables"'
 ```
 
 1. Decisions de terme / entites / alias pour le terme source (remplacer le

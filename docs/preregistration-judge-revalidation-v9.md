@@ -35,7 +35,7 @@ d'execution habituel sont sur `ai`. Pour ne pas bloquer l'unite et sans toucher
 a la production, l'execution se fait sur une **copie locale en lecture seule**
 du dernier instantane pilote disponible :
 
-- source : `<local-repo>\pilot.db` (2026-12-02) ;
+- source : `<local-repo>/pilot.db` (2026-12-02) ;
 - copie de travail : fichier temporaire hors depot, jamais la base source ;
 - code : le code du depot (juge, QA deterministe, pipeline), prompt v5, pas de
   modification ;

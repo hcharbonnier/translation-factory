@@ -29,7 +29,7 @@ succes fixes avant tout appel LLM.
   precedente. Aucune migration, aucun changement de configuration de
   production n'a ete applique pour D-J34 a D-J37.
 - Conteneur : `tf-web` sur la machine distante `ai`
-  (`ssh <ai-user>@<ai-host>`), port `0.0.0.0:8000`, HTTP 200.
+  (`ssh '<ai-user>@<ai-host>'`), port `0.0.0.0:8000`, HTTP 200.
 - Donnees preservees lors du deploiement : base
   `<remote-workspace>/translation-factory-data/db/factory.db` inchangee
   (5 341 184 octets avant et apres), volume artefacts inchange, `secret_key`
@@ -281,7 +281,7 @@ Details utiles du panel :
   candidate-only + fenetre d'union) et affectait l'interpretation de v7 (pas de
   regle de couverture par segment) ; ce n'est pas un bug propre a v8. Artefacts
   sur `ai` (reference de chemin seulement, contenu non copie) :
-  `<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`.
+  `<remote-workspace>/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`.
   Seuils, modele et passes inchanges ; juge en avis consultatif seulement.
 - **D-J33 (05/12/2026, avis consultatif comme etat cible durable)** : decision
   operateur. Le juge est **avis consultatif seulement de facon durable**, etat
@@ -676,7 +676,7 @@ peuvent ne pas exister dans un clone frais.
   `metrics.md`, `raw.jsonl`, `payloads.jsonl`, `prompt_v8.md`, `dry_run.json`,
   `backend.json`, `run.log`. Vit dans le worktree
   `wt-kilo-worktrees-chore-judge-v8-run-606759-61ffc09808` sur `ai`
-  (`<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-run-606759-61ffc09808/artifacts/audit/2026-12-04-judge-v8`) ;
+  (`<remote-workspace>/wt-kilo-worktrees-chore-judge-v8-run-606759-61ffc09808/artifacts/audit/2026-12-04-judge-v8`) ;
   contient du texte d'histoire, ne jamais committer. Note d'environnement : le
   conteneur `tf-web` a ete recree en externe pendant ce run avec l'image
   `translation-factory:litellm-94cbaaf` le `2026-12-05T00:49:47Z` (demande de
@@ -686,7 +686,7 @@ peuvent ne pas exister dans un clone frais.
   `raw_merged.jsonl`, `metrics.json`, `metrics.md`, `manifest.json` du score.
   Vit dans le worktree `wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b`
   sur `ai`
-  (`<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`) ;
+  (`<remote-workspace>/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`) ;
   contient du texte d'histoire, ne jamais committer. Les entrees v8 et v7 sont
   lues en reference, non modifiees.
 

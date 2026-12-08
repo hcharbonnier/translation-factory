@@ -1766,7 +1766,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `work_metadata`, `person_markers`, `chapter_author_notes`, `translations.prompt_fingerprint`
       presents.
 - [x] Node.js user-space disponible sur `ai` : `<remote-workspace>/nodejs` (node v26.14.0,
-      npm 11.21.3, `export PATH=<remote-workspace>/nodejs/bin:$PATH`). Les checks webui
+      npm 11.21.3, `export PATH="<remote-workspace>/nodejs/bin:$PATH"`). Les checks webui
       (`i18n:bundle`, `i18n:check`, `tsc`, `test:pure`) tournent a distance ; les quatre
       passent sur `ai`.
 - [ ] Projet d'évaluation M6 : accord inter-annotateurs + tests statistiques (outillage κ prêt),

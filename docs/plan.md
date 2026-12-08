@@ -1192,7 +1192,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   atteint, `consecutive_failures = 0`. **Artefacts** sur `ai`, gitignores et
   contenant du texte d'histoire (reference de chemin seulement, contenu non
   copie dans les docs) :
-  `<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-run-606759-61ffc09808/artifacts/audit/2026-12-04-judge-v8`
+  `<remote-workspace>/wt-kilo-worktrees-chore-judge-v8-run-606759-61ffc09808/artifacts/audit/2026-12-04-judge-v8`
   (`manifest.json`, `metrics.json`, `metrics.md`, `raw.jsonl`, `payloads.jsonl`,
   `prompt_v8.md`). **Note d'environnement d'execution** : `tf-web` a ete recree
   en externe pendant le run avec l'image `translation-factory:litellm-94cbaaf`
@@ -1256,7 +1256,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   (v7 n'avait pas de regle de couverture par segment) ; ce n'est pas un bug
   propre a v8. **Artefacts** sur `ai`, gitignores et contenant du texte
   d'histoire (reference de chemin seulement, contenu non copie dans les docs) :
-  `<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`.
+  `<remote-workspace>/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`.
   **Statut** : J9/R1 restent ouverts ; aucune promotion, aucun changement de
   production ; seuils, modele et passes inchanges.
 - **D-J33 (juge avis consultatif comme etat cible durable, 05/12/2026)** :

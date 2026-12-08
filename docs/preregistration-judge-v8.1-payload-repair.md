@@ -54,7 +54,7 @@ Les lots challenge et enriched n'ont aucun segment candidate-only.
 
 Pour chaque lot affecte, le bloc source est complete avec les lignes source
 manquantes, lues dans une copie en lecture seule de la base pilote
-`<remote-workspace>/workspaces/wt-main-ed3e86bd42/pilot.db` (table `segments`,
+`<remote-workspace>/wt-main-ed3e86bd42/pilot.db` (table `segments`,
 colonnes `id`, `source_text`, `source_hash`, `type`).
 
 Regle d'insertion, figee avant tout appel :

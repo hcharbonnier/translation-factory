@@ -319,3 +319,17 @@ affiche honnêtement Temporal `down` (ce n'est pas une panne de la base ni du LL
   `PYTHONUNBUFFERED=1`, `docker compose logs -f web worker` (ou
   `scripts/deploy.sh --logs`) montre les logs applicatifs, Temporal, alembic et
   l'accès HTTP au fil de l'eau.
+
+## Identifiants par defaut (developpement uniquement)
+
+Deux couples d'identifiants par defaut existent et sont reserves au
+developpement local ; ils doivent etre changes dans tout deploiement reel :
+
+- `admin` / `admin` : compte de seed de la webui. Le changer immediatement a la
+  premiere connexion, puis desactiver ou supprimer tout compte de seed inutile
+  (`/api/users` ou `web-user`).
+- `factory` / `factory` : identifiants par defaut de la base de developpement.
+  En production, utiliser un role et un mot de passe dedies, non triviaux, et
+  restreindre les privileges au strict necessaire.
+
+Ne jamais exposer un deploiement accessible avec ces valeurs par defaut.
