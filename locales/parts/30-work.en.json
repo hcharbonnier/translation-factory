@@ -1125,6 +1125,16 @@
       "context": "Series relation line on the work page: the work happens before the linked work.",
       "help": "import.series"
     },
+    "work.series.inverse.sequel": {
+      "text": "Followed by",
+      "context": "Series overview row of a work targeted by a sequel relation: the linked work is its sequel.",
+      "help": "import.series"
+    },
+    "work.series.inverse.prequel": {
+      "text": "Preceded by",
+      "context": "Series overview row of a work targeted by a prequel relation: the linked work is its prequel.",
+      "help": "import.series"
+    },
     "work.series.refresh": {
       "text": "Refresh inheritance",
       "context": "Button of the series panel on the work page, re-copying the vocabulary updates from the reference work and invalidating stale chapters.",

@@ -18,6 +18,7 @@ import {
   type JobConflict,
   type ProposalsApplyResult,
   type RenamePreview,
+  type SeriesBible,
   type SynonymsMulti,
   type TermReview,
 } from "../api";
@@ -33,6 +34,7 @@ import {
   StylePanel,
   auteurLabel,
 } from "./BibleFamilies";
+import { SeriesBiblePanel } from "./BibleSeries";
 import { createJobRequest, jobActionRequest } from "./jobRequests";
 import {
   Button,
@@ -848,7 +850,7 @@ export function EntityEditor({
   );
 }
 
-type BibleTab = "entites" | "matrice" | "relations" | "style" | "quality";
+type BibleTab = "entites" | "matrice" | "relations" | "style" | "quality" | "series";
 
 const QUALITY_CODE_LABEL: Record<string, string> = {
   alias_unused: "bible.quality.code.alias_unused",
@@ -1010,6 +1012,7 @@ const TABS: { key: BibleTab; labelKey: string; topic: string; panelId: string }[
   { key: "relations", labelKey: "bible.tab.relations", topic: "bible.relations", panelId: "bible-panel-relations" },
   { key: "style", labelKey: "bible.tab.style", topic: "bible.style", panelId: "bible-panel-style" },
   { key: "quality", labelKey: "bible.tab.quality", topic: "bible", panelId: "bible-panel-quality" },
+  { key: "series", labelKey: "bible.tab.series", topic: "import.series", panelId: "bible-panel-series" },
 ];
 
 export function BiblePage() {
@@ -1050,6 +1053,12 @@ export function BiblePage() {
     queryKey: ["bible-quality", workId],
     queryFn: () => api<BibleQuality>(`/works/${workId}/bible/quality`),
     enabled: tab === "quality",
+  });
+
+  const series = useQuery({
+    queryKey: ["bible-series", workId],
+    queryFn: () => api<SeriesBible>(`/works/${workId}/bible/series`),
+    enabled: tab === "series",
   });
 
   if (bible.isLoading) {
@@ -1619,6 +1628,19 @@ export function BiblePage() {
               error={quality.isError}
             />
           </Panel>
+        </div>
+      )}
+      {tab === "series" && (
+        <div
+          role="tabpanel"
+          id="bible-panel-series"
+          aria-labelledby="bible-panel-series-tab"
+        >
+          <SeriesBiblePanel
+            data={series.data}
+            loading={series.isLoading}
+            error={series.isError}
+          />
         </div>
       )}
     </WorkLayout>
