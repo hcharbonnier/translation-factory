@@ -776,6 +776,61 @@ def export(
     asyncio.run(run())
 
 
+@app.command("export-glossary")
+def export_glossary(
+    work_id: Annotated[str, typer.Argument(help="ID de l'oeuvre dont on exporte le glossaire")],
+    output: Annotated[
+        Path | None,
+        typer.Option(help="Repertoire de sortie (defaut : artifacts/export)"),
+    ] = None,
+    fmt: Annotated[
+        str,
+        typer.Option("--format", help="Format : json, csv ou both"),
+    ] = "both",
+) -> None:
+    """Export (S12.2) : glossaire herite, lecture seule, sans impact sur les hashes.
+
+    Chaque entree porte son auteur et sa provenance (`origin_work_id` /
+    `origin_ref_id`) ; une ligne heritee est marquee `inherited=true`.
+    """
+
+    if fmt not in ("json", "csv", "both"):
+        raise typer.BadParameter(f"format inconnu : {fmt!r}")
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                from factory.export.glossary import (
+                    build_glossary,
+                    write_glossary_csv,
+                    write_glossary_json,
+                )
+
+                export = await build_glossary(session, work_id)
+                out = output if output is not None else settings.artifacts_dir / "export"
+                if fmt in ("json", "both"):
+                    path = write_glossary_json(export, out / f"{work_id}.glossary.json")
+                    typer.echo(f"JSON : {path}")
+                if fmt in ("csv", "both"):
+                    path = write_glossary_csv(export, out / f"{work_id}.glossary.csv")
+                    typer.echo(f"CSV : {path}")
+                typer.echo(
+                    f"{len(export.entries)} entree(s) : {export.own_count} locales, "
+                    f"{export.inherited_count} heritees"
+                )
+        except ValueError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from exc
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
 @app.command()
 def calibrate(
     annotations: Annotated[
