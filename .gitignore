@@ -13,6 +13,7 @@ venv/
 .env.local
 models.yaml.local
 .kilo/
+kilo.jsonc
 
 # Artefacts et données
 artifacts/
@@ -21,6 +22,9 @@ archive/
 !tests/**/*.epub
 data/
 *.dump
+*.log
+*.sqlite
+smoke_work.txt
 
 # SQLite (dev)
 factory.db
@@ -35,6 +39,7 @@ factory.db-shm
 smoke.*
 
 # Tooling
+node_modules/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
