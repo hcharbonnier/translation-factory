@@ -135,14 +135,22 @@ modele.
    presentes, le nombre d'issues, la confiance et les cles d'issues.
 2. **Couverture** : fenetres avec 3/3 passes, 2/3, 1/3, 0/3 ; taux d'exclusion.
 3. **Accord avec les controles deterministes bloquants** :
-   - au niveau fenetre : verdict deterministe (`repair` = bloquant, sinon non)
-     contre verdict juge (`repair` = bloquant, sinon non) ; matrice 2x2,
-     sensibilite, specificite, PPV, NPV, kappa de Cohen, accord brut ;
-   - au niveau segment : union des `segment_ids` des checks bloquants
-     deterministes contre union des `segment_id` des issues juge retenues ;
-     precision, rappel, F1 et matrice de confusion.
+   - **metrique primaire : niveau segment**. L'univers est l'ensemble des
+     segments des 12 fenetres (564 segments). Reference = union des
+     `segment_ids` des checks deterministes **bloquants en echec** ; prediction
+     = union des `segment_id` des issues juge `major+` (et, en secondaire,
+     toutes severites). Matrice 2x2, precision, rappel, F1, faux positifs,
+     faux negatifs. Ce niveau est primaire parce que le niveau fenetre est
+     degenere sur cet echantillon (les 12 chapitres ont au moins un check
+     deterministe `repair` historique, donc aucune fenetre negative) ; le
+     niveau fenetre est rapporte a titre descriptif, avec kappa seulement si
+     au moins deux fenetres negatives existent.
+   - niveau fenetre (descriptif) : verdict deterministe agrege du chapitre
+     (`repair` = bloquant, sinon non) contre verdict juge agrege ; matrice 2x2,
+     sensibilite, specificite, PPV, NPV, kappa de Cohen, accord brut.
 4. **Faux positifs / faux negatifs** : par rapport au controle deterministe
-   bloquant, avec la liste bornee des identifiants (pas de texte).
+   bloquant, au niveau segment, avec la liste bornee des identifiants (pas de
+   texte).
 5. **Stabilite inter-passes** : unanimite des trois passes sur la presence d'un
    defaut `major+` ; etendue du nombre d'issues par fenetre ; accord pairwise
    des passes ; variance de la confiance.
@@ -164,15 +172,18 @@ Le verdict de l'unite est l'un de : **valide**, **non valide**, **inconclusif**.
 - **Valide (avis consultatif maintenu)** si toutes les conditions suivantes
   sont vraies :
   - succes par passe >= 0,95 et couverture 3/3 >= 0,95 ;
-  - kappa fenetre "repair vs non-repair" contre deterministe >= 0,30 et accord
-    brut >= 0,60 ;
+  - accord segmentaire `major+` contre deterministe bloquant : precision >=
+    0,30, rappel >= 0,30 et F1 >= 0,30 ; si le niveau fenetre a au moins deux
+    negatifs, kappa fenetre >= 0,30 et accord brut >= 0,60 ;
   - unanimite `major+` >= 0,60 ;
   - |rho longueur| <= 0,30 et delta |rho| contre l'historique <= 0,15 ;
   - aucun 402, aucun arret de plafond, aucun echec de schema/troncature non
     recupere.
 - **Non valide** si l'une des conditions suivantes est vraie :
   - succes par passe < 0,90 ou couverture 3/3 < 0,90 ;
-  - kappa fenetre < 0,10 ou accord brut < 0,40 ;
+  - accord segmentaire `major+` : F1 < 0,10 ou rappel < 0,10 ou precision <
+    0,10 ; si le niveau fenetre a au moins deux negatifs, kappa fenetre < 0,10
+    ou accord brut < 0,40 ;
   - unanimite `major+` < 0,40 ;
   - |rho longueur| > 0,50 ;
   - 402 ou credit insuffisant, ou arret de plafond avant la fin ;
