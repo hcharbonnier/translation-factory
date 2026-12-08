@@ -54,7 +54,9 @@ PRICE_INPUT = 0.000004
 PRICE_OUTPUT = 0.00002
 CONTROL_SEED = 20261203
 CONTEXT_RADIUS = 2
-LIVE_DB = Path("<remote-workspace>/translation-factory-data/db/factory.db")
+LIVE_DB = Path(
+    os.environ.get("TF_LIVE_DB", "<remote-workspace>/translation-factory-data/db/factory.db")
+)
 SEVERITIES = ("critical", "major", "minor", "cosmetic", "none")
 CATEGORIES = (
     "accuracy",

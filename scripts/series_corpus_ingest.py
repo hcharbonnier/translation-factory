@@ -14,9 +14,8 @@ from ``--pilot-db``; the API key is re-sealed from ``FACTORY_LLM_API_KEY`` with
 Typical run (from the repository root, with the project environment):
 
     python scripts/series_corpus_ingest.py \
-        --series-dir <local-repo>/example/series \
-        --run-dir <local-repo>/AppData/Local/Temp/kilo/tf-series-ingest \
-        --pilot-db <local-repo>/pilot.db \
+        --series-dir example/series \
+        --pilot-db pilot.db \
         --max-calls 150 --max-usd 8 --fresh
 
 Equivalent CLI commands (documented for audit):
@@ -47,9 +46,6 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SERIES_DIR = Path(r"<local-repo>\example\series")
-DEFAULT_PILOT_DB = Path(r"<local-repo>\pilot.db")
-DEFAULT_RUN_DIR = Path(tempfile.gettempdir()) / "tf-series-ingest"
 
 
 def _main_repo_root() -> Path:
@@ -60,6 +56,9 @@ def _main_repo_root() -> Path:
 
 
 MAIN_REPO_ROOT = _main_repo_root()
+DEFAULT_SERIES_DIR = MAIN_REPO_ROOT / "example" / "series"
+DEFAULT_PILOT_DB = MAIN_REPO_ROOT / "pilot.db"
+DEFAULT_RUN_DIR = Path(tempfile.gettempdir()) / "tf-series-ingest"
 
 
 def parse_args() -> argparse.Namespace:
