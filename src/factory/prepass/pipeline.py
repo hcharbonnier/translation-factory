@@ -256,10 +256,30 @@ async def run_prepass(
         map_message += f" · repli de profil other actif : {detail}"
 
     # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
+    # Contexte de série (S12.1) : le résumé de l'œuvre de référence est **lu à
+    # travers** (jamais copié) et entre dans l'entrée d'extraction — prompt
+    # dédié `prompts/v6/extract.md` et clé d'idempotence. Hors série, la version
+    # globale et le prompt restent inchangés (invalidation ciblée, invariant 6).
+    series_state = await map_mod.load_series_context(session, work.id)
+    series = series_state.context
+    if series_state.missing_related_work_id is not None:
+        map_message += (
+            " · contexte série indisponible (résumé d'œuvre absent pour "
+            f"{series_state.missing_related_work_id})"
+        )
+    if series is not None:
+        map_message += f" · contexte série {series.ref_id}@v{series.version} ({series.kind.value})"
+    extract_prompt_version = (
+        map_mod.EXTRACT_PROMPT_VERSION if series is not None else prompt_version
+    )
     # Prompt système versionné (`prompts/{version}/extract.md`) : un changement de
     # texte porte une version de prompt différente (clés d'idempotence).
     system_prompt = map_mod.system_prompt_for(
-        settings.prompts_dir, prompt_version, work.source_language, work.target_language
+        settings.prompts_dir,
+        extract_prompt_version,
+        work.source_language,
+        work.target_language,
+        series_context=series,
     )
     await _report(
         "map", 0, len(work.chapters), map_message, task_label="map", task_unit="chapters"
@@ -269,10 +289,11 @@ async def run_prepass(
         gateway,
         session_factory,
         work,
-        prompt_version=prompt_version,
+        prompt_version=extract_prompt_version,
         model=extractor_model,
         concurrency=concurrency,
         system_prompt=system_prompt,
+        series=series,
         checkpoint=checkpoint,
         progress=_map_progress if progress is not None else None,
     )
@@ -550,7 +571,9 @@ async def run_prepass(
     # 7. Gel de la bible v0 + manifeste.
     await _tick()
     await _report("gel", 0, 1, "gel de la bible v0", task_label="freeze", task_unit="steps")
-    bible_version, run_entry_id = await _freeze(session, work, settings, models, run_id)
+    bible_version, run_entry_id = await _freeze(
+        session, work, settings, models, run_id, extract_prompt_version
+    )
     run_id = run_entry_id
     await session.commit()
     await _report("gel", 1, 1, task_label="freeze", task_unit="steps")
@@ -583,7 +606,12 @@ async def run_prepass(
 
 
 async def _freeze(
-    session: AsyncSession, work: Work, settings: Settings, models: ModelsConfig, run_id: str
+    session: AsyncSession,
+    work: Work,
+    settings: Settings,
+    models: ModelsConfig,
+    run_id: str,
+    extract_prompt_version: str,
 ) -> tuple[int, str]:
     """Gèle la bible : journal **append-only** des manifests de run (invariant 9).
 
@@ -598,7 +626,7 @@ async def _freeze(
     Retourne `(bible_version, id de l'entrée du journal)`.
     """
     bible_version = await _bible_version(session, work.id)
-    fields = _manifest_fields(models, settings, bible_version, work)
+    fields = _manifest_fields(models, settings, bible_version, work, extract_prompt_version)
     prefix = f"{run_id}#"
     rows = (
         (await session.execute(select(Run).where(or_(Run.id == run_id, Run.id.like(f"{prefix}%")))))
@@ -653,7 +681,11 @@ async def _bible_version(session: AsyncSession, work_id: str) -> int:
 
 
 def _manifest_fields(
-    models: ModelsConfig, settings: Settings, bible_version: int, work: Work
+    models: ModelsConfig,
+    settings: Settings,
+    bible_version: int,
+    work: Work,
+    extract_prompt_version: str,
 ) -> dict[str, object]:
     # Manifeste enrichi (§3.2) : `backend_id` (id stable, D-M8) et réglages de
     # requête complets ; **sans** `fallback` (annexe 1a — le modèle de repli est
@@ -662,6 +694,37 @@ def _manifest_fields(
     # porte le spec effectif, y compris pour le repli `analyst`.
     namer_role = "namer" if "namer" in models.roles else "analyst"
     namer_model = models.get(namer_role).spec
+    config: dict[str, object] = {
+        "budget_usd": settings.budget_usd,
+        "arc_concurrency": settings.arc_concurrency,
+        # Version du SDK épinglée : la dérive d'une montée de version devient
+        # visible en provenance (§5.5, garde-fou 3).
+        "litellm": litellm_version(),
+        # Nommage éditorial (N5/D-N2) : le spec effectif du namer — le rôle
+        # `namer` configuré ou le repli `analyst` — et sa version de prompt
+        # (déjà portée par `prompts_version`) engagent les décisions.
+        # `mode="namer_all"` : toutes les entités non décidées passent au
+        # namer, les candidats mécaniques ne sont jamais persistés seuls.
+        "naming": {
+            "role": namer_role,
+            "model": namer_model,
+            "input_version": naming_mod.NAMING_INPUT_VERSION,
+            "mode": "namer_all",
+            "candidate_version": nomenclature.MECHANICAL_CANDIDATE_VERSION,
+            # Politique de traduction des noms : une empreinte dans le
+            # manifeste force une nouvelle pre-passe quand elle change. Les
+            # entites deja decidees restent hors du perimetre du namer
+            # (invariant 2) : seules les decisions non prises sont rejouees.
+            "policy": name_policy_fingerprint(work.translation_policy),
+        },
+    }
+    # Contexte de série (S12.1) : la version de prompt d'extraction diffère de la
+    # version globale quand un résumé de série entre dans l'entrée. Portée au
+    # manifeste pour que la provenance du run (invariant 9) distingue un rejeu
+    # avec contexte série ; hors série, le manifeste reste identique (aucun
+    # doublon de journal).
+    if extract_prompt_version != settings.prompts_version:
+        config["extract_prompt_version"] = extract_prompt_version
     return {
         "models": {
             role: {
@@ -678,30 +741,7 @@ def _manifest_fields(
         },
         "prompts_version": settings.prompts_version,
         "bible_version": bible_version,
-        "config": {
-            "budget_usd": settings.budget_usd,
-            "arc_concurrency": settings.arc_concurrency,
-            # Version du SDK épinglée : la dérive d'une montée de version devient
-            # visible en provenance (§5.5, garde-fou 3).
-            "litellm": litellm_version(),
-            # Nommage éditorial (N5/D-N2) : le spec effectif du namer — le rôle
-            # `namer` configuré ou le repli `analyst` — et sa version de prompt
-            # (déjà portée par `prompts_version`) engagent les décisions.
-            # `mode="namer_all"` : toutes les entités non décidées passent au
-            # namer, les candidats mécaniques ne sont jamais persistés seuls.
-            "naming": {
-                "role": namer_role,
-                "model": namer_model,
-                "input_version": naming_mod.NAMING_INPUT_VERSION,
-                "mode": "namer_all",
-                "candidate_version": nomenclature.MECHANICAL_CANDIDATE_VERSION,
-                # Politique de traduction des noms : une empreinte dans le
-                # manifeste force une nouvelle pre-passe quand elle change. Les
-                # entites deja decidees restent hors du perimetre du namer
-                # (invariant 2) : seules les decisions non prises sont rejouees.
-                "policy": name_policy_fingerprint(work.translation_policy),
-            },
-        },
+        "config": config,
         "config_version": models.version,
         "git_commit": _git_commit(),
         "status": "frozen",
