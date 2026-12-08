@@ -420,6 +420,40 @@ def test_response_model_and_fallback_pricing(monkeypatch: pytest.MonkeyPatch) ->
     ) == pytest.approx(3.0)
 
 
+def test_card_cost_does_not_double_count_cached_tokens() -> None:
+    card = {
+        "input_cost_per_token": 1e-6,
+        "output_cost_per_token": 2e-6,
+        "cache_read_input_token_cost": 5e-7,
+    }
+    assert jv8._card_cost(card, 1000, 100, 400) == pytest.approx(
+        600 * 1e-6 + 100 * 2e-6 + 400 * 5e-7
+    )
+    assert jv8._card_cost(card, 100, 0, 200) == pytest.approx(100 * 5e-7)
+
+
+def test_usage_tokens_rejects_null_usage_and_reads_cached() -> None:
+    with pytest.raises(jv8.CostUnavailable):
+        jv8.usage_tokens(None)
+    with pytest.raises(jv8.CostUnavailable):
+        jv8.usage_tokens({})
+    assert jv8.usage_tokens(
+        {
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "prompt_tokens_details": {"cached_tokens": 4},
+        }
+    ) == (10, 2, 4)
+    assert jv8.usage_tokens({"input_tokens": 3, "output_tokens": 1}) == (3, 1, 0)
+
+
+def test_cost_guard_rejects_invalid_stop_fraction() -> None:
+    with pytest.raises(ValueError):
+        jv8.CostGuard(cap_usd=5.0, stop_fraction=0.0)
+    with pytest.raises(ValueError):
+        jv8.CostGuard(cap_usd=5.0, stop_fraction=1.1)
+
+
 def test_default_budget_is_v81_cap() -> None:
     budget = jv8.resolve_budget(
         protocol_path=None,
@@ -435,7 +469,7 @@ def test_default_budget_is_v81_cap() -> None:
 def test_protocol_budget_is_parsed_from_v81_and_v8(tmp_path: Path) -> None:
     v81 = tmp_path / "v81.md"
     v81.write_text(
-        "- Plafond dur : **5 USD**. Arret a **80 % = 4 USD** ; au-dela, arret.\n",
+        "- Plafond dur : **5 USD**. Arrêt à **80 % = 4 USD** ; au-delà, arrêt.\n",
         encoding="utf-8",
     )
     budget = jv8.parse_protocol_budget(v81)
@@ -455,6 +489,49 @@ def test_protocol_budget_is_parsed_from_v81_and_v8(tmp_path: Path) -> None:
     assert budget is not None
     assert budget.judge_cap_usd == 25.0
     assert budget.stop_fraction == pytest.approx(0.8)
+
+    both = tmp_path / "both.md"
+    both.write_text(
+        "- Plafond de la phase juge : **25 USD**.\n"
+        "- Plafond dur : **5 USD**. Arret a **80 % = 4 USD**.\n",
+        encoding="utf-8",
+    )
+    budget = jv8.parse_protocol_budget(both)
+    assert budget is not None
+    assert budget.judge_cap_usd == 5.0
+    assert budget.stop_at_usd == pytest.approx(4.0)
+
+    judge_total = tmp_path / "judge_total.md"
+    judge_total.write_text(
+        "- Plafond de la phase juge (total) : **7 USD**.\n",
+        encoding="utf-8",
+    )
+    budget = jv8.parse_protocol_budget(judge_total)
+    assert budget is not None
+    assert budget.judge_cap_usd == 7.0
+
+
+def test_protocol_budget_rejects_ambiguous_or_inconsistent_entries(tmp_path: Path) -> None:
+    ambiguous = tmp_path / "ambiguous.md"
+    ambiguous.write_text(
+        "- Plafond de la phase juge : **25 USD**.\n"
+        "- Plafond de la phase juge : **5 USD**.\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(jv8.JudgeV8Error, match="ambiguous protocol judge caps"):
+        jv8.parse_protocol_budget(ambiguous)
+
+    inconsistent = tmp_path / "inconsistent.md"
+    inconsistent.write_text(
+        "- Plafond dur : **5 USD**. Arret a **80 % = 3 USD**.\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(jv8.JudgeV8Error, match="stop amount"):
+        jv8.parse_protocol_budget(inconsistent)
+
+    missing = tmp_path / "missing.md"
+    missing.write_text("# No budget here\n", encoding="utf-8")
+    assert jv8.parse_protocol_budget(missing) is None
 
 
 def test_run_budget_never_loosens_protocol_cap(tmp_path: Path) -> None:
@@ -489,7 +566,7 @@ def test_run_budget_never_loosens_protocol_cap(tmp_path: Path) -> None:
         )
 
 
-def test_repair_run_budget_reads_repair_protocol(tmp_path: Path) -> None:
+def test_repair_run_budget_reads_repair_budget(tmp_path: Path) -> None:
     protocol = tmp_path / "v81.md"
     protocol.write_text(
         "- Plafond dur : **5 USD**. Arret a **80 % = 4 USD** ; au-dela, arret.\n",
@@ -499,21 +576,45 @@ def test_repair_run_budget_reads_repair_protocol(tmp_path: Path) -> None:
     run_dir = repair_dir / "run"
     run_dir.mkdir(parents=True)
     (repair_dir / "repair_manifest.json").write_text(
+        json.dumps({"budget": {"judge_cap_usd": 5.0, "stop_fraction": 0.8}}),
+        encoding="utf-8",
+    )
+    budget = jv8.repair_budget(run_dir)
+    assert budget is not None
+    assert budget.judge_cap_usd == 5.0
+    assert budget.stop_at_usd == pytest.approx(4.0)
+    assert jv8.repair_budget(tmp_path / "missing") is None
+
+    legacy_dir = tmp_path / "legacy"
+    legacy_run = legacy_dir / "run"
+    legacy_run.mkdir(parents=True)
+    (legacy_dir / "repair_manifest.json").write_text(
         json.dumps({"repair_protocol_path": str(protocol)}),
         encoding="utf-8",
     )
-    assert jv8.repair_budget_protocol(run_dir) == protocol
-    assert jv8.repair_budget_protocol(tmp_path / "missing") is None
+    legacy = jv8.repair_budget(legacy_run)
+    assert legacy is not None
+    assert legacy.judge_cap_usd == 5.0
 
     manifest = {"budget": {"judge_cap_usd": 25.0, "stop_fraction": 0.8}}
-    budget = jv8.resolve_run_budget(
+    run_budget = jv8.resolve_run_budget(
         manifest,
-        protocol_path=jv8.repair_budget_protocol(run_dir),
+        protocol_path=None,
         judge_cap_usd=None,
         stop_fraction=None,
+        extra_budget=budget,
     )
-    assert budget.judge_cap_usd == 5.0
-    assert budget.stop_at_usd == pytest.approx(4.0)
+    assert run_budget.judge_cap_usd == 5.0
+    assert run_budget.stop_at_usd == pytest.approx(4.0)
+    assert run_budget.source == "repair"
+    with pytest.raises(jv8.JudgeV8Error, match="repair cap"):
+        jv8.resolve_run_budget(
+            manifest,
+            protocol_path=None,
+            judge_cap_usd=25.0,
+            stop_fraction=None,
+            extra_budget=budget,
+        )
 
 
 def test_prepare_freezes_protocol_budget(tmp_path: Path) -> None:
@@ -1840,6 +1941,8 @@ def test_repair_counts_and_inventory(repair_fixture, tmp_path: Path) -> None:
     assert manifest["repaired_payloads_count"] == 489
     assert manifest["harness_commit"] == "h" * 40
     assert manifest["repair_protocol_commit"] == "r" * 40
+    assert manifest["budget"]["judge_cap_usd"] == 5.0
+    assert manifest["budget"]["stop_at_usd"] == pytest.approx(4.0)
 
 
 def test_repair_inserts_exactly_17_source_lines(repair_fixture, tmp_path: Path) -> None:

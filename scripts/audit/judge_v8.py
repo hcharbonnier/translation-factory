@@ -32,6 +32,7 @@ import statistics
 import subprocess
 import sys
 import time
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -2050,14 +2051,24 @@ def projected_call_cost(payload: Mapping[str, Any]) -> float:
     return estimate_cost(input_upper, MAX_TOKENS)
 
 
-_PROTOCOL_CAP_RE = re.compile(
-    r"plafond[^\n:]*:\s*\*\*\s*(?:environ\s*)?([0-9]+(?:[.,][0-9]+)?)\s*USD\s*\*\*",
-    re.IGNORECASE,
+_PROTOCOL_CAP_LINE_RE = re.compile(
+    r"^\s*[-*]?\s*plafond(?P<label>[^\n:]*):\s*\*\*\s*(?:environ\s*)?"
+    r"(?P<amount>[0-9]+(?:[.,][0-9]+)?)\s*USD\s*\*\*",
+    re.IGNORECASE | re.MULTILINE,
 )
 _PROTOCOL_STOP_RE = re.compile(
-    r"arret\s+a\s*\*\*\s*([0-9]+(?:[.,][0-9]+)?)\s*%",
+    r"arr[e\u00ea]t\s+[a\u00e0]\s+\*\*\s*(?P<percent>[0-9]+(?:[.,][0-9]+)?)\s*%"
+    r"(?:\s*=\s*(?P<amount>[0-9]+(?:[.,][0-9]+)?)\s*USD)?",
     re.IGNORECASE,
 )
+
+
+def _fold_label(text: str) -> str:
+    return "".join(
+        char
+        for char in unicodedata.normalize("NFKD", text.casefold())
+        if not unicodedata.combining(char)
+    )
 
 
 @dataclass(frozen=True)
@@ -2090,28 +2101,73 @@ def validate_budget(cap_usd: float, stop_fraction: float) -> None:
         raise JudgeV8Error("budget stop fraction must be in (0, 1]")
 
 
+def _unique_amount(values: Sequence[float], *, label: str) -> float:
+    unique = sorted({round(value, 8) for value in values})
+    if len(unique) > 1:
+        raise JudgeV8Error(f"ambiguous protocol {label} caps: {unique}")
+    return unique[0]
+
+
 def parse_protocol_budget(path: Path | None) -> Budget | None:
-    """Read the hard cap and 80% checkpoint declared by the protocol document.
+    """Read the hard cap and checkpoint declared by the protocol document.
 
     The preregistration is the source of truth for the cap: the harness must
-    never enforce a budget that the protocol did not freeze. Both the v8
-    ("Plafond de la phase juge : **25 USD**") and v8.1 ("Plafond dur :
-    **5 USD**. Arret a **80 % = 4 USD**") wordings are recognised.
+    never enforce a budget that the protocol did not freeze. The parser
+    recognises the v8 ("Plafond de la phase juge : **25 USD**") and v8.1
+    ("Plafond dur : **5 USD**. Arret a **80 % = 4 USD**") wordings, tolerates
+    accented or unaccented "arret a", and refuses ambiguous judge caps. If a
+    document contains both the v8 phase cap and a tighter v8.1 hard cap, the
+    tighter cap wins.
     """
     if path is None or not path.exists():
         return None
     text = path.read_text(encoding="utf-8")
-    cap_match = _PROTOCOL_CAP_RE.search(text)
-    if cap_match is None:
+    judge_caps: list[float] = []
+    hard_caps: list[float] = []
+    other_caps: list[float] = []
+    for match in _PROTOCOL_CAP_LINE_RE.finditer(text):
+        label = _fold_label(match.group("label"))
+        amount = float(match.group("amount").replace(",", "."))
+        if "second" in label or "annotateur" in label:
+            continue
+        if "total" in label and "juge" not in label and "phase" not in label:
+            continue
+        if "juge" in label or "phase" in label:
+            judge_caps.append(amount)
+        elif "dur" in label:
+            hard_caps.append(amount)
+        else:
+            other_caps.append(amount)
+    if judge_caps:
+        cap_usd = _unique_amount(judge_caps, label="judge")
+    elif hard_caps:
+        cap_usd = _unique_amount(hard_caps, label="hard")
+    elif other_caps:
+        cap_usd = _unique_amount(other_caps, label="budget")
+    else:
         return None
-    cap_usd = float(cap_match.group(1).replace(",", "."))
-    stop_match = _PROTOCOL_STOP_RE.search(text)
+    if judge_caps and hard_caps:
+        cap_usd = min(cap_usd, _unique_amount(hard_caps, label="hard"))
+
+    stop_fractions: list[float] = []
+    stop_amounts: list[float] = []
+    for match in _PROTOCOL_STOP_RE.finditer(text):
+        stop_fractions.append(float(match.group("percent").replace(",", ".")) / 100.0)
+        if match.group("amount") is not None:
+            stop_amounts.append(float(match.group("amount").replace(",", ".")))
     stop_fraction = (
-        float(stop_match.group(1).replace(",", ".")) / 100.0
-        if stop_match is not None
+        _unique_amount(stop_fractions, label="stop fraction")
+        if stop_fractions
         else BUDGET_STOP_FRACTION
     )
     validate_budget(cap_usd, stop_fraction)
+    expected_stop = cap_usd * stop_fraction
+    for declared in stop_amounts:
+        if abs(declared - expected_stop) > max(1e-6, expected_stop * 1e-6):
+            raise JudgeV8Error(
+                f"protocol stop amount {declared} USD is inconsistent with "
+                f"{cap_usd} USD x {stop_fraction} = {expected_stop} USD"
+            )
     return Budget(cap_usd, stop_fraction, source="protocol")
 
 
@@ -2145,14 +2201,11 @@ def resolve_budget(
     return Budget(cap_usd, fraction, source=source)
 
 
-def budget_from_manifest(manifest: Mapping[str, Any]) -> Budget | None:
-    raw = manifest.get("budget")
-    if not isinstance(raw, Mapping):
-        return None
+def budget_from_dict(raw: Mapping[str, Any], *, default_source: str = "manifest") -> Budget:
     cap_usd = _as_float(raw.get("judge_cap_usd"))
     stop_fraction = _as_float(raw.get("stop_fraction"))
     if cap_usd is None or stop_fraction is None:
-        raise JudgeV8Error("manifest budget is missing judge_cap_usd or stop_fraction")
+        raise JudgeV8Error("budget is missing judge_cap_usd or stop_fraction")
     validate_budget(cap_usd, stop_fraction)
     second = _as_float(raw.get("second_annotator_cap_usd"))
     return Budget(
@@ -2161,8 +2214,15 @@ def budget_from_manifest(manifest: Mapping[str, Any]) -> Budget | None:
         second_annotator_cap_usd=(
             second if second is not None and second > 0 else SECOND_ANNOTATOR_CAP_USD
         ),
-        source=str(raw.get("source") or "manifest"),
+        source=str(raw.get("source") or default_source),
     )
+
+
+def budget_from_manifest(manifest: Mapping[str, Any]) -> Budget | None:
+    raw = manifest.get("budget")
+    if not isinstance(raw, Mapping):
+        return None
+    return budget_from_dict(raw)
 
 
 def resolve_run_budget(
@@ -2171,12 +2231,14 @@ def resolve_run_budget(
     protocol_path: Path | None,
     judge_cap_usd: float | None,
     stop_fraction: float | None,
+    extra_budget: Budget | None = None,
 ) -> Budget:
     """Budget used by ``run``: never looser than the prepared or protocol cap."""
     prepared = budget_from_manifest(manifest)
     protocol_budget = parse_protocol_budget(protocol_path)
-    caps = [b.judge_cap_usd for b in (prepared, protocol_budget) if b is not None]
-    stops = [b.stop_fraction for b in (prepared, protocol_budget) if b is not None]
+    candidates = [b for b in (prepared, protocol_budget, extra_budget) if b is not None]
+    caps = [b.judge_cap_usd for b in candidates]
+    stops = [b.stop_fraction for b in candidates]
     if not caps and judge_cap_usd is None:
         raise JudgeV8Error(
             "manifest has no budget; re-prepare or pass --judge-cap-usd explicitly"
@@ -2184,6 +2246,8 @@ def resolve_run_budget(
     cap_usd = min(caps) if caps else JUDGE_CAP_USD
     fraction = min(stops) if stops else BUDGET_STOP_FRACTION
     source = "prepared"
+    if extra_budget is not None and extra_budget.judge_cap_usd <= cap_usd + 1e-9:
+        source = "repair"
     if protocol_budget is not None and protocol_budget.judge_cap_usd <= cap_usd + 1e-9:
         source = "protocol"
     if judge_cap_usd is not None:
@@ -2206,6 +2270,10 @@ def resolve_run_budget(
         raise JudgeV8Error(
             f"run cap {cap_usd} exceeds the protocol cap {protocol_budget.judge_cap_usd}"
         )
+    if extra_budget is not None and cap_usd > extra_budget.judge_cap_usd + 1e-9:
+        raise JudgeV8Error(
+            f"run cap {cap_usd} exceeds the repair cap {extra_budget.judge_cap_usd}"
+        )
     return Budget(
         cap_usd,
         fraction,
@@ -2216,23 +2284,35 @@ def resolve_run_budget(
     )
 
 
-def repair_budget_protocol(out_dir: Path) -> Path | None:
-    """Protocol that caps a repaired run, read from its repair manifest.
+def repair_budget(out_dir: Path) -> Budget | None:
+    """Budget that caps a repaired run, read from its repair manifest.
 
     A v8.1 repair reuses the v8 prepared manifest (25 USD), so the repair
     manifest is the only durable record of the tighter preregistered cap.
+    New manifests record the frozen budget values; legacy manifests are read
+    through their ``repair_protocol_path``.
     """
     for candidate in (out_dir / "repair_manifest.json", out_dir.parent / "repair_manifest.json"):
         if not candidate.exists():
             continue
         data = read_json(candidate)
-        raw = data.get("repair_protocol_path") if isinstance(data, Mapping) else None
-        if not isinstance(raw, str) or not raw:
+        if not isinstance(data, Mapping):
+            raise JudgeV8Error(f"{candidate}: repair manifest object expected")
+        raw_budget = data.get("budget")
+        if isinstance(raw_budget, Mapping):
+            return budget_from_dict(raw_budget, default_source="repair_manifest")
+        raw_path = data.get("repair_protocol_path")
+        if not isinstance(raw_path, str) or not raw_path:
             raise JudgeV8Error(
                 f"{candidate}: repair protocol path missing; refusing to infer a budget"
             )
-        path = Path(raw)
-        return path if path.is_absolute() else _repo_root() / path
+        path = Path(raw_path)
+        if not path.is_absolute():
+            path = _repo_root() / path
+        parsed = parse_protocol_budget(path)
+        if parsed is None:
+            raise JudgeV8Error(f"{candidate}: repair protocol declares no budget")
+        return parsed
     return None
 
 
@@ -2310,6 +2390,28 @@ class CostUnavailable(JudgeV8Error):
     """The call cost cannot be trusted or derived; the run must fail closed."""
 
 
+def _card_cost(
+    card: Mapping[str, Any],
+    input_tokens: int,
+    output_tokens: int,
+    cached_tokens: int,
+) -> float:
+    """Price one call without double-counting cached prompt tokens."""
+    price_in = float(card.get("input_cost_per_token") or 0.0)
+    price_out = float(card.get("output_cost_per_token") or 0.0)
+    price_cache = float(
+        card.get("cache_read_input_token_cost")
+        or card.get("input_cost_per_token")
+        or 0.0
+    )
+    cached = min(max(0, cached_tokens), max(0, input_tokens))
+    return (
+        (max(0, input_tokens) - cached) * price_in
+        + max(0, output_tokens) * price_out
+        + cached * price_cache
+    )
+
+
 def _sdk_model_cost(
     model: str, input_tokens: int, output_tokens: int, cached_tokens: int
 ) -> float:
@@ -2318,24 +2420,35 @@ def _sdk_model_cost(
 
         card = litellm.model_cost.get(model) or litellm.model_cost.get(model.split("/")[-1])
         if card:
-            price_in = float(card.get("input_cost_per_token") or 0.0)
-            price_out = float(card.get("output_cost_per_token") or 0.0)
-            price_cache = float(
-                card.get("cache_read_input_token_cost")
-                or card.get("input_cost_per_token")
-                or 0.0
-            )
-            return (
-                input_tokens * price_in
-                + output_tokens * price_out
-                + cached_tokens * price_cache
-            )
+            return _card_cost(card, input_tokens, output_tokens, cached_tokens)
     except Exception:  # noqa: BLE001 - optional SDK lookup
         pass
     if model == MODEL:
         # The protocol fixes this model's card (0.05 / 0.90 USD per M tokens).
         return estimate_cost(input_tokens, output_tokens)
     raise CostUnavailable(f"no model cost for {model}")
+
+
+def usage_tokens(usage: Mapping[str, Any] | None) -> tuple[int, int, int]:
+    """Extract input, output and cached tokens; missing usage fails closed."""
+    if not isinstance(usage, Mapping):
+        raise CostUnavailable("missing usage")
+    input_raw = usage.get("prompt_tokens")
+    if input_raw is None:
+        input_raw = usage.get("input_tokens")
+    output_raw = usage.get("completion_tokens")
+    if output_raw is None:
+        output_raw = usage.get("output_tokens")
+    if input_raw is None and output_raw is None:
+        raise CostUnavailable("usage has no token counts")
+    details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
+    cached_raw = details.get("cached_tokens") if isinstance(details, Mapping) else 0
+    input_tokens = int(input_raw or 0)
+    output_tokens = int(output_raw or 0)
+    cached_tokens = int(cached_raw or 0)
+    if input_tokens < 0 or output_tokens < 0 or cached_tokens < 0:
+        raise CostUnavailable("negative token usage")
+    return input_tokens, output_tokens, cached_tokens
 
 
 def resolve_cost(
@@ -2413,13 +2526,26 @@ class HttpJudgeClient:
                 )
             response.raise_for_status()
             data = response.json()
-            choice = data["choices"][0]
-            content = choice["message"]["content"]
+            if not isinstance(data, Mapping):
+                return CallResult(
+                    status="error",
+                    latency_ms=latency_ms,
+                    cost_usd=None,
+                    model=self.model,
+                    error="untrusted cost: response is not an object",
+                )
             served_model = response_model(data, self.model)
+            try:
+                input_tokens, output_tokens, cached_tokens = usage_tokens(data.get("usage"))
+            except CostUnavailable as exc:
+                return CallResult(
+                    status="error",
+                    latency_ms=latency_ms,
+                    cost_usd=None,
+                    model=served_model,
+                    error=f"untrusted cost: {exc}",
+                )
             usage = data.get("usage") or {}
-            input_tokens = int(usage.get("prompt_tokens") or 0)
-            output_tokens = int(usage.get("completion_tokens") or 0)
-            cached_tokens = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
             try:
                 cost = resolve_cost(
                     usage,
@@ -2431,17 +2557,35 @@ class HttpJudgeClient:
             except CostUnavailable as exc:
                 return CallResult(
                     status="error",
-                    content=content,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     cached_tokens=cached_tokens,
                     cost_usd=None,
                     latency_ms=latency_ms,
-                    finish_reason=str(choice.get("finish_reason") or ""),
                     model=served_model,
                     error=f"untrusted cost: {exc}",
                 )
+            choices = data.get("choices")
+            choice = choices[0] if isinstance(choices, list) and choices else {}
+            if not isinstance(choice, Mapping):
+                choice = {}
+            message = choice.get("message")
+            if not isinstance(message, Mapping):
+                message = {}
+            content = message.get("content")
             finish_reason = str(choice.get("finish_reason") or "")
+            if not isinstance(content, str):
+                return CallResult(
+                    status="error",
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    cached_tokens=cached_tokens,
+                    cost_usd=cost,
+                    latency_ms=latency_ms,
+                    finish_reason=finish_reason,
+                    model=served_model,
+                    error="missing message content",
+                )
             truncated = finish_reason in ("length", "max_tokens")
             try:
                 parsed = json.loads(content)
@@ -3676,6 +3820,7 @@ def repair_payloads(
     repair_protocol_commit = repair_protocol_commit or _git_commit_for_path(
         _repo_root() / DEFAULT_REPAIR_PROTOCOL
     )
+    repair_budget_spec = parse_protocol_budget(_repo_root() / DEFAULT_REPAIR_PROTOCOL)
     repair_manifest = {
         "unit": REPAIR_UNIT,
         "created_at": utcnow(),
@@ -3719,6 +3864,7 @@ def repair_payloads(
         "backend": backend_info,
         "repair_protocol_path": str(DEFAULT_REPAIR_PROTOCOL),
         "repair_protocol_commit": repair_protocol_commit,
+        "budget": repair_budget_spec.as_dict() if repair_budget_spec is not None else None,
     }
     write_json(out_dir / "repair_manifest.json", repair_manifest)
 
@@ -4056,9 +4202,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             payloads = read_jsonl(args.out / "payloads.jsonl")
             budget = resolve_run_budget(
                 manifest,
-                protocol_path=repair_budget_protocol(args.out) or args.protocol,
+                protocol_path=args.protocol,
                 judge_cap_usd=args.judge_cap_usd,
                 stop_fraction=args.budget_stop_fraction,
+                extra_budget=repair_budget(args.out),
             )
             report = run_dry(out_dir=args.out, payloads=payloads, manifest=manifest, budget=budget)
             print(json.dumps(report, indent=1))
@@ -4076,9 +4223,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         _verify_prepared(args.out, manifest, payloads)
         budget = resolve_run_budget(
             manifest,
-            protocol_path=repair_budget_protocol(args.out) or args.protocol,
+            protocol_path=args.protocol,
             judge_cap_usd=args.judge_cap_usd,
             stop_fraction=args.budget_stop_fraction,
+            extra_budget=repair_budget(args.out),
         )
         api_key = args.key_file.read_text(encoding="utf-8").strip()
         raw_path = args.out / "raw.jsonl"
