@@ -221,6 +221,8 @@ describe("SeriesBiblePanel", () => {
     expect(screen.getByText("42")).toBeTruthy();
     expect(screen.getAllByText("Local").length).toBeGreaterThan(0);
     expect(screen.getByText("Undecided")).toBeTruthy();
+    expect(screen.getByText("Followed by")).toBeTruthy();
+    expect(screen.getByText("Sequel of")).toBeTruthy();
     expect(screen.getAllByRole("link", { name: "Tome 1" }).length).toBeGreaterThan(0);
 
     const entityLinks = screen.getAllByRole("link", { name: "Hero" });

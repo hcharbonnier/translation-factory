@@ -53,12 +53,16 @@ function WorkRelations({
   return (
     <span className="flex flex-wrap gap-1.5">
       {relations.map((relation) => {
-        const otherId =
-          relation.work_id === workId ? relation.related_work_id : relation.work_id;
+        const outgoing = relation.work_id === workId;
+        const otherId = outgoing ? relation.related_work_id : relation.work_id;
         const other = byId.get(otherId);
+        const labelKey =
+          outgoing || relation.kind === "same_universe"
+            ? `work.series.kind.${relation.kind}`
+            : `work.series.inverse.${relation.kind}`;
         return (
           <Chip key={`${relation.work_id}:${relation.related_work_id}:${relation.kind}`} tone="accent">
-            {t(`work.series.kind.${relation.kind}`)}{" "}
+            {t(labelKey)}{" "}
             <Link className="underline" to={`/works/${otherId}`}>
               {other?.title ?? otherId}
             </Link>

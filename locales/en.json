@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-08T12:59:31.293Z",
+  "generated_at": "2026-12-08T13:12:02.293Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2143,6 +2143,16 @@
     "work.series.kind.prequel": {
       "text": "Prequel of",
       "context": "Series relation line on the work page: the work happens before the linked work.",
+      "help": "import.series"
+    },
+    "work.series.inverse.sequel": {
+      "text": "Followed by",
+      "context": "Series overview row of a work targeted by a sequel relation: the linked work is its sequel.",
+      "help": "import.series"
+    },
+    "work.series.inverse.prequel": {
+      "text": "Preceded by",
+      "context": "Series overview row of a work targeted by a prequel relation: the linked work is its prequel.",
       "help": "import.series"
     },
     "work.series.refresh": {
