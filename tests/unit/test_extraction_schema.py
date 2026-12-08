@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from factory.models.prepass import ExtractedEntity
+from factory.models.prepass import ExtractedEntity, StyleGuideContent
 
 
 def test_valid_roles_pass_unchanged() -> None:
@@ -32,3 +32,23 @@ def test_unknown_role_is_normalized_to_mention() -> None:
 def test_non_string_role_still_rejected() -> None:
     with pytest.raises(ValidationError):
         ExtractedEntity(form="X", type="character", role=42)  # type: ignore[arg-type]
+
+
+def test_style_guide_register_by_scene_stringified_dict_is_coerced() -> None:
+    """Cas observe : le modele rend le dictionnaire serialise en chaine JSON."""
+    content = StyleGuideContent(
+        voice="voix",
+        tense="passe",
+        register_by_scene='{"dialogue": "familier", "narration": "neutre"}',
+    )
+    assert content.register_by_scene == {"dialogue": "familier", "narration": "neutre"}
+
+
+def test_style_guide_register_by_scene_empty_string_is_empty_dict() -> None:
+    content = StyleGuideContent(voice="voix", tense="passe", register_by_scene="")
+    assert content.register_by_scene == {}
+
+
+def test_style_guide_register_by_scene_invalid_string_still_rejected() -> None:
+    with pytest.raises(ValidationError):
+        StyleGuideContent(voice="voix", tense="passe", register_by_scene="pas du JSON")
