@@ -170,6 +170,10 @@ for Caddy and nginx examples, health checks, backup and restore.
 - [docs/deployment.md](docs/deployment.md) - deployment, hardening, backup and restore.
 - [docs/handover-judge.md](docs/handover-judge.md) - judge investigation handover.
 
+## License
+
+Released under the MIT License. See [LICENSE](LICENSE) for the full text.
+
 ## Repository structure
 
 ```
