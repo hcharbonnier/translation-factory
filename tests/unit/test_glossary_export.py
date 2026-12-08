@@ -7,6 +7,8 @@ read-only guarantee (no row and no hash input changes).
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 from pathlib import Path
 
@@ -198,6 +200,51 @@ async def test_ordering_and_files_are_deterministic(session: AsyncSession, tmp_p
     assert payload["inherited_count"] == 1
     assert payload["own_count"] == 2
     assert payload["label"] == "Glossaire"
+
+
+async def test_unrefreshed_parent_uses_materialized_source(session: AsyncSession) -> None:
+    for work_id in (W0, W1, W2):
+        await _seed_work(session, work_id)
+    await _seed_term(session, W0, "w0.e1", "Alpha", "Alpha W0")
+    await _seed_term(session, W1, "w1.e1", "Alpha", "Alpha W1")
+    await declare_relation(session, W1, W0, RelationKind.SEQUEL)
+    relation, _ = await declare_relation(session, W2, W1, RelationKind.SEQUEL)
+    await inherit_bible(session, relation)
+
+    export = await build_glossary(session, W2)
+    assert len(export.entries) == 1
+    entry = export.entries[0]
+    assert entry.target_form == "Alpha W1"
+    assert entry.origin_work_id == W1
+    assert entry.origin_work_id != W0
+
+
+async def test_json_and_csv_escape_special_characters(session: AsyncSession, tmp_path: Path) -> None:
+    await _seed_work(session, W0)
+    canonical = 'He said, "hi"\nnext'
+    target = 'Café, "x"'
+    await _seed_term(session, W0, "w0.e1", canonical, target)
+
+    export = await build_glossary(session, W0)
+    json_path = write_glossary_json(export, tmp_path / "glossary.json")
+    csv_path = write_glossary_csv(export, tmp_path / "glossary.csv")
+
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload["entries"][0]["source_form"] == canonical
+    assert payload["entries"][0]["target_form"] == target
+
+    raw = csv_path.read_bytes()
+    assert b"\r" not in raw
+    rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8"), newline="")))
+    assert rows[0]["source_form"] == canonical
+    assert rows[0]["target_form"] == target
+
+    json_bytes = json_path.read_bytes()
+    csv_bytes = csv_path.read_bytes()
+    write_glossary_json(export, json_path)
+    write_glossary_csv(export, csv_path)
+    assert json_path.read_bytes() == json_bytes
+    assert csv_path.read_bytes() == csv_bytes
 
 
 async def test_export_is_read_only(session: AsyncSession) -> None:

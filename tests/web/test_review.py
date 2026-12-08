@@ -1934,6 +1934,81 @@ async def test_llm_costs_endpoint(harness: ReviewHarness) -> None:
         assert work["cost_usd"] == direct_cost + sum(extra_costs.values()) == 9.0
 
 
+async def test_glossary_export_route_contract_and_read_only(harness: ReviewHarness) -> None:
+    async with harness.session_factory() as session:
+        session.add(EntityRow(id="e2", work_id="w1", type="place", canonical_form="Luoyang"))
+        session.add(
+            TermDecisionRow(
+                entity_id="e2",
+                target_form="Luoyang",
+                strategie="transliterate",
+                version=1,
+                auteur="inherited",
+                origin_work_id="w0",
+                origin_ref_id="e9",
+            )
+        )
+        await session.commit()
+
+    async def snapshot() -> tuple[object, ...]:
+        async with harness.session_factory() as session:
+            bible = await persist.load_bible_terms(session, "w1")
+            assert bible is not None
+            decisions = tuple(
+                sorted(
+                    (d.id, d.entity_id, d.target_form, d.version, d.auteur)
+                    for d in bible.decisions
+                )
+            )
+            translations = tuple(
+                sorted(
+                    (row.segment_id, row.attempt, row.context_hash)
+                    for row in (await session.execute(select(Translation))).scalars()
+                )
+            )
+            return (bible.version, decisions, translations)
+
+    before = await snapshot()
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        first = await client.get("/api/works/w1/glossary-export")
+        second = await client.get("/api/works/w1/glossary-export")
+        assert first.status_code == 200
+        assert first.text == second.text
+        payload = first.json()
+        assert payload["schema_version"] == 1
+        assert payload["work_id"] == "w1"
+        assert payload["target_language"] == "fr"
+        assert payload["entry_count"] == 2
+        assert payload["own_count"] == 1
+        assert payload["inherited_count"] == 1
+        by_entity = {entry["entity_id"]: entry for entry in payload["entries"]}
+        assert by_entity["e1"]["inherited"] is False
+        assert by_entity["e1"]["origin_work_id"] is None
+        assert by_entity["e2"]["inherited"] is True
+        assert by_entity["e2"]["source_form"] == "Luoyang"
+        assert by_entity["e2"]["origin_work_id"] == "w0"
+        assert by_entity["e2"]["origin_ref_id"] == "e9"
+    assert await snapshot() == before
+
+    async with harness.client() as anonymous:
+        assert (
+            await anonymous.get("/api/works/w1/glossary-export")
+        ).status_code == 401
+
+    await make_user(harness.app, "glossaryreader", "glossarypass1", "reader")
+    async with harness.client() as reader:
+        await login(reader, "glossaryreader", "glossarypass1")
+        assert (await reader.get("/api/works/w1/glossary-export")).status_code == 200
+
+    async with harness.client() as missing:
+        await login(missing, "admin", "admin")
+        assert (
+            await missing.get("/api/works/nope/glossary-export")
+        ).status_code == 404
+
+
 async def test_review_rights(harness: ReviewHarness) -> None:
     await make_user(harness.app, "reader1", "readerpass1", "reader")
     client = harness.client()

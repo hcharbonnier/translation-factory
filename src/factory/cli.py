@@ -822,6 +822,9 @@ def export_glossary(
                     f"{len(export.entries)} entree(s) : {export.own_count} locales, "
                     f"{export.inherited_count} heritees"
                 )
+        except ValueError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from exc
         finally:
             await engine.dispose()
 

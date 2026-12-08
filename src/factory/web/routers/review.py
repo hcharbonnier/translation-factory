@@ -61,6 +61,7 @@ from factory.web.schemas import (
     ExpressionOut,
     ExpressionUsageOut,
     ExpressionUsagesOut,
+    GlossaryExportOut,
     InvalidateOut,
     JobOut,
     LlmCallsOut,
@@ -1619,7 +1620,10 @@ async def export_work(
     return JobOut.model_validate(job)
 
 
-@router.get("/works/{work_id}/glossary-export")
+@router.get(
+    "/works/{work_id}/glossary-export",
+    response_model=GlossaryExportOut,
+)
 async def glossary_export(
     work_id: str,
     auth: Viewer,

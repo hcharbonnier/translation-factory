@@ -810,6 +810,30 @@ class ExportRequest(BaseModel):
     output_dir: str | None = Field(default=None, max_length=256)
 
 
+class GlossaryEntryOut(BaseModel):
+    source_form: str
+    target_form: str
+    entity_id: str
+    entity_type: str
+    strategie: str | None = None
+    auteur: str
+    inherited: bool
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
+
+
+class GlossaryExportOut(BaseModel):
+    schema_version: int
+    work_id: str
+    source_language: str
+    target_language: str
+    label: str
+    entry_count: int
+    own_count: int
+    inherited_count: int
+    entries: list[GlossaryEntryOut]
+
+
 class LlmRoleCostOut(BaseModel):
     role: str
     calls: int
