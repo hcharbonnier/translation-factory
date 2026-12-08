@@ -221,6 +221,17 @@ async def test_load_series_context_prequel_serves_no_summary(session: AsyncSessi
     assert state.missing_related_work_id is None, "prequelle : resume anachronique, pas une degradation"
 
 
+async def test_prequel_does_not_enter_idempotency_key(session: AsyncSession) -> None:
+    await _seed_relation(session, RelationKind.PREQUEL)
+    state = await map_mod.load_series_context(session, CHILD)
+    work, chapter = _work(), _chapter()
+    plain = map_mod._map_key(work, chapter, "v5", "m/x", system_prompt="P")
+    prequel = map_mod._map_key(
+        work, chapter, "v5", "m/x", system_prompt="P", series=state.context
+    )
+    assert prequel == plain, "prequelle : aucun contexte, aucune invalidation de cle"
+
+
 async def test_load_series_context_missing_parent_summary_is_visible(session: AsyncSession) -> None:
     await _seed_relation(session, RelationKind.SEQUEL, parent_summary=None)
     state = await map_mod.load_series_context(session, CHILD)
