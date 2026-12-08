@@ -49,6 +49,29 @@ def test_style_guide_register_by_scene_empty_string_is_empty_dict() -> None:
     assert content.register_by_scene == {}
 
 
+def test_style_guide_register_by_scene_plain_dict_is_unchanged() -> None:
+    content = StyleGuideContent(
+        voice="voix",
+        tense="passe",
+        register_by_scene={"dialogue": "familier"},
+    )
+    assert content.register_by_scene == {"dialogue": "familier"}
+
+
+def test_style_guide_register_by_scene_json_list_still_rejected() -> None:
+    with pytest.raises(ValidationError):
+        StyleGuideContent(
+            voice="voix",
+            tense="passe",
+            register_by_scene='["dialogue", "familier"]',
+        )
+
+
+def test_style_guide_register_by_scene_none_still_rejected() -> None:
+    with pytest.raises(ValidationError):
+        StyleGuideContent(voice="voix", tense="passe", register_by_scene=None)  # type: ignore[arg-type]
+
+
 def test_style_guide_register_by_scene_invalid_string_still_rejected() -> None:
     with pytest.raises(ValidationError):
         StyleGuideContent(voice="voix", tense="passe", register_by_scene="pas du JSON")

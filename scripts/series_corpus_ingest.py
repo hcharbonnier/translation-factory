@@ -52,6 +52,16 @@ DEFAULT_PILOT_DB = Path(r"<local-repo>\pilot.db")
 DEFAULT_RUN_DIR = Path(tempfile.gettempdir()) / "tf-series-ingest"
 
 
+def _main_repo_root() -> Path:
+    """Worktree layout: <main>/.kilo/worktrees/<name>."""
+    if ROOT.parent.name == "worktrees" and ROOT.parent.parent.name == ".kilo":
+        return ROOT.parents[2]
+    return ROOT
+
+
+MAIN_REPO_ROOT = _main_repo_root()
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Ingest a series corpus and run the prepass in an isolated DB."
@@ -118,6 +128,69 @@ def _read_pilot_config(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]
         return dict(backend), models, roles
     finally:
         conn.close()
+
+
+def _configured_db_url() -> str | None:
+    """URL configured before this runner overrides FACTORY_DB_URL."""
+    value = os.environ.get("FACTORY_DB_URL")
+    if value:
+        return value
+    env_path = ROOT / ".env"
+    if env_path.is_file():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("FACTORY_DB_URL="):
+                return line.split("=", 1)[1].strip()
+    return None
+
+
+def _sqlite_path(url: str | None) -> Path | None:
+    if not url or not url.startswith("sqlite"):
+        return None
+    marker = "///"
+    if marker not in url:
+        return None
+    return Path(url.split(marker, 1)[1])
+
+
+def _safe_db_label(url: str | None) -> str:
+    """No credentials in logs: SQLite paths are safe, other URLs are redacted."""
+    if not url:
+        return "<unset>"
+    path = _sqlite_path(url)
+    return f"sqlite:{path}" if path is not None else "<non-sqlite>"
+
+
+def _db_fingerprint(path: Path | None) -> dict[str, Any]:
+    if path is None:
+        return {"path": None, "exists": False}
+    try:
+        stat = path.stat()
+    except OSError:
+        return {"path": str(path), "exists": False}
+    return {
+        "path": str(path),
+        "exists": True,
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+    }
+
+
+def _configured_db_paths(url: str | None) -> list[Path]:
+    """Resolve relative SQLite paths against the worktree and the main repo."""
+    path = _sqlite_path(url)
+    if path is None:
+        return []
+    if path.is_absolute():
+        return [path]
+    roots = [ROOT]
+    if MAIN_REPO_ROOT != ROOT:
+        roots.append(MAIN_REPO_ROOT)
+    return [root / path for root in roots]
+
+
+def _volume_work_id(index: int) -> str:
+    return f"w{index:03d}"
+
 
 
 async def _seed_llm_config(
@@ -289,6 +362,8 @@ async def _ingest(
     series_dir: Path,
     manifest: dict[str, Any],
 ) -> list[str]:
+    from factory.db import persist
+    from factory.db.orm import Work as WorkRow
     from factory.ingestion import pipeline as ingest_pipeline
     from factory.models.relations import RelationKind
 
@@ -296,10 +371,28 @@ async def _ingest(
     work_ids: list[str] = []
     previous: str | None = None
     for index, volume in enumerate(volumes, start=1):
-        work_id = f"w{index:03d}"
+        work_id = _volume_work_id(index)
         path = series_dir / volume["filename"]
         if not path.is_file():
             raise SystemExit(f"EPUB not found: {path}")
+        expected_sha = volume.get("sha256")
+        async with sessions() as session:
+            existing = await session.get(WorkRow, work_id)
+            if existing is not None:
+                if expected_sha and existing.source_sha256 != expected_sha:
+                    raise SystemExit(
+                        f"work {work_id} exists with a different source sha256; "
+                        "use --fresh or a clean --run-dir"
+                    )
+                if previous is not None:
+                    await persist.add_work_relation(
+                        session, work_id, previous, RelationKind.SEQUEL
+                    )
+                    await session.commit()
+                print(f"[ingest] {work_id} already present (sha match), skipped", flush=True)
+                work_ids.append(work_id)
+                previous = work_id
+                continue
         relation = RelationKind.SEQUEL if previous is not None else None
         command = f"python -m factory.cli ingest {path} --work-id {work_id}"
         if relation is not None:
@@ -395,15 +488,27 @@ async def _prepass(
     return results
 
 
-async def _evidence(sessions: Any, settings: Any, run_dir: Path) -> dict[str, Any]:
+async def _evidence(
+    sessions: Any,
+    settings: Any,
+    run_dir: Path,
+    *,
+    isolation: dict[str, Any] | None = None,
+    prepass: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     from sqlalchemy import text
 
     from factory.context.alias_index import AliasIndex
     from factory.context.assembler import Continuity, Window, assemble_context
     from factory.db import persist
     from factory.llm.config_store import effective_models
+    from factory.prepass.pipeline import _bible_version
 
     out: dict[str, Any] = {}
+    if isolation is not None:
+        out["isolation"] = isolation
+    if prepass is not None:
+        out["prepass"] = prepass
     async with sessions() as session:
         models = await effective_models(session)
         translator = models.get("translator").spec
@@ -432,6 +537,32 @@ async def _evidence(sessions: Any, settings: Any, run_dir: Path) -> dict[str, An
                     {"w": row[0]},
                 )
             ).scalar_one()
+            bible_version = await _bible_version(session, row[0])
+            entities = (
+                await session.execute(
+                    text("select count(*) from entities where work_id=:w"),
+                    {"w": row[0]},
+                )
+            ).scalar_one()
+            decisions = (
+                await session.execute(
+                    text(
+                        "select count(*) from term_decisions t "
+                        "join entities e on e.id=t.entity_id where e.work_id=:w"
+                    ),
+                    {"w": row[0]},
+                )
+            ).scalar_one()
+            inherited = (
+                await session.execute(
+                    text(
+                        "select count(*) from term_decisions t "
+                        "join entities e on e.id=t.entity_id "
+                        "where e.work_id=:w and t.auteur='inherited'"
+                    ),
+                    {"w": row[0]},
+                )
+            ).scalar_one()
             out["works"].append(
                 {
                     "id": row[0],
@@ -440,6 +571,11 @@ async def _evidence(sessions: Any, settings: Any, run_dir: Path) -> dict[str, An
                     "target_language": row[3],
                     "chapters": chapters,
                     "segments": segments,
+                    "bible_version": bible_version,
+                    "entities": entities,
+                    "decisions": decisions,
+                    "inherited_decisions": inherited,
+                    "local_decisions": decisions - inherited,
                 }
             )
         out["relations"] = [
@@ -522,6 +658,33 @@ async def _evidence(sessions: Any, settings: Any, run_dir: Path) -> dict[str, An
                         "and exists (select 1 from term_decisions t "
                         "where t.entity_id=e.id and t.auteur not in "
                         "('inherited','human')) group by e.work_id order by e.work_id"
+                    )
+                )
+            ).all()
+        ]
+        out["inherited_then_human"] = [
+            dict(row._mapping)
+            for row in (
+                await session.execute(
+                    text(
+                        "select e.work_id, count(*) n from entities e "
+                        "where exists (select 1 from term_decisions t "
+                        "where t.entity_id=e.id and t.auteur='inherited') "
+                        "and exists (select 1 from term_decisions t "
+                        "where t.entity_id=e.id and t.auteur='human') "
+                        "group by e.work_id order by e.work_id"
+                    )
+                )
+            ).all()
+        ]
+        out["summaries_copied_from_parent"] = [
+            dict(row._mapping)
+            for row in (
+                await session.execute(
+                    text(
+                        "select work_id, count(*) n from summaries "
+                        "where scope='work' and ref_id != work_id "
+                        "group by work_id order by work_id"
                     )
                 )
             ).all()
@@ -613,6 +776,11 @@ async def _evidence(sessions: Any, settings: Any, run_dir: Path) -> dict[str, An
                         if bible.prior_summary is not None
                         else None
                     ),
+                    "prior_version": (
+                        bible.prior_summary.version
+                        if bible.prior_summary is not None
+                        else None
+                    ),
                 }
             )
         out["context_hash"] = context
@@ -658,6 +826,9 @@ async def _evidence(sessions: Any, settings: Any, run_dir: Path) -> dict[str, An
 
 async def run(args: argparse.Namespace) -> int:
     os.chdir(ROOT)
+    configured_url = _configured_db_url()
+    configured_paths = _configured_db_paths(configured_url)
+    configured_before = [_db_fingerprint(path) for path in configured_paths]
     run_dir = args.run_dir
     run_dir.mkdir(parents=True, exist_ok=True)
     db_path = run_dir / "factory.db"
@@ -666,6 +837,8 @@ async def run(args: argparse.Namespace) -> int:
     os.environ["FACTORY_DB_URL"] = f"sqlite+aiosqlite:///{db_path.as_posix()}"
     os.environ["FACTORY_BUDGET_USD"] = str(args.max_usd)
     sys.path.insert(0, str(ROOT / "src"))
+    print(f"[db] isolated: {_safe_db_label(os.environ['FACTORY_DB_URL'])}", flush=True)
+    print(f"[db] configured: {_safe_db_label(configured_url)}", flush=True)
 
     from factory.config import get_settings
     from factory.db.bootstrap import resolve_effective_settings
@@ -688,16 +861,24 @@ async def run(args: argparse.Namespace) -> int:
                 max_usd=args.max_usd,
             )
         manifest = json.loads((args.series_dir / "manifest.json").read_text(encoding="utf-8"))
+        volumes = sorted(manifest["volumes"], key=lambda item: int(item["order"]))
+        expected_work_ids = [
+            _volume_work_id(index) for index in range(1, len(volumes) + 1)
+        ]
         if args.skip_ingest:
             from sqlalchemy import text
 
             async with sessions() as session:
-                work_ids = [
+                existing = {
                     row[0]
                     for row in (
-                        await session.execute(text("select id from works order by id"))
+                        await session.execute(text("select id from works"))
                     ).all()
-                ]
+                }
+            missing = [work_id for work_id in expected_work_ids if work_id not in existing]
+            if missing:
+                raise SystemExit(f"works missing from isolated DB: {missing}")
+            work_ids = expected_work_ids
         else:
             work_ids = await _ingest(sessions, args.series_dir, manifest)
         results: dict[str, Any] = {}
@@ -711,8 +892,28 @@ async def run(args: argparse.Namespace) -> int:
                 work_ids,
                 CallCap(args.max_calls, args.max_usd),
             )
+        configured_after = [_db_fingerprint(path) for path in configured_paths]
+        isolation = {
+            "configured_db": _safe_db_label(configured_url),
+            "configured_db_fingerprints_before": configured_before,
+            "configured_db_fingerprints_after": configured_after,
+            "configured_db_untouched": configured_before == configured_after,
+            "isolated_db": _safe_db_label(os.environ["FACTORY_DB_URL"]),
+            "pilot_db": str(args.pilot_db),
+            "pilot_db_readonly": True,
+        }
+        print(
+            f"[db] configured untouched: {isolation['configured_db_untouched']}",
+            flush=True,
+        )
         if not args.no_evidence:
-            evidence = await _evidence(sessions, settings, run_dir)
+            evidence = await _evidence(
+                sessions,
+                settings,
+                run_dir,
+                isolation=isolation,
+                prepass=results,
+            )
             print(json.dumps(evidence, ensure_ascii=False, indent=1, default=str))
         print("[done] prepass:", json.dumps(results, ensure_ascii=False, default=str))
         failed = any(item.get("status") != "done" for item in results.values())
