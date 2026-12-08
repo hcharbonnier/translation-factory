@@ -1125,6 +1125,11 @@
       "context": "Compact decision counts of one work in the series tab.",
       "help": null
     },
+    "bible.series.truncated": {
+      "text": "Showing {shown} of {total} decisions; the series view is capped.",
+      "context": "Note shown when the series decision list is bounded by the API limit.",
+      "help": null
+    },
     "bible.series.chapter_count": {
       "text": "{count} chapters",
       "context": "Chapter count chip of the series overview table.",

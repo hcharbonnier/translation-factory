@@ -169,6 +169,15 @@ export function SeriesBiblePanel({
         </span>
       </Toolbar>
 
+      {data.truncated && (
+        <p className="mb-4 text-xs text-ink-mute" role="status">
+          {t("bible.series.truncated", {
+            shown: data.entries.length,
+            total: data.total_entries,
+          })}
+        </p>
+      )}
+
       <Panel className="mb-5" title={t("bible.series.works_title")}>
         <Table>
           <thead>

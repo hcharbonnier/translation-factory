@@ -318,6 +318,10 @@ export interface SeriesBible {
   works: SeriesBibleWork[];
   entries: SeriesBibleEntry[];
   relations: SeriesBibleRelation[];
+  total_entries: number;
+  limit: number;
+  offset: number;
+  truncated: boolean;
 }
 
 /** Code stable d'un défaut de donnée de bible (l'interface porte le libellé). */

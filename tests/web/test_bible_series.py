@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Entity as EntityRow
+from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import TermDecision as TermDecisionRow
+from factory.db.orm import Translation as TranslationRow
 from factory.db.orm import Work as WorkRow
 from factory.db.orm import WorkRelation as WorkRelationRow
 from tests.web.conftest import login
@@ -42,6 +44,16 @@ async def _seed_series(engine: Any) -> int:
                 ChapterRow(id="w3.c1", work_id="w3", index=1, status="ingested"),
                 ChapterRow(id="w9.c1", work_id="w9", index=1, status="ingested"),
             ]
+        )
+        session.add(
+            SegmentRow(
+                id="w2.s1",
+                chapter_id="w2.c1",
+                index=1,
+                source_text="source",
+                source_hash="a" * 64,
+                char_count=6,
+            )
         )
         session.add(
             EntityRow(
@@ -141,6 +153,16 @@ async def _seed_series(engine: Any) -> int:
                 ),
             ]
         )
+        session.add(
+            TranslationRow(
+                segment_id="w2.s1",
+                attempt=1,
+                texte="target",
+                context_hash="context-hash",
+                idempotency_key="idem-1",
+                bible_version=1,
+            )
+        )
         await session.commit()
         return int(parent_decision.id)
 
@@ -155,6 +177,10 @@ async def test_series_bible_groups_relations_and_provenance(engine, client) -> N
 
         assert body["series_key"] == "w1"
         assert body["focus_work_id"] == "w2"
+        assert body["total_entries"] == 5
+        assert body["limit"] == 500
+        assert body["offset"] == 0
+        assert body["truncated"] is False
         assert [work["id"] for work in body["works"]] == ["w1", "w2", "w3"]
         assert "w9" not in {work["id"] for work in body["works"]}
 
@@ -200,6 +226,19 @@ async def test_series_bible_groups_relations_and_provenance(engine, client) -> N
         assert from_third.json()["series_key"] == "w1"
         assert from_third.json()["focus_work_id"] == "w3"
 
+        again = await client.get("/api/works/w2/bible/series")
+        assert again.status_code == 200
+        again_body = again.json()
+        assert [work["id"] for work in again_body["works"]] == [
+            work["id"] for work in body["works"]
+        ]
+        assert [(entry["work_id"], entry["entity_id"]) for entry in again_body["entries"]] == [
+            (entry["work_id"], entry["entity_id"]) for entry in body["entries"]
+        ]
+
+        post = await client.post("/api/works/w2/bible/series")
+        assert post.status_code == 405
+
 
 async def test_series_bible_is_read_only(engine, client) -> None:
     await _seed_series(engine)
@@ -214,12 +253,19 @@ async def test_series_bible_is_read_only(engine, client) -> None:
         )
         .order_by(TermDecisionRow.entity_id, TermDecisionRow.version)
     )
+    translation_query = select(
+        TranslationRow.id,
+        TranslationRow.context_hash,
+        TranslationRow.bible_version,
+        TranslationRow.texte,
+    ).order_by(TranslationRow.id)
     async with factory() as session:
         before = {
             "entities": (await session.execute(select(func.count(EntityRow.id)))).scalar_one(),
             "decisions": (await session.execute(select(func.count(TermDecisionRow.id)))).scalar_one(),
             "relations": (await session.execute(select(func.count(WorkRelationRow.id)))).scalar_one(),
             "decision_rows": (await session.execute(decision_query)).all(),
+            "translation_rows": (await session.execute(translation_query)).all(),
         }
 
     async with client:
@@ -233,6 +279,7 @@ async def test_series_bible_is_read_only(engine, client) -> None:
             "decisions": (await session.execute(select(func.count(TermDecisionRow.id)))).scalar_one(),
             "relations": (await session.execute(select(func.count(WorkRelationRow.id)))).scalar_one(),
             "decision_rows": (await session.execute(decision_query)).all(),
+            "translation_rows": (await session.execute(translation_query)).all(),
         }
     assert after == before
 
@@ -259,3 +306,165 @@ async def test_series_bible_unknown_work(client) -> None:
         await login(client, "admin", "admin")
         response = await client.get("/api/works/absent/bible/series")
         assert response.status_code == 404
+
+
+async def test_series_bible_requires_auth(client) -> None:
+    async with client:
+        response = await client.get("/api/works/w1/bible/series")
+    assert response.status_code == 401
+
+
+async def test_series_bible_handles_multi_parent_and_cycle(engine, client) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add_all(
+            [
+                WorkRow(id="a", title="A", source_language="zh-s", target_language="fr"),
+                WorkRow(id="b", title="B", source_language="zh-s", target_language="fr"),
+                WorkRow(id="c", title="C", source_language="zh-s", target_language="fr"),
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                WorkRelationRow(work_id="b", related_work_id="a", kind="sequel"),
+                WorkRelationRow(work_id="c", related_work_id="b", kind="sequel"),
+                WorkRelationRow(work_id="c", related_work_id="a", kind="same_universe"),
+                WorkRelationRow(work_id="a", related_work_id="c", kind="sequel"),
+            ]
+        )
+        await session.commit()
+
+    async with client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/b/bible/series")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["series_key"] == "a"
+        assert [work["id"] for work in body["works"]] == ["a", "b", "c"]
+        assert len(body["relations"]) == 4
+
+
+async def test_series_bible_shows_origin_outside_component(engine, client) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add_all(
+            [
+                WorkRow(id="w1", title="Current", source_language="zh-s", target_language="fr"),
+                WorkRow(id="w2", title="Next", source_language="zh-s", target_language="fr"),
+                WorkRow(id="origin", title="Origin work", source_language="zh-s", target_language="fr"),
+            ]
+        )
+        await session.flush()
+        session.add(WorkRelationRow(work_id="w2", related_work_id="w1", kind="sequel"))
+        session.add(
+            EntityRow(
+                id="e2",
+                work_id="w2",
+                type="character",
+                canonical_form="Hero",
+                first_chapter=1,
+                origin_work_id="origin",
+                origin_ref_id="old-entity",
+            )
+        )
+        await session.flush()
+        session.add(
+            TermDecisionRow(
+                entity_id="e2",
+                target_form="Heros",
+                version=1,
+                auteur="inherited",
+                origin_work_id="origin",
+                origin_ref_id="old-decision",
+            )
+        )
+        await session.commit()
+
+    async with client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w2/bible/series")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert [work["id"] for work in body["works"]] == ["w1", "w2"]
+        assert "origin" not in {work["id"] for work in body["works"]}
+        entry = body["entries"][0]
+        assert entry["inherited"] is True
+        assert entry["origin_work_id"] == "origin"
+        assert entry["origin_ref_id"] == "old-decision"
+        assert entry["origin_work_title"] == "Origin work"
+
+
+async def test_series_bible_limit_bounds_large_series(engine, client) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add_all(
+            [
+                WorkRow(id=f"w{index:02d}", title=f"T{index}", source_language="zh-s", target_language="fr")
+                for index in range(12)
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                WorkRelationRow(
+                    work_id=f"w{index:02d}",
+                    related_work_id=f"w{index - 1:02d}",
+                    kind="sequel",
+                )
+                for index in range(1, 12)
+            ]
+        )
+        session.add_all(
+            [
+                EntityRow(
+                    id=f"e{index:02d}",
+                    work_id=f"w{index:02d}",
+                    type="character",
+                    canonical_form=f"E{index:02d}",
+                    first_chapter=1,
+                )
+                for index in range(12)
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                TermDecisionRow(
+                    entity_id=f"e{index:02d}",
+                    target_form=f"T{index:02d}",
+                    version=1,
+                    auteur="human",
+                )
+                for index in range(12)
+            ]
+        )
+        await session.commit()
+
+    async with client:
+        await login(client, "admin", "admin")
+        first = await client.get("/api/works/w05/bible/series?limit=5")
+        assert first.status_code == 200, first.text
+        body = first.json()
+        assert len(body["works"]) == 12
+        assert body["total_entries"] == 12
+        assert body["limit"] == 5
+        assert body["offset"] == 0
+        assert body["truncated"] is True
+        assert [entry["work_id"] for entry in body["entries"]] == [
+            "w00",
+            "w01",
+            "w02",
+            "w03",
+            "w04",
+        ]
+
+        last = await client.get("/api/works/w05/bible/series?limit=5&offset=10")
+        assert last.status_code == 200, last.text
+        last_body = last.json()
+        assert last_body["offset"] == 10
+        assert last_body["truncated"] is False
+        assert [entry["work_id"] for entry in last_body["entries"]] == ["w10", "w11"]
+
+        invalid = await client.get("/api/works/w05/bible/series?limit=0")
+        assert invalid.status_code == 422

@@ -45,6 +45,10 @@ const SERIES: SeriesBible = {
     },
   ],
   relations: [{ work_id: "w2", related_work_id: "w1", kind: "sequel" }],
+  total_entries: 4,
+  limit: 500,
+  offset: 0,
+  truncated: false,
   entries: [
     {
       work_id: "w1",
@@ -138,6 +142,16 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+function localesFetch() {
+  return vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+    const raw =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const path = new URL(raw, "http://localhost").pathname;
+    if (path === "/api/locales") return json({ locales: [] });
+    return json({ detail: "not found" }, 404);
+  });
+}
+
 class FakeEventSource {
   onmessage: ((event: MessageEvent) => void) | null = null;
   close() {
@@ -145,19 +159,20 @@ class FakeEventSource {
   }
 }
 
-function setupPanel(fetchMock?: ReturnType<typeof vi.fn>) {
-  if (fetchMock) vi.stubGlobal("fetch", fetchMock);
+function setupPanel(data: SeriesBible = SERIES, fetchMock = localesFetch()) {
+  vi.stubGlobal("fetch", fetchMock);
   render(
     <MemoryRouter>
       <SimpleModeProvider>
         <I18nProvider>
           <ConfirmProvider>
-            <SeriesBiblePanel data={SERIES} loading={false} error={false} />
+            <SeriesBiblePanel data={data} loading={false} error={false} />
           </ConfirmProvider>
         </I18nProvider>
       </SimpleModeProvider>
     </MemoryRouter>,
   );
+  return fetchMock;
 }
 
 function setupPage(fetchMock: ReturnType<typeof vi.fn>) {
@@ -197,14 +212,8 @@ afterEach(() => {
 
 describe("SeriesBiblePanel", () => {
   it("shows inherited origin, local and undecided decisions without writes", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const raw =
-        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const path = new URL(raw, "http://localhost").pathname;
-      if (path === "/api/locales") return json({ locales: [] });
-      return json({ detail: "not found" }, 404);
-    });
-    setupPanel(fetchMock);
+    const fetchMock = localesFetch();
+    setupPanel(SERIES, fetchMock);
 
     await screen.findByText(
       "Read-only: this view writes nothing and never re-decides a term.",
@@ -219,14 +228,55 @@ describe("SeriesBiblePanel", () => {
       true,
     );
 
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "inherited" } });
-    expect(screen.queryByText("La Ville")).toBeNull();
+    const filter = screen.getByRole("combobox");
+    fireEvent.change(filter, { target: { value: "inherited" } });
+    expect(screen.queryByText(/La Ville/)).toBeNull();
+
+    fireEvent.change(filter, { target: { value: "local" } });
+    expect(screen.getByText(/La Ville/)).toBeTruthy();
+    expect(screen.queryByText("42")).toBeNull();
+    expect(screen.queryByText("Relique")).toBeNull();
+
+    fireEvent.change(filter, { target: { value: "undecided" } });
+    expect(screen.getByText("Relique")).toBeTruthy();
+    expect(screen.queryByText(/La Ville/)).toBeNull();
+    expect(screen.queryByText("Hero")).toBeNull();
+
+    fireEvent.change(filter, { target: { value: "all" } });
+    expect(screen.getByText(/La Ville/)).toBeTruthy();
+    expect(screen.getByText("Relique")).toBeTruthy();
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     const methods = fetchMock.mock.calls.map(([, init]) =>
       ((init as RequestInit | undefined)?.method ?? "GET").toUpperCase(),
     );
     expect(methods.every((method) => method === "GET")).toBe(true);
+  });
+
+  it("shows a truncation note", async () => {
+    const truncated: SeriesBible = {
+      ...SERIES,
+      entries: SERIES.entries.slice(0, 2),
+      total_entries: 10,
+      truncated: true,
+    };
+    setupPanel(truncated);
+    await screen.findByText("Showing 2 of 10 decisions; the series view is capped.");
+  });
+
+  it("shows the no-relation and empty-decision states for a single work", async () => {
+    const single: SeriesBible = {
+      ...SERIES,
+      focus_work_id: "w1",
+      works: [SERIES.works[0]!],
+      relations: [],
+      entries: [],
+      total_entries: 0,
+      truncated: false,
+    };
+    setupPanel(single);
+    await screen.findByText("No series relation is declared for this work yet.");
+    expect(screen.getByText("No decision matches this filter.")).toBeTruthy();
   });
 });
 
@@ -272,7 +322,9 @@ describe("BiblePage series tab", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Series/ }));
 
     await screen.findByText(
-      "Read-only grouped view of the vocabulary across the declared series. Works are grouped by their series relations; inherited decisions show the work and source row they come from.",
+      "Read-only grouped view of the vocabulary across the declared series. " +
+        "Works are grouped by their series relations; inherited decisions show " +
+        "the work and source row they come from.",
     );
     expect(
       fetchMock.mock.calls.some(([input]) => {

@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-08T12:45:46.938Z",
+  "generated_at": "2026-12-08T12:59:31.293Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3669,6 +3669,11 @@
     "bible.series.counts": {
       "text": "{inherited} inherited, {local} local, {undecided} undecided",
       "context": "Compact decision counts of one work in the series tab.",
+      "help": null
+    },
+    "bible.series.truncated": {
+      "text": "Showing {shown} of {total} decisions; the series view is capped.",
+      "context": "Note shown when the series decision list is bounded by the API limit.",
       "help": null
     },
     "bible.series.chapter_count": {

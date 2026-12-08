@@ -524,6 +524,10 @@ class SeriesBibleOut(BaseModel):
     works: list[SeriesBibleWorkOut] = []
     entries: list[SeriesBibleEntryOut] = []
     relations: list[SeriesBibleRelationOut] = []
+    total_entries: int = 0
+    limit: int = 500
+    offset: int = 0
+    truncated: bool = False
 
 
 class DecisionEditRequest(BaseModel):

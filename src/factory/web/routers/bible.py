@@ -12,7 +12,7 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.bible import edit as edit_mod
@@ -28,7 +28,9 @@ from factory.db import persist
 from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import Entity as EntityRow
 from factory.db.orm import EntityRelation as EntityRelationRow
+from factory.db.orm import TermDecision as TermDecisionRow
 from factory.db.orm import Work as WorkRow
 from factory.llm import config_store as cs
 from factory.llm.config_store import effective_models
@@ -422,7 +424,11 @@ async def get_bible(
 
 @router.get("/works/{work_id}/bible/series", response_model=SeriesBibleOut)
 async def get_bible_series(
-    work_id: str, auth: Viewer, session: DbSession
+    work_id: str,
+    auth: Viewer,
+    session: DbSession,
+    limit: int = Query(default=500, ge=1, le=2000),
+    offset: int = Query(default=0, ge=0),
 ) -> SeriesBibleOut:
     """Read-only grouped bible view of the series containing `work_id` (S12.3).
 
@@ -431,6 +437,9 @@ async def get_bible_series(
     decisions of its entities, with the stable provenance of inherited rows
     (`auteur="inherited"`, `origin_work_id`/`origin_ref_id`). No write, no
     re-decision and no invalidation: the view never changes translation hashes.
+
+    The entity rows are bounded by `limit`/`offset`; counts and `total_entries`
+    still cover the whole component. Queries are bulk (no per-work loop).
     """
     del auth
     if await session.get(WorkRow, work_id) is None:
@@ -457,19 +466,54 @@ async def get_bible_series(
         for status_work_id, status_value, count in status_rows:
             statuses.setdefault(str(status_work_id), {})[str(status_value)] = int(count)
 
-    bibles = {wid: await persist.load_bible_terms(session, wid) for wid in ordered_ids}
+    entity_rows = (
+        (
+            await session.execute(
+                select(EntityRow)
+                .where(EntityRow.work_id.in_(ordered_ids))
+                .order_by(EntityRow.work_id, EntityRow.canonical_form, EntityRow.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    entities_by_work: dict[str, list[EntityRow]] = {wid: [] for wid in ordered_ids}
+    for entity in entity_rows:
+        entities_by_work.setdefault(str(entity.work_id), []).append(entity)
+
+    decisions_by_entity: dict[str, TermDecisionRow] = {}
+    if entity_rows:
+        latest_versions = (
+            select(
+                TermDecisionRow.entity_id.label("entity_id"),
+                func.max(TermDecisionRow.version).label("version"),
+            )
+            .join(EntityRow, EntityRow.id == TermDecisionRow.entity_id)
+            .where(EntityRow.work_id.in_(ordered_ids))
+            .group_by(TermDecisionRow.entity_id)
+            .subquery()
+        )
+        decision_rows = (
+            await session.execute(
+                select(TermDecisionRow).join(
+                    latest_versions,
+                    and_(
+                        TermDecisionRow.entity_id == latest_versions.c.entity_id,
+                        TermDecisionRow.version == latest_versions.c.version,
+                    ),
+                )
+            )
+        ).scalars().all()
+        decisions_by_entity = {str(decision.entity_id): decision for decision in decision_rows}
+
     counts: dict[str, dict[str, int]] = {
         wid: {"inherited": 0, "local": 0, "undecided": 0} for wid in ordered_ids
     }
+    bible_versions: dict[str, int] = {}
     entries: list[SeriesBibleEntryOut] = []
-    origin_ids: set[str] = set()
     for wid in ordered_ids:
-        bible = bibles.get(wid)
-        if bible is None:
-            continue
-        current = {decision.entity_id: decision for decision in bible.decisions}
-        for entity in sorted(bible.entities, key=lambda item: (item.canonical_form, item.id)):
-            decision = current.get(entity.id)
+        for entity in entities_by_work.get(wid, ()):
+            decision = decisions_by_entity.get(str(entity.id))
             inherited = decision is not None and decision.auteur == INHERITED_AUTHOR
             if decision is None:
                 counts[wid]["undecided"] += 1
@@ -477,17 +521,19 @@ async def get_bible_series(
                 counts[wid]["inherited"] += 1
             else:
                 counts[wid]["local"] += 1
+            if decision is not None:
+                version = int(decision.version)
+                if version > bible_versions.get(wid, 0):
+                    bible_versions[wid] = version
             origin_work_id = decision.origin_work_id if decision is not None else None
             origin_ref_id = decision.origin_ref_id if decision is not None else None
             if inherited and origin_work_id is None:
                 origin_work_id = entity.origin_work_id
                 origin_ref_id = entity.origin_ref_id
-            if origin_work_id is not None:
-                origin_ids.add(origin_work_id)
             entries.append(
                 SeriesBibleEntryOut(
                     work_id=wid,
-                    entity_id=entity.id,
+                    entity_id=str(entity.id),
                     canonical_form=entity.canonical_form,
                     type=str(entity.type),
                     target_form=decision.target_form if decision is not None else None,
@@ -500,6 +546,10 @@ async def get_bible_series(
                 )
             )
 
+    total_entries = len(entries)
+    page = entries[offset : offset + limit]
+    truncated = offset + len(page) < total_entries
+    origin_ids = {entry.origin_work_id for entry in page if entry.origin_work_id is not None}
     origin_titles: dict[str, str] = {}
     if origin_ids:
         origin_rows = (
@@ -508,14 +558,13 @@ async def get_bible_series(
             )
         ).all()
         origin_titles = {str(origin_work_id): str(title) for origin_work_id, title in origin_rows}
-    for entry in entries:
+    for entry in page:
         if entry.origin_work_id is not None:
             entry.origin_work_title = origin_titles.get(entry.origin_work_id)
 
     works: list[SeriesBibleWorkOut] = []
     for wid in ordered_ids:
         row = works_by_id[wid]
-        bible = bibles.get(wid)
         chapter_status = statuses.get(wid, {})
         works.append(
             SeriesBibleWorkOut(
@@ -525,7 +574,7 @@ async def get_bible_series(
                 target_language=row.target_language,
                 chapter_count=sum(chapter_status.values()),
                 chapter_status=chapter_status,
-                bible_version=(bible.version or None) if bible is not None else None,
+                bible_version=bible_versions.get(wid),
                 archived_at=row.archived_at,
                 inherited_decisions=counts[wid]["inherited"],
                 local_decisions=counts[wid]["local"],
@@ -537,7 +586,7 @@ async def get_bible_series(
         series_key=min(ordered_ids) if ordered_ids else work_id,
         focus_work_id=work_id,
         works=works,
-        entries=entries,
+        entries=page,
         relations=[
             SeriesBibleRelationOut(
                 work_id=edge.work_id,
@@ -546,6 +595,10 @@ async def get_bible_series(
             )
             for edge in graph.edges
         ],
+        total_entries=total_entries,
+        limit=limit,
+        offset=offset,
+        truncated=truncated,
     )
 
 
