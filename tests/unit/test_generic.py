@@ -233,6 +233,18 @@ def test_target_language_id_with_real_lingua() -> None:
         gen._lingua_built.cache_clear()
 
 
+def test_generic_thresholds_keep_lingua_off_by_default() -> None:
+    """Promotion is conditional: the default flag stays off (no behavior change)."""
+    assert gen.GenericThresholds().lingua_enabled is False
+    w = _window(_seg("s1", "Bonjour tout le monde, comment allez-vous aujourd'hui ?"))
+    checks = gen.run_generic_checks(
+        w, {"s1": "Bonjour a tous, comment allez-vous aujourd'hui ?"}, "fr", "fr"
+    )
+    language = next(c for c in checks if c.name == "target_language_id")
+    assert language.passed
+    assert language.details is not None and "inactif" in language.details
+
+
 def test_encoding_detects_mojibake() -> None:
     w = _window(_seg("s1", "Texte source suffisamment long pour être jugé."))
     assert gen.check_encoding(w, {"s1": "Texte propre, sans mojibake ici."}).passed

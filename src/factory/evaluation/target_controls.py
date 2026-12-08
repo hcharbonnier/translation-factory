@@ -32,6 +32,23 @@ Decision rule, pre-registered here before the measurement:
 - ``needs_more_data`` when the control is inactive or the sample is too small
   or too uncertain to decide.
 
+Measurement result (2026-12-08, read-only):
+
+- Combined corpus: 1010 negatives, 934/935 fabricated positives (wpilot
+  zh->fr 990 published segments plus example zh->en 20 paired chapters).
+- ``target_script``: 0 FP / 0 FN; Wilson 95 % upper bounds 0.38 % / 0.41 %.
+- ``target_language_id``: 1 FP / 0 FN; the single FP is the French interjection
+  ``wpilot.c0012.p00001`` detected as Catalan; Wilson 95 % bounds
+  [0.017 %, 0.56 %] / [0 %, 0.41 %]. A chapter-cluster bootstrap sensitivity
+  gives [0 %, 0.33 %] / [0 %, 0 %], so the low rate survives the clustering.
+- Both controls meet the promotion rule. ``target_script`` is already
+  ``blocking`` (objective, plan 2.2) and is not demoted. Promoting
+  ``target_language_id`` to ``blocking`` when active is recommended, but this
+  measurement unit's mandate is read-only on check severity: the severity is
+  deliberately left ``warning`` and the promotion is left to an authorized
+  operator/unit. Off-by-default behavior (``generic_lingua_enabled=False``) is
+  preserved.
+
 No LLM call, no database, no pipeline mutation: the measurement is read-only.
 """
 
@@ -244,6 +261,7 @@ def _recommend(
     counts: _Counts,
     *,
     active: bool,
+    witness_measured: bool,
     witness_ok: bool,
     fp_ci: tuple[float, float] | None,
     fn_ci: tuple[float, float] | None,
@@ -254,6 +272,8 @@ def _recommend(
         return "needs_more_data", f"only {counts.negatives} negatives (min {MIN_MEASURABLE})"
     if counts.positives < MIN_MEASURABLE:
         return "needs_more_data", f"only {counts.positives} positives (min {MIN_MEASURABLE})"
+    if not witness_measured:
+        return "needs_more_data", "no witness for the target language"
     if not witness_ok:
         return "keep_warning", "witness flagged"
     fp_rate = counts.fp / counts.negatives
@@ -338,8 +358,11 @@ def measure_target_controls(
                     counts["target_language_id"].fn_samples.append(record_id)
 
     witness_target = _WITNESS_TARGETS.get(target_primary)
-    witness_ok = True
+    witness_measured = witness_target is not None
     if witness_target is None:
+        # No witness means the short proper-noun case was not exercised: never
+        # a vacuous pass, the report must stay at needs_more_data.
+        witness_ok = False
         witness_note = f"no witness for target {target_language!r}"
     else:
         witness_window = _window(0, _WITNESS_SOURCE)
@@ -367,6 +390,7 @@ def measure_target_controls(
         recommendation, reason = _recommend(
             item,
             active=active[name],
+            witness_measured=witness_measured,
             witness_ok=witness_ok,
             fp_ci=fp_ci,
             fn_ci=fn_ci,
@@ -428,6 +452,9 @@ def combine_reports(
             target.fp_samples.extend(measurement.fp_sample)
             target.fn_samples.extend(measurement.fn_sample)
     witness_ok = all(report.witness_ok for report in items)
+    witness_measured = all(
+        "no witness" not in report.witness_note for report in items
+    )
     controls: dict[str, ControlMeasurement] = {}
     for name in names:
         item = pooled[name]
@@ -437,6 +464,7 @@ def combine_reports(
         recommendation, reason = _recommend(
             item,
             active=active,
+            witness_measured=witness_measured,
             witness_ok=witness_ok,
             fp_ci=fp_ci,
             fn_ci=fn_ci,

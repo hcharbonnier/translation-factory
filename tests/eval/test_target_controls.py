@@ -57,6 +57,7 @@ class _FakeLanguage:
     ENGLISH = types.SimpleNamespace(name="ENGLISH")
     GERMAN = types.SimpleNamespace(name="GERMAN")
     CHINESE = types.SimpleNamespace(name="CHINESE")
+    CATALAN = types.SimpleNamespace(name="CATALAN")
 
 
 class _FakeConfidence:
@@ -67,6 +68,10 @@ class _FakeConfidence:
 
 class _FakeDetector:
     def compute_language_confidence_values(self, text: str) -> list[_FakeConfidence]:
+        if "Aie" in text or "Aïe" in text:
+            return [_FakeConfidence(_FakeLanguage.CATALAN, 0.99)]
+        if any("\u4e00" <= char <= "\u9fff" for char in text):
+            return [_FakeConfidence(_FakeLanguage.CHINESE, 0.99)]
         if text.startswith("French"):
             return [_FakeConfidence(_FakeLanguage.FRENCH, 0.99)]
         if text.startswith("English"):
@@ -87,14 +92,18 @@ class _FakeBuilder:
         return _FakeDetector()
 
 
-@pytest.fixture
-def fake_lingua(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Inject a stub lingua module so CI never needs the optional package."""
+def _inject_fake_lingua(monkeypatch: pytest.MonkeyPatch) -> None:
     module = types.ModuleType("lingua")
     module.Language = _FakeLanguage
     module.LanguageDetectorBuilder = _FakeBuilder
     monkeypatch.setitem(sys.modules, "lingua", module)
     generic._lingua_built.cache_clear()
+
+
+@pytest.fixture
+def fake_lingua(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Inject a stub lingua module so CI never needs the optional package."""
+    _inject_fake_lingua(monkeypatch)
     yield
     generic._lingua_built.cache_clear()
 
@@ -254,6 +263,75 @@ def test_combine_reports_pools_counts(no_lingua: None) -> None:
     assert script.fp == 0
     assert script.fn == 0
     assert script.recommendation == "promote_blocking"
+
+
+def test_missing_witness_needs_more_data(fake_lingua: None) -> None:
+    """No pinned witness means the short proper-noun case is unexercised: never
+    a vacuous promotion."""
+    records = [
+        (
+            f"seg.{i:04d}",
+            _zh_source(i),
+            f"German target segment number {i} long enough to detect.",
+        )
+        for i in range(80)
+    ]
+    report = measure_target_controls(
+        records, target_language="de", source_language="zh"
+    )
+    assert report.witness_ok is False
+    assert "no witness" in report.witness_note
+    assert report.controls["target_script"].recommendation == "needs_more_data"
+    assert (
+        report.controls["target_language_id"].recommendation == "needs_more_data"
+    )
+
+
+def test_interjection_false_positive_is_surfaced(fake_lingua: None) -> None:
+    """The known wpilot.c0012.p00001 interjection FP stays visible in the sample;
+    it does not hide the promotion (1/80 is far under the 5 % point bound)."""
+    records = [
+        (
+            f"seg.{i:04d}",
+            f"Chinese source segment number {i} long enough to detect.",
+            f"French target segment number {i} long enough to detect.",
+        )
+        for i in range(80)
+    ]
+    records[12] = (
+        "wpilot.c0012.p00001",
+        records[12][1],
+        "« Aïe, aïe, aïe, aïe, aïe ! »",
+    )
+    report = measure_target_controls(
+        records, target_language="fr", source_language="zh"
+    )
+    language = report.controls["target_language_id"]
+    assert language.fp == 1
+    assert language.fp_sample == ("wpilot.c0012.p00001",)
+    assert language.recommendation == "promote_blocking"
+
+
+def test_target_script_unaffected_by_lingua_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The target_script measurement and severity do not depend on lingua."""
+    records = _zh_en_records(80)
+    monkeypatch.setitem(sys.modules, "lingua", None)
+    generic._lingua_built.cache_clear()
+    inactive = measure_target_controls(
+        records, target_language="en", source_language="zh"
+    )
+    _inject_fake_lingua(monkeypatch)
+    active = measure_target_controls(
+        records, target_language="en", source_language="zh"
+    )
+    assert (
+        inactive.controls["target_script"].to_dict()
+        == active.controls["target_script"].to_dict()
+    )
+    assert active.controls["target_script"].severity == "blocking"
+    generic._lingua_built.cache_clear()
 
 
 def test_cli_jsonl_end_to_end(tmp_path: Path) -> None:
