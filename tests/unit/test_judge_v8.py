@@ -306,6 +306,244 @@ def test_cost_guard_stops_at_80_percent_and_refuses_at_cap() -> None:
     assert overrun.blocked_reason == "budget_cap"
 
 
+def test_cost_guard_enforces_v81_cap_not_v8_default() -> None:
+    guard = jv8.CostGuard(cap_usd=5.0, stop_fraction=0.80)
+    assert guard.stop_at_usd == pytest.approx(4.0)
+    guard.spent_usd = 3.99
+    assert guard.try_reserve(0.02)
+    guard.settle(0.02, 0.02)
+    assert guard.spent_usd == pytest.approx(4.01)
+    assert guard.blocked_reason == "budget_80_percent"
+    assert not guard.try_reserve(0.01)
+
+    hard = jv8.CostGuard(cap_usd=5.0, stop_fraction=1.0)
+    hard.spent_usd = 4.99
+    assert not hard.try_reserve(0.02)
+    assert hard.blocked_reason == "budget_cap"
+
+
+class _RetryCost:
+    def __init__(self, *, first_cost: float = 1.0, second_cost: float = 1.0):
+        self.first_cost = first_cost
+        self.second_cost = second_cost
+        self.calls = 0
+
+    async def call(self, payload: dict) -> jv8.CallResult:
+        self.calls += 1
+        if self.calls == 1:
+            return jv8.CallResult(
+                status="error",
+                error="invalid JSON",
+                invalid_output=True,
+                cost_usd=self.first_cost,
+            )
+        ids = payload["prompt_segment_ids"]
+        return jv8.CallResult(
+            status="ok",
+            parsed={
+                "issues": [],
+                "confidence": 0.8,
+                "segment_acceptance": [
+                    {"segment_id": segment_id, "accept_probability": 0.5} for segment_id in ids
+                ],
+            },
+            cost_usd=self.second_cost,
+        )
+
+
+def test_cost_guard_counts_every_retry_attempt() -> None:
+    client = _RetryCost()
+    guard = jv8.CostGuard(cap_usd=5.0, stop_fraction=1.0)
+    summary = asyncio.run(
+        jv8.execute_payloads([_one_payload()], client, guard, concurrency=1)
+    )
+    assert client.calls == 2
+    assert summary["spent_usd"] == pytest.approx(2.0)
+    assert summary["rows"][0]["attempts"] == 2
+    assert guard.spent_usd == pytest.approx(2.0)
+
+
+def test_cost_guard_refuses_retry_at_hard_cap() -> None:
+    client = _RetryCost()
+    guard = jv8.CostGuard(cap_usd=1.0, stop_fraction=1.0)
+    summary = asyncio.run(
+        jv8.execute_payloads([_one_payload()], client, guard, concurrency=1)
+    )
+    assert client.calls == 1
+    assert summary["spent_usd"] == pytest.approx(1.0)
+    assert guard.blocked_reason == "budget_cap"
+
+
+class _FallbackCost:
+    async def call(self, payload: dict) -> jv8.CallResult:
+        ids = payload["prompt_segment_ids"]
+        return jv8.CallResult(
+            status="ok",
+            parsed={
+                "issues": [],
+                "confidence": 0.8,
+                "segment_acceptance": [
+                    {"segment_id": segment_id, "accept_probability": 0.5} for segment_id in ids
+                ],
+            },
+            cost_usd=2.0,
+            model="fallback/model",
+        )
+
+
+def test_cost_guard_counts_fallback_model_cost() -> None:
+    guard = jv8.CostGuard(cap_usd=5.0, stop_fraction=1.0)
+    summary = asyncio.run(
+        jv8.execute_payloads([_one_payload()], _FallbackCost(), guard, concurrency=1)
+    )
+    assert summary["spent_usd"] == pytest.approx(2.0)
+    assert summary["rows"][0]["model"] == "fallback/model"
+    assert guard.spent_usd == pytest.approx(2.0)
+
+
+def test_response_model_and_fallback_pricing(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert jv8.response_model({"model": "fallback/x"}, jv8.MODEL) == "fallback/x"
+    assert jv8.response_model({}, jv8.MODEL) == jv8.MODEL
+    monkeypatch.setattr(
+        jv8,
+        "_sdk_model_cost",
+        lambda model, input_tokens, output_tokens, cached_tokens: (
+            3.0 if model == "fallback/x" else 0.0
+        ),
+    )
+    assert jv8.resolve_cost(
+        {},
+        model="fallback/x",
+        input_tokens=1,
+        output_tokens=1,
+        cached_tokens=0,
+    ) == pytest.approx(3.0)
+
+
+def test_default_budget_is_v81_cap() -> None:
+    budget = jv8.resolve_budget(
+        protocol_path=None,
+        judge_cap_usd=None,
+        stop_fraction=None,
+    )
+    assert budget.judge_cap_usd == 5.0
+    assert budget.stop_fraction == pytest.approx(0.8)
+    assert budget.stop_at_usd == pytest.approx(4.0)
+    assert budget.source == "default"
+
+
+def test_protocol_budget_is_parsed_from_v81_and_v8(tmp_path: Path) -> None:
+    v81 = tmp_path / "v81.md"
+    v81.write_text(
+        "- Plafond dur : **5 USD**. Arret a **80 % = 4 USD** ; au-dela, arret.\n",
+        encoding="utf-8",
+    )
+    budget = jv8.parse_protocol_budget(v81)
+    assert budget is not None
+    assert budget.judge_cap_usd == 5.0
+    assert budget.stop_fraction == pytest.approx(0.8)
+    assert budget.stop_at_usd == pytest.approx(4.0)
+    assert budget.source == "protocol"
+
+    v8 = tmp_path / "v8.md"
+    v8.write_text(
+        "- Plafond de la phase juge : **25 USD**. Plafond du second annotateur :\n"
+        "  **5 USD**. Plafond dur total : **30 USD**.\n",
+        encoding="utf-8",
+    )
+    budget = jv8.parse_protocol_budget(v8)
+    assert budget is not None
+    assert budget.judge_cap_usd == 25.0
+    assert budget.stop_fraction == pytest.approx(0.8)
+
+
+def test_run_budget_never_loosens_protocol_cap(tmp_path: Path) -> None:
+    protocol = tmp_path / "v81.md"
+    protocol.write_text(
+        "- Plafond dur : **5 USD**. Arret a **80 % = 4 USD** ; au-dela, arret.\n",
+        encoding="utf-8",
+    )
+    manifest = {"budget": {"judge_cap_usd": 25.0, "stop_fraction": 0.8}}
+    budget = jv8.resolve_run_budget(
+        manifest,
+        protocol_path=protocol,
+        judge_cap_usd=None,
+        stop_fraction=None,
+    )
+    assert budget.judge_cap_usd == 5.0
+    assert budget.stop_at_usd == pytest.approx(4.0)
+    assert budget.source == "protocol"
+    with pytest.raises(jv8.JudgeV8Error, match="protocol cap"):
+        jv8.resolve_run_budget(
+            manifest,
+            protocol_path=protocol,
+            judge_cap_usd=25.0,
+            stop_fraction=None,
+        )
+    with pytest.raises(jv8.JudgeV8Error, match="stop fraction"):
+        jv8.resolve_run_budget(
+            manifest,
+            protocol_path=protocol,
+            judge_cap_usd=None,
+            stop_fraction=1.0,
+        )
+
+
+def test_repair_run_budget_reads_repair_protocol(tmp_path: Path) -> None:
+    protocol = tmp_path / "v81.md"
+    protocol.write_text(
+        "- Plafond dur : **5 USD**. Arret a **80 % = 4 USD** ; au-dela, arret.\n",
+        encoding="utf-8",
+    )
+    repair_dir = tmp_path / "repair"
+    run_dir = repair_dir / "run"
+    run_dir.mkdir(parents=True)
+    (repair_dir / "repair_manifest.json").write_text(
+        json.dumps({"repair_protocol_path": str(protocol)}),
+        encoding="utf-8",
+    )
+    assert jv8.repair_budget_protocol(run_dir) == protocol
+    assert jv8.repair_budget_protocol(tmp_path / "missing") is None
+
+    manifest = {"budget": {"judge_cap_usd": 25.0, "stop_fraction": 0.8}}
+    budget = jv8.resolve_run_budget(
+        manifest,
+        protocol_path=jv8.repair_budget_protocol(run_dir),
+        judge_cap_usd=None,
+        stop_fraction=None,
+    )
+    assert budget.judge_cap_usd == 5.0
+    assert budget.stop_at_usd == pytest.approx(4.0)
+
+
+def test_prepare_freezes_protocol_budget(tmp_path: Path) -> None:
+    spec = _spec(tmp_path)
+    protocol = tmp_path / "v81.md"
+    protocol.write_text(
+        "- Plafond dur : **5 USD**. Arret a **80 % = 4 USD** ; au-dela, arret.\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out-v81"
+    manifest = jv8.prepare(
+        v7_dir=FIXTURES,
+        enriched_dir=FIXTURES,
+        out_dir=out,
+        protocol_path=protocol,
+        spec_path=spec,
+        seeds=SEEDS,
+    )
+    assert manifest["budget"]["judge_cap_usd"] == 5.0
+    assert manifest["budget"]["stop_fraction"] == pytest.approx(0.8)
+    assert manifest["budget"]["stop_at_usd"] == pytest.approx(4.0)
+    assert manifest["budget"]["source"] == "protocol"
+    with pytest.raises(jv8.JudgeV8Error, match="stop fraction"):
+        jv8.resolve_budget(
+            protocol_path=protocol,
+            judge_cap_usd=None,
+            stop_fraction=1.0,
+        )
+
+
 def test_second_annotator_trigger() -> None:
     near = jv8.second_annotator_trigger(
         _analysis("test", kappa=0.4, ece=0.095, bss=0.1, low=0.05),
@@ -484,6 +722,8 @@ def test_prepare_dry_run_and_score_fixture(tmp_path: Path, monkeypatch: pytest.M
     assert manifest["calls"] == 48
     report = jv8.run_dry(out_dir=out, payloads=payloads, manifest=manifest)
     assert report["network_calls"] == 0
+    assert report["judge_cap_usd"] == 5.0
+    assert report["stop_at_usd"] == pytest.approx(4.0)
     assert report["metric_self_check"]["ok"]
     assert report["schema_has_segment_acceptance"]
 

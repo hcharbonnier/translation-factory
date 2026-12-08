@@ -59,7 +59,10 @@ PROTOCOL_COMMIT_FULL = "3ec03a0a79f6be49d6da0c9577e9e09b475ae601"
 PRICE_INPUT = 0.05 / 1_000_000
 PRICE_OUTPUT = 0.90 / 1_000_000
 OUTPUT_ESTIMATE_TOKENS = 22001
-JUDGE_CAP_USD = 25.0
+# Safe fallback when a protocol declares no budget: the current v8.1
+# preregistration caps the judge at 5 USD (stop at 4 USD). The v8 protocol's
+# 25 USD cap is read from its document, never assumed from this constant.
+JUDGE_CAP_USD = 5.0
 SECOND_ANNOTATOR_CAP_USD = 5.0
 BUDGET_STOP_FRACTION = 0.80
 
@@ -2047,12 +2050,200 @@ def projected_call_cost(payload: Mapping[str, Any]) -> float:
     return estimate_cost(input_upper, MAX_TOKENS)
 
 
+_PROTOCOL_CAP_RE = re.compile(
+    r"plafond[^\n:]*:\s*\*\*\s*(?:environ\s*)?([0-9]+(?:[.,][0-9]+)?)\s*USD\s*\*\*",
+    re.IGNORECASE,
+)
+_PROTOCOL_STOP_RE = re.compile(
+    r"arret\s+a\s*\*\*\s*([0-9]+(?:[.,][0-9]+)?)\s*%",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class Budget:
+    """Effective judge budget, bound to the preregistered protocol."""
+
+    judge_cap_usd: float
+    stop_fraction: float
+    second_annotator_cap_usd: float = SECOND_ANNOTATOR_CAP_USD
+    source: str = "default"
+
+    @property
+    def stop_at_usd(self) -> float:
+        return self.judge_cap_usd * self.stop_fraction
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "judge_cap_usd": self.judge_cap_usd,
+            "stop_fraction": self.stop_fraction,
+            "second_annotator_cap_usd": self.second_annotator_cap_usd,
+            "stop_at_usd": round(self.stop_at_usd, 8),
+            "source": self.source,
+        }
+
+
+def validate_budget(cap_usd: float, stop_fraction: float) -> None:
+    if not math.isfinite(cap_usd) or cap_usd <= 0:
+        raise JudgeV8Error("judge cap must be a positive finite amount")
+    if not math.isfinite(stop_fraction) or not 0 < stop_fraction <= 1:
+        raise JudgeV8Error("budget stop fraction must be in (0, 1]")
+
+
+def parse_protocol_budget(path: Path | None) -> Budget | None:
+    """Read the hard cap and 80% checkpoint declared by the protocol document.
+
+    The preregistration is the source of truth for the cap: the harness must
+    never enforce a budget that the protocol did not freeze. Both the v8
+    ("Plafond de la phase juge : **25 USD**") and v8.1 ("Plafond dur :
+    **5 USD**. Arret a **80 % = 4 USD**") wordings are recognised.
+    """
+    if path is None or not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8")
+    cap_match = _PROTOCOL_CAP_RE.search(text)
+    if cap_match is None:
+        return None
+    cap_usd = float(cap_match.group(1).replace(",", "."))
+    stop_match = _PROTOCOL_STOP_RE.search(text)
+    stop_fraction = (
+        float(stop_match.group(1).replace(",", ".")) / 100.0
+        if stop_match is not None
+        else BUDGET_STOP_FRACTION
+    )
+    validate_budget(cap_usd, stop_fraction)
+    return Budget(cap_usd, stop_fraction, source="protocol")
+
+
+def resolve_budget(
+    *,
+    protocol_path: Path | None,
+    judge_cap_usd: float | None,
+    stop_fraction: float | None,
+) -> Budget:
+    """Budget frozen at prepare time: CLI override, else protocol, else v8 default."""
+    protocol_budget = parse_protocol_budget(protocol_path)
+    cap_usd = judge_cap_usd
+    if cap_usd is None:
+        cap_usd = protocol_budget.judge_cap_usd if protocol_budget else JUDGE_CAP_USD
+    fraction = stop_fraction
+    if fraction is None:
+        fraction = protocol_budget.stop_fraction if protocol_budget else BUDGET_STOP_FRACTION
+    validate_budget(cap_usd, fraction)
+    if protocol_budget is not None and cap_usd > protocol_budget.judge_cap_usd + 1e-9:
+        raise JudgeV8Error(
+            f"judge cap {cap_usd} exceeds the protocol cap {protocol_budget.judge_cap_usd}"
+        )
+    if protocol_budget is not None and fraction > protocol_budget.stop_fraction + 1e-9:
+        raise JudgeV8Error(
+            f"stop fraction {fraction} loosens the protocol checkpoint "
+            f"{protocol_budget.stop_fraction}"
+        )
+    source = "cli" if judge_cap_usd is not None or stop_fraction is not None else (
+        "protocol" if protocol_budget is not None else "default"
+    )
+    return Budget(cap_usd, fraction, source=source)
+
+
+def budget_from_manifest(manifest: Mapping[str, Any]) -> Budget | None:
+    raw = manifest.get("budget")
+    if not isinstance(raw, Mapping):
+        return None
+    cap_usd = _as_float(raw.get("judge_cap_usd"))
+    stop_fraction = _as_float(raw.get("stop_fraction"))
+    if cap_usd is None or stop_fraction is None:
+        raise JudgeV8Error("manifest budget is missing judge_cap_usd or stop_fraction")
+    validate_budget(cap_usd, stop_fraction)
+    second = _as_float(raw.get("second_annotator_cap_usd"))
+    return Budget(
+        cap_usd,
+        stop_fraction,
+        second_annotator_cap_usd=(
+            second if second is not None and second > 0 else SECOND_ANNOTATOR_CAP_USD
+        ),
+        source=str(raw.get("source") or "manifest"),
+    )
+
+
+def resolve_run_budget(
+    manifest: Mapping[str, Any],
+    *,
+    protocol_path: Path | None,
+    judge_cap_usd: float | None,
+    stop_fraction: float | None,
+) -> Budget:
+    """Budget used by ``run``: never looser than the prepared or protocol cap."""
+    prepared = budget_from_manifest(manifest)
+    protocol_budget = parse_protocol_budget(protocol_path)
+    caps = [b.judge_cap_usd for b in (prepared, protocol_budget) if b is not None]
+    stops = [b.stop_fraction for b in (prepared, protocol_budget) if b is not None]
+    if not caps and judge_cap_usd is None:
+        raise JudgeV8Error(
+            "manifest has no budget; re-prepare or pass --judge-cap-usd explicitly"
+        )
+    cap_usd = min(caps) if caps else JUDGE_CAP_USD
+    fraction = min(stops) if stops else BUDGET_STOP_FRACTION
+    source = "prepared"
+    if protocol_budget is not None and protocol_budget.judge_cap_usd <= cap_usd + 1e-9:
+        source = "protocol"
+    if judge_cap_usd is not None:
+        cap_usd = judge_cap_usd
+        source = "cli"
+    if stop_fraction is not None:
+        if stops and stop_fraction > min(stops) + 1e-9:
+            raise JudgeV8Error(
+                f"run stop fraction {stop_fraction} loosens the prepared/protocol checkpoint "
+                f"{min(stops)}"
+            )
+        fraction = stop_fraction
+        source = "cli"
+    validate_budget(cap_usd, fraction)
+    if prepared is not None and cap_usd > prepared.judge_cap_usd + 1e-9:
+        raise JudgeV8Error(
+            f"run cap {cap_usd} exceeds the prepared cap {prepared.judge_cap_usd}"
+        )
+    if protocol_budget is not None and cap_usd > protocol_budget.judge_cap_usd + 1e-9:
+        raise JudgeV8Error(
+            f"run cap {cap_usd} exceeds the protocol cap {protocol_budget.judge_cap_usd}"
+        )
+    return Budget(
+        cap_usd,
+        fraction,
+        second_annotator_cap_usd=(
+            prepared.second_annotator_cap_usd if prepared else SECOND_ANNOTATOR_CAP_USD
+        ),
+        source=source,
+    )
+
+
+def repair_budget_protocol(out_dir: Path) -> Path | None:
+    """Protocol that caps a repaired run, read from its repair manifest.
+
+    A v8.1 repair reuses the v8 prepared manifest (25 USD), so the repair
+    manifest is the only durable record of the tighter preregistered cap.
+    """
+    for candidate in (out_dir / "repair_manifest.json", out_dir.parent / "repair_manifest.json"):
+        if not candidate.exists():
+            continue
+        data = read_json(candidate)
+        raw = data.get("repair_protocol_path") if isinstance(data, Mapping) else None
+        if not isinstance(raw, str) or not raw:
+            raise JudgeV8Error(
+                f"{candidate}: repair protocol path missing; refusing to infer a budget"
+            )
+        path = Path(raw)
+        return path if path.is_absolute() else _repo_root() / path
+    return None
+
+
 class CostGuard:
     """Reserve-before-call guard: hard cap is never exceeded, 80% stops the run."""
 
     def __init__(self, cap_usd: float = JUDGE_CAP_USD, stop_fraction: float = BUDGET_STOP_FRACTION):
-        if cap_usd <= 0:
+        if not math.isfinite(cap_usd) or cap_usd <= 0:
             raise ValueError("cap must be positive")
+        if not math.isfinite(stop_fraction) or not 0 < stop_fraction <= 1:
+            raise ValueError("stop fraction must be in (0, 1]")
         self.cap_usd = cap_usd
         self.stop_fraction = stop_fraction
         self.spent_usd = 0.0
@@ -2109,6 +2300,7 @@ class CallResult:
     latency_ms: int = 0
     attempts: int = 1
     finish_reason: str = ""
+    model: str = ""
     error: str | None = None
     invalid_output: bool = False
     truncated: bool = False
@@ -2171,6 +2363,11 @@ class JudgeClient(Protocol):
     async def call(self, payload: Mapping[str, Any]) -> CallResult: ...
 
 
+def response_model(data: Mapping[str, Any], requested: str) -> str:
+    """Model that actually served the response; a fallback must be priced as itself."""
+    return _as_str(data.get("model")) or requested
+
+
 class HttpJudgeClient:
     """One HTTP attempt per call; retries and splitting are owned by the runner."""
 
@@ -2218,6 +2415,7 @@ class HttpJudgeClient:
             data = response.json()
             choice = data["choices"][0]
             content = choice["message"]["content"]
+            served_model = response_model(data, self.model)
             usage = data.get("usage") or {}
             input_tokens = int(usage.get("prompt_tokens") or 0)
             output_tokens = int(usage.get("completion_tokens") or 0)
@@ -2225,7 +2423,7 @@ class HttpJudgeClient:
             try:
                 cost = resolve_cost(
                     usage,
-                    model=self.model,
+                    model=served_model,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     cached_tokens=cached_tokens,
@@ -2240,6 +2438,7 @@ class HttpJudgeClient:
                     cost_usd=None,
                     latency_ms=latency_ms,
                     finish_reason=str(choice.get("finish_reason") or ""),
+                    model=served_model,
                     error=f"untrusted cost: {exc}",
                 )
             finish_reason = str(choice.get("finish_reason") or "")
@@ -2256,6 +2455,7 @@ class HttpJudgeClient:
                     cost_usd=cost,
                     latency_ms=latency_ms,
                     finish_reason=finish_reason,
+                    model=served_model,
                     error=f"invalid JSON: {exc}",
                     invalid_output=True,
                     truncated=truncated,
@@ -2270,6 +2470,7 @@ class HttpJudgeClient:
                 cost_usd=cost,
                 latency_ms=latency_ms,
                 finish_reason=finish_reason,
+                model=served_model,
                 truncated=truncated,
             )
         except Exception as exc:  # noqa: BLE001 - audit runner records the failure
@@ -2322,7 +2523,7 @@ def _raw_row(
         "invalid_output": result.invalid_output,
         "truncated": result.truncated,
         "prompt_sha256": payload["prompt_sha256"],
-        "model": MODEL,
+        "model": result.model or MODEL,
         "seed": SEED,
         "created_at": utcnow(),
     }
@@ -2870,9 +3071,16 @@ def prepare(
     concurrency: int = CONCURRENCY,
     allow_concurrency_override: bool = False,
     harness_commit: str | None = None,
+    judge_cap_usd: float | None = None,
+    stop_fraction: float | None = None,
 ) -> dict[str, Any]:
     _assert_safe_out_dir(out_dir)
     validate_runtime_options(base_url, concurrency, allow_concurrency_override)
+    budget = resolve_budget(
+        protocol_path=protocol_path,
+        judge_cap_usd=judge_cap_usd,
+        stop_fraction=stop_fraction,
+    )
     spec = load_spec(spec_path)
     strict = bool(spec.get("frozen"))
     protocol_sha = verify_protocol(protocol_path, spec.get("protocol_sha256"), strict)
@@ -2965,9 +3173,7 @@ def prepare(
             "exclusion_max": EXCLUSION_MAX,
         },
         "budget": {
-            "judge_cap_usd": JUDGE_CAP_USD,
-            "stop_fraction": BUDGET_STOP_FRACTION,
-            "second_annotator_cap_usd": SECOND_ANNOTATOR_CAP_USD,
+            **budget.as_dict(),
             "cost_model": {
                 "input_usd_per_token": PRICE_INPUT,
                 "output_usd_per_token": PRICE_OUTPUT,
@@ -3039,9 +3245,13 @@ def run_dry(
     out_dir: Path,
     payloads: Sequence[Mapping[str, Any]],
     manifest: Mapping[str, Any],
+    budget: Budget | None = None,
 ) -> dict[str, Any]:
     _assert_safe_out_dir(out_dir)
     _verify_prepared(out_dir, manifest, payloads)
+    effective = budget or budget_from_manifest(manifest) or Budget(
+        JUDGE_CAP_USD, BUDGET_STOP_FRACTION, source="default"
+    )
     by_base: dict[str, set[int]] = defaultdict(set)
     for payload in payloads:
         by_base[str(payload["base_id"])].add(int(payload["pass_index"]))
@@ -3058,8 +3268,9 @@ def run_dry(
         "base_payloads": len(by_base),
         "passes_per_base": PASSES,
         "projected_worst_case_usd": round(projected, 6),
-        "judge_cap_usd": JUDGE_CAP_USD,
-        "stop_at_usd": JUDGE_CAP_USD * BUDGET_STOP_FRACTION,
+        "judge_cap_usd": effective.judge_cap_usd,
+        "stop_at_usd": round(effective.stop_at_usd, 6),
+        "budget_source": effective.source,
         "prompt_sha256": manifest.get("prompt_sha256"),
         "schema_has_segment_acceptance": "segment_acceptance"
         in json.dumps(build_schema()["json_schema"]["schema"]),
@@ -3753,6 +3964,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--key-file", type=Path, default=None)
     parser.add_argument("--concurrency", type=int, default=CONCURRENCY)
     parser.add_argument("--allow-concurrency-override", action="store_true")
+    parser.add_argument("--judge-cap-usd", type=float, default=None)
+    parser.add_argument("--budget-stop-fraction", type=float, default=None)
     parser.add_argument("--second-annotator", action="store_true")
     parser.add_argument("--second-annotator-model", default=None)
     parser.add_argument("--second-annotator-key-file", type=Path, default=None)
@@ -3776,6 +3989,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             concurrency=args.concurrency,
             allow_concurrency_override=args.allow_concurrency_override,
             harness_commit=args.harness_commit,
+            judge_cap_usd=args.judge_cap_usd,
+            stop_fraction=args.budget_stop_fraction,
         )
         print(json.dumps({"status": "prepared", "calls": manifest["calls"]}, indent=1))
         return 0
@@ -3790,6 +4005,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             concurrency=args.concurrency,
             allow_concurrency_override=args.allow_concurrency_override,
             harness_commit=args.harness_commit,
+            judge_cap_usd=args.judge_cap_usd,
+            stop_fraction=args.budget_stop_fraction,
         )
         payloads = read_jsonl(args.out / "payloads.jsonl")
         report = run_dry(out_dir=args.out, payloads=payloads, manifest=manifest)
@@ -3837,7 +4054,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not args.execute or args.dry_run:
             manifest = read_json(args.out / "manifest.json")
             payloads = read_jsonl(args.out / "payloads.jsonl")
-            report = run_dry(out_dir=args.out, payloads=payloads, manifest=manifest)
+            budget = resolve_run_budget(
+                manifest,
+                protocol_path=repair_budget_protocol(args.out) or args.protocol,
+                judge_cap_usd=args.judge_cap_usd,
+                stop_fraction=args.budget_stop_fraction,
+            )
+            report = run_dry(out_dir=args.out, payloads=payloads, manifest=manifest, budget=budget)
             print(json.dumps(report, indent=1))
             return 0 if report["metric_self_check"]["ok"] else 1
         if not args.confirm:
@@ -3851,6 +4074,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise JudgeV8Error("--execute refuses a non-frozen fixture spec")
         payloads = read_jsonl(args.out / "payloads.jsonl")
         _verify_prepared(args.out, manifest, payloads)
+        budget = resolve_run_budget(
+            manifest,
+            protocol_path=repair_budget_protocol(args.out) or args.protocol,
+            judge_cap_usd=args.judge_cap_usd,
+            stop_fraction=args.budget_stop_fraction,
+        )
         api_key = args.key_file.read_text(encoding="utf-8").strip()
         raw_path = args.out / "raw.jsonl"
         journal = RawJournal(raw_path)
@@ -3862,7 +4091,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if row.get("prompt_sha256") == manifest.get("prompt_sha256")
             ]
         )
-        guard = CostGuard()
+        guard = CostGuard(
+            cap_usd=budget.judge_cap_usd,
+            stop_fraction=budget.stop_fraction,
+        )
         guard.spent_usd = journal.spent_usd
         pending = pending_payloads(payloads, journal)
         client = HttpJudgeClient(api_key=api_key, base_url=args.base_url)
@@ -3900,6 +4132,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
         manifest["run"]["guard_spent_usd"] = summary["spent_usd"]
         manifest["run"]["spent_usd"] = round(journal.spent_usd, 8)
+        manifest["run"]["budget"] = budget.as_dict()
         if summary["failed"]:
             manifest["status"] = "FAILED"
             manifest["verdict"] = "run_invalide"
