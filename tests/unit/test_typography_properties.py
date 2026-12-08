@@ -86,6 +86,10 @@ def test_inline_tag_regex_inventory_is_not_divergent() -> None:
 
     shared = deterministic_mod.INLINE_TAG_RE
     reimplanted = {dst for _src, dst in epub_mod._ALLOWED_TAGS}  # noqa: SLF001
+    # Every re-implanted token must be recognized by the shared regex (catches
+    # additions to _ALLOWED_TAGS); the candidate loop below also catches a regex
+    # that grows beyond the re-implanted inventory.
+    assert all(shared.fullmatch(token) is not None for token in reimplanted)
     candidates = {
         "<i>",
         "</i>",
