@@ -15,8 +15,10 @@ from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
     PREFIX_BUDGET_TOKENS,
     PRIOR_MIN_CHARS,
+    WORK_MIN_CHARS,
     Continuity,
     Window,
+    _block_style_guide,
     assemble_context,
 )
 from factory.languages import truncate_head
@@ -32,6 +34,7 @@ from factory.models.bible import (
 )
 from factory.models.ir import Segment, SegmentType, source_hash
 from factory.models.relations import RelationKind
+from factory.translation_policy import time_policy_block
 
 
 def _window(text: str = "texte sans entité", chapter_index: int = 2) -> Window:
@@ -257,6 +260,9 @@ def _prior_text(length: int) -> str:
 #: Guide de style qui sature le préfixe sans dépasser le budget après repli :
 #: ~3000 tokens de guide, résumés d'œuvre et de série encore à plein.
 _SATURATED_GUIDE = "voix posee " * 545
+#: Guide de style qui dépasse à lui seul le budget : force le dépassement
+#: résiduel documenté (guide jamais dégradé + planchers).
+_OVER_SATURATED_GUIDE = "voix posee " * 700
 
 
 @pytest.mark.parametrize("prior_len", [729, 1500, 3047])
@@ -285,6 +291,7 @@ def test_prior_summary_keeps_a_usable_minimum_under_saturated_prefix(
         assert len(ctx.prior_work_summary) >= PRIOR_MIN_CHARS
     # Le résumé d'œuvre cède **en premier**, et plus que le résumé de série.
     assert len(ctx.work_summary) < len(work)
+    assert len(ctx.work_summary) <= WORK_MIN_CHARS
     assert len(ctx.work_summary) <= len(ctx.prior_work_summary)
     # Ordre de dégradation explicite : les deux notes, l'œuvre avant la série.
     prefix = ctx.blocks[0]
@@ -301,21 +308,107 @@ def test_prior_summary_keeps_a_usable_minimum_under_saturated_prefix(
 
 
 def test_prior_summary_short_is_never_collapsed() -> None:
-    """Régression : un résumé de 729 caractères n'est plus réduit à 104 à 183."""
-    prior = _prior_text(729)
-    # Reproduction de l'ancien défaut : la coupe partagée à 200 caractères.
-    old = truncate_head(prior, 200)[0]
-    assert 0 < len(old) < 200, "l'ancien repli doit reproduire l'effondrement"
+    """Régression : un résumé de 729 caractères n'est plus réduit à 104 à 183.
 
+    Le scénario sature le guide **sans résumé d'œuvre** : sous la pré-fix, le
+    repli partagé atteint sa borne de 200 caractères et `truncate_head` laisse
+    165 caractères visibles. La pré-fix est émulée ci-dessous ; l'assertion
+    finale échouerait donc sur le code d'avant le correctif.
+    """
+    prior = _prior_text(729)
     bible = _bible(
         decisions=[],
-        guide_text=_SATURATED_GUIDE,
-        work_summary=_prior_text(2000),
+        guide_text=_OVER_SATURATED_GUIDE,
         prior_summary=prior,
     )
+    # Émulation exacte de l'ancien repli : budget disponible puis fenêtre 200.
+    budget_avail = PREFIX_BUDGET_TOKENS - estimate_tokens(
+        time_policy_block(None, "fr")
+    )
+    pre_fix_tokens = estimate_tokens(_block_style_guide(bible)) + estimate_tokens(
+        "== RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE ==\n" + prior
+    )
+    over = pre_fix_tokens - budget_avail
+    pre_fix_limit = max(WORK_MIN_CHARS, len(prior) - 3 * over)
+    assert pre_fix_limit == WORK_MIN_CHARS
+    old = truncate_head(prior, pre_fix_limit)[0]
+    assert 104 <= len(old) <= 183, "l'ancien repli doit reproduire l'effondrement"
+
     ctx = _assemble(bible)
-    # Sous le plancher, un résumé court est conservé **entier**.
+    # Sous le plancher, un résumé court est conservé **entier** (la pré-fix
+    # aurait rendu `old`, de longueur 165).
     assert ctx.prior_work_summary == prior
+
+
+def test_degradation_order_is_core_then_work_then_prior() -> None:
+    """Ordre explicite : noyau périphérique, puis œuvre, puis série."""
+    decisions = [
+        TermDecision(id=str(i), entity_id=f"e{i}", target_form=f"T{i}", version=1)
+        for i in range(1, 30)
+    ]
+    bible = _bible(
+        decisions=decisions,
+        guide_text=_OVER_SATURATED_GUIDE,
+        work_summary=_prior_text(2000),
+        prior_summary=_prior_text(3047),
+    )
+    prefix = _assemble(bible).blocks[0]
+    assert "noyau de bible réduit" in prefix
+    assert "résumé de l'œuvre tronqué" in prefix
+    assert "résumé de série tronqué" in prefix
+    assert (
+        prefix.index("noyau de bible réduit")
+        < prefix.index("résumé de l'œuvre tronqué")
+        < prefix.index("résumé de série tronqué")
+    )
+
+
+def test_prior_reservation_overage_is_bounded() -> None:
+    """Quand le guide seul dépasse le budget, le dépassement reste majoré.
+
+    Borne : tokens(guide) + plancher série + plancher œuvre + en-têtes, notes
+    et bloc horaire. Le résumé de série est plafonné, rien ne croît sans borne.
+    """
+    bible = _bible(
+        decisions=[],
+        guide_text=_OVER_SATURATED_GUIDE,
+        prior_summary=_prior_text(3047),
+    )
+    ctx = _assemble(bible)
+    assert len(ctx.prior_work_summary) >= PRIOR_MIN_CHARS
+    total = estimate_tokens(ctx.blocks[0])
+    assert total > PREFIX_BUDGET_TOKENS, "scénario volontairement sur-saturé"
+    bound = (
+        estimate_tokens(_OVER_SATURATED_GUIDE)
+        + PRIOR_MIN_CHARS // 2
+        + WORK_MIN_CHARS // 2
+        + 600
+    )
+    assert total <= bound
+
+
+def test_truncate_head_default_matches_min_chars_zero() -> None:
+    """`min_chars=0` (défaut) laisse tous les appelants existants identiques."""
+    cases = [
+        ("SENTINELLE. " + "milieu lointain. " * 400 + "Fin de l'arc.", 500),
+        ("A" * 1000, 200),
+        ("無。 " * 500, 100),
+        ("mot " * 1000, 50),
+    ]
+    for text, limit in cases:
+        assert truncate_head(text, limit) == truncate_head(text, limit, min_chars=0)
+        kept, removed = truncate_head(text, limit)
+        assert len(kept) <= limit
+        assert removed == len(text) - len(kept)
+
+
+def test_truncate_head_floor_bounds() -> None:
+    """Le repli dur ne dépasse pas `limit` et ne passe pas sous le plancher."""
+    text = "A" * 3000 + ". " + "B" * 990
+    for min_chars in (0, 50, 200, 1000):
+        kept, _ = truncate_head(text, 1000, min_chars=min_chars)
+        assert len(kept) <= 1000
+        assert len(kept) >= min(min_chars, 1000)
 
 
 def test_truncate_head_minimum_falls_back_to_a_hard_tail() -> None:

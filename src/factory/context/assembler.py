@@ -106,6 +106,10 @@ WORK_SUMMARY_CHARS = 2000
 #: supplémentaire, plafonné. Valeurs de départ pré-enregistrées, à calibrer.
 WORK_SUMMARY_CHARS_PER_ARC = 400
 WORK_SUMMARY_MAX_CHARS = 3200
+#: Plancher du résumé d'œuvre dans le repli partagé (caractères) : inchangé
+#: depuis la pré-fix. La coupe peut encore passer sous ce seuil après recalage
+#: sur une fin de phrase (aucun `min_chars` n'est imposé à l'œuvre).
+WORK_MIN_CHARS = 200
 #: Budget du résumé de série (œuvre de référence, lu à travers).
 PRIOR_SUMMARY_CHARS = 2000
 #: Plancher **utilisable** du résumé de série sous budget de préfixe (D-8,
@@ -844,6 +848,14 @@ def _build_prefix_parts(
     si le préfixe reste au-dessus du budget (réservation bornée par
     `PRIOR_SUMMARY_CHARS`). Chaque retrait est annoncé par une note : jamais de
     troncature silencieuse (A-8).
+
+    Borne du dépassement : si le guide de style (jamais dégradé) plus les
+    planchers dépasse encore le budget, le préfixe reste au-dessus. Le
+    dépassement est alors majoré par `tokens(guide) + plancher série
+    (PRIOR_MIN_CHARS) + plancher œuvre (WORK_MIN_CHARS) + en-têtes, notes et
+    blocs contraignants - PREFIX_BUDGET_TOKENS`. Le résumé de série est plafonné
+    à `PRIOR_SUMMARY_CHARS`, donc rien ne croît sans borne ; rapporté à la
+    pré-fix, la réservation ajoute au plus `PRIOR_MIN_CHARS` caractères.
     """
     style = _block_style_guide(bible)
     work_text = (
@@ -906,9 +918,11 @@ def _build_prefix_parts(
         text, parts = render()
     # 2. Puis les résumés : l'œuvre cède avant la série. Le résumé de série
     #    garde un plancher utilisable : une fois PRIOR_MIN_CHARS atteint, il ne
-    #    cède plus (le préfixe peut alors rester au-dessus du budget).
+    #    cède plus (le préfixe peut alors rester au-dessus du budget, voir la
+    #    borne documentée dans la docstring). Le résumé d'œuvre garde son
+    #    plancher historique WORK_MIN_CHARS.
     for _which in ("work", "prior"):
-        floor = PRIOR_MIN_CHARS if _which == "prior" else 200
+        floor = PRIOR_MIN_CHARS if _which == "prior" else WORK_MIN_CHARS
         while estimate_tokens(text) > budget_tokens:
             over = estimate_tokens(text) - budget_tokens
             source = work_text if _which == "work" else prior_text

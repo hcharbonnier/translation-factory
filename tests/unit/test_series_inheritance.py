@@ -12,9 +12,11 @@ continuité du chapitre 1, juge) et les deux empreintes (`context_hash` et
 
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import factory.context.assembler as assembler
 from factory.bible.inherit import (
     RelationError,
     declare_relation,
@@ -668,6 +670,22 @@ def test_prequel_without_prior_is_unaffected() -> None:
     ctx = _assembled(prequel)
     assert ctx.context_hash == _NO_PRIOR_CONTEXT_HASH
     assert ctx.scene_hash == _NO_PRIOR_SCENE_HASH
+
+
+def test_non_series_hashes_do_not_depend_on_prior_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preuve structurelle : le plancher série n'entre pas dans les empreintes
+    d'une œuvre sans résumé de série (aucune clé `prior_work`)."""
+    bible = _bible_with_prior()
+    bible.prior_summary = None
+    bible.prior_kind = None
+    monkeypatch.setattr(assembler, "PRIOR_MIN_CHARS", 0)
+    zero = _assembled(bible)
+    monkeypatch.setattr(assembler, "PRIOR_MIN_CHARS", 10_000)
+    high = _assembled(bible)
+    assert zero.context_hash == high.context_hash == _NO_PRIOR_CONTEXT_HASH
+    assert zero.scene_hash == high.scene_hash == _NO_PRIOR_SCENE_HASH
 
 
 def test_same_inputs_give_same_hashes() -> None:
