@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
+from factory.db.orm import Work as WorkRow
 from factory.languages import get_profile
 from factory.models.bible import Bible
 
@@ -134,10 +135,10 @@ async def build_glossary(session: AsyncSession, work_id: str) -> GlossaryExport:
     Read-only: the session is only used for SELECTs. Raises ``ValueError`` when
     the work does not exist.
     """
-    work = await persist.load_work(session, work_id)
+    work = await session.get(WorkRow, work_id)
     if work is None:
         raise ValueError(f"work not found: {work_id}")
-    bible = await persist.load_bible(session, work_id)
+    bible = await persist.load_bible_terms(session, work_id)
     entries = _entries_from_bible(bible) if bible is not None else ()
     return GlossaryExport(
         work_id=work.id,
