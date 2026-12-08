@@ -454,8 +454,8 @@ async def get_bible_series(
                 .group_by(ChapterRow.work_id, ChapterRow.status)
             )
         ).all()
-        for status_work_id, chapter_status, count in status_rows:
-            statuses.setdefault(str(status_work_id), {})[str(chapter_status)] = int(count)
+        for status_work_id, status_value, count in status_rows:
+            statuses.setdefault(str(status_work_id), {})[str(status_value)] = int(count)
 
     bibles = {wid: await persist.load_bible_terms(session, wid) for wid in ordered_ids}
     counts: dict[str, dict[str, int]] = {
