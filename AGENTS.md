@@ -8,17 +8,17 @@ Automatic translation pipeline for web-novels, from any source language to any t
 CLI / API
     │
     ▼
-Orchestrateur durable (Temporal)  ◄──►  Passerelle LLM (API OpenAI-compatible)
-    │                                      rôles : extracteur · traducteur · juge
-    ├─ 1. Ingestion → représentation intermédiaire segmentée (IDs stables)
-    ├─ 2. Pré-passe corpus → Bible v0 + guide de style
-    ├─ 3. Traduction par fenêtre (contexte assemblé automatiquement)
-    ├─ 4. QA déterministe + juge → réparation ciblée ou flag
-    ├─ 5. Audit de cohérence par arc → invalidation / re-traduction
-    └─ 6. Export EPUB + typographie déterministe par langue cible
+Durable orchestrator (Temporal)   ◄──►  LLM gateway (OpenAI-compatible API)
+    │                                      roles: extractor · translator · judge
+    ├─ 1. Ingestion → segmented intermediate representation (stable IDs)
+    ├─ 2. Corpus pre-pass → Bible v0 + style guide
+    ├─ 3. Translation per window (context assembled automatically)
+    ├─ 4. Deterministic QA + judge → targeted repair or flag
+    ├─ 5. Consistency audit per arc → invalidation / re-translation
+    └─ 6. EPUB export + deterministic typography per target language
     │
     ▼
-PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, logs LLM
+PostgreSQL (+ pgvector) = source of truth  ·   object storage: artifacts, LLM logs
 ```
 
 ## Documents
