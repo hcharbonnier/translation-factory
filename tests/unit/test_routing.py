@@ -355,6 +355,23 @@ def test_segment_statuses_minors_over_threshold_flag() -> None:
     assert statuses["s1"] == RoutingDecision.FLAGGED
 
 
+def test_blocking_failure_without_segments_never_repairs_the_whole_window() -> None:
+    """An unnamed blocking failure (no segment_ids) degrades to warning: no repair
+    target, so the bounded repair loop cannot touch or loop the whole window."""
+    failing = DeterministicCheck(
+        name="target_language_id",
+        passed=False,
+        severity=CheckSeverity.BLOCKING,
+        segment_ids=[],
+    )
+    assert routing.route([failing], None) == RoutingDecision.REPAIR
+    assert routing.repair_targets(["s1", "s2"], [], [failing]) == []
+    assert (
+        routing.repair_targets(["s1", "s2"], [], [failing], risk_segments=["s2"])
+        == ["s2"]
+    )
+
+
 def test_segment_statuses_named_suspect_flags_only_it() -> None:
     failing = DeterministicCheck(name="numbers", passed=False, segment_ids=["s2"])
     statuses = routing.segment_statuses(["s1", "s2"], [failing], None)

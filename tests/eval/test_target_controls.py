@@ -215,7 +215,7 @@ def test_target_language_id_promotes_with_fake_lingua(fake_lingua: None) -> None
     )
     language = report.controls["target_language_id"]
     assert language.active is True
-    assert language.severity == "warning"
+    assert language.severity == "blocking"
     assert language.negatives == 80
     assert language.fp == 0
     assert language.positives == 80
@@ -309,6 +309,7 @@ def test_interjection_false_positive_is_surfaced(fake_lingua: None) -> None:
     language = report.controls["target_language_id"]
     assert language.fp == 1
     assert language.fp_sample == ("wpilot.c0012.p00001",)
+    assert language.severity == "blocking"
     assert language.recommendation == "promote_blocking"
 
 

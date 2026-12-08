@@ -11,8 +11,10 @@ Contrôles transverses, sans paire de langues ni appel LLM (invariant 5) :
   majoritairement faux).
 - `target_language_id` — la traduction est dans la langue cible (identification
   `lingua`, **optionnelle derrière le drapeau** `generic_lingua_enabled`) →
-  `warning` tant que V-13 ne l'a pas mesurée (30/10 : `lingua` absent de
-  l'environnement de mesure — jamais de promotion sans données).
+  `warning` **quand il est inactif** (drapeau fermé par défaut, ou `lingua`
+  absent) ; `blocking` **quand il est actif** : promotion par la mesure V-13
+  combinée du 2026-12-08 (1 FP / 1010, 0 FN / 935, témoin sain ;
+  `docs/decisions/2026-12-08-target-language-id-blocking.md`).
 - `encoding` — mojibake (remplacement U+FFFD, contrôles C1, séquences
   UTF-8 lues en latin-1) → `blocking`.
 - `meta_text` — marqueurs d'auteur/éditeur (« Translator: », « Note du
@@ -23,8 +25,9 @@ Contrôles transverses, sans paire de langues ni appel LLM (invariant 5) :
 Graduation (B-6, plan §2.2) : un contrôle non calibré ne fait jamais réécrire
 du texte ; les `warning` signalent (verdict `flagged`) sans réparation.
 La promotion en `blocking` d'un contrôle `warning` exige un verdict de sonde
-`ok` **avec données** — `copy_of_source` l'a obtenu (V-13, 30/10),
-`target_language_id` pas encore. Les seuils (`GenericThresholds`) vivent dans
+`ok` **avec données** — `copy_of_source` l'a obtenu (V-13, 30/10) et
+`target_language_id` l'a obtenu le 2026-12-08 (mesure combinée, conditionnée
+à l'activation du contrôle : inactif, il reste `warning`). Les seuils (`GenericThresholds`) vivent dans
 `Settings` et sont **fixés avant mesure** (calibration B-8) — ce module reste
 pur : les valeurs lui sont passées.
 """
@@ -361,9 +364,11 @@ def check_target_language_id(
 
     Optionnel derrière le drapeau `enabled` et un **seuil de confiance** : sans
     `lingua` ni drapeau, le contrôle est **inerte et explicite** (jamais un faux
-    verdict) ; sous le seuil de confiance, le segment est indéterminé — jamais
-    signalé. Graduation (plan §2.2) : `warning` tant que la sonde `V-13` n'a
-    pas produit de verdict `ok` avec données.
+    verdict), et sa gravité reste `warning` (comportement par défaut inchangé) ;
+    sous le seuil de confiance, le segment est indéterminé — jamais signalé.
+    **Actif** (drapeau ouvert et `lingua` disponible), le contrôle est
+    `blocking` : un échec localisé déclenche la réparation déterministe ciblée
+    comme les autres contrôles bloquants (V-13 combiné, 2026-12-08).
     """
     inactive = DeterministicCheck(
         name="target_language_id",
@@ -382,6 +387,7 @@ def check_target_language_id(
     detector = _lingua_built()
     if detector is None:
         return inactive
+    active_severity = CheckSeverity.BLOCKING
     suspects: list[str] = []
     for seg_id, _source, target_text in _segments(window, translations):
         if len(_normalized(target_text)) < MIN_COMPARE_CHARS:
@@ -395,13 +401,13 @@ def check_target_language_id(
         if top.language.name != expected:
             suspects.append(seg_id)
     if not suspects:
-        return _check("target_language_id", True, severity=CheckSeverity.WARNING)
+        return _check("target_language_id", True, severity=active_severity)
     return _check(
         "target_language_id",
         False,
         f"{len(suspects)} segment(s) identifié(s) hors langue « {target.code} »",
         suspects,
-        severity=CheckSeverity.WARNING,
+        severity=active_severity,
     )
 
 
