@@ -20,8 +20,12 @@ haute parmi les statuts ``accepted`` / ``flagged`` (même règle que l'audit M4)
 
 from __future__ import annotations
 
+import os
+import tempfile
+import zipfile
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +54,9 @@ from factory.qa.metadata_checks import (
 )
 
 FINAL_STATUSES = ("accepted", "flagged")
+
+#: Horodatage EPUB fixe (OPF ``dcterms:modified`` + membres ZIP) : determinisme.
+EPUB_MTIME = datetime(1980, 1, 1)
 
 # Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -311,6 +318,47 @@ async def _no_final_translations_error(session: AsyncSession, work_id: str) -> V
     )
 
 
+def _write_deterministic_epub(path: Path) -> None:
+    """Reecrit le ZIP EPUB avec des metadonnees fixes (idempotence octet pour octet).
+
+    ``ebooklib`` horodate chaque membre avec l'heure courante et ecrit
+    ``dcterms:modified`` a la date du jour : deux exports successifs du meme IR
+    differeraient. On fige ``mtime`` a l'ecriture puis on normalise l'archive :
+    ``mimetype`` en premier et non compresse (exigence EPUB), autres membres
+    tries par nom, horodatage fixe et droits fixes. Le contenu des membres est
+    preserve tel quel.
+    """
+    with zipfile.ZipFile(path) as source:
+        members = [
+            (info.filename, source.read(info.filename)) for info in source.infolist()
+        ]
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.stem}.", suffix=".tmp", dir=path.parent
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with zipfile.ZipFile(
+            tmp_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9
+        ) as target:
+            ordered = sorted(members, key=lambda item: (item[0] != "mimetype", item[0]))
+            for name, data in ordered:
+                is_dir = name.endswith("/")
+                info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.create_system = 0
+                info.compress_type = (
+                    zipfile.ZIP_STORED
+                    if name == "mimetype" or is_dir
+                    else zipfile.ZIP_DEFLATED
+                )
+                info.external_attr = (0o755 if is_dir else 0o644) << 16
+                target.writestr(info, data)
+        tmp_path.replace(path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 async def build_epub(
     session: AsyncSession,
     work_id: str,
@@ -507,7 +555,8 @@ async def build_epub(
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     epub_path = out_dir / f"{work_id}.epub"
-    epub.write_epub(str(epub_path), book, {})
+    epub.write_epub(str(epub_path), book, {"mtime": EPUB_MTIME})
+    _write_deterministic_epub(epub_path)
 
     jsonl_path = out_dir / f"{work_id}.jsonl"
     jsonl_export.write_records(jsonl_path, records)

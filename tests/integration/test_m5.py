@@ -197,6 +197,12 @@ async def test_export_epub_valid(db_setup) -> None:
         # Le glossaire contient les termes de la bible (chinois → français).
         gloss = z.read(find("glossaire.xhtml")).decode("utf-8")
         assert "林黛玉" in gloss and "Lin Daiyu" in gloss
+    # L'archive normalisee reste lisible par ebooklib (mimetype, OPF, nav, NCX).
+    from ebooklib import epub as ebooklib_epub
+
+    parsed = ebooklib_epub.read_epub(str(result.epub_path))
+    assert parsed.toc
+    assert parsed.get_metadata("DC", "language")[0][0] == "fr"
 
 
 async def test_export_jsonl_alignment(db_setup) -> None:
@@ -314,6 +320,7 @@ async def test_export_refuses_title_only_work(db_setup) -> None:
 
     from factory.db.orm import Segment as SegmentRow
     from factory.db.orm import Translation as TranslationRow
+    from factory.export.epub import build_jsonl
 
     tmp_path, factory = db_setup
     out = tmp_path / "export_title_only"
@@ -329,9 +336,52 @@ async def test_export_refuses_title_only_work(db_setup) -> None:
     async with factory() as session:
         with pytest.raises(ValueError, match="Translate"):
             await build_epub(session, "w1", out)
+        with pytest.raises(ValueError, match="Translate"):
+            await build_jsonl(session, "w1", out)
     assert not out.exists(), "l'echec ne cree meme pas le repertoire de sortie"
     assert not (out / "w1.epub").exists()
     assert not (out / "w1.jsonl").exists()
+
+
+async def test_export_excludes_title_only_chapter_from_epub_and_jsonl(db_setup) -> None:
+    """Un chapitre titre-seul est exclu des deux sorties, pas seulement de l'EPUB."""
+    from sqlalchemy import delete, select
+
+    from factory.db.orm import Segment as SegmentRow
+    from factory.db.orm import Translation as TranslationRow
+
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        body_ids = (
+            (
+                await session.execute(
+                    select(SegmentRow.id).where(
+                        SegmentRow.chapter_id == "w1.c0002",
+                        SegmentRow.type != "title",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert body_ids
+        await session.execute(
+            delete(TranslationRow).where(TranslationRow.segment_id.in_(body_ids))
+        )
+        await session.commit()
+        result = await build_epub(session, "w1", tmp_path / "export_title_only_chapter")
+
+    assert result.chapter_count == 2
+    assert result.segment_count == 5
+    with zipfile.ZipFile(result.epub_path) as z:
+        assert not any(n.endswith("chapter_0002.xhtml") for n in z.namelist())
+    records = [
+        json.loads(line)
+        for line in result.jsonl_path.read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+    assert {record["chapter"] for record in records} == {1, 3}
+    assert all(record["chapter"] != 2 for record in records)
 
 
 async def test_export_toc_hierarchical(db_setup) -> None:
@@ -383,6 +433,99 @@ async def test_export_toc_hierarchical(db_setup) -> None:
     assert volume1.find("a", href="chapter_0001.xhtml#chapter-0001") is not None
     assert volume2.find("a", href="chapter_0003.xhtml#chapter-0003") is not None
 
+    with zipfile.ZipFile(result.epub_path) as z:
+        names = z.namelist()
+        ncx = z.read(next(n for n in names if n.endswith("toc.ncx"))).decode("utf-8")
+        assert "chapter_0001.xhtml#chapter-0001" in ncx
+        assert "chapter_0003.xhtml#chapter-0003" in ncx
+        assert ncx.index("Volume 1") < ncx.index("chapter_0001.xhtml")
+        ncx_soup = BeautifulSoup(ncx, "xml")
+        outer = ncx_soup.find("navMap").find("navPoint", recursive=False)
+        assert outer is not None
+        assert outer.find("navPoint") is not None, "le NCX imbrique les chapitres sous l'arc"
+        # Aucun id duplique dans un document XHTML (ancres adressables).
+        for name in names:
+            if not name.endswith(".xhtml"):
+                continue
+            doc = BeautifulSoup(z.read(name).decode("utf-8"), "html.parser")
+            ids = [tag["id"] for tag in doc.find_all(id=True)]
+            assert len(ids) == len(set(ids)), name
+        # Tout lien de navigation (nav et NCX) resout son ancre.
+        for href in re.findall(r'href="([^"]+)"', nav) + re.findall(r'src="([^"]+)"', ncx):
+            if "#" not in href:
+                continue
+            file_name, fragment = href.split("#", 1)
+            member = next(n for n in names if n.endswith(file_name))
+            content = z.read(member).decode("utf-8")
+            assert f'id="{fragment}"' in content, href
+
+
+async def test_export_toc_chapters_outside_arcs_stay_top_level(db_setup) -> None:
+    """Les chapitres hors de toute tranche d'arc restent au premier niveau."""
+    from bs4 import BeautifulSoup
+    from sqlalchemy import select
+
+    from factory.db.orm import Arc as ArcRow
+
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        arc = (
+            (await session.execute(select(ArcRow).where(ArcRow.work_id == "w1")))
+            .scalars()
+            .first()
+        )
+        assert arc is not None
+        arc.name = "Arc central"
+        arc.chapter_start = 2
+        arc.chapter_end = 2
+        await session.commit()
+        result = await build_epub(session, "w1", tmp_path / "export_missing_arcs")
+
+    with zipfile.ZipFile(result.epub_path) as z:
+        nav = z.read(next(n for n in z.namelist() if n.endswith("nav.xhtml"))).decode("utf-8")
+    soup = BeautifulSoup(nav, "html.parser")
+    top = soup.find("nav").find("ol")
+    assert top is not None
+    items = top.find_all("li", recursive=False)
+    assert len(items) == 4
+    assert items[0].find("a", href="chapter_0001.xhtml#chapter-0001") is not None
+    assert items[0].find("ol") is None
+    assert items[1].find("span", string="Arc central") is not None
+    assert items[1].find("ol") is not None
+    assert items[2].find("a", href="chapter_0003.xhtml#chapter-0003") is not None
+    assert items[2].find("ol") is None
+    assert items[3].find("a", href="glossaire.xhtml#glossary") is not None
+
+
+async def test_export_toc_escapes_special_characters(db_setup) -> None:
+    """Un nom d'arc hostile est echappe dans le nav et le NCX, jamais interprete."""
+    from bs4 import BeautifulSoup
+    from sqlalchemy import select
+
+    from factory.db.orm import Arc as ArcRow
+
+    tmp_path, factory = db_setup
+    hostile = 'Volume & <1> "A"'
+    async with factory() as session:
+        arc = (
+            (await session.execute(select(ArcRow).where(ArcRow.work_id == "w1")))
+            .scalars()
+            .first()
+        )
+        assert arc is not None
+        arc.name = hostile
+        await session.commit()
+        result = await build_epub(session, "w1", tmp_path / "export_special")
+
+    with zipfile.ZipFile(result.epub_path) as z:
+        names = z.namelist()
+        nav = z.read(next(n for n in names if n.endswith("nav.xhtml"))).decode("utf-8")
+        ncx = z.read(next(n for n in names if n.endswith("toc.ncx"))).decode("utf-8")
+    assert "<1>" not in nav and "<1>" not in ncx
+    assert "&amp; &lt;1&gt;" in nav and "&amp; &lt;1&gt;" in ncx
+    # Le texte affiche reste exactement le nom source, une fois decode.
+    assert BeautifulSoup(nav, "html.parser").find("span").get_text() == hostile
+
 
 async def test_export_idempotent(db_setup) -> None:
     """Reconstruire l'export est idempotent : mêmes octets JSONL et même contenu EPUB."""
@@ -391,15 +534,22 @@ async def test_export_idempotent(db_setup) -> None:
     async with factory() as session:
         first = await build_epub(session, "w1", out)
         first_jsonl = first.jsonl_path.read_bytes()
+        first_epub_bytes = first.epub_path.read_bytes()
         first_epub = _epub_members(first.epub_path)
         second = await build_epub(session, "w1", out)
         second_jsonl = second.jsonl_path.read_bytes()
+        second_epub_bytes = second.epub_path.read_bytes()
         second_epub = _epub_members(second.epub_path)
     assert first.segment_count == second.segment_count == 8
     assert first.chapter_count == second.chapter_count == 3
     assert second.epub_path.exists() and second.jsonl_path.exists()
     assert first_jsonl == second_jsonl
+    assert first_epub_bytes == second_epub_bytes
     assert first_epub == second_epub
+    with zipfile.ZipFile(second.epub_path) as z:
+        infos = z.infolist()
+        assert infos[0].filename == "mimetype"
+        assert infos[0].compress_type == zipfile.ZIP_STORED
 
 
 def _epub_members(path: Path) -> dict[str, bytes]:
@@ -419,6 +569,30 @@ async def test_export_jsonl_only(db_setup) -> None:
     assert jsonl_path.name == "w1.jsonl"
     assert not (tmp_path / "jsonl" / "w1.epub").exists()
     assert jsonl_path.read_bytes() == full.jsonl_path.read_bytes()
+
+
+async def test_cli_export_jsonl_only(db_setup, monkeypatch) -> None:
+    """`export --jsonl-only` ecrit le JSONL sans EPUB (chemin CLI complet)."""
+    import asyncio
+
+    from typer.testing import CliRunner
+
+    from factory.cli import app
+
+    tmp_path, _factory = db_setup
+    settings = _settings(tmp_path).model_copy(
+        update={"db_url": f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"}
+    )
+    monkeypatch.setattr("factory.cli.get_settings", lambda: settings)
+    out = tmp_path / "cli_jsonl"
+    result = await asyncio.to_thread(
+        CliRunner().invoke,
+        app,
+        ["export", "w1", "--jsonl-only", "--output", str(out)],
+    )
+    assert result.exit_code == 0, result.output
+    assert (out / "w1.jsonl").exists()
+    assert not (out / "w1.epub").exists()
 
 
 async def test_export_lang_follows_work(db_setup) -> None:
@@ -443,6 +617,7 @@ async def test_export_lang_follows_work(db_setup) -> None:
 
         ch1 = z.read(find("chapter_0001.xhtml")).decode("utf-8")
         assert 'lang="en"' in ch1
+        assert 'xml:lang="en"' in ch1
         opf = z.read(find(".opf")).decode("utf-8")
         assert "<dc:language>en</dc:language>" in opf
         # Langue source : BCP-47 de l'œuvre (zh-s), pas un « zh » durci.

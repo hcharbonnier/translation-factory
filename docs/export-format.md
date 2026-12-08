@@ -57,6 +57,15 @@ Sans cette option, les deux fichiers sont produits.
 - Une ré-exportation à partir de la même IR produit un fichier identique octet
   pour octet.
 
+### Compatibilité
+
+Le schéma est additif : les champs historiques (`id`, `chapter`, `segment`,
+`type`, `source`, `target`, `context_hash`, `model`, `status`, `author`) gardent
+leur nom et leur sens. `schema`, `arc`, `arc_name` et `anchor` sont de nouveaux
+champs ; un lecteur qui ignore les champs inconnus reste compatible. Un lecteur
+strict doit vérifier `schema` avant de supposer la présence des champs
+additionnels.
+
 ### Schéma versionné
 
 Version courante : `translation-factory/export-jsonl/v1`, portée par le champ
@@ -104,6 +113,9 @@ Exemple de ligne (champs repliés pour la lisibilité) :
   `accepted` / `flagged`, avec tie-break `(attempt, id)`.
 - Les noms de fichiers, IDs d'items EPUB et ancres sont dérivés des index et IDs
   stables, jamais du texte.
+- L'archive EPUB est réécrite avec un horodatage fixe, `mimetype` en premier et
+  non compressé, membres triés par nom : deux exports de la même IR sont
+  identiques octet pour octet.
 - Les compteurs retournés par `build_epub` (`chapter_count`, `segment_count`)
   reflètent exactement le contenu rendu.
 
