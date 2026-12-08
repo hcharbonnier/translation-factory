@@ -1708,9 +1708,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       migration `0004` sur PostgreSQL) est **close, non applicable** (decision operateur du
       02/12/2026, ci-dessus et `docs/rapport.md` section 5). (b) La forme `J9/R1` employee dans
       le dossier du juge (`docs/plan.md` section 5/J9, `docs/handover-judge.md`) est un libelle
-      combine dont le referent `R1` n'est pas defini separement ; elle est traitee comme le
-      backlog juge **ouvert et parque par D-J33**, sans rouvrir l'attestation R1. Cette note ne
-      tranche ni ne ferme aucun des deux points.
+      combine dont le referent `R1` n'est pas defini separement dans les documents ; le dossier
+      du juge la porte comme ouverte et parquee par D-J33. Cette note ne tranche ni ne ferme
+      aucun des deux points.
 - [x] Scripts de sauvegarde/restauration livres : `scripts/backup_db.sh` (`--dry-run` sans
       ecriture) et `scripts/restore_db.sh` (dump non vide, archive validee par `pg_restore
       --list`, garde de base non vide, `--force` explicite) ; procedure et exercice de reprise
@@ -2113,7 +2113,7 @@ Etat de référence : HEAD `b701d59`, image live documentée `translation-factor
 (antérieure). Les lots ci-dessous sont fusionnés dans `litellm` et **non déployés** à la date
 de cette réconciliation. Les migrations `0033` (provenance des appels juge), `0034` (limite de
 débit par backend) et `0035` (confirmation de la politique de traduction des noms) sont
-fusionnées, voir §9 et `docs/plan.md` section 8.
+fusionnées, voir `docs/plan.md` section 8 (et §9 pour `0034`).
 
 - [x] **Séquence pipeline côté serveur (06/12/2026)** : le run complet n'est plus une
       chaîne en processus mais un **coordinateur serveur** — la ligne `jobs` `stage=pipeline`
@@ -2210,7 +2210,7 @@ fusionnées, voir §9 et `docs/plan.md` section 8.
       sur les modules touches ; webui **22 fichiers / 164 tests**, `i18n:check` et
       `tsc --noEmit` verts.
 
-- [x] **Lots fusionnés du 07 au 08/12/2026 (HEAD `b701d59`)** : 130 commits et 32 fusions
+- [x] **Lots fusionnés du 06 au 08/12/2026 (HEAD `b701d59`)** : 130 commits et 32 fusions
       au-dessus de `8cea1ad`. Lots principaux, avec leur commit de fusion :
       `fix/repair-no-additions` `b701d59` et `fix/term-repair-enforcement` `c9baf07`
       (réparation contrainte, sans ajout ni omission) ; précision QA/audit
@@ -2218,8 +2218,9 @@ fusionnées, voir §9 et `docs/plan.md` section 8.
       `fix/number-nbsp-grouping` `4f67bb8`, `fix/qa-stale-superseded-rows` `5f4eea5`
       (verdicts `superseded` purgés) ; `fix/export-quote-conversion` `4262ef3`
       (guillemets après apostrophe d'élision) ; normalisation des résumés
-      `fix/summary-quote-normalization` `0617fb9` et
-      `fix/summary-anchor-regeneration` `99e22cd` ; pré-passe
+      `fix/summary-quote-normalization` `0617fb9`,
+      `fix/summary-anchor-regeneration` `99e22cd` et
+      `fix/summaries-truncation` `83dff7b` ; pré-passe
       `fix/prepass-entities` `e46e5df` et `fix/delta-source-entity-guard` `1ade0ec` ;
       métadonnées `fix/metadata-title-repair` `c28f0a1` et `fix/metadata-title` `82e1b7d` ;
       preuves de flag `feat/flag-evidence-highlight` `104fcbe` et

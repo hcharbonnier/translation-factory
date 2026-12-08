@@ -116,9 +116,8 @@ inchangees), la grille du juge, les prompts ni les invariants ; J9/R1 restent ou
   corpus `ja->fr` optionnel et non bloquant, traductions multi-arcs `w001` (budget
   dedie), installation des unites systemd, autorisation de nettoyage des repertoires
   orphelins `.kilo/worktrees`, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**
-  (attestation de coherence post-migration `0004`, voir section 5 ; le libelle `J9/R1`
-  du dossier juge est distinct et reste ouvert, voir la note de reconciliation dans
-  `docs/CHECKLIST.md` section 10).
+  (attestation de coherence post-migration `0004`, voir section 5 ; voir la note de
+  reconciliation du libelle `J9/R1` dans `docs/CHECKLIST.md` section 10).
 
 ---
 
@@ -322,7 +321,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 | V3 | Titres jamais traduits ; libellés d'export en français | E-4 | ✔ (segments `title` traduits ; libellés d'export par profil) |
 | V4 | Couture Temporal sautée pour le dernier lot | A-4 | ✔ |
 | V5 | `context_hash` : alias, textes de résumés ; `_prev_summary` dupliqué | A-1 | ✔ |
-| V6 | Typographie : dispatch en dur, pas de normalisation avant `: ; ! ?` | E-1/E-2 | ✔ (E-1/E-2 : `export/typography.py` par profil, normalisation avant `: ; ! ?`, goldens fr/en/other 01/12, cf. CHECKLIST V-2 et plan Q8) |
+| V6 | Typographie : dispatch en dur, pas de normalisation avant `: ; ! ?` | E-1/E-2 | ✔ (E-1/E-2 : `export/typography.py` par profil, normalisation avant `: ; ! ?`, goldens fr/en/other, cf. CHECKLIST V-2 et §15) |
 | V7 | Seconde chance : voir T8 | A-6 | ✔ |
 | V8 | Budget : coutures non comptées ; `BudgetExceeded` retentée | A-5 | ✔ |
 | V9 | Notes d'auteur non persistées | E-5 | ✔ (04/11 : table + webui + export « section Notes ») |
@@ -1889,8 +1888,8 @@ test de sélection (la couverture est un test explicite, pas une convention impl
 *Etat au 27/10/2026 conserve comme historique. **Decision du 02/12/2026** : les pistes sont
 tranchees ci-dessous (deux tableaux, une par famille) et, pour les pistes retenues, ouvertes dans
 les jalons J10 a J12. Aucune piste ne reste ouverte sans proprietaire ni critere d'entree. Cette
-decision ne rouvre ni R1 (attestation post-migration `0004`, close NOT APPLICABLE ; distincte
-du libelle `J9/R1` du dossier juge) ni le panel juge (D-J19 a D-J29, aucun juge
+decision ne rouvre ni R1 (attestation post-migration `0004`, close NOT APPLICABLE ; voir la
+note sur le libelle `J9/R1` dans `docs/CHECKLIST.md` section 10) ni le panel juge (D-J19 a D-J29, aucun juge
 eligible ; D-J24 change la reference de calibration sans clore J9, D-J25 montre que
 l'alignement de prompt n'est pas le correctif, D-J26 confirme le juge en avis
 consultatif, D-J27 fixe cet avis consultatif comme etat de production cible, D-J28
