@@ -3,8 +3,9 @@
 Chaque contrôle est pur : fenêtre + traductions + seuils, aucun appel.
 Graduation (plan §2.2) : `encoding`/`target_script`/`copy_of_source` bloquants
 (objectifs ou promus par verdict V-13 `ok` avec données, 30/10) ;
-`target_language_id` en `warning` jusqu'à sa mesure V-13 (`lingua` absent de
-l'environnement de mesure) ; `meta_text`/`balanced_delimiters`/
+`target_language_id` est `blocking` **quand actif** (mesure V-13 combinée du
+2026-12-08 : 1 FP/1010, 0 FN) et reste `warning` **inactif** (drapeau fermé par
+défaut, ou `lingua` absent) ; `meta_text`/`balanced_delimiters`/
 `ngram_repetition` en `warning` (jamais réparés seuls).
 """
 
@@ -165,6 +166,7 @@ def test_target_language_id_is_inert_without_lingua(monkeypatch: pytest.MonkeyPa
     assert check.passed and check.details is not None and "inactif" in check.details
     check_on = gen.check_target_language_id(w, {"s1": "Bonjour a tous."}, french, enabled=True)
     assert check_on.passed
+    assert check_on.severity.value == "warning", "lingua absent : warning inchange"
     assert check_on.details is not None and "inactif" in check_on.details, (
         "lingua absent : inactif, jamais d'echec"
     )
@@ -185,7 +187,7 @@ def test_target_language_id_detects_wrong_language(fake_lingua: None) -> None:
     }
     check = gen.check_target_language_id(w, translations, french, enabled=True)
     assert not check.passed and check.segment_ids == ["s2"]
-    assert check.severity.value == "warning"
+    assert check.severity.value == "blocking", "actif : echec bloquant (2026-12-08)"
     assert gen.check_target_language_id(
         w, {"s1": translations["s1"]}, french, enabled=True
     ).passed
@@ -242,7 +244,78 @@ def test_generic_thresholds_keep_lingua_off_by_default() -> None:
     )
     language = next(c for c in checks if c.name == "target_language_id")
     assert language.passed
+    assert language.severity.value == "warning", "defaut inactif : warning inchange"
     assert language.details is not None and "inactif" in language.details
+
+
+def test_target_language_id_flag_off_stays_warning_even_with_lingua(
+    fake_lingua: None,
+) -> None:
+    """The flag is the gate: a present `lingua` alone never turns the control on."""
+    w = _window(_seg("s1", "German output segment long enough to be judged."))
+    french = get_profile("fr")
+    check = gen.check_target_language_id(w, {"s1": "German output long enough."}, french)
+    assert check.passed
+    assert check.severity.value == "warning"
+    assert check.details is not None and "inactif" in check.details
+
+
+def test_target_language_id_active_promotion_blocks(fake_lingua: None) -> None:
+    """Active (flag on, lingua present): a wrong-language failure is blocking,
+    and the severity is visible in the serialized check output."""
+    w = _window(_seg("s1", "German output segment long enough to be judged."))
+    french = get_profile("fr")
+    check = gen.check_target_language_id(
+        w, {"s1": "German output segment long enough."}, french, enabled=True
+    )
+    assert not check.passed and check.segment_ids == ["s1"]
+    assert check.severity.value == "blocking"
+    assert check.model_dump(mode="json")["severity"] == "blocking"
+
+
+def test_target_language_id_active_pass_is_blocking_clean(fake_lingua: None) -> None:
+    """Active and clean: the check passes, still graded blocking (its failure mode)."""
+    w = _window(_seg("s1", "French output segment long enough to be judged."))
+    french = get_profile("fr")
+    check = gen.check_target_language_id(
+        w, {"s1": "French output segment long enough."}, french, enabled=True
+    )
+    assert check.passed
+    assert check.severity.value == "blocking"
+
+
+def test_target_language_id_known_wpilot_interjection_fp_is_visible(
+    fake_lingua: None,
+) -> None:
+    """Documented FP (wpilot.c0012.p00001): a French interjection is misdetected
+    and flagged. The FP is surfaced, not hidden; it is blocking when active and
+    stays within the 2026-12-08 measurement bound (1/1010)."""
+    w = _window(_seg("s1", "« Aïe, aïe, aïe, aïe, aïe ! »"))
+    french = get_profile("fr")
+    check = gen.check_target_language_id(
+        w,
+        {"s1": "« Aïe, aïe, aïe, aïe, aïe ! »"},
+        french,
+        enabled=True,
+    )
+    assert not check.passed and check.segment_ids == ["s1"]
+    assert check.severity.value == "blocking"
+    assert check.details is not None and "hors langue" in check.details
+
+
+def test_target_language_id_promotion_does_not_affect_target_script(
+    fake_lingua: None,
+) -> None:
+    """target_script stays blocking and its verdict is independent of lingua."""
+    w = _window(_seg("s1", "Bonjour tout le monde, comment allez-vous aujourd'hui ?"))
+    french = get_profile("fr")
+    correct = gen.check_target_script(w, {"s1": "Bonjour tout le monde, bonjour ?"}, french)
+    wrong = gen.check_target_script(
+        w, {"s1": "大家好，你们今天怎么样？身体都还好吗？"}, french
+    )
+    assert correct.passed and correct.severity.value == "blocking"
+    assert not wrong.passed and wrong.severity.value == "blocking"
+    assert wrong.segment_ids == ["s1"]
 
 
 def test_encoding_detects_mojibake() -> None:

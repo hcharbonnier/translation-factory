@@ -815,8 +815,9 @@ def test_run_all_severities() -> None:
     pour le blocage depuis w004 — un nombre source absent de la cible est une
     erreur factuelle localisée, réparable de façon ciblée), `omission`, `loops`,
     `tu_vous`, `gender_agreement` (C-4 : promotion en
-    `blocking` subordonnée à la mesure V-15/H13) et — **non mesuré par V-13** (`lingua`
-    absent de l'environnement de mesure, 30/10) — `target_language_id`.
+    `blocking` subordonnée à la mesure V-15/H13) et — **inactif ici, drapeau
+    `generic_lingua_enabled` fermé par défaut** — `target_language_id` (promu
+    `blocking` le 2026-12-08 **quand actif**, mesure combinée 1 FP/1010, 0 FN).
     Restent `blocking` : `alignment`, `inline_tags`, `cjk_residual`,
     `dialogue_punctuation` (objectifs ou historiques zh→fr),
     `target_script`, `encoding`, et **`copy_of_source`** — promu le

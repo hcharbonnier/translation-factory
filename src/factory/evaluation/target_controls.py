@@ -42,12 +42,12 @@ Measurement result (2026-12-08, read-only):
   [0.017 %, 0.56 %] / [0 %, 0.41 %]. A chapter-cluster bootstrap sensitivity
   gives [0 %, 0.33 %] / [0 %, 0 %], so the low rate survives the clustering.
 - Both controls meet the promotion rule. ``target_script`` is already
-  ``blocking`` (objective, plan 2.2) and is not demoted. Promoting
-  ``target_language_id`` to ``blocking`` when active is recommended, but this
-  measurement unit's mandate is read-only on check severity: the severity is
-  deliberately left ``warning`` and the promotion is left to an authorized
-  operator/unit. Off-by-default behavior (``generic_lingua_enabled=False``) is
-  preserved.
+  ``blocking`` (objective, plan 2.2) and is not demoted. The operator
+  authorized on 2026-12-08 the promotion of ``target_language_id`` to
+  ``blocking`` when active; it is applied in ``factory.qa.generic`` (decision
+  ``docs/decisions/2026-12-08-target-language-id-blocking.md``). Off-by-default
+  behavior (``generic_lingua_enabled=False``) and the inert state when
+  ``lingua`` is missing stay ``warning`` and unchanged.
 
 No LLM call, no database, no pipeline mutation: the measurement is read-only.
 """
