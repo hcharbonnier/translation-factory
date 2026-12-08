@@ -62,26 +62,27 @@ stays above `PREFIX_BUDGET_TOKENS`. The worst case is:
 
 ```
 tokens(prefix) <= tokens(style block)
-                + PRIOR_MIN_CHARS / 2      (series floor, ASCII estimate)
-                + WORK_MIN_CHARS / 2       (work floor, ASCII estimate)
+                + tokens(prior block at PRIOR_MIN_CHARS)
+                + tokens(work block at WORK_MIN_CHARS)
                 + headers, notes, measurement and time blocks
 ```
 
-Only the style block is data-driven; every other term is a fixed bound. The
-overage above `PREFIX_BUDGET_TOKENS` is therefore bounded, and relative to the
-pre-fix code the reservation adds at most `PRIOR_MIN_CHARS` characters. A
-usable series anchor is worth more than a peripheral core line or a
-work-summary tail.
+Only the style block is data-driven; every other term is a fixed bound (the
+floor blocks are rendered at fixed character lengths). The overage above
+`PREFIX_BUDGET_TOKENS` is therefore bounded, and relative to the pre-fix code
+the reservation adds at most `PRIOR_MIN_CHARS` characters. A usable series
+anchor is worth more than a peripheral core line or a work-summary tail.
 
 ## Invalidation scope
 
 `context_hash` and `scene_hash` digest the retained prior-summary text. Works
 **without** a prior summary are byte-identical: no prior block, no prior key,
 same hashes. Prequels have no prior summary and are unaffected. Series works
-whose prior summary is longer than the new minimum and whose prefix is
-saturated get a new `context_hash` and `scene_hash`, so their windows are
-re-translated on the next run. This is the intended, documented re-invalidation
-scope: series only.
+whose retained prior-summary text changes (a short summary that was previously
+collapsed, or a long summary under saturation) get a new `context_hash` and
+`scene_hash`, so their windows are re-translated on the next run. Series works
+whose retained prior text is unchanged keep their hashes. This is the intended,
+documented re-invalidation scope: series only.
 
 ## Rollback
 

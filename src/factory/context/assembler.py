@@ -851,11 +851,12 @@ def _build_prefix_parts(
 
     Borne du dépassement : si le guide de style (jamais dégradé) plus les
     planchers dépasse encore le budget, le préfixe reste au-dessus. Le
-    dépassement est alors majoré par `tokens(guide) + plancher série
-    (PRIOR_MIN_CHARS) + plancher œuvre (WORK_MIN_CHARS) + en-têtes, notes et
-    blocs contraignants - PREFIX_BUDGET_TOKENS`. Le résumé de série est plafonné
-    à `PRIOR_SUMMARY_CHARS`, donc rien ne croît sans borne ; rapporté à la
-    pré-fix, la réservation ajoute au plus `PRIOR_MIN_CHARS` caractères.
+    dépassement est alors majoré par `tokens(guide) + tokens(bloc série au
+    plancher PRIOR_MIN_CHARS) + tokens(bloc œuvre au plancher WORK_MIN_CHARS) +
+    en-têtes, notes et blocs contraignants - PREFIX_BUDGET_TOKENS`. Le résumé de
+    série est plafonné à `PRIOR_SUMMARY_CHARS`, donc rien ne croît sans borne ;
+    rapporté à la pré-fix, la réservation ajoute au plus `PRIOR_MIN_CHARS`
+    caractères.
     """
     style = _block_style_guide(bible)
     work_text = (
