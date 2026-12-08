@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sqlite3
 import sys
@@ -105,6 +106,163 @@ def test_prompt_observer_flags_prior_and_leaks() -> None:
     assert summary["roles"]["translator"]["leaks"] == {"summary:w001": 1}
     assert summary["window_calls_without_prior"] == 1
     assert summary["leak_hits"] == 1
+    assert "prior_label_hits" in summary["roles"]["translator"]
+    assert "prior_probe_hits" in summary["roles"]["translator"]
+
+
+def test_prompt_observer_detects_clipped_prior_by_label() -> None:
+    runner = _load_runner()
+    observer = runner.PromptObserver(
+        "w002",
+        "FULLHEADNOTINPROMPT",
+        {},
+        prior_label=runner._prior_label("sequel"),
+        prior_probes=runner._prior_probes("HEAD " + "x" * 200 + " TAIL"),
+    )
+    observer.observe(
+        "translator",
+        [
+            {
+                "role": "user",
+                "content": (
+                    "== FENETRE SOURCE ==\n"
+                    "RESUME DE L'OEUVRE PRECEDENTE\n"
+                    "CLIPPED MIDDLE EXCERPT"
+                ),
+            }
+        ],
+    )
+    summary = observer.summary()
+    assert summary["roles"]["translator"]["window_with_prior"] == 1
+    assert summary["roles"]["translator"]["prior_label_hits"] == 1
+    assert summary["window_calls_without_prior"] == 0
+
+
+def test_filter_leak_heads_excludes_own_and_prior() -> None:
+    runner = _load_runner()
+    heads = {
+        "summary:w001": "OWN SUMMARY",
+        "source:w001": "OWN SOURCE",
+        "prior:w002": "OWN SUMMARY",
+        "summary:w002": "PRIOR SUMMARY",
+        "source:w002": "PRIOR SOURCE",
+    }
+    filtered = runner._filter_leak_heads("w001", heads, "")
+    assert "summary:w001" not in filtered
+    assert "source:w001" not in filtered
+    assert "prior:w002" not in filtered
+    assert "summary:w002" in filtered
+    assert "source:w002" in filtered
+    filtered = runner._filter_leak_heads("w002", heads, "PRIOR SUMMARY")
+    assert "summary:w002" not in filtered
+    assert "source:w002" not in filtered
+    assert "source:w001" in filtered
+
+
+def test_prompt_observer_flags_narration_leak() -> None:
+    runner = _load_runner()
+    observer = runner.PromptObserver(
+        "w003",
+        "",
+        {"source:w006": runner._prompt_head("DISTINCTIVE NARRATION TEXT", 300)},
+    )
+    observer.observe(
+        "translator",
+        [{"content": "== FENETRE SOURCE ==\nDISTINCTIVE NARRATION TEXT"}],
+    )
+    assert observer.summary()["roles"]["translator"]["leaks"] == {"source:w006": 1}
+
+
+def test_prior_probes_include_middle() -> None:
+    runner = _load_runner()
+    probes = runner._prior_probes("HEAD " + "x" * 200 + " MIDDLE " + "y" * 200, 50)
+    assert any("MIDDLE" in probe for probe in probes)
+
+
+def test_prior_label_selects_series_kind() -> None:
+    runner = _load_runner()
+    assert runner._prior_label("sequel") == runner._fold_for_match(
+        "RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE"
+    )
+    assert runner._prior_label("same_universe") == runner._fold_for_match(
+        "RÉSUMÉ DE L'UNIVERS PARTAGÉ"
+    )
+
+
+def test_context_hash_record_match_and_mismatch() -> None:
+    runner = _load_runner()
+    matched = runner._context_hash_record("abc", ["abc", "def"])
+    assert matched["matches"] is True
+    assert matched["stored"] == ["abc", "def"]
+    missed = runner._context_hash_record("zzz", ["abc", "def"])
+    assert missed["matches"] is False
+
+
+def test_failed_work_record_schema() -> None:
+    runner = _load_runner()
+    observer = runner.PromptObserver("w002", "", {})
+    record = runner._failed_work_record("w002", "boom", observer)
+    assert record["fatal"] is True
+    assert record["error"] == "boom"
+    assert record["series_context"]["work_id"] == "w002"
+
+
+def test_evidence_paths_keep_timestamped_snapshot(tmp_path: Path) -> None:
+    runner = _load_runner()
+    latest, snapshot = runner._evidence_paths(tmp_path, "20261208T000000Z")
+    assert latest == tmp_path / "evidence.json"
+    assert snapshot == tmp_path / "evidence-20261208T000000Z.json"
+
+
+def test_db_fingerprint_tracks_size(tmp_path: Path) -> None:
+    runner = _load_runner()
+    path = tmp_path / "factory.db"
+    path.write_bytes(b"a" * 10)
+    before = runner._db_fingerprint(path)
+    path.write_bytes(b"a" * 20)
+    after = runner._db_fingerprint(path)
+    assert before["size"] == 10
+    assert after["size"] == 20
+    assert before != after
+
+
+class _FakeResult:
+    def __init__(self, row: tuple[object, ...]) -> None:
+        self._row = row
+
+    def one(self) -> tuple[object, ...]:
+        return self._row
+
+
+class _FakeSession:
+    def __init__(self, row: tuple[object, ...]) -> None:
+        self._row = row
+
+    async def execute(self, _statement: object) -> _FakeResult:
+        return _FakeResult(self._row)
+
+
+def test_global_cap_raises_on_call_cap() -> None:
+    runner = _load_runner()
+    cap = runner.GlobalCap(0, 0.0, 0, 0, 0, 1, 15.0, None)
+    with pytest.raises(Exception, match="call cap"):
+        asyncio.run(cap.guard(_FakeSession((1, 0.0, 0, 0, 0))))
+
+
+def test_global_cap_raises_on_estimated_usd() -> None:
+    runner = _load_runner()
+    cap = runner.GlobalCap(
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        10,
+        0.001,
+        {"input": 0.15, "output": 0.6, "cache_read": 0.003},
+    )
+    with pytest.raises(Exception, match="USD cap"):
+        asyncio.run(cap.guard(_FakeSession((0, 0.0, 100_000, 0, 0))))
 
 
 def test_copy_sqlite_is_consistent_and_source_is_untouched(tmp_path: Path) -> None:

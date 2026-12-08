@@ -85,7 +85,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--only-chapters",
         default="",
-        help="Comma-separated chapter indexes for every selected work (overrides --chapters).",
+        help=(
+            "Comma-separated global chapter indexes (w001 uses 1-3, w002 4-6, ...); "
+            "overrides --chapters."
+        ),
     )
     parser.add_argument(
         "--no-delta",
@@ -103,6 +106,14 @@ def parse_args() -> argparse.Namespace:
         "--dry-run",
         action="store_true",
         help="Copy/configure the isolated DB only; make no LLM call.",
+    )
+    parser.add_argument(
+        "--evidence-only",
+        action="store_true",
+        help=(
+            "Recompute series-context evidence (prior block, context hashes, leaks) "
+            "from the isolated DB; make no LLM call."
+        ),
     )
     parser.add_argument(
         "--skip-audit",
@@ -183,8 +194,94 @@ def _normalize_for_match(text: str) -> str:
     return "".join(text.split())
 
 
+def _fold_for_match(text: str) -> str:
+    """Accent- and case-insensitive whitespace-free form for label/head checks."""
+    import unicodedata
+
+    text = (
+        text.replace("Œ", "OE")
+        .replace("œ", "oe")
+        .replace("Æ", "AE")
+        .replace("æ", "ae")
+        .replace("ß", "ss")
+    )
+    decomposed = unicodedata.normalize("NFKD", text)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return "".join(stripped.split()).casefold()
+
+
 def _prompt_head(text: str, size: int = 160) -> str:
     return _normalize_for_match(text)[:size]
+
+
+def _prior_label(kind: str | None) -> str:
+    label = (
+        "RÉSUMÉ DE L'UNIVERS PARTAGÉ"
+        if kind == "same_universe"
+        else "RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE"
+    )
+    return _fold_for_match(label)
+
+
+def _prior_probes(text: str, size: int = 160) -> tuple[str, ...]:
+    """Head/middle/tail probes: the assembler may keep a middle excerpt only."""
+    normalized = _normalize_for_match(text)
+    if not normalized:
+        return ()
+    if len(normalized) <= size:
+        return (normalized,)
+    middle_start = max(0, len(normalized) // 2 - size // 2)
+    probes = {
+        normalized[:size],
+        normalized[middle_start : middle_start + size],
+        normalized[-size:],
+    }
+    return tuple(probe for probe in sorted(probes) if len(probe) >= 40)
+
+
+def _context_hash_record(recomputed: str, stored: list[str]) -> dict[str, Any]:
+    stored_set = set(stored)
+    return {
+        "recomputed": recomputed,
+        "stored": sorted(stored_set),
+        "matches": bool(recomputed) and recomputed in stored_set,
+    }
+
+
+def _failed_work_record(
+    work_id: str, error: str, observer: PromptObserver
+) -> dict[str, Any]:
+    return {
+        "work_id": work_id,
+        "error": error,
+        "series_context": observer.summary(),
+        "fatal": True,
+    }
+
+
+def _evidence_paths(run_dir: Path, stamp: str) -> tuple[Path, Path]:
+    return run_dir / "evidence.json", run_dir / f"evidence-{stamp}.json"
+
+
+def _filter_leak_heads(
+    work_id: str, leak_heads: dict[str, str], prior_head: str
+) -> dict[str, str]:
+    """Drop the current work's own heads and the allowed prior summary.
+
+    A work summary is reused as the prior summary of the next work, so a label
+    such as ``prior:w002`` can carry the current work's own summary text. The
+    filter compares heads, not labels, to avoid that false positive.
+    """
+    allowed = {
+        _fold_for_match(leak_heads.get(f"summary:{work_id}", "")),
+        _fold_for_match(leak_heads.get(f"source:{work_id}", "")),
+        _fold_for_match(prior_head),
+    }
+    return {
+        label: head
+        for label, head in leak_heads.items()
+        if head and _fold_for_match(head) not in allowed
+    }
 
 
 def _messages_text(messages: Any) -> str:
@@ -279,29 +376,53 @@ class RoleScan:
     window_with_prior: int = 0
     other_calls: int = 0
     other_with_prior: int = 0
+    prior_label_hits: int = 0
+    prior_probe_hits: int = 0
     leaks: dict[str, int] = field(default_factory=dict)
 
 
 class PromptObserver:
-    """In-memory scan of the messages actually sent (never persisted)."""
+    """In-memory scan of the messages actually sent (never persisted).
+
+    The prior-work summary is clipped by the prefix budget before rendering, so a
+    probe built from the full summary head can miss a real series block. The
+    observer therefore treats the prior block label as the primary signal and
+    keeps head/middle/tail probes only as supporting evidence.
+    """
 
     def __init__(
         self,
         work_id: str,
         prior_head: str,
         leak_heads: dict[str, str],
+        *,
+        prior_label: str = "",
+        prior_probes: tuple[str, ...] = (),
     ) -> None:
         self.work_id = work_id
-        self.prior_head = prior_head
-        self.leak_heads = {label: head for label, head in leak_heads.items() if head}
+        self.prior_head = _fold_for_match(prior_head)
+        self.prior_label = _fold_for_match(prior_label) if prior_label else ""
+        self.prior_probes = tuple(
+            _fold_for_match(probe) for probe in prior_probes if probe
+        )
+        self.leak_heads = {
+            label: _fold_for_match(head) for label, head in leak_heads.items() if head
+        }
         self.by_role: dict[str, RoleScan] = {}
 
     def observe(self, role: str, messages: Any) -> None:
         scan = self.by_role.setdefault(role, RoleScan())
-        text = _normalize_for_match(_messages_text(messages))
-        has_prior = bool(self.prior_head) and self.prior_head in text
+        raw_text = _messages_text(messages)
+        text = _normalize_for_match(raw_text)
+        folded = _fold_for_match(raw_text)
+        label_hit = bool(self.prior_label) and self.prior_label in folded
+        probe_hit = any(probe in folded for probe in self.prior_probes)
+        head_hit = bool(self.prior_head) and self.prior_head in folded
+        has_prior = label_hit or probe_hit or head_hit
         is_window = _is_translation_window(text)
         scan.calls += 1
+        scan.prior_label_hits += int(label_hit)
+        scan.prior_probe_hits += int(probe_hit)
         if is_window:
             scan.window_calls += 1
             if has_prior:
@@ -311,7 +432,7 @@ class PromptObserver:
             if has_prior:
                 scan.other_with_prior += 1
         for label, head in self.leak_heads.items():
-            if head in text:
+            if head in folded:
                 scan.leaks[label] = scan.leaks.get(label, 0) + 1
 
     def summary(self) -> dict[str, Any]:
@@ -324,6 +445,8 @@ class PromptObserver:
                     "window_with_prior": scan.window_with_prior,
                     "other_calls": scan.other_calls,
                     "other_with_prior": scan.other_with_prior,
+                    "prior_label_hits": scan.prior_label_hits,
+                    "prior_probe_hits": scan.prior_probe_hits,
                     "leaks": scan.leaks,
                 }
                 for role, scan in sorted(self.by_role.items())
@@ -646,19 +769,34 @@ async def _work_evidence(
 ) -> dict[str, Any]:
     from sqlalchemy import text
 
+    latest_cte = (
+        "with latest as ("
+        "select t.segment_id, max(t.attempt) a from translations t "
+        "join segments s on s.id=t.segment_id "
+        "join chapters c on c.id=s.chapter_id "
+        "where c.work_id=:w group by t.segment_id), "
+        "latest_id as ("
+        "select t.segment_id, max(t.id) id from translations t "
+        "join latest l on l.segment_id=t.segment_id and l.a=t.attempt "
+        "group by t.segment_id) "
+    )
     chapters = [
         dict(row._mapping)
         for row in (
             await session.execute(
                 text(
-                    'select c."index" chapter, count(distinct s.id) segments, '
+                    latest_cte
+                    + 'select c."index" chapter, count(distinct s.id) segments, '
                     "count(distinct case when t.status in ('accepted','flagged') "
                     "then t.segment_id end) translated, "
+                    "count(distinct case when t.status='accepted' "
+                    "then t.segment_id end) accepted, "
                     "count(distinct case when t.status='flagged' "
                     "then t.segment_id end) flagged "
                     "from chapters c join segments s on s.chapter_id=c.id "
-                    "left join translations t on t.segment_id=s.id "
-                    "where c.work_id=:w group by c.\"index\" order by c.\"index\""
+                    "left join latest_id l on l.segment_id=s.id "
+                    "left join translations t on t.id=l.id "
+                    'where c.work_id=:w group by c."index" order by c."index"'
                 ),
                 {"w": work_id},
             )
@@ -669,9 +807,11 @@ async def _work_evidence(
         for row in (
             await session.execute(
                 text(
-                    "select q.kind, coalesce(q.verdict,'<none>') verdict, "
+                    latest_cte
+                    + "select q.kind, coalesce(q.verdict,'<none>') verdict, "
                     "count(*) n from qa_results q "
                     "join translations t on t.id=q.translation_id "
+                    "join latest_id l on l.id=t.id "
                     "join segments s on s.id=t.segment_id "
                     "join chapters c on c.id=s.chapter_id "
                     "where c.work_id=:w and q.id>:b "
@@ -684,8 +824,10 @@ async def _work_evidence(
     qa_rows = (
         await session.execute(
             text(
-                "select q.kind, q.verdict, q.checks from qa_results q "
+                latest_cte
+                + "select q.kind, q.verdict, q.checks from qa_results q "
                 "join translations t on t.id=q.translation_id "
+                "join latest_id l on l.id=t.id "
                 "join segments s on s.id=t.segment_id "
                 "join chapters c on c.id=s.chapter_id "
                 "where c.work_id=:w and q.id>:b order by q.id"
@@ -858,21 +1000,28 @@ async def _run(args: argparse.Namespace) -> int:
     configured_paths = _configured_db_paths(configured_url)
     configured_before = [_db_fingerprint(path) for path in configured_paths]
     source = args.source_db
-    if not source.is_file():
-        raise SystemExit(
-            f"source corpus DB missing: {source}. Recreate it with "
-            "scripts/series_corpus_ingest.py (isolated run dir) before translating."
-        )
-    source_before = _db_fingerprint(source)
     run_dir = args.run_dir
     run_dir.mkdir(parents=True, exist_ok=True)
     dest = run_dir / "factory.db"
     state_path = run_dir / "run_state.json"
-    if args.fresh or not dest.exists():
-        _copy_sqlite(source, dest)
-    source_after_copy = _db_fingerprint(source)
-    if source_before != source_after_copy:
-        raise SystemExit("source corpus DB changed during copy; refusing to run")
+    if args.evidence_only and args.fresh:
+        raise SystemExit("--evidence-only needs the existing isolated DB; omit --fresh")
+    use_existing = args.evidence_only and dest.exists()
+    if use_existing:
+        source_before = _db_fingerprint(source)
+        source_after_copy = source_before
+    else:
+        if not source.is_file():
+            raise SystemExit(
+                f"source corpus DB missing: {source}. Recreate it with "
+                "scripts/series_corpus_ingest.py (isolated run dir) before translating."
+            )
+        source_before = _db_fingerprint(source)
+        if args.fresh or not dest.exists():
+            _copy_sqlite(source, dest)
+        source_after_copy = _db_fingerprint(source)
+        if source_before != source_after_copy:
+            raise SystemExit("source corpus DB changed during copy; refusing to run")
 
     os.environ["FACTORY_DB_URL"] = f"sqlite+aiosqlite:///{dest.as_posix()}"
     os.environ["FACTORY_BUDGET_USD"] = str(args.max_usd)
@@ -937,8 +1086,21 @@ async def _run(args: argparse.Namespace) -> int:
             f"tin={baseline['input_tokens']} tout={baseline['output_tokens']}",
             flush=True,
         )
+        work_ids = [item.strip() for item in args.works.split(",") if item.strip()]
         if args.dry_run:
             print("[dry-run] isolated DB configured; no LLM call", flush=True)
+            return 0
+        if args.evidence_only:
+            series = await _series_context_evidence(
+                sessions, work_ids, settings, models
+            )
+            path = run_dir / "series_context.json"
+            path.write_text(
+                json.dumps(series, ensure_ascii=True, indent=1, default=str),
+                encoding="utf-8",
+            )
+            print(f"[evidence] {path}", flush=True)
+            print(json.dumps(series.get("summary", {}), ensure_ascii=True), flush=True)
             return 0
 
         cap = GlobalCap(
@@ -951,7 +1113,6 @@ async def _run(args: argparse.Namespace) -> int:
             max_usd=args.max_usd,
             pricing=pricing,
         )
-        work_ids = [item.strip() for item in args.works.split(",") if item.strip()]
         observers: dict[str, PromptObserver] = {}
         leak_heads_by_work = await _leak_heads(sessions, work_ids)
         results: dict[str, Any] = {}
@@ -959,15 +1120,15 @@ async def _run(args: argparse.Namespace) -> int:
         for work_id in work_ids:
             async with sessions() as session:
                 baseline_ids = await _max_ids(session, work_id)
-                prior_head = await _prior_head(session, work_id)
+                prior_head, prior_label, prior_probes = await _prior_context(
+                    session, work_id
+                )
             observer = PromptObserver(
                 work_id,
                 prior_head,
-                {
-                    label: head
-                    for label, head in leak_heads_by_work.items()
-                    if not (prior_head and head == prior_head)
-                },
+                _filter_leak_heads(work_id, leak_heads_by_work, prior_head),
+                prior_label=prior_label,
+                prior_probes=prior_probes,
             )
             observers[work_id] = observer
             print(f"=== {work_id} ===", flush=True)
@@ -984,12 +1145,7 @@ async def _run(args: argparse.Namespace) -> int:
                 )
             except Exception as exc:  # noqa: BLE001 - stop, keep partial evidence
                 stopped = f"{type(exc).__name__}: {exc}"
-                results[work_id] = {
-                    "work_id": work_id,
-                    "error": stopped,
-                    "series_context": observer.summary(),
-                    "fatal": True,
-                }
+                results[work_id] = _failed_work_record(work_id, stopped, observer)
                 print(f"[stop] {work_id}: {stopped}", flush=True)
                 break
             result = results[work_id]
@@ -1055,10 +1211,11 @@ async def _run(args: argparse.Namespace) -> int:
             "stopped": stopped,
             "works": results,
         }
-        (run_dir / "evidence.json").write_text(
-            json.dumps(evidence, ensure_ascii=True, indent=1, default=str),
-            encoding="utf-8",
-        )
+        payload = json.dumps(evidence, ensure_ascii=True, indent=1, default=str)
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        latest, snapshot = _evidence_paths(run_dir, stamp)
+        latest.write_text(payload, encoding="utf-8")
+        snapshot.write_text(payload, encoding="utf-8")
         print(
             f"[done] new_calls={new_calls} recorded_usd={new_usd:.6f} "
             f"estimated_usd={estimated:.6f} stopped={stopped}",
@@ -1071,17 +1228,155 @@ async def _run(args: argparse.Namespace) -> int:
         await engine.dispose()
 
 
-async def _prior_head(session: Any, work_id: str) -> str:
+async def _series_context_evidence(
+    sessions: Any, work_ids: list[str], settings: Any, models: Any
+) -> dict[str, Any]:
+    """Recompute series-context evidence from stored translations (no LLM)."""
+    from sqlalchemy import text
+
+    from factory.audit.invalidation import rebuild_window_context
+    from factory.context.alias_index import AliasIndex
+    from factory.db import persist
+
+    leak_heads = await _leak_heads(sessions, work_ids)
+    works_out: dict[str, Any] = {}
+    for work_id in work_ids:
+        async with sessions() as session:
+            work = await persist.load_work(session, work_id)
+            bible = await persist.load_bible(session, work_id)
+            if work is None or bible is None:
+                works_out[work_id] = {"status": "missing"}
+                continue
+            row = (
+                await session.execute(
+                    text(
+                        'select min(c."index") from translations t '
+                        "join segments s on s.id=t.segment_id "
+                        "join chapters c on c.id=s.chapter_id "
+                        "where c.work_id=:w and t.status in ('accepted','flagged')"
+                    ),
+                    {"w": work_id},
+                )
+            ).first()
+            chapter_index = row[0] if row is not None else None
+            if chapter_index is None:
+                works_out[work_id] = {"status": "untranslated"}
+                continue
+            chapter = next(c for c in work.chapters if c.index == chapter_index)
+            alias_index = AliasIndex(
+                [(a.alias_form, a.entity_id) for a in bible.aliases]
+            )
+            context, _eff_cfg, _effort = await rebuild_window_context(
+                session,
+                work,
+                bible,
+                alias_index,
+                chapter,
+                chapter.segments,
+                models.get("translator"),
+                settings.prompts_version,
+            )
+            stored = [
+                item[0]
+                for item in (
+                    await session.execute(
+                        text(
+                            "with latest as ("
+                            "select t.segment_id, max(t.attempt) a "
+                            "from translations t join segments s on s.id=t.segment_id "
+                            "join chapters c on c.id=s.chapter_id "
+                            "where c.work_id=:w group by t.segment_id), "
+                            "latest_id as ("
+                            "select t.segment_id, max(t.id) id from translations t "
+                            "join latest l on l.segment_id=t.segment_id and l.a=t.attempt "
+                            "group by t.segment_id) "
+                            "select distinct t.context_hash from translations t "
+                            "join latest_id l on l.id=t.id "
+                            "join segments s on s.id=t.segment_id "
+                            "join chapters c on c.id=s.chapter_id "
+                            'where c.work_id=:w and c."index"=:i '
+                            "and t.status in ('accepted','flagged')"
+                        ),
+                        {"w": work_id, "i": chapter_index},
+                    )
+                ).all()
+            ]
+            prior_head, prior_label, _probes = await _prior_context(
+                session, work_id
+            )
+            prior_ref = (
+                bible.prior_summary.ref_id
+                if bible.prior_summary is not None
+                else None
+            )
+            prior_full = (
+                len(bible.prior_summary.text)
+                if bible.prior_summary is not None
+                else 0
+            )
+            prefix = _fold_for_match(context.stable_prefix)
+            included = _fold_for_match(context.prior_work_summary)
+            label_present = bool(prior_label) and prior_label in prefix
+            prior_in_prefix = bool(included) and included in prefix
+            leaks: list[str] = []
+            for label, head in _filter_leak_heads(
+                work_id, leak_heads, prior_head
+            ).items():
+                if head and _fold_for_match(head) in prefix:
+                    leaks.append(label)
+            record: dict[str, Any] = {
+                "status": "translated",
+                "chapter": chapter_index,
+                "prior_ref": prior_ref,
+                "prior_version": (
+                    bible.prior_summary.version
+                    if bible.prior_summary is not None
+                    else None
+                ),
+                "prior_full_chars": prior_full,
+                "prior_included_chars": len(context.prior_work_summary),
+                "prior_label_present": label_present,
+                "prior_in_prefix": prior_in_prefix,
+                "leaks": sorted(set(leaks)),
+            }
+            record.update(_context_hash_record(context.context_hash, stored))
+            works_out[work_id] = record
+    translated = [
+        item for item in works_out.values() if item.get("status") == "translated"
+    ]
+    summary = {
+        "works": len(work_ids),
+        "translated": len(translated),
+        "prior_present": sum(
+            1
+            for item in translated
+            if item.get("prior_ref")
+            and item.get("prior_label_present")
+            and item.get("prior_in_prefix")
+        ),
+        "context_hash_matches": sum(
+            1 for item in translated if item.get("matches")
+        ),
+        "leak_free": sum(1 for item in translated if not item.get("leaks")),
+    }
+    return {"works": works_out, "summary": summary}
+
+
+async def _prior_context(
+    session: Any, work_id: str
+) -> tuple[str, str, tuple[str, ...]]:
     from factory.db import persist
 
     bible = await persist.load_bible(session, work_id)
     if bible is None or bible.prior_summary is None:
-        return ""
-    return _prompt_head(bible.prior_summary.text)
+        return "", "", ()
+    text = bible.prior_summary.text
+    kind = bible.prior_kind.value if bible.prior_kind is not None else None
+    return _prompt_head(text), _prior_label(kind), _prior_probes(text)
 
 
 async def _leak_heads(sessions: Any, work_ids: list[str]) -> dict[str, str]:
-    """Distinctive heads of every work summary and first source segment."""
+    """Distinctive heads of every work summary and a long narration segment."""
     from sqlalchemy import text
 
     from factory.db import persist
@@ -1097,13 +1392,26 @@ async def _leak_heads(sessions: Any, work_ids: list[str]) -> dict[str, str]:
                     text(
                         "select s.source_text from segments s join chapters c "
                         "on c.id=s.chapter_id where c.work_id=:w "
+                        "and s.type='narration' and length(s.source_text)>=80 "
                         'order by c."index", s."index" limit 1'
                     ),
                     {"w": work_id},
                 )
             ).first()
+            if row is None:
+                row = (
+                    await session.execute(
+                        text(
+                            "select s.source_text from segments s join chapters c "
+                            "on c.id=s.chapter_id where c.work_id=:w "
+                            'order by length(s.source_text) desc, c."index", s."index" '
+                            "limit 1"
+                        ),
+                        {"w": work_id},
+                    )
+                ).first()
         if row is not None:
-            heads[f"source:{work_id}"] = _prompt_head(row[0], 120)
+            heads[f"source:{work_id}"] = _prompt_head(row[0], 300)
         async with sessions() as session:
             summary = (
                 await session.execute(
