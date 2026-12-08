@@ -263,7 +263,7 @@ describe("SeriesBiblePanel", () => {
       truncated: true,
     };
     setupPanel(truncated);
-    await screen.findByText("Showing 2 of 10 decisions; the series view is capped.");
+    await screen.findByText("Showing 2 of 10 rows; the series view is capped.");
   });
 
   it("shows the no-relation and empty-decision states for a single work", async () => {

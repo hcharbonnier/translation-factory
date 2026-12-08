@@ -1126,8 +1126,8 @@
       "help": null
     },
     "bible.series.truncated": {
-      "text": "Showing {shown} of {total} decisions; the series view is capped.",
-      "context": "Note shown when the series decision list is bounded by the API limit.",
+      "text": "Showing {shown} of {total} rows; the series view is capped.",
+      "context": "Note shown when the series entity list is bounded by the API limit.",
       "help": null
     },
     "bible.series.chapter_count": {
