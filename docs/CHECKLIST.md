@@ -1,4 +1,4 @@
-# Checklist d'avancement — état consolidé au 06/11/2026
+# Checklist d'avancement — état consolidé au 08/12/2026
 
 Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (supprimée le
 27/10) et suit le **plan unique** `docs/plan.md` (qui remplace `plan-qualite-pipeline.md`,
@@ -8,12 +8,14 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference de reconciliation au 08/12/2026 : HEAD `b701d59` (arbre de fusion, branche
-`main`). L'image live documentee `translation-factory:litellm-1f9265e` est **anterieure** :
-les lots fusionnes depuis ne sont pas deployes, voir §18 ; a reactualiser a chaque fusion.
-Les compteurs de tests ci-dessous restent la mesure du 06/12 a `8cea1ad`, non rejouee a
-`b701d59` dans cette reconciliation documentaire. La branche `main` existe desormais et
-pointe sur `b701d59` ; l'ancienne branche `master` a ete supprimee.
+Reference de reconciliation au 08/12/2026 : HEAD `0c7d5d3` (branche `litellm`) ; la
+branche `main` a ete creee a `b701d59` depuis `litellm` et l'ancienne branche `master`
+a ete supprimee (aucun commit unique). L'image live documentee
+`translation-factory:litellm-1f9265e` est **anterieure** : les lots fusionnes depuis ne
+sont pas deployes, voir §18 et §19 ; a reactualiser a chaque fusion. Les compteurs de
+tests ci-dessous restent la mesure du 06/12 a `8cea1ad`, non rejouee a `0c7d5d3` dans
+cette mise a jour documentaire ; les verifications locales des lots du 08/12 sont citees
+par lot en §19.
 Chemin par defaut SQLite : **2886 tests verts, 2 skips** :
 `tests/unit/test_generic.py::test_target_language_id_with_real_lingua` (module optionnel
 `lingua` non installe dans cet environnement ; skip attendu, pas un echec) et
@@ -2109,13 +2111,14 @@ Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
       installation des unites systemd, autorisation de nettoyage des repertoires
       orphelins `.kilo/worktrees`, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**.
 
-## 18. Lots fusionnés au 08/12/2026 (HEAD `b701d59`)
+## 18. Lots fusionnés au 08/12/2026 (réconciliation `b701d59`)
 
-Etat de référence : HEAD `b701d59`, image live documentée `translation-factory:litellm-1f9265e`
-(antérieure). Les lots ci-dessous sont fusionnés dans `litellm` et **non déployés** à la date
-de cette réconciliation. Les migrations `0033` (provenance des appels juge), `0034` (limite de
-débit par backend) et `0035` (confirmation de la politique de traduction des noms) sont
-fusionnées, voir `docs/plan.md` section 8 (et §9 pour `0034`).
+Etat de référence : réconciliation `b701d59`, image live documentée
+`translation-factory:litellm-1f9265e` (antérieure). Les lots ci-dessous sont fusionnés
+dans `litellm` et **non déployés** à la date de cette réconciliation. Les livraisons
+postérieures à `b701d59` sont en §19. Les migrations `0033` (provenance des appels juge),
+`0034` (limite de débit par backend) et `0035` (confirmation de la politique de traduction
+des noms) sont fusionnées, voir `docs/plan.md` section 8 (et §9 pour `0034`).
 
 - [x] **Séquence pipeline côté serveur (06/12/2026)** : le run complet n'est plus une
       chaîne en processus mais un **coordinateur serveur** — la ligne `jobs` `stage=pipeline`
@@ -2245,24 +2248,127 @@ fusionnées, voir `docs/plan.md` section 8 (et §9 pour `0034`).
       `test_sequence_failure_stops_active_child` est apparu une fois sous charge puis a
       passé isolément et au rerun complet.
 
-## 19. Vague de travail en cours (08/12/2026)
+## 19. Livraisons de la session du 08/12/2026 (HEAD `0c7d5d3`)
 
-- [!] **En cours, non fusionnée** : cette section trace la vague ouverte au 08/12/2026, à
-      HEAD `b701d59`. Les branches de travail ci-dessous existent ; à la date de cette
-      réconciliation elles partent de `b701d59` et aucun commit au-delà de `b701d59` n'est
-      encore fusionné dans `litellm`.
-- [ ] **S12.2 / S12.3 (J12 séries)** : export de glossaire hérité (S12.2) et vue groupée en
-      lecture seule (S12.3), branches `feat/series-glossary-export` et
-      `feat/series-bible-grouped-view` ; ordre et périmètre fixés par `docs/plan.md`
-      section 5/J12 (`S12.1 -> S12.2/S12.3 -> S12.4`).
-- [ ] **Revalidation du juge v9** : branche `eval/judge-revalidation-v9` ; toute expérience
-      exige une hypothèse pré-enregistrée et une approbation opérateur explicite (D-J33,
-      `docs/handover-judge.md`). J9/R1 restent ouverts et parqués.
-- [ ] **Réconciliation documentaire** : branche `docs/checklist-plan-reconcile` ; remise à
-      niveau de `docs/CHECKLIST.md` et `docs/plan.md` sur HEAD `b701d59` (cette unité).
-- [ ] **Déploiement** : en cours. Dernier état documenté : conteneur `tf-web` sur
-      `translation-factory:litellm-1f9265e` ; HEAD `b701d59` non déployé, aucune preuve de
-      déploiement postérieure dans le dépôt à la date de cette réconciliation.
-- [x] **Branche `main`** : existe désormais et pointe sur `b701d59` ; l'ancienne branche
-      `master` a été supprimée.
+Etat : `litellm` à `0c7d5d3` ; `main` créée à `b701d59` (branche de référence, `master`
+supprimée sans commit unique). Tous les lots ci-dessous sont fusionnés dans `litellm` et
+**non déployés** ; l'image live reste `translation-factory:litellm-1f9265e`.
+
+- [x] **Dépôt : `main` à `b701d59`, `master` supprimée** : `main` pointe sur `b701d59`
+      (tête de `litellm` lors de la création, lot `fix/repair-no-additions`) ; `master`
+      n'existe plus et ne portait aucun commit unique. Preuves : `git rev-parse main` =
+      `b701d59`, `git branch --list master` vide.
+- [x] **Réconciliation documentaire** (`da7f40c`) : `docs/CHECKLIST.md` et `docs/plan.md`
+      remis à niveau sur `b701d59` (sections 18 et 19 de cette checklist) ; cette unité
+      complète l'état à `0c7d5d3`. Preuves : `da7f40c`, `docs/CHECKLIST.md` §18.
+- [x] **Bible / flags — investigation** (`a7799cf`) : le défaut d'affichage de la cellule
+      QA était déjà corrigé à HEAD par `b881a20` (cellule séparée, libellé de portée) et
+      `4de948b` (séparateur textuel) ; l'unité ajoute la régression test et le handover
+      `docs/handover-bible-translation-flags.md` (sujet ouvert mais parqué : genre/names,
+      complétude du segment, puces copie-safe hors scope). Preuves : `a7799cf`, `79186ce`,
+      `2a76103`, `b881a20`, `4de948b`, `docs/handover-bible-translation-flags.md`.
+- [x] **S12.2 — export de glossaire hérité** (`6c5ccd9`) : `translate-factory
+      export-glossary` (JSON/CSV) et route API en **lecture seule** ; les entrées héritées
+      portent `auteur="inherited"` et `origin_work_id`/`origin_ref_id` ; export déterministe
+      sans impact sur les hashes. Preuves : `6c5ccd9`, `README.md` (`export-glossary`),
+      `tests/unit/test_glossary_export.py`, `tests/web/test_review.py`.
+- [x] **S12.3 — vue groupée de la bible de série** (`3bfc4ef`) : vue agrégée en lecture
+      seule (œuvres, bible héritée, avancement) avec limite/offset, relations inverses
+      « Followed by »/« Preceded by », refus des écritures (405) ; aucun changement de
+      pipeline ni de hash. Preuves : `3bfc4ef`, `webui/src/pages/BibleSeries.tsx`,
+      `tests/web/test_bible_series.py`, `webui/tests/bible-series.test.tsx`.
+- [x] **V11 — EPUB TOC/JSONL** (`2f7b614`) : TOC hiérarchique (arcs -> chapitres), ancres
+      stables, EPUB **octet pour octet** déterministe (mtime fixe, ZIP ordonné) et JSONL
+      versionné (`translation-factory/export-jsonl/v1`) ; chapitres titre-seul exclus.
+      Preuves : `2f7b614`, `docs/export-format.md` §« Schéma versionné »,
+      `tests/integration/test_m5.py`, `tests/unit/test_export_jsonl.py`.
+- [x] **V13 — sonde d'alignement en production** (`ee0e409`) : `probe
+      alignment-coverage` en **lecture seule** (couverture source/cible, groupes
+      merge/split, chapitres dégradés), sans impact sur `context_hash`/`translation_key`.
+      Le câblage dans le pipeline de traduction reste un **blocage produit documenté**
+      (décision D-CH1 : route texte libre rejetée). Preuves : `ee0e409`,
+      `docs/decisions/2026-12-08-v13-aligner-production.md`.
+- [x] **Métrique de changement de modèle** (`7498970`) : `effective_model_switches` par
+      flux de rôle (traducteur + seconde chance partagés), `model_switch_by_phase` et
+      événements persistés dans `jobs.result` ; distinct de `ModelDriftGuard`. Preuves :
+      `7498970`, `src/factory/llm/model_switches.py`, `tests/unit/test_model_switches.py`.
+- [x] **S12.1 — contexte série dans `extract`** (`f913b3f`) : prompt d'extraction **v6**
+      dédié (les autres rôles restent en v5), résumé de l'œuvre précédente **lu à travers**
+      (jamais copié), provenance `series_context`/`extract_prompt_fingerprint` au manifeste,
+      dégradation visible (`absent`/`empty`) ; clés non-série inchangées. Preuves :
+      `f913b3f`, `prompts/v6/extract.md`, `tests/unit/test_extract_series_context.py`,
+      `tests/integration/test_prepass_pipeline.py`.
+- [x] **Corpus série — ingestion et pré-passe** (`5b88ee4`) : 7 œuvres, 20 chapitres,
+      1010 segments, chaîne `sequel` w002<-w001 ... w007<-w006 ; héritage matérialisé
+      (entités/décisions/alias/facts/relations/règles d'adresse) sans re-décision, résumés
+      lus à travers ; 128 appels / 0,134037 USD (plafond 150 / 8 USD non atteint) ;
+      correctif de schéma pré-passe (`register_by_scene`). Preuves : `5b88ee4`,
+      `scripts/series_corpus_ingest.py`, `.kilo/reports/series-corpus-ingest.md`.
+- [x] **QE-1 — harnais de faisabilité** (`5287002`) : prototype évaluation-only, sans
+      routage ; **MetricX-24-Hybrid-Large Apache-2.0** recommandé (reference-free),
+      COMETKiwi rejeté (CC-BY-NC-SA-4.0) ; corrélation et rapport seulement. Le run
+      neuronal est **bloqué** par `ai` injoignable et le téléchargement de 2,29 GiB
+      (checkpoint section 10). Preuves : `5287002`, `eval/qe1/README.md`,
+      `.kilo/reports/eval-qe1-feasibility.md`.
+- [x] **M6 — outillage inter-annotateurs / statistiques** (`02713d8`) : Cohen/Fleiss/
+      Krippendorff, IC bootstrap, test des signes, permutation, d_z, rang-biserial, CLI
+      d'accord et de scores MQM ; déterministe, sans LLM ni réseau. Preuves : `02713d8`,
+      `docs/eval-interannotator.md`, `tests/eval/test_interannotator.py`.
+- [x] **Mesure des contrôles de sortie** (`2cb05c8`) : `target_script` reste `blocking`
+      (0 FP sur 1010 négatifs, 0 FN sur 934 positifs fabriqués) ; `target_language_id`
+      mesuré à 1 FP sur 1010 négatifs et 0 FN sur 935 positifs fabriqués, et **recommandé**
+      pour la promotion, sans changement de comportement dans ce lot. Preuves : `2cb05c8`,
+      `src/factory/evaluation/target_controls.py`,
+      `.kilo/reports/eval-target-script-promotion.md`.
+- [x] **Promotion de `target_language_id`** (`7638ed4`) : `blocking` **seulement quand
+      actif** (`generic_lingua_enabled=true`, `lingua` installé, langue supportée), sinon
+      inerte `warning` ; désactivé par défaut ; une défaillance active route la réparation
+      ciblée sur ses `segment_ids` (bornée à 2 rondes). Preuves : `7638ed4`,
+      `docs/decisions/2026-12-08-target-language-id-blocking.md`,
+      `tests/unit/test_generic.py`, `tests/unit/test_routing.py`.
+- [x] **Revalidation du juge v9** (`3d75408`) : pré-enregistrement
+      `docs/preregistration-judge-revalidation-v9.md` ; **INCONCLUSIF** selon la règle
+      gelée (précision `major+` 0,098 < 0,10 à 0,002 près, IC95 0,043-0,210 ; rappel
+      0,385 ; F1 0,156) ; 78/78 appels juge, 54/54 passes, 18/18 lots 3/3, 12/12 lignes QA
+      3/3 ; 90 appels / 0,164568 USD ; aucun code, prompt ni seuil changé ; juge
+      **consultatif** (D-J27/D-J30), J9/R1 ouverts. Preuves : `3d75408`,
+      `docs/rapport-judge-revalidation-v9.md` §6, `.kilo/reports/judge-revalidation.md`.
+- [x] **CostGuard v8.1** (`3c87885`) : plafonds **5 USD / arrêt 4 USD** appliqués, prix du
+      **modèle servi**, budget durable dans `repair_manifest.json` (le cap ne peut être
+      relâché) ; usage nul/négatif rejeté, tokens cachés non facturés deux fois. Preuves :
+      `3c87885`, `.kilo/reports/costguard-v81.md`, `tests/unit/test_judge_v8.py`.
+- [x] **Découpage EPUB de série** (`d1c1d4c`) : volumes déterministes de 3 chapitres
+      (3/3/3/3/3/3/2) depuis l'échantillon de 20 chapitres ; chapitres copiés octet pour
+      octet, hashes vérifiés, UUIDv5 reproductibles, ZIP déterministe. Preuves :
+      `d1c1d4c`, `scripts/split_epub_series.py`, `scripts/README_epub_split.md`,
+      `tests/unit/test_epub_split.py`.
+- [x] **Traduction multi-arcs du corpus série** (`0c7d5d3`, `c642222`, `ddb8f49`) : run
+      sur une **copie isolée** de la base, arrêté proprement au plafond de **300 appels**
+      (`BudgetExceeded`, aucun 402) ; 9/20 chapitres et 476/1010 segments traduits, tous
+      les 7 œuvres ont le chapitre 1 et w001 a les chapitres 1-3 complets ; 300 nouveaux
+      appels / 0,266955 USD enregistrés, total base 428 appels / 0,400992 USD avec la
+      pré-passe. Juge **consultatif** (247 appels), aucun repair déclenché par le juge et
+      aucun changement de juge. Bloquants déterministes : `cjk_residual` w001, `numbers`
+      w002/w007 ; warnings `names` (toutes les œuvres), `tu_vous` w004/w005 ; réparations
+      ciblées 7/1/13. Audit **w001 seulement** (ronde 0 : 10 `term_variant` bloquants,
+      ronde 1 interrompue par le plafond ; w002-w007 non audités). Runner et tests livrés :
+      `scripts/series_translation_run.py`, `tests/unit/test_series_translation_runner.py`.
+      Preuves : `0c7d5d3`, `c642222`, `ddb8f49`,
+      `.kilo/reports/series-multiarc-translation.md`.
+- [x] **Contexte série observé (run multi-arcs)** : contexte antérieur présent 6/6,
+      `context_hash` concordant 7/7, absence de fuite 7/7 ; limite réelle : le résumé
+      antérieur est tronqué par le budget de préfixe à 104-183 caractères pour 729-3047
+      complets, donc le contexte est **faible** ; correction de budget proposée, prompts
+      inchangés. Estimation : 600-700 appels pour les 20 chapitres sous le protocole juge
+      renforcé. Preuve : `.kilo/reports/series-multiarc-translation.md`.
+
+### 19.1 Blocages de la session
+
+- [!] **`ai` (<ai-host>) injoignable toute la session** : déploiement, unités systemd
+      de sauvegarde, run neuronal QE-1 et provenance des tests distants restent en attente ;
+      les lots ont utilisé des replis locaux bornés, documentés dans leur rapport de merge
+      (par exemple `.kilo/reports/eval-qe1-feasibility.md`,
+      `.kilo/reports/judge-revalidation.md`).
+- [!] **Répertoires orphelins `.kilo/worktrees`** : le nettoyage reste en attente
+      d'autorisation ; aucun répertoire n'a été supprimé.
 
