@@ -347,10 +347,13 @@ Deploiement :
     avec libelle de portee ("Window-level QA" / "Segment QA") avant les flags ;
   - `4de948b` (2026-12-05 19:42) : separateur textuel explicite " | " dans la
     cellule QA et sur l'entete de colonne.
-- Test de non-regression : `webui/tests/review-flag-reasons.test.tsx`. Un cas
-  reproduisant la forme signalee (traduction longue + trois raisons : statut,
-  `gender_agreement`, `names`) verifie que la cellule traduction ne contient
-  aucun libelle QA et que " | " precede le libelle QA dans la ligne.
+- Test de non-regression : `webui/tests/review-flag-reasons.test.tsx`. Il couvre
+  la forme signalee (traduction longue + trois raisons : statut,
+  `gender_agreement`, `names`), les deux portees (fenetre et segment), le cas
+  sans flag ni QA (aucun separateur parasite), et des traductions CJK et RTL. Il
+  verifie que la cellule traduction ne contient aucun libelle QA, que " | "
+  precede le libelle QA dans la ligne, et que ce " | " est decoratif
+  (`aria-hidden`) tandis que le libelle de portee reste accessible.
 - Conclusion : aucune modification de code necessaire a HEAD ; le defaut etait
   un artefact d'extraction/selection de deux cellules sans separateur.
 
@@ -374,10 +377,14 @@ Deploiement :
   (pas d'acces a la base live depuis la reprise ; aucune ecriture en base).
 - Completude de la traduction stockee (coupure a "de la " dans l'extrait) non
   tranchee : question de donnees, hors correctif d'affichage.
+- Copie de la seule cellule traduction : les puces de metadonnees (version,
+  modele, statut) restent collees au texte dans `textContent`
+  ("... Stellaireversion 1 ..."). Ce n'est pas le bloc QA et cela reste hors du
+  correctif signale ; a traiter separement si la copie du seul texte est exigee.
 
 ### 10.4 Verification executee
 
-- `npx vitest run` : 24 fichiers, 194 tests, tout passe.
+- `npx vitest run` : 24 fichiers, 197 tests, tout passe.
 - `npm run build` : `tsc --noEmit` + `vite build` OK.
 - `npm run i18n:check` : bundles a jour.
 - Note : la machine `ai` etait injoignable (host unreachable) pendant la
