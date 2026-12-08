@@ -55,8 +55,10 @@ from typing import Any
 UNIT = "eval-judge-positive-enrichment-v2"
 SEED = 20261203
 EXTENSION_SEED = 20261204
-LIVE_DB = Path("<remote-workspace>/translation-factory-data/db/factory.db")
-DEFAULT_DB = Path("<remote-workspace>/tmp/pe2-db/factory.db")
+LIVE_DB = Path(
+    os.environ.get("TF_LIVE_DB", "<remote-workspace>/translation-factory-data/db/factory.db")
+)
+DEFAULT_DB = Path(os.environ.get("TF_PE2_DB", "artifacts/audit/pe2-db/factory.db"))
 DEFAULT_OUT = Path("artifacts/audit/2026-12-04-positive-enrichment-v2")
 SCREEN_PER_CHAPTER = 40
 PRIMARY_N = 100
@@ -1837,7 +1839,10 @@ def _build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--out", default=str(DEFAULT_OUT))
     run_parser.add_argument("--env-file", default=None)
     run_parser.add_argument("--secret-file", default=None)
-    run_parser.add_argument("--key-file", default="<remote-workspace>/tmp/pe2-opus-key")
+    run_parser.add_argument(
+        "--key-file",
+        default=os.environ.get("TF_OPUS_KEY_FILE", "pe2-opus-key"),
+    )
     run_parser.add_argument("--cap-usd", type=float, required=True)
     run_parser.add_argument("--timeout", type=int, default=300)
 

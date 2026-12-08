@@ -20,8 +20,6 @@ script (the gateway decrypts the backend key with ``FACTORY_SECRET_KEY``).
 Typical run (from the repository root, with the project environment):
 
     python scripts/series_translation_run.py --fresh \
-        --source-db <local-repo>/AppData/Local/Temp/kilo/tf-series-ingest/factory.db \
-        --run-dir <local-repo>/AppData/Local/Temp/kilo/tf-series-translate \
         --max-calls 300 --max-usd 15
 
 Dry setup only (copy DB, normalise roles/settings, no LLM call):

@@ -103,7 +103,7 @@ Offline harness and heuristic baseline (no model download):
 
 ```sh
 uv run python -m eval.qe1 \
-  --db <local-repo>/pilot.db \
+  --db pilot.db \
   --backend heuristic \
   --limit 60 --seed 20261208 \
   --output-dir artifacts/qe1
@@ -114,7 +114,7 @@ Neural MetricX run (downloads the bounded model):
 ```sh
 uv pip install -r eval/qe1/requirements-metricx.txt
 uv run python -m eval.qe1 \
-  --db <local-repo>/pilot.db \
+  --db pilot.db \
   --backend metricx \
   --model google/metricx-24-hybrid-large-v2p6-bfloat16 \
   --tokenizer google/mt5-large \
