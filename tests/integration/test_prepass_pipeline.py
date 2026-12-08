@@ -195,6 +195,116 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
         assert "fallback" not in manifest
 
 
+async def test_prepass_series_child_reads_prior_summary(file_engine, tmp_path: Path) -> None:
+    """S12.1 : l'enfant d'une serie lit le resume du parent (v6), sans copie.
+
+    Le parent est pre-passe d'abord (resume d'oeuvre produit), puis l'enfant
+    `sequel` est pre-passe : son map recoit le resume du parent dans le prompt
+    v6, la cle d'idempotence porte la reference/version, le manifeste distingue
+    le contexte serie, et les autres roles restent sur la version globale.
+    """
+    from factory.db.orm import LlmCall
+    from factory.models.relations import RelationKind
+
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    child_prompts: list[str] = []
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "extracteur" in system:
+            child_prompts.append(system)
+        return _handler(model, body)
+
+    async with session_factory() as session:
+        parent_path = tmp_path / "parent.txt"
+        parent_path.write_text(WORK, encoding="utf-8")
+        parent, rep = await pipeline.ingest_file(session, parent_path, work_id="s-parent")
+        assert not rep.fatal
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art-parent", run_id="prepass-parent"
+        )
+        await prepass_pipeline.run_prepass(
+            session, session_factory, parent, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+        parent_summary = (
+            (
+                await session.execute(
+                    select(Summary).where(Summary.work_id == "s-parent", Summary.scope == "work")
+                )
+            )
+            .scalars()
+            .first()
+        )
+        assert parent_summary is not None
+        parent_text = parent_summary.text
+        parent_version = parent_summary.version
+
+        child_path = tmp_path / "child.txt"
+        child_path.write_text(WORK, encoding="utf-8")
+        child, rep = await pipeline.ingest_file(
+            session,
+            child_path,
+            work_id="s-child",
+            relation=RelationKind.SEQUEL,
+            related_work_id="s-parent",
+        )
+        assert not rep.fatal
+        child_prompts.clear()
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art-child", run_id="prepass-child"
+        )
+        await prepass_pipeline.run_prepass(
+            session, session_factory, child, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+
+        assert child_prompts, "le map de l'enfant a appele l'extracteur"
+        assert all(parent_text in prompt for prompt in child_prompts), (
+            "le resume du parent est lu a travers dans le prompt d'extraction"
+        )
+
+        calls = (
+            (await session.execute(select(LlmCall).where(LlmCall.run_id == "prepass-child"))).scalars().all()
+        )
+        extractor_versions = {c.prompt_version for c in calls if c.role == "extractor"}
+        other_versions = {c.prompt_version for c in calls if c.role != "extractor"}
+        assert extractor_versions == {"v6"}, "seule l'extraction passe en v6"
+        assert other_versions == {"v5"}, "les autres roles restent sur la version globale"
+
+        runs = (await session.execute(select(Run).where(Run.id.like("prepass-s-child%")))).scalars().all()
+        assert len(runs) == 1
+        config = runs[0].config
+        assert config["extract_prompt_version"] == "v6"
+        assert config["series_context"] == {
+            "ref_id": "s-parent",
+            "version": parent_version,
+            "kind": RelationKind.SEQUEL.value,
+        }
+        assert config["extract_prompt_fingerprint"]
+
+        parent_runs = (
+            (await session.execute(select(Run).where(Run.id.like("prepass-s-parent%")))).scalars().all()
+        )
+        assert len(parent_runs) == 1
+        assert "extract_prompt_version" not in parent_runs[0].config
+        assert "series_context" not in parent_runs[0].config
+
+        # Lecture a travers : le resume du parent n'est ni copie ni mute.
+        refreshed = (
+            (
+                await session.execute(
+                    select(Summary).where(Summary.work_id == "s-parent", Summary.scope == "work")
+                )
+            )
+            .scalars()
+            .first()
+        )
+        assert refreshed is not None
+        assert refreshed.text == parent_text
+        assert refreshed.version == parent_version
+
+
 async def test_prepass_map_unlimited_concurrency_processes_all_chapters(
     file_engine, tmp_path: Path
 ) -> None:

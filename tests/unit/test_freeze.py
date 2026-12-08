@@ -31,7 +31,9 @@ async def _seed_work(session: AsyncSession) -> None:
 
 async def test_freeze_writes_single_entry(session: AsyncSession) -> None:
     work = Work(id="w1", title="T")
-    version, entry_id = await _freeze(session, work, _settings(), default_models(), "prepass-w1")
+    version, entry_id = await _freeze(
+        session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
+    )
     await session.commit()
     assert version == 0, "aucune décision ni guide : version calculée 0"
     assert entry_id == "prepass-w1#1"
@@ -44,8 +46,12 @@ async def test_freeze_writes_single_entry(session: AsyncSession) -> None:
 async def test_freeze_idempotent_same_manifest(session: AsyncSession) -> None:
     """Même manifeste → la même entrée est réutilisée (aucun doublon)."""
     work = Work(id="w1", title="T")
-    _v1, e1 = await _freeze(session, work, _settings(), default_models(), "prepass-w1")
-    _v2, e2 = await _freeze(session, work, _settings(), default_models(), "prepass-w1")
+    _v1, e1 = await _freeze(
+        session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
+    )
+    _v2, e2 = await _freeze(
+        session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
+    )
     await session.commit()
     assert e1 == e2
     runs = (await session.execute(select(Run))).scalars().all()
@@ -57,7 +63,9 @@ async def test_freeze_legacy_manifest_without_window_limits_is_idempotent(
 ) -> None:
     """L'ajout de métadonnées au schéma ne crée pas de doublon au déploiement."""
     work = Work(id="w1", title="T")
-    _v1, entry_id = await _freeze(session, work, _settings(), default_models(), "prepass-w1")
+    _v1, entry_id = await _freeze(
+        session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
+    )
     row = await session.get(Run, entry_id)
     assert row is not None
     row.models = {
@@ -70,7 +78,9 @@ async def test_freeze_legacy_manifest_without_window_limits_is_idempotent(
         default_models(),
         window_limits={"judge": ModelWindowLimits(context_window=65_536)},
     )
-    _v2, replayed_id = await _freeze(session, work, _settings(), models, "prepass-w1")
+    _v2, replayed_id = await _freeze(
+        session, work, _settings(), models, "prepass-w1", _settings().prompts_version
+    )
     await session.commit()
     assert replayed_id == entry_id
     runs = (await session.execute(select(Run))).scalars().all()
@@ -80,18 +90,16 @@ async def test_freeze_legacy_manifest_without_window_limits_is_idempotent(
 async def test_freeze_appends_on_manifest_change(session: AsyncSession) -> None:
     """Manifeste différent → entrée ajoutée, jamais d'écrasement (invariant 9)."""
     work = Work(id="w1", title="T")
-    _v1, e1 = await _freeze(session, work, _settings(), default_models(), "prepass-w1")
-    models2 = default_models()
-    object.__setattr__(
-        models2.roles["translator"], "model", "anthropic/claude-opus-4-2"
+    _v1, e1 = await _freeze(
+        session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
     )
-    _v2, e2 = await _freeze(session, work, _settings(), models2, "prepass-w1")
+    models2 = default_models()
+    object.__setattr__(models2.roles["translator"], "model", "anthropic/claude-opus-4-2")
+    _v2, e2 = await _freeze(session, work, _settings(), models2, "prepass-w1", _settings().prompts_version)
     await session.commit()
     assert e1 != e2
     assert e2 == "prepass-w1#2"
-    runs = (
-        await session.execute(select(Run).order_by(Run.id))
-    ).scalars().all()
+    runs = (await session.execute(select(Run).order_by(Run.id))).scalars().all()
     assert [r.id for r in runs] == ["prepass-w1#1", "prepass-w1#2"]
     # L'historique est conservé : le premier manifeste n'est pas écrasé.
     assert runs[0].models["translator"]["model"] == "anthropic/claude-opus-4-1"
@@ -104,7 +112,7 @@ async def test_freeze_manifest_is_not_upserted(session: AsyncSession) -> None:
     for label in ("a", "b", "c"):
         models = default_models()
         object.__setattr__(models.roles["translator"], "model", f"m/{label}")
-        await _freeze(session, work, _settings(), models, "prepass-w1")
+        await _freeze(session, work, _settings(), models, "prepass-w1", _settings().prompts_version)
     await session.commit()
     runs = (await session.execute(select(Run).order_by(Run.id))).scalars().all()
     assert [r.id for r in runs] == ["prepass-w1#1", "prepass-w1#2", "prepass-w1#3"]
@@ -116,14 +124,10 @@ async def test_bible_version_computed_from_data(session: AsyncSession) -> None:
     await _seed_work(session)
     session.add(Entity(id="w1.e1", work_id="w1", type="character", canonical_form="甲"))
     session.add(
-        TermDecision(
-            entity_id="w1.e1", target_form="Jia", strategie="s", justification="j", version=1
-        )
+        TermDecision(entity_id="w1.e1", target_form="Jia", strategie="s", justification="j", version=1)
     )
     session.add(
-        TermDecision(
-            entity_id="w1.e1", target_form="Jia2", strategie="s", justification="j", version=2
-        )
+        TermDecision(entity_id="w1.e1", target_form="Jia2", strategie="s", justification="j", version=2)
     )
     session.add(StyleGuide(work_id="w1", version=1, content={"voice": "x"}))
     await session.flush()
@@ -134,13 +138,13 @@ async def test_freeze_uses_computed_bible_version(session: AsyncSession) -> None
     await _seed_work(session)
     session.add(Entity(id="w1.e1", work_id="w1", type="character", canonical_form="甲"))
     session.add(
-        TermDecision(
-            entity_id="w1.e1", target_form="Jia", strategie="s", justification="j", version=3
-        )
+        TermDecision(entity_id="w1.e1", target_form="Jia", strategie="s", justification="j", version=3)
     )
     await session.flush()
     work = Work(id="w1", title="T")
-    version, _entry = await _freeze(session, work, _settings(), default_models(), "prepass-w1")
+    version, _entry = await _freeze(
+        session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
+    )
     await session.commit()
     assert version == 3
     runs = (await session.execute(select(Run))).scalars().all()
@@ -153,7 +157,9 @@ async def test_freeze_entry_id_never_reuses_suffix(session: AsyncSession) -> Non
     session.add(Run(id="prepass-w1#4"))
     await session.flush()
     work = Work(id="w1", title="T")
-    _version, entry_id = await _freeze(session, work, _settings(), default_models(), "prepass-w1")
+    _version, entry_id = await _freeze(
+        session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
+    )
     await session.commit()
     assert entry_id == "prepass-w1#5"
 
@@ -166,9 +172,7 @@ async def test_bible_version_includes_fact_versions(session: AsyncSession) -> No
     session.add(Entity(id="w1.e1", work_id="w1", type="character", canonical_form="甲"))
     await session.flush()
     session.add(
-        TermDecision(
-            entity_id="w1.e1", target_form="Jia", strategie="s", justification="j", version=1
-        )
+        TermDecision(entity_id="w1.e1", target_form="Jia", strategie="s", justification="j", version=1)
     )
     session.add(CharacterFact(entity_id="w1.e1", fact="a", revealed_at_chapter=1, version=1))
     await session.flush()
