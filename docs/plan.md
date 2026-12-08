@@ -183,8 +183,9 @@ positifs n'était mesuré par aucune sonde. Depuis, `copy_of_source` a été pro
 reste `blocking` et `target_language_id` a été promu `blocking` **conditionnellement** le
 08/12 (`7638ed4`) : il ne bloque que lorsqu'il est actif (`generic_lingua_enabled=true`,
 `lingua` installé, langue supportée), reste `warning` inerte sinon, et est désactivé par
-défaut. Mesure combinée : `target_script` 0 FP/0 FN sur 1010 négatifs ; `target_language_id`
-1 FP/0 FN (`2cb05c8`, `docs/decisions/2026-12-08-target-language-id-blocking.md`). Les
+défaut. Mesure combinée : `target_script` 0 FP sur 1010 négatifs et 0 FN sur 934 positifs
+fabriqués ; `target_language_id` 1 FP sur 1010 négatifs et 0 FN sur 935 positifs fabriqués
+(`2cb05c8`, `docs/decisions/2026-12-08-target-language-id-blocking.md`). Les
 controles historiques zh->fr (`numbers`, `names`, `cjk_residual`, `dialogue_punctuation`)
 restent `blocking` par non-régression. Promotion d'un contrôle `warning` → `blocking` :
 verdict de sonde `ok` sur données réelles, consigné dans la CHECKLIST. Depuis le 02/12, le
@@ -1982,7 +1983,11 @@ Ordre : S12.1, puis S12.2 et S12.3 en parallele, puis S12.4. Le jalon ne rouvre 
 (P0-P5) et n'ajoute aucune re-traduction automatique.
 
 **Etat 08/12/2026** : S12.1 (`f913b3f`), S12.2 (`6c5ccd9`) et S12.3 (`3bfc4ef`) sont
-livres ; S12.4 reste ouvert.
+livres ; S12.4 reste ouvert. Un run de traduction multi-arcs du corpus serie (`0c7d5d3`)
+est borne par le budget : 9/20 chapitres, 476/1010 segments, 300 appels / 0,266955 USD
+enregistres ; il estime 600-700 appels pour les 20 chapitres sous le protocole juge
+renforce. Le resume anterieur y est tronque a 104-183 caracteres (contexte faible) ;
+prompts inchanges.
 
 - **S12.1 - contexte serie dans `extract`** : le resume de serie (lu a travers, P3) entre dans
   l'entree d'extraction, dans une nouvelle version de prompt (numero attribue a la livraison) et
@@ -2026,7 +2031,7 @@ peut pas être automatisé.
 | H8 | Biais de longueur du juge en selection | J | ◐ **mesure 02/12 (`V-9`, n = 60 paires zh->fr, wpilot + wwitness)** : sonde `judge_length_bias` = `alert` (p = 0,0048, r ajuste = -0,256, plus long note plus bas) ; test apparie du protocole : P(allongee > originale) = 13/60 = 0,217, 23/60 en sens inverse, 24 ex aequo, signe exact p = 0,132 (t apparie exact p = 0,052, permutation p = 0,052) -> **biais non confirme, reste ouvert** ; **juge substitue** `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`) car `qwen/qwen3.8-flash` inutilisable (600-850 s/appel, erreurs repetees) ; prompt v5, 1 passe (production : 3) -> caveat ; echantillon effectif 39 wpilot / 21 wwitness (au lieu de 30/30) ; p de la sonde anti-conservateur en conception appariee (120 items issus de 60 paires traites comme independants) |
 | H9 | Confiance auto-déclarée mal calibrée | J | ✘ **confirmé avec données (V-8, 30/10, jeu annoté zh→fr)** : ECE = 0,645 (dev, n = 39) / 0,627 (test, n = 61) vs seuil pré-enregistré ≤ 0,10 — la confiance survend : moyenne 0,71–0,74 dans la tranche [0,6, 0,8] pour 9–11 % de segments réellement acceptés par l'humain ; aucune ligne sous 0,6 (le juge ne doute jamais, `confidence` inutile en soi) |
 | H10 | Fréquence de « Quoi? » émis | M | ✔ sonde `typography_delta` ; sans objet pour la correction (E-2 rend la typographie indépendante du modèle) |
-| **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ✔ **V-13 : corpus latin->latin ferme (02/12, copie 0/25/50/100 %, detection 100 % / 0 %) ; mesure combinee 08/12 sur 1010 negatifs : `target_script` 0 FP/0 FN reste `blocking`, `target_language_id` 1 FP/0 FN promu `blocking` conditionnel — `2cb05c8`, `7638ed4`** (positifs fabriques) |
+| **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ✔ **V-13 : corpus latin->latin ferme (02/12, copie 0/25/50/100 %, detection 100 % / 0 %) ; mesure combinee 08/12 : `target_script` 0 FP/1010 negatifs et 0 FN/934 positifs fabriques reste `blocking`, `target_language_id` 1 FP/1010 et 0 FN/935 promu `blocking` conditionnel — `2cb05c8`, `7638ed4`** |
 | **H12** | Détection des crédits de traducteur (E-5b) : précision/rappel | M | ● **V-14 (04/11) : verdict `ok`, précision = rappel = 1,0** — banc extraits minimaux versionnés + corpus réel `example/` (20/20, témoin « The translator nodded. » conservé) ; seuil 80 % de répétition confirmé (20/20 détecté, 2/20 non) |
 | **H13** | Accords de genre (C-4) : banc contrastif construit (pronoms de sujet nul, participes) | M | ✔ **V-15** *(livré 05/11 : banc construit, précision = rappel = 100 % sur l'enveloppe ; promotion du contrôle en `blocking` à arbitrer après mesure sur réel)* |
 | **H14** | Le désaccord inter-passes discrimine mieux que la confiance auto-déclarée | M/J | ✔ **confirmé faiblement, avec données (V-8, 30/10, jeu annoté zh→fr)** : exactitude balancée désaccord 0,514 (dev) / 0,537 (test) vs confiance 0,500 / 0,500 (aucune confiance < 0,6 → le discriminateur confiance ne signale rien) ; précision du désaccord = 1,0 mais rappel faible (0,03/0,07) — les deux discriminateurs sont pauvres, le désaccord est simplement le moins mauvais. Matière : votes V-8a (`issue_keys` par passe, périmètre segment) |

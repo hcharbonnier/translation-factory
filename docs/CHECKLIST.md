@@ -8,12 +8,12 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference de reconciliation au 08/12/2026 : HEAD `3d75408` (branche `litellm`) ; la
+Reference de reconciliation au 08/12/2026 : HEAD `0c7d5d3` (branche `litellm`) ; la
 branche `main` a ete creee a `b701d59` depuis `litellm` et l'ancienne branche `master`
 a ete supprimee (aucun commit unique). L'image live documentee
 `translation-factory:litellm-1f9265e` est **anterieure** : les lots fusionnes depuis ne
 sont pas deployes, voir §18 et §19 ; a reactualiser a chaque fusion. Les compteurs de
-tests ci-dessous restent la mesure du 06/12 a `8cea1ad`, non rejouee a `3d75408` dans
+tests ci-dessous restent la mesure du 06/12 a `8cea1ad`, non rejouee a `0c7d5d3` dans
 cette mise a jour documentaire ; les verifications locales des lots du 08/12 sont citees
 par lot en §19.
 Chemin par defaut SQLite : **2886 tests verts, 2 skips** :
@@ -2248,19 +2248,19 @@ des noms) sont fusionnées, voir `docs/plan.md` section 8 (et §9 pour `0034`).
       `test_sequence_failure_stops_active_child` est apparu une fois sous charge puis a
       passé isolément et au rerun complet.
 
-## 19. Livraisons de la session du 08/12/2026 (HEAD `3d75408`)
+## 19. Livraisons de la session du 08/12/2026 (HEAD `0c7d5d3`)
 
-Etat : `litellm` à `3d75408` ; `main` créée à `b701d59` (branche de référence, `master`
+Etat : `litellm` à `0c7d5d3` ; `main` créée à `b701d59` (branche de référence, `master`
 supprimée sans commit unique). Tous les lots ci-dessous sont fusionnés dans `litellm` et
 **non déployés** ; l'image live reste `translation-factory:litellm-1f9265e`.
 
 - [x] **Dépôt : `main` à `b701d59`, `master` supprimée** : `main` pointe sur `b701d59`
-      (dernier lot `fix/repair-no-additions`) ; `master` n'existe plus et ne portait aucun
-      commit unique. Preuves : `git rev-parse main` = `b701d59`, `git branch --list master`
-      vide.
+      (tête de `litellm` lors de la création, lot `fix/repair-no-additions`) ; `master`
+      n'existe plus et ne portait aucun commit unique. Preuves : `git rev-parse main` =
+      `b701d59`, `git branch --list master` vide.
 - [x] **Réconciliation documentaire** (`da7f40c`) : `docs/CHECKLIST.md` et `docs/plan.md`
       remis à niveau sur `b701d59` (sections 18 et 19 de cette checklist) ; cette unité
-      complète l'état à `3d75408`. Preuves : `da7f40c`, `docs/CHECKLIST.md` §18.
+      complète l'état à `0c7d5d3`. Preuves : `da7f40c`, `docs/CHECKLIST.md` §18.
 - [x] **Bible / flags — investigation** (`a7799cf`) : le défaut d'affichage de la cellule
       QA était déjà corrigé à HEAD par `b881a20` (cellule séparée, libellé de portée) et
       `4de948b` (séparateur textuel) ; l'unité ajoute la régression test et le handover
@@ -2315,9 +2315,10 @@ supprimée sans commit unique). Tous les lots ci-dessous sont fusionnés dans `l
       d'accord et de scores MQM ; déterministe, sans LLM ni réseau. Preuves : `02713d8`,
       `docs/eval-interannotator.md`, `tests/eval/test_interannotator.py`.
 - [x] **Mesure des contrôles de sortie** (`2cb05c8`) : `target_script` reste `blocking`
-      (0 FP/0 FN sur 1010 négatifs) ; `target_language_id` mesuré à 1 FP/0 FN et
-      **recommandé** pour la promotion, sans changement de comportement dans ce lot.
-      Preuves : `2cb05c8`, `src/factory/evaluation/target_controls.py`,
+      (0 FP sur 1010 négatifs, 0 FN sur 934 positifs fabriqués) ; `target_language_id`
+      mesuré à 1 FP sur 1010 négatifs et 0 FN sur 935 positifs fabriqués, et **recommandé**
+      pour la promotion, sans changement de comportement dans ce lot. Preuves : `2cb05c8`,
+      `src/factory/evaluation/target_controls.py`,
       `.kilo/reports/eval-target-script-promotion.md`.
 - [x] **Promotion de `target_language_id`** (`7638ed4`) : `blocking` **seulement quand
       actif** (`generic_lingua_enabled=true`, `lingua` installé, langue supportée), sinon
@@ -2341,8 +2342,25 @@ supprimée sans commit unique). Tous les lots ci-dessous sont fusionnés dans `l
       octet, hashes vérifiés, UUIDv5 reproductibles, ZIP déterministe. Preuves :
       `d1c1d4c`, `scripts/split_epub_series.py`, `scripts/README_epub_split.md`,
       `tests/unit/test_epub_split.py`.
-- [ ] **Traduction multi-arcs du corpus série** : **en cours** à la date de cette mise à
-      jour (branche `feat/series-multiarc-translation`), aucun résultat à consigner.
+- [x] **Traduction multi-arcs du corpus série** (`0c7d5d3`, `c642222`, `ddb8f49`) : run
+      sur une **copie isolée** de la base, arrêté proprement au plafond de **300 appels**
+      (`BudgetExceeded`, aucun 402) ; 9/20 chapitres et 476/1010 segments traduits, tous
+      les 7 œuvres ont le chapitre 1 et w001 a les chapitres 1-3 complets ; 300 nouveaux
+      appels / 0,266955 USD enregistrés, total base 428 appels / 0,400992 USD avec la
+      pré-passe. Juge **consultatif** (247 appels), aucun repair déclenché par le juge et
+      aucun changement de juge. Bloquants déterministes : `cjk_residual` w001, `numbers`
+      w002/w007 ; warnings `names` (toutes les œuvres), `tu_vous` w004/w005 ; réparations
+      ciblées 7/1/13. Audit **w001 seulement** (ronde 0 : 10 `term_variant` bloquants,
+      ronde 1 interrompue par le plafond ; w002-w007 non audités). Runner et tests livrés :
+      `scripts/series_translation_run.py`, `tests/unit/test_series_translation_runner.py`.
+      Preuves : `0c7d5d3`, `c642222`, `ddb8f49`,
+      `.kilo/reports/series-multiarc-translation.md`.
+- [x] **Contexte série observé (run multi-arcs)** : contexte antérieur présent 6/6,
+      `context_hash` concordant 7/7, absence de fuite 7/7 ; limite réelle : le résumé
+      antérieur est tronqué par le budget de préfixe à 104-183 caractères pour 729-3047
+      complets, donc le contexte est **faible** ; correction de budget proposée, prompts
+      inchangés. Estimation : 600-700 appels pour les 20 chapitres sous le protocole juge
+      renforcé. Preuve : `.kilo/reports/series-multiarc-translation.md`.
 
 ### 19.1 Blocages de la session
 
