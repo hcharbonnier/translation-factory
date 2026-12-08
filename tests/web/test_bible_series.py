@@ -204,11 +204,22 @@ async def test_series_bible_groups_relations_and_provenance(engine, client) -> N
 async def test_series_bible_is_read_only(engine, client) -> None:
     await _seed_series(engine)
     factory = async_sessionmaker(engine, expire_on_commit=False)
+    decision_query = (
+        select(
+            TermDecisionRow.entity_id,
+            TermDecisionRow.version,
+            TermDecisionRow.auteur,
+            TermDecisionRow.target_form,
+            TermDecisionRow.origin_ref_id,
+        )
+        .order_by(TermDecisionRow.entity_id, TermDecisionRow.version)
+    )
     async with factory() as session:
         before = {
             "entities": (await session.execute(select(func.count(EntityRow.id)))).scalar_one(),
             "decisions": (await session.execute(select(func.count(TermDecisionRow.id)))).scalar_one(),
             "relations": (await session.execute(select(func.count(WorkRelationRow.id)))).scalar_one(),
+            "decision_rows": (await session.execute(decision_query)).all(),
         }
 
     async with client:
@@ -221,6 +232,7 @@ async def test_series_bible_is_read_only(engine, client) -> None:
             "entities": (await session.execute(select(func.count(EntityRow.id)))).scalar_one(),
             "decisions": (await session.execute(select(func.count(TermDecisionRow.id)))).scalar_one(),
             "relations": (await session.execute(select(func.count(WorkRelationRow.id)))).scalar_one(),
+            "decision_rows": (await session.execute(decision_query)).all(),
         }
     assert after == before
 
