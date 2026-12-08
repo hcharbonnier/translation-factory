@@ -1924,7 +1924,9 @@ class AnalyticsRunOut(BaseModel):
     prompts_version: str | None = None
     bible_version: int | None = None
     git_commit: str | None = None
-    model_switches: int = 0
+    # Call-level effective model changes, distinct from the config-drift
+    # `ModelDriftGuard` count carried by job results.
+    effective_model_switches: int = 0
     model_switch_by_phase: dict[str, int] = Field(default_factory=dict)
     model_switch_events: list[AnalyticsModelSwitchOut] = Field(default_factory=list)
 

@@ -15,12 +15,20 @@ Switch sources covered by the detector:
   a second chance served by another model is a switch, the same model is not.
 
 Only observations are compared; routing is never touched. The tracker is
-thread-safe so concurrent callers cannot lose or double-count an event.
+thread-safe so concurrent callers cannot lose or double-count an event. The
+metric can only see journaled calls: a future routing fallback must journal
+each attempt for the model change to be visible here.
+
+This metric is distinct from `ModelDriftGuard.model_switches`: the guard
+compares role specs at stage boundaries (configuration drift), while this
+report compares the models actually journaled per call. The result keys are
+therefore prefixed `effective_model_` to keep the two counts unambiguous.
 """
 
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -66,6 +74,15 @@ class ModelSwitchEvent:
             "phase": self.phase,
             "timestamp": self.timestamp.isoformat() if self.timestamp is not None else None,
         }
+
+
+def count_by_phase(events: Sequence[ModelSwitchEvent]) -> dict[str, int]:
+    """Switch counts grouped by phase (`unknown` when absent)."""
+    counts: dict[str, int] = {}
+    for event in events:
+        phase = event.phase or UNKNOWN_PHASE
+        counts[phase] = counts.get(phase, 0) + 1
+    return counts
 
 
 class ModelSwitchTracker:
@@ -127,11 +144,7 @@ class ModelSwitchTracker:
 
     def by_phase(self) -> dict[str, int]:
         """Switch counts grouped by phase (`unknown` when absent)."""
-        counts: dict[str, int] = {}
-        for event in self.events:
-            phase = event.phase or UNKNOWN_PHASE
-            counts[phase] = counts.get(phase, 0) + 1
-        return counts
+        return count_by_phase(self.events)
 
 
 @dataclass(frozen=True)
@@ -146,18 +159,14 @@ class ModelSwitchReport:
         return len(self.events)
 
     def by_phase(self) -> dict[str, int]:
-        counts: dict[str, int] = {}
-        for event in self.events:
-            phase = event.phase or UNKNOWN_PHASE
-            counts[phase] = counts.get(phase, 0) + 1
-        return counts
+        return count_by_phase(self.events)
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "calls": self.calls,
-            "count": self.count,
-            "by_phase": self.by_phase(),
-            "events": [event.as_dict() for event in self.events],
+            "effective_model_switches": self.count,
+            "model_switch_by_phase": self.by_phase(),
+            "model_switch_events": [event.as_dict() for event in self.events],
         }
 
     def result_fields(self) -> dict[str, Any]:
@@ -179,16 +188,23 @@ async def collect_model_switches(
     session: AsyncSession,
     *,
     job_id: int | None = None,
+    job_ids: Sequence[int] | None = None,
     run_id: str | None = None,
     work_id: str | None = None,
 ) -> ModelSwitchReport:
     """Read `llm_calls` for one scope and return the ordered switch report.
 
-    Scope precedence is not exclusive: any combination of `job_id`, `run_id`
-    and `work_id` narrows the scan. `phase` comes from the owning job stage when
-    a call carries a `job_id`; calls outside a job keep an empty phase rather
-    than an invented value.
+    Scope precedence is not exclusive: any combination of `job_id`, `job_ids`,
+    `run_id` and `work_id` narrows the scan. `job_ids` is the cross-job form
+    used by a sequence: all calls are ordered together, so a model change
+    between two child jobs is still one switch of the run. `phase` comes from
+    the owning job stage when a call carries a `job_id`; calls outside a job
+    keep an empty phase rather than an invented value. Only committed
+    `llm_calls` rows are visible: the manager runs this scan after the stage
+    closes its sessions, and callers treat an unreadable journal as fail-open.
     """
+    if job_ids is not None and not job_ids:
+        return ModelSwitchReport(events=(), calls=0)
     stmt = (
         select(
             LlmCall.id,
@@ -202,6 +218,8 @@ async def collect_model_switches(
     )
     if job_id is not None:
         stmt = stmt.where(LlmCall.job_id == job_id)
+    if job_ids is not None:
+        stmt = stmt.where(LlmCall.job_id.in_(list(job_ids)))
     if run_id is not None:
         stmt = stmt.where(LlmCall.run_id == run_id)
     if work_id is not None:

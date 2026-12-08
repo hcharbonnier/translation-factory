@@ -85,8 +85,8 @@ def test_cli_model_switches_json_has_full_provenance(
     assert result.exit_code == 0, result.output
     body = json.loads(result.output)
     assert body["calls"] == 3
-    assert body["count"] == 1
-    event = body["events"][0]
+    assert body["effective_model_switches"] == 1
+    event = body["model_switch_events"][0]
     assert event["role"] == "second_chance_translator"
     assert event["from_model"] == "a/m"
     assert event["to_model"] == "b/m"

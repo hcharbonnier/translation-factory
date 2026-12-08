@@ -197,7 +197,7 @@ async def _run_out(session: AsyncSession, row: RunRow) -> AnalyticsRunOut:
         prompts_version=row.prompts_version,
         bible_version=row.bible_version,
         git_commit=row.git_commit,
-        model_switches=report.count,
+        effective_model_switches=report.count,
         model_switch_by_phase=report.by_phase(),
         model_switch_events=[
             AnalyticsModelSwitchOut(

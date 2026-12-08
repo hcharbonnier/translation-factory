@@ -133,6 +133,49 @@ def test_concurrent_observers_count_one_switch_per_independent_stream() -> None:
     assert tracker.count == len(roles)
 
 
+def test_concurrent_baseline_then_switch_counts_exactly_once() -> None:
+    tracker = ModelSwitchTracker()
+    workers = 8
+    baseline_done = threading.Barrier(workers)
+
+    def worker(_: int) -> None:
+        tracker.observe(role="translator", model="a/m", call_id=1)
+        baseline_done.wait()
+        tracker.observe(role="translator", model="b/m", call_id=2)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(worker, range(workers)))
+
+    assert tracker.count == 1
+    assert tracker.events[0].from_model == "a/m"
+    assert tracker.events[0].to_model == "b/m"
+
+
+def test_fallback_chain_counts_each_model_change() -> None:
+    tracker = ModelSwitchTracker()
+    for model in ("a/m", "b/m", "c/m", "a/m"):
+        tracker.observe(role="translator", model=model)
+
+    assert [event.to_model for event in tracker.events] == ["b/m", "c/m", "a/m"]
+    assert tracker.count == 3
+
+
+async def test_empty_scope_has_no_result_fields(engine) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        report = await collect_model_switches(session, job_id=999)
+
+    assert report.calls == 0
+    assert report.count == 0
+    assert report.as_dict() == {
+        "calls": 0,
+        "effective_model_switches": 0,
+        "model_switch_by_phase": {},
+        "model_switch_events": [],
+    }
+    assert report.result_fields() == {}
+
+
 async def _seed_work(session: AsyncSession, work_id: str = "w-switch") -> None:
     session.add(
         Work(id=work_id, title="T", source_language="zh-s", target_language="fr")
@@ -245,3 +288,47 @@ async def test_collector_scopes_by_run_id(engine) -> None:
     assert report.count == 1
     assert report.events[0].to_model == "b/m"
     assert report.events[0].phase is None
+
+
+async def test_collector_counts_cross_job_change_and_reports_phases(engine) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        await _seed_work(session, "w-cross")
+        first = Job(work_id="w-cross", stage="translate", status="done")
+        second = Job(work_id="w-cross", stage="audit", status="done")
+        session.add_all([first, second])
+        await session.flush()
+
+        session.add_all(
+            [
+                LlmCall(
+                    run_id="translate-w-cross",
+                    job_id=first.id,
+                    role="translator",
+                    model="a/m",
+                    status="ok",
+                    created_at=DB_NOW,
+                ),
+                LlmCall(
+                    run_id="translate-w-cross",
+                    job_id=second.id,
+                    role="translator",
+                    model="b/m",
+                    status="ok",
+                    created_at=DB_NOW + timedelta(seconds=1),
+                ),
+            ]
+        )
+        await session.commit()
+
+        report = await collect_model_switches(
+            session, job_ids=[first.id, second.id]
+        )
+
+    assert report.calls == 2
+    assert report.count == 1
+    event = report.events[0]
+    assert event.from_model == "a/m"
+    assert event.to_model == "b/m"
+    assert event.phase == "audit"
+    assert report.by_phase() == {"audit": 1}
