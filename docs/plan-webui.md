@@ -66,7 +66,7 @@ la traçabilité des modifications.
 
 ### D-W3 — Couche d'orchestration des étapes (`factory/orchestration/`)
 
-Modèle `Job` persisté : `id, work_id, stage, status (pending|running|paused|failed|done|canceled), params JSON, triggered_by, workflow_id, error, started_at, finished_at`.
+Modèle `Job` persisté : `id, work_id, stage, status (pending|running|paused|stopping|failed|done|canceled), params JSON, triggered_by, workflow_id, error, started_at, finished_at`.
 
 - Deux exécuteurs derrière une même interface :
   - **Temporal** (traduction) : `start_workflow(BookWorkflow)` + signaux `pause`/`resume`/`stop` + query `state` — réutilise M3 tel quel ;
@@ -117,7 +117,7 @@ audit_log    id · user_id · action · entity_type · entity_id · detail JSON 
 Adaptations minimales sans casser l'existant :
 - `translations` : usage du champ existant — édition humaine = nouvelle ligne `attempt = max+1`, `model="human"`, `status="accepted"` (provenance intacte, invariant 9) ;
 - `term_decisions` / `style_guide` : édition humaine = nouvelle version, `auteur="human"` (le schéma le prévoit déjà) ;
-- `chapters.status` : valeurs effectives documentées (`ingested → prepassed → translating → translated → audited → exported`, plus `stale` via l'invalidation).
+- `chapters.status` : valeurs effectives du code (`ingested`, `translated`, `flagged`, `stale` via l'invalidation) ; le pré-passe et l'audit ne posent pas d'état de chapitre distinct.
 
 > **Note (22/10)** : les maquettes d'écrans de cette section ont été supersédées
 > par la refonte UI/UX livrée — voir `docs/rapport-ui.md` (design system, shell à
@@ -241,8 +241,8 @@ Sémantique pause/arrêt/reprise/relance :
 
 ### W3 — Éditeur de bible + assistant synonymes
 - Endpoints bible (lecture, édition versionnée `human`), `invalidate_stale` branché.
-- Endpoint `/synonyms` : prompt dédié `prompts/v3/synonyms.md` (la version active des
-  prompts est v3, et non v2 comme indiqué initialement), sortie structurée JSON,
+- Endpoint `/synonyms` : prompt dédié `prompts/v5/synonyms.md` (la version active des
+  prompts est v5, et non v3 comme indiqué initialement), sortie structurée JSON,
   appel tracé (rôle `analyst`).
 - Écrans : éditeur d'entités, aperçu d'impact, historique/diff de versions.
 - Tests : édition → nouvelle version → marquage `stale` ; suggestions synonymes avec passerelle stub ; jamais d'écrasement d'une version.
@@ -315,7 +315,7 @@ par le modèle configuré.
   par défaut est **l'anglais**, la préférence est mémorisée dans le navigateur.
 - **Ajout d'une langue** (écran Système, rôle éditeur+) : `POST /api/locales`
   traduit le bundle source **par lots** via la passerelle (rôle `translator`,
-  prompt `prompts/v3/ui_locales.md`), journalise chaque appel (`llm_calls` :
+  prompt `prompts/v5/ui_locales.md`), journalise chaque appel (`llm_calls` :
   rôle, modèle, version de prompt, coût, latence — invariant 9) et écrit
   `locales/<code>.json`. La traduction est asynchrone (plusieurs minutes) :
   l'avancement suit par `GET /api/locales/{code}/progress` ; une clé

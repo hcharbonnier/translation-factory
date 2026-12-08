@@ -36,15 +36,24 @@ translation-factory/
 │   ├── implementation-plan.md
 │   └── CHECKLIST.md
 ├── prompts/                  # prompts versionnés (un sous-dossier par version)
-│   └── v1/
+│   └── v5/                   # version active (v1-v4 figées)
 │       ├── extract.json      # JSON schema de l'extraction (pré-passe)
+│       ├── extract.md
 │       ├── scene.md
 │       ├── translate.md
+│       ├── translate-constraints.md
 │       ├── judge.md
-│       └── repair.md
+│       ├── judge_confirm.md
+│       ├── repair.md
+│       ├── namer.md
+│       ├── style_audit.md
+│       ├── synonyms.md
+│       ├── ui_locales.md
+│       └── chapter_rule.md
 ├── src/factory/
 │   ├── cli.py                # translate-factory ingest|prepass|translate|audit|export|status|cost
 │   ├── config.py             # pydantic-settings, .env
+│   ├── languages.py          # profils de langue (ingestion, QA, export)
 │   ├── models/               # Pydantic v2 : IR, bible, QA, sorties LLM
 │   │   ├── ir.py
 │   │   ├── bible.py
@@ -85,28 +94,30 @@ translation-factory/
 │   │   ├── typography.py     # typographie par profil de langue cible (fr = référence)
 │   │   └── epub.py           # reconstruction EPUB + JSONL bilingue
 │   ├── llm/
-│   │   ├── client.py         # enveloppe SDK LiteLLM (acompletion / aresponses)
+│   │   ├── client.py         # enveloppe SDK LiteLLM (acompletion / aresponses), écrit llm_calls
 │   │   ├── roles.py          # résolution des rôles (configuration en base)
 │   │   ├── adapter.py        # cache, raisonnement, Batch (drapeau)
 │   │   └── budget.py         # plafond de budget, pause/arrêt
+│   ├── orchestration/        # jobs, étapes, pont Temporal
 │   ├── temporal/
 │   │   ├── app.py            # worker + enregistrement des workflows
 │   │   ├── book_workflow.py
 │   │   ├── arc_workflow.py
 │   │   ├── chapter_workflow.py
 │   │   └── activities/
-│   │       ├── ingestion.py
-│   │       ├── prepass.py
 │   │       ├── translation.py
-│   │       ├── qa.py
 │   │       ├── audit.py
 │   │       └── export.py
-│   └── observability/
-│       └── llm_calls.py      # écriture llm_calls, requêtes SQL de coût
+│   ├── web/                  # FastAPI : auth, routers, schemas
+│   ├── evaluation/           # calibration, bancs, sondes, annotation
+│   └── locales/              # bundles d'interface (i18n)
 └── tests/
     ├── unit/                 # typographie, segmentation, invalidation, Aho-Corasick
-    ├── contract/             # jeu de contrats de la passerelle LLM
-    └── integration/          # ingestion→export sur corpus miniature
+    ├── integration/          # ingestion -> export sur corpus miniature
+    ├── web/                  # contrats API et statique
+    ├── orchestration/        # jobs, reprises, workflows
+    ├── qa/                   # contrats multilingues QA
+    └── eval/                 # bancs et calibration
 ```
 
 ## 2. Stack technique (versions cibles)
@@ -123,7 +134,7 @@ translation-factory/
 | Conversion | OpenCC (traditionnel→simplifié) | via binaire ou `opencc-python-reimplemented` |
 | EPUB | `ebooklib` | reconstruction depuis l'IR |
 | Typage / lint | mypy strict, ruff | CI locale |
-| Tests | pytest + pytest-asyncio | unit / contract / integration |
+| Tests | pytest + pytest-asyncio | unit / integration / web / orchestration / qa / eval |
 | Observabilité | table `llm_calls` + Temporal UI | Grafana en phase 2 |
 
 ## 3. Modèle de données (DDL de référence)
@@ -131,12 +142,12 @@ translation-factory/
 Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md` §5) :
 
 - `works`, `arcs`, `chapters`, `segments` — IR, `source_hash`, `char_count`, `type`, statut d'ingestion.
-- `entities` — `id`, `type`, `nom_canonique_zh`, `first_chapter`, `revealed_at_chapter`.
-- `aliases` — `entity_id`, `forme_zh`, `plage_chapitres`, `frequence`.
-- `term_decisions` — `entity_id`, `traduction_fr`, `strategie`, `justification`, `valid_from_chapter`, `valid_to_chapter`, `version`, `auteur`.
+- `entities` — `id`, `type`, `canonical_form`, `first_chapter`, `revealed_at_chapter`.
+- `aliases` — `entity_id`, `alias_form`, `from_chapter`/`to_chapter`, `frequency`.
+- `term_decisions` — `entity_id`, `target_form`, `strategie`, `justification`, `valid_from_chapter`, `valid_to_chapter`, `version`, `auteur`.
 - `character_facts`, `address_matrix`, `style_guide`, `summaries` — versionnés, jamais modifiés en place.
 - `segment_terms` — dépendance segment ↔ entité/décision (alimente l'invalidation).
-- `translations` — `segment_id`, `attempt`, `texte`, `context_hash`, `idempotency_key`, `statut`.
+- `translations` — `segment_id`, `attempt`, `texte`, `context_hash`, `idempotency_key`, `status`.
 - `qa_results` — contrôles, scores MQM, verdict, juge.
 - `llm_calls` — rôle, modèle, `prompt_version`, tokens, latence, coût, `idempotency_key`, payload archivé.
 - `runs` — manifeste (modèles, prompts, bible, config, commit Git).
@@ -147,7 +158,7 @@ Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md
 
 - `llm/client.py` enveloppe le **SDK LiteLLM** (`acompletion` / `aresponses`) ; aucun appel fournisseur spécifique dans le code métier.
 - La configuration (backends, modèles, rôles `extractor`, `analyst`, `translator`, `judge`, `council`...) vit **en base**, éditée par la webui (écran « Modèles ») ; il n'existe plus de `models.yaml` ni de repli `fallback` (D-M29).
-- `llm/adapter.py` encapsule les différences (prompt caching, raisonnement, graine) derrière une interface unique, couverte par `tests/contract/`.
+- `llm/adapter.py` encapsule les différences (prompt caching, raisonnement, graine) derrière une interface unique, couverte par `tests/unit/` (adapter, client, factory).
 - Robustesse : retries **applicatifs** (D-M25 revise ; SDK emis avec `num_retries=0`, chaque tentative gatee) ; detection des reponses vides / tronquees / non conformes au schema -> nouvelle tentative bornee, puis flag (pas de repli de role).
 - `llm/budget.py` : plafond de dollars par run ; signal Temporal `pause` à 90 %, `stop` à 100 %.
 
@@ -170,7 +181,7 @@ Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md
 6. `report.py` : anomalies (doublons, trous, tronqué, fusionné) → rapport ; **le pipeline s'arrête sur un trou**.
 
 ### 6.2 Pré-passe (M1)
-1. `map.py` : par chapitre, extraction structurée (JSON schema `prompts/v1/extract.json`) : entités, alias, relations, faits, registre, résumé 5–10 lignes. Indépendant → parallélisé, éligible Batch. Chaque phase parallélise ses unités indépendantes via `fan_out` (`llm_phase_concurrency`, défaut 4, 0 = illimité) ; la borne réelle reste `llm_max_concurrency` et le débit.
+1. `map.py` : par chapitre, extraction structurée (JSON schema `prompts/v5/extract.json`) : entités, alias, relations, faits, registre, résumé 5–10 lignes. Indépendant → parallélisé, éligible Batch. Chaque phase parallélise ses unités indépendantes via `fan_out` (`llm_phase_concurrency`, défaut 4, 0 = illimité) ; la borne réelle reste `llm_max_concurrency` et le débit.
 2. `reduce.py` : résolution d'entités (règles puis validation LLM des regroupements ambigus), fréquences, 1re apparition.
 3. `nomenclature.py` : décisions par ordre décroissant de fréquence, règles par défaut (pinyin sans ton, nom de famille d'abord ; lieux pinyin + générique traduit ; sectes/techniques sémantique stable ; appellations via `address_matrix` ; tu/vous par couple + plage ; chengyu sans glose).
 4. `style_guide.py` : voix, temps, registre par type de scène, chengyu, poésie, onomatopées, messages système.
@@ -217,10 +228,10 @@ Pour chaque nouvelle paire de langues, un pilote sur une œuvre peu diffusée (p
 
 ## 9. Déploiement
 
-- `docker-compose.yml` : `temporal`, `temporal-ui`, `postgres` (bases `temporal` + `factory`), `worker` (concurrence réglable), `cli`. Optionnel : `grafana`. Aucun composant LLM (endpoint distant via `.env`).
+- `docker-compose.yml` : `temporal`, `temporal-ui`, `postgres` (bases `temporal` + `factory`), `worker` (concurrence réglable), `cli`, `web`. Optionnel : `grafana`. Aucun composant LLM : la connexion aux API de modèles se configure dans la webui (backends en base, D-M29) ; `.env` ne porte que l'amorçage (base et clé de chiffrement).
 - Images épinglées par digest ; `uv.lock` ; version de Temporal figées pendant un run.
 - Volumes `pgdata`, `artifacts` (content-addressed SHA-256). `pg_dump` planifié + test de restauration avant le pilote.
-- `.env` pour les variables ; secrets hors dépôt.
+- `.env` pour l'amorçage (URL de base, clé de chiffrement) ; secrets hors dépôt.
 
 ## 10. Cartographie des jalons
 

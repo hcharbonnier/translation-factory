@@ -697,7 +697,7 @@ Audit (`audit_log`, invariant 9) : `llm.backend.created|updated|deleted`,
 | `tests/unit/test_config_store.py` | lecture/écriture, bump de version, validation structurelle, `spec` avec `backend:`, schéma typé `SETTING_SCHEMAS` (types, défauts, bornes, refus des clés inconnues) |
 | `tests/unit/test_presets.py` | registre de presets (D-M30) : unicité, clés LiteLLM connues, un seul custom, endpoints cohérents |
 | `tests/unit/test_catalog.py` | registry LiteLLM, `/models`, `models.dev`, cache/TTL, saisie manuelle |
-| `tests/unit/test_thinking.py` | profils `reasoning_options` (effort/toggle/budget), mapping vers params SDK, escalade par profil (§5.4) |
+| `tests/unit/test_effective_reasoning.py` + `tests/unit/test_llm_client.py` | profils `reasoning_options` (effort/toggle/budget), mapping vers params SDK, escalade par profil (§5.4) |
 | `tests/unit/test_llm_client.py` | enveloppe SDK : params d'appel (provider, `api_base`, modèle), `output_mode`, callbacks → `llm_calls` (tentatives échouées incluses), coût SDK (0 hors carte), budget |
 | `tests/web/test_llm_config.py` (réécrit) | CRUD backends/modèles/rôles, CSRF, 409 (backend/modèle utilisé), pas de clé dans les réponses, test journalisé, impact, export sans secret |
 | `tests/web/test_config_import.py` | **supprimé** (D-M29 : plus d'import YAML ; le test d'export sans secret vit dans `test_llm_config.py`) |
@@ -804,9 +804,9 @@ moteurs aujourd'hui.)*
 
 **Nouveaux** : `src/factory/llm/secrets.py`, `src/factory/llm/config_store.py`,
 `src/factory/llm/catalog.py`, `src/factory/llm/client.py` (enveloppe SDK),
-`src/factory/web/routers/models.py`, `webui/src/pages/ModelsPage.tsx`,
+`src/factory/web/routers/llm.py`, `webui/src/pages/ModelsPage.tsx`,
 `locales/parts/73-models.en.json` (autres langues générées à la demande),
-`tests/unit/test_{secrets,config_store,catalog,thinking,llm_client}.py`
+`tests/unit/test_{secrets,config_store,catalog,llm_client,effective_reasoning}.py`
 (`tests/web/test_config_import.py` : **supprimé** avec l'import, D-M29).
 
 **Supprimés** (annexe 1) : la stack famille de `llm/roles.py` (~120 lignes) et ses
