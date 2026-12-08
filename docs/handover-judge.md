@@ -29,7 +29,7 @@ succes fixes avant tout appel LLM.
   precedente. Aucune migration, aucun changement de configuration de
   production n'a ete applique pour D-J34 a D-J37.
 - Conteneur : `tf-web` sur la machine distante `ai`
-  (`ssh <ai-user>@<ai-host>`), port `0.0.0.0:8000`, HTTP 200.
+  (`ssh '<ai-user>@<ai-host>'`), port `0.0.0.0:8000`, HTTP 200.
 - Donnees preservees lors du deploiement : base
   `<remote-workspace>/translation-factory-data/db/factory.db` inchangee
   (5 341 184 octets avant et apres), volume artefacts inchange, `secret_key`

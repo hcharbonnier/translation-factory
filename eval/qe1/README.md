@@ -103,7 +103,7 @@ Offline harness and heuristic baseline (no model download):
 
 ```sh
 uv run python -m eval.qe1 \
-  --db <local-repo>/pilot.db \
+  --db "<local-repo>/pilot.db" \
   --backend heuristic \
   --limit 60 --seed 20261208 \
   --output-dir artifacts/qe1
@@ -114,7 +114,7 @@ Neural MetricX run (downloads the bounded model):
 ```sh
 uv pip install -r eval/qe1/requirements-metricx.txt
 uv run python -m eval.qe1 \
-  --db <local-repo>/pilot.db \
+  --db "<local-repo>/pilot.db" \
   --backend metricx \
   --model google/metricx-24-hybrid-large-v2p6-bfloat16 \
   --tokenizer google/mt5-large \
@@ -127,9 +127,9 @@ On the `ai` host, sync the worktree first and run the same command under the
 GPU lock:
 
 ```sh
-bash .kilo/scripts/ai-sync.sh --worktree <worktree>
-ssh <ai-user>@<ai-host> \
-  'cd <remote-workspace>/<name> && flock -w 7200 /tmp/radiance-gpu.lock bash -c "uv run python -m eval.qe1 ..."'
+bash .kilo/scripts/ai-sync.sh --worktree "<worktree>"
+ssh '<ai-user>@<ai-host>' \
+  'cd "<remote-workspace>/<name>" && flock -w 7200 /tmp/radiance-gpu.lock bash -c "uv run python -m eval.qe1 ..."'
 ```
 
 Outputs per run: `sample.jsonl`, `scores.jsonl`, `manifest.json`,

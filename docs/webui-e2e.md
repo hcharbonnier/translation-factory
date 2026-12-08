@@ -35,7 +35,7 @@ Node.js et npm ne sont pas dans le `PATH` par défaut ; utiliser l'installation
 déjà provisionnée :
 
 ```bash
-export PATH=<remote-workspace>/nodejs/bin:$PATH
+export PATH="<remote-workspace>/nodejs/bin:$PATH"
 node --version   # >= 20
 npm --version
 ```
@@ -57,7 +57,7 @@ pas démarrer : rapporter le blocage exact plutôt que de le contourner.
 Depuis `webui/` sur `ai` :
 
 ```bash
-export PATH=<remote-workspace>/nodejs/bin:$PATH
+export PATH="<remote-workspace>/nodejs/bin:$PATH"
 npm ci --no-audit --no-fund
 npm run build
 npx playwright install chromium
