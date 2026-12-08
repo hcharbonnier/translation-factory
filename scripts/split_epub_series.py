@@ -19,11 +19,9 @@ Example:
 from __future__ import annotations
 
 import argparse
-import contextlib
 import copy
 import hashlib
 import html
-import io
 import json
 import posixpath
 import re
@@ -34,7 +32,7 @@ import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 MIMETYPE = b"application/epub+zip"
 CONTAINER_PATH = "META-INF/container.xml"
@@ -48,6 +46,11 @@ XML_NS = "http://www.w3.org/XML/1998/namespace"
 XHTML_TYPES = frozenset({"application/xhtml+xml", "text/html"})
 TEXT_SUFFIXES = frozenset({".css", ".svg", ".xhtml", ".html", ".htm", ".xml", ".ncx"})
 UUID_NAMESPACE = uuid.UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")
+WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{number}" for number in range(1, 10)}
+    | {f"LPT{number}" for number in range(1, 10)}
+)
 
 ET.register_namespace("", OPF_NS)
 ET.register_namespace("dc", DC_NS)
@@ -101,6 +104,7 @@ class Book:
     opf_path: str
     opf_dir: str
     package_attrs: tuple[tuple[str, str], ...]
+    package_ids: frozenset[str]
     metadata: ET.Element
     unique_identifier_id: str | None
     identifier_text: str
@@ -115,6 +119,8 @@ class Book:
     nav_href: str
     nav_item: ManifestItem | None
     nav: NavInfo
+    ncx_item: ManifestItem | None
+    ncx: NavInfo
     resource_paths: tuple[str, ...]
 
 
@@ -143,20 +149,21 @@ def _esc(value: str) -> str:
     return html.escape(value, quote=True)
 
 
-def _register_namespaces(data: bytes) -> None:
-    try:
-        for _event, (prefix, uri) in ET.iterparse(io.BytesIO(data), events=("start-ns",)):
-            if not prefix or prefix == "xml":
-                continue
-            with contextlib.suppress(ValueError):
-                ET.register_namespace(prefix, uri)
-    except ET.ParseError:
-        pass
+def _decode_text(data: bytes) -> str:
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data.decode("utf-8-sig", "replace")
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", "replace")
+    return data.decode("utf-8", "replace")
+
+
+def _href(path: str) -> str:
+    return quote(path, safe="/")
 
 
 def _resolve_zip_path(href: str, base_dir: str) -> str | None:
     """Resolve an EPUB href to a zip path, or None for external/empty targets."""
-    href = html.unescape(href).strip()
+    href = html.unescape(href).strip().replace("\\", "/")
     href = href.split("#", 1)[0].split("?", 1)[0]
     if not href or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", href):
         return None
@@ -171,7 +178,7 @@ def _resolve_zip_path(href: str, base_dir: str) -> str | None:
 def _find_opf_path(zf: zipfile.ZipFile) -> str:
     try:
         root = ET.fromstring(zf.read(CONTAINER_PATH))
-    except KeyError as exc:
+    except (KeyError, OSError) as exc:
         raise EpubError(f"missing {CONTAINER_PATH}") from exc
     except ET.ParseError as exc:
         raise EpubError(f"invalid {CONTAINER_PATH}: {exc}") from exc
@@ -179,14 +186,17 @@ def _find_opf_path(zf: zipfile.ZipFile) -> str:
         if _local(elem.tag) == "rootfile":
             path = elem.get("full-path")
             if path:
-                return posixpath.normpath(unquote(path))
+                normalized = posixpath.normpath(unquote(path).replace("\\", "/"))
+                if normalized in ("", ".", "..") or normalized.startswith("../"):
+                    raise EpubError(f"invalid rootfile path: {path}")
+                return normalized
     raise EpubError("container.xml has no rootfile")
 
 
 def _parse_manifest_item(elem: ET.Element, opf_dir: str) -> ManifestItem | None:
     item_id = elem.get("id")
     href = elem.get("href")
-    media_type = elem.get("media-type") or ""
+    media_type = (elem.get("media-type") or "").strip().lower()
     if not item_id or not href:
         return None
     zip_path = _resolve_zip_path(href, opf_dir)
@@ -207,7 +217,7 @@ def _parse_nav(zf: zipfile.ZipFile, nav_path: str | None, fallback_lang: str) ->
         return NavInfo({}, fallback_lang or None, None, None, ())
     try:
         data = zf.read(nav_path)
-    except KeyError:
+    except (KeyError, OSError):
         return NavInfo({}, fallback_lang or None, None, None, ())
     nav_dir = posixpath.dirname(nav_path)
     titles: dict[str, str] = {}
@@ -238,7 +248,7 @@ def _parse_nav(zf: zipfile.ZipFile, nav_path: str | None, fallback_lang: str) ->
                 if target and label and target not in titles:
                     titles[target] = label
     except ET.ParseError:
-        text = data.decode("utf-8", "replace")
+        text = _decode_text(data)
         title = title or _regex_text(text, r"<title\b[^>]*>(.*?)</title>")
         heading = heading or _regex_text(text, r"<h1\b[^>]*>(.*?)</h1>")
         for match in re.finditer(
@@ -270,6 +280,48 @@ def _regex_text(text: str, pattern: str) -> str | None:
     return cleaned or None
 
 
+def _parse_ncx(zf: zipfile.ZipFile, ncx_path: str | None, fallback_lang: str) -> NavInfo:
+    """Read titles from an EPUB 2 NCX, tolerating malformed XML."""
+    if not ncx_path:
+        return NavInfo({}, fallback_lang or None, None, None, ())
+    try:
+        data = zf.read(ncx_path)
+    except (KeyError, OSError):
+        return NavInfo({}, fallback_lang or None, None, None, ())
+    ncx_dir = posixpath.dirname(ncx_path)
+    titles: dict[str, str] = {}
+    title: str | None = None
+    try:
+        root = ET.fromstring(data)
+        doc_title = _first_by_local(root, "docTitle")
+        if doc_title is not None:
+            title = _text(_first_by_local(doc_title, "text")) or None
+        for elem in root.iter():
+            if _local(elem.tag) != "navPoint":
+                continue
+            label = _first_by_local(elem, "navLabel")
+            label_text = _text(_first_by_local(label, "text")) if label is not None else ""
+            content = next((child for child in elem if _local(child.tag) == "content"), None)
+            src = content.get("src") if content is not None else None
+            target = _resolve_zip_path(src, ncx_dir) if src else None
+            if target and label_text and target not in titles:
+                titles[target] = label_text
+    except ET.ParseError:
+        text = _decode_text(data)
+        title = _regex_text(text, r"<docTitle\b[^>]*>(.*?)</docTitle>")
+        for block in re.findall(r"<navPoint\b.*?</navPoint>", text, re.IGNORECASE | re.DOTALL):
+            src_match = re.search(
+                r"<content\b[^>]*src\s*=\s*([\"'])(.*?)\1", block, re.IGNORECASE | re.DOTALL
+            )
+            label = _regex_text(block, r"<navLabel\b[^>]*>(.*?)</navLabel>")
+            if not src_match or not label:
+                continue
+            target = _resolve_zip_path(src_match.group(2), ncx_dir)
+            if target and target not in titles:
+                titles[target] = label
+    return NavInfo(titles, fallback_lang or None, title, None, ())
+
+
 def _chapter_title(data: bytes) -> str | None:
     """Return a chapter title, tolerating malformed XHTML."""
     try:
@@ -281,19 +333,21 @@ def _chapter_title(data: bytes) -> str | None:
                     return text
     except ET.ParseError:
         pass
-    match = re.search(rb"<title\b[^>]*>(.*?)</title>", data, re.IGNORECASE | re.DOTALL)
+    match = re.search(r"<title\b[^>]*>(.*?)</title>", _decode_text(data), re.IGNORECASE | re.DOTALL)
     if not match:
         return None
-    cleaned = re.sub(rb"<[^>]+>", b" ", match.group(1)).decode("utf-8", "replace")
+    cleaned = re.sub(r"<[^>]+>", " ", match.group(1))
     cleaned = " ".join(html.unescape(cleaned).split())
     return cleaned or None
 
 
 def _extract_refs(data: bytes) -> Iterable[str]:
-    text = data.decode("utf-8", "replace")
+    text = _decode_text(data)
     for match in re.finditer(r"(?:href|src)\s*=\s*([\"'])(.*?)\1", text, re.IGNORECASE):
         yield match.group(2)
     for match in re.finditer(r"url\(\s*([\"']?)(.*?)\1\s*\)", text, re.IGNORECASE):
+        yield match.group(2)
+    for match in re.finditer(r"@import\s+([\"'])(.*?)\1", text, re.IGNORECASE):
         yield match.group(2)
 
 
@@ -310,9 +364,11 @@ def _collect_resources(
     for item in manifest:
         if item.media_type in XHTML_TYPES:
             continue
+        if item.media_type == "application/x-dtbncx+xml" or item.zip_path.lower().endswith(".ncx"):
+            continue
         if item.zip_path in available:
             selected.add(item.zip_path)
-    queue: list[str] = list(selected) + [chapter.zip_path for chapter in chapters]
+    queue: list[str] = sorted(selected) + [chapter.zip_path for chapter in chapters]
     scanned: set[str] = set()
     while queue:
         path = queue.pop(0)
@@ -323,14 +379,14 @@ def _collect_resources(
             continue
         try:
             data = zf.read(path)
-        except KeyError:
+        except (KeyError, OSError):
             continue
         base_dir = posixpath.dirname(path)
         for ref in _extract_refs(data):
             target = _resolve_zip_path(ref, base_dir)
             if target is None or target not in available or target in selected:
                 continue
-            if Path(target).suffix.lower() in {".xhtml", ".html", ".htm"}:
+            if Path(target).suffix.lower() in {".xhtml", ".html", ".htm", ".ncx"}:
                 continue
             selected.add(target)
             queue.append(target)
@@ -345,11 +401,12 @@ def read_book(source: Path) -> tuple[Book, zipfile.ZipFile]:
         raise EpubError(f"cannot open {source}: {exc}") from exc
     try:
         opf_path = _find_opf_path(zf)
+        if "META-INF/encryption.xml" in zf.namelist():
+            raise EpubError("encrypted EPUBs are not supported")
         try:
             opf_data = zf.read(opf_path)
-        except KeyError as exc:
+        except (KeyError, OSError) as exc:
             raise EpubError(f"missing package document {opf_path}") from exc
-        _register_namespaces(opf_data)
         try:
             package = ET.fromstring(opf_data)
         except ET.ParseError as exc:
@@ -368,16 +425,47 @@ def read_book(source: Path) -> tuple[Book, zipfile.ZipFile]:
             item = _parse_manifest_item(elem, opf_dir)
             if item is not None:
                 manifest.append(item)
-        manifest_by_id = {item.id: item for item in manifest}
+        manifest_by_id: dict[str, ManifestItem] = {}
+        for item in manifest:
+            if item.id in manifest_by_id:
+                raise EpubError(f"duplicate manifest id: {item.id}")
+            manifest_by_id[item.id] = item
         if not manifest_by_id:
             raise EpubError("package manifest is empty")
+        all_ids = [elem.get("id") for elem in package.iter() if elem.get("id")]
+        if len(all_ids) != len(set(all_ids)):
+            raise EpubError("duplicate id in package document")
 
-        nav_item = next((item for item in manifest if "nav" in item.properties.split()), None)
-        nav_path = nav_item.zip_path if nav_item else posixpath.join(opf_dir, "nav.xhtml")
-        nav_href = nav_item.href if nav_item else "nav.xhtml"
+        nav_items = [item for item in manifest if "nav" in item.properties.split()]
+        if len(nav_items) > 1:
+            raise EpubError("multiple navigation documents in the manifest")
+        if nav_items and nav_items[0].media_type not in XHTML_TYPES:
+            raise EpubError("navigation document is not XHTML")
+        nav_item = nav_items[0] if nav_items else None
+        ncx_item = next(
+            (
+                item
+                for item in manifest
+                if item.media_type == "application/x-dtbncx+xml"
+                or (item.zip_path.lower().endswith(".ncx") and item.media_type not in XHTML_TYPES)
+            ),
+            None,
+        )
+        if nav_item is not None:
+            nav_path = nav_item.zip_path
+            nav_href = nav_item.href
+        else:
+            used_paths = set(zf.namelist()) | {item.zip_path for item in manifest}
+            nav_path = posixpath.join(opf_dir, "nav.xhtml") if opf_dir else "nav.xhtml"
+            stem, suffix = posixpath.splitext(nav_path)
+            counter = 2
+            while nav_path in used_paths:
+                nav_path = f"{stem}-{counter}{suffix}"
+                counter += 1
+            nav_href = posixpath.relpath(nav_path, opf_dir) if opf_dir else nav_path
 
-        title = _text(_first_by_local(metadata_el, "title"))
-        language = _text(_first_by_local(metadata_el, "language"))
+        title = _text(_first_by_local(metadata_el, "title", DC_NS))
+        language = _text(_first_by_local(metadata_el, "language", DC_NS))
         unique_identifier_id = package.get("unique-identifier")
         identifier_text = ""
         for elem in metadata_el.iter():
@@ -389,6 +477,9 @@ def read_book(source: Path) -> tuple[Book, zipfile.ZipFile]:
             if not identifier_text:
                 identifier_text = _text(elem)
         nav = _parse_nav(zf, nav_item.zip_path if nav_item else None, language)
+        ncx = _parse_ncx(zf, ncx_item.zip_path if ncx_item else None, language)
+        titles = dict(ncx.titles)
+        titles.update(nav.titles)
 
         spine_refs: list[SpineRef] = []
         for elem in spine_el:
@@ -399,32 +490,33 @@ def read_book(source: Path) -> tuple[Book, zipfile.ZipFile]:
                 spine_refs.append(SpineRef(idref, tuple(elem.attrib.items())))
 
         candidates: list[tuple[SpineRef, ManifestItem]] = []
+        auxiliary: list[tuple[SpineRef, ManifestItem]] = []
         for ref in spine_refs:
             item = manifest_by_id.get(ref.idref)
-            if item is None or item.media_type not in XHTML_TYPES:
+            if item is None:
+                raise EpubError(f"spine references unknown manifest id: {ref.idref}")
+            if item.media_type not in XHTML_TYPES:
                 continue
             if item.id == (nav_item.id if nav_item else None):
                 continue
             if "nav" in item.properties.split():
                 continue
-            candidates.append((ref, item))
-
-        if nav.titles:
-            chosen = [pair for pair in candidates if pair[1].zip_path in nav.titles]
-            if not chosen:
-                chosen = candidates
-        else:
-            chosen = candidates
-        if not chosen:
+            if dict(ref.attrs).get("linear", "yes").lower() == "no":
+                auxiliary.append((ref, item))
+            else:
+                candidates.append((ref, item))
+        if not candidates:
+            candidates = auxiliary
+        if not candidates:
             raise EpubError("no chapter documents found in the spine")
 
         chapters: list[Chapter] = []
-        for index, (ref, item) in enumerate(chosen, start=1):
+        for index, (ref, item) in enumerate(candidates, start=1):
             try:
                 data = zf.read(item.zip_path)
-            except KeyError as exc:
+            except (KeyError, OSError) as exc:
                 raise EpubError(f"missing spine document {item.zip_path}") from exc
-            chapter_title = nav.titles.get(item.zip_path) or _chapter_title(data)
+            chapter_title = titles.get(item.zip_path) or _chapter_title(data)
             chapters.append(
                 Chapter(
                     index=index,
@@ -447,6 +539,7 @@ def read_book(source: Path) -> tuple[Book, zipfile.ZipFile]:
             opf_path=opf_path,
             opf_dir=opf_dir,
             package_attrs=tuple(package.attrib.items()),
+            package_ids=frozenset(all_ids),
             metadata=copy.deepcopy(metadata_el),
             unique_identifier_id=unique_identifier_id,
             identifier_text=identifier_text,
@@ -461,6 +554,8 @@ def read_book(source: Path) -> tuple[Book, zipfile.ZipFile]:
             nav_href=nav_href,
             nav_item=nav_item,
             nav=nav,
+            ncx_item=ncx_item,
+            ncx=ncx,
             resource_paths=resources,
         )
         return book, zf
@@ -469,10 +564,13 @@ def read_book(source: Path) -> tuple[Book, zipfile.ZipFile]:
         raise
 
 
-def _first_by_local(elem: ET.Element, local: str) -> ET.Element | None:
+def _first_by_local(elem: ET.Element, local: str, ns: str | None = None) -> ET.Element | None:
     for candidate in elem.iter():
-        if _local(candidate.tag) == local:
-            return candidate
+        if _local(candidate.tag) != local:
+            continue
+        if ns is not None and candidate.tag != f"{{{ns}}}{local}":
+            continue
+        return candidate
     return None
 
 
@@ -483,9 +581,23 @@ def plan_volumes(chapters: tuple[Chapter, ...], per_volume: int) -> list[tuple[C
 
 
 def _volume_identifier(book: Book, volume: tuple[Chapter, ...]) -> str:
-    name = "translation-factory/epub-split/" + book.identifier_text
+    name = "translation-factory/epub-split/" + book.source_sha256
+    name += "|" + book.identifier_text
     name += "|" + ",".join(chapter.id for chapter in volume)
     return "urn:uuid:" + str(uuid.uuid5(UUID_NAMESPACE, name))
+
+
+def _unique_id(base: str, used: set[str]) -> str:
+    candidate = base or "id"
+    if candidate not in used:
+        used.add(candidate)
+        return candidate
+    counter = 2
+    while f"{candidate}-{counter}" in used:
+        counter += 1
+    result = f"{candidate}-{counter}"
+    used.add(result)
+    return result
 
 
 def _element(local: str, attrs: Iterable[tuple[str, str]] = ()) -> ET.Element:
@@ -495,12 +607,20 @@ def _element(local: str, attrs: Iterable[tuple[str, str]] = ()) -> ET.Element:
     return elem
 
 
+def _attrs_with_default(attrs: Iterable[tuple[str, str]], key: str, value: str) -> list[tuple[str, str]]:
+    result = list(attrs)
+    if not any(existing == key for existing, _ in result):
+        result.append((key, value))
+    return result
+
+
 def _build_opf(book: Book, volume: tuple[Chapter, ...]) -> bytes:
     identifier = _volume_identifier(book, volume)
     package = _element("package", book.package_attrs)
-    if book.unique_identifier_id:
-        package.set("unique-identifier", book.unique_identifier_id)
+    source_version = dict(book.package_attrs).get("version", "")
+    package.set("version", source_version if source_version.startswith("3.") else "3.0")
     metadata = copy.deepcopy(book.metadata)
+    used_ids = set(book.package_ids)
     target_identifier: ET.Element | None = None
     first_identifier: ET.Element | None = None
     for elem in metadata.iter():
@@ -515,40 +635,64 @@ def _build_opf(book: Book, volume: tuple[Chapter, ...]) -> bytes:
         target_identifier = first_identifier
     if target_identifier is None:
         target_identifier = ET.SubElement(metadata, f"{{{DC_NS}}}identifier")
-        if not book.unique_identifier_id:
-            package.set("unique-identifier", "pub-id")
-            target_identifier.set("id", "pub-id")
+    if not target_identifier.get("id"):
+        preferred = book.unique_identifier_id
+        new_id = preferred if preferred and preferred not in used_ids else _unique_id("pub-id", used_ids)
+        target_identifier.set("id", new_id)
+    package.set("unique-identifier", target_identifier.get("id") or "")
     target_identifier.text = identifier
-    has_modified = any(
-        _local(elem.tag) == "meta" and elem.get("property") == "dcterms:modified" for elem in metadata.iter()
+    title_element = _first_by_local(metadata, "title", DC_NS)
+    if title_element is None:
+        title_element = ET.SubElement(metadata, f"{{{DC_NS}}}title")
+    if not _text(title_element):
+        title_element.text = book.title or "Untitled"
+    language_element = _first_by_local(metadata, "language", DC_NS)
+    if language_element is None:
+        language_element = ET.SubElement(metadata, f"{{{DC_NS}}}language")
+    if not _text(language_element):
+        language_element.text = book.language or "und"
+    modified_meta = next(
+        (
+            elem
+            for elem in metadata.iter()
+            if _local(elem.tag) == "meta" and elem.get("property") == "dcterms:modified"
+        ),
+        None,
     )
-    if not has_modified:
-        meta = ET.SubElement(metadata, f"{{{OPF_NS}}}meta")
-        meta.set("property", "dcterms:modified")
-        meta.text = "1980-01-01T00:00:00Z"
+    if modified_meta is None:
+        modified_meta = ET.SubElement(metadata, f"{{{OPF_NS}}}meta")
+        modified_meta.set("property", "dcterms:modified")
+    if not _text(modified_meta):
+        modified_meta.text = "1980-01-01T00:00:00Z"
     package.append(metadata)
 
     manifest = ET.SubElement(package, f"{{{OPF_NS}}}manifest")
+    used_item_ids = set(book.package_ids)
     if book.nav_item is not None:
-        nav_attrs = list(book.nav_item.attrs)
-        if not any(key == "properties" for key, _ in nav_attrs):
-            nav_attrs.append(("properties", "nav"))
+        nav_attrs = _attrs_with_default(book.nav_item.attrs, "properties", "nav")
+        nav_attrs = _attrs_with_default(nav_attrs, "media-type", "application/xhtml+xml")
         manifest.append(_element("item", nav_attrs))
     else:
+        nav_id = _unique_id("nav", used_item_ids)
         manifest.append(
             _element(
                 "item",
                 (
-                    ("id", "nav"),
+                    ("id", nav_id),
                     ("href", book.nav_href),
                     ("media-type", "application/xhtml+xml"),
                     ("properties", "nav"),
                 ),
             )
         )
+    if book.ncx_item is not None:
+        ncx_attrs = _attrs_with_default(book.ncx_item.attrs, "media-type", "application/x-dtbncx+xml")
+        manifest.append(_element("item", ncx_attrs))
+    nav_id = book.nav_item.id if book.nav_item else None
+    ncx_id = book.ncx_item.id if book.ncx_item else None
     chapter_ids = {chapter.id for chapter in volume}
     for item in book.manifest:
-        if item.id == (book.nav_item.id if book.nav_item else None):
+        if item.id == nav_id or item.id == ncx_id:
             continue
         if item.id in chapter_ids:
             continue
@@ -561,7 +705,8 @@ def _build_opf(book: Book, volume: tuple[Chapter, ...]) -> bytes:
         item = book.manifest_by_id[chapter.id]
         manifest.append(_element("item", item.attrs))
 
-    spine = _element("spine", book.spine_attrs)
+    spine_attrs = [(key, value) for key, value in book.spine_attrs if key != "toc"]
+    spine = _element("spine", spine_attrs)
     for chapter in volume:
         spine.append(_element("itemref", chapter.itemref_attrs))
     package.append(spine)
@@ -583,7 +728,7 @@ def _build_container(opf_path: str) -> bytes:
 
 def _build_nav(book: Book, volume: tuple[Chapter, ...]) -> bytes:
     nav_dir = posixpath.dirname(book.nav_path)
-    lang = book.nav.lang or book.language or "en"
+    lang = book.nav.lang or book.language or "und"
     title = book.nav.title or "Contents"
     heading = book.nav.heading or title
     lines = [
@@ -597,8 +742,33 @@ def _build_nav(book: Book, volume: tuple[Chapter, ...]) -> bytes:
     lines.extend(["</head>", "<body>", '<nav epub:type="toc" id="toc">', f"<h1>{_esc(heading)}</h1>", "<ol>"])
     for chapter in volume:
         href = posixpath.relpath(chapter.zip_path, nav_dir) if nav_dir else chapter.zip_path
-        lines.append(f'<li><a href="{_esc(href)}">{_esc(chapter.title)}</a></li>')
+        lines.append(f'<li><a href="{_esc(_href(href))}">{_esc(chapter.title)}</a></li>')
     lines.extend(["</ol>", "</nav>", "</body>", "</html>", ""])
+    return "\n".join(lines).encode("utf-8")
+
+
+def _build_ncx(book: Book, volume: tuple[Chapter, ...]) -> bytes | None:
+    if book.ncx_item is None:
+        return None
+    ncx_dir = posixpath.dirname(book.ncx_item.zip_path)
+    identifier = _volume_identifier(book, volume)
+    lines = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">',
+        "<head>",
+        f'<meta name="dtb:uid" content="{_esc(identifier)}"/>',
+        "</head>",
+        f"<docTitle><text>{_esc(book.title or 'Contents')}</text></docTitle>",
+        "<navMap>",
+    ]
+    for order, chapter in enumerate(volume, start=1):
+        href = posixpath.relpath(chapter.zip_path, ncx_dir) if ncx_dir else chapter.zip_path
+        lines.append(
+            f'<navPoint id="navPoint-{order}" playOrder="{order}">'
+            f"<navLabel><text>{_esc(chapter.title)}</text></navLabel>"
+            f'<content src="{_esc(_href(href))}"/></navPoint>'
+        )
+    lines.extend(["</navMap>", "</ncx>", ""])
     return "\n".join(lines).encode("utf-8")
 
 
@@ -626,6 +796,9 @@ def _write_volume(path: Path, book: Book, source: zipfile.ZipFile, volume: tuple
         (book.opf_path, _build_opf(book, volume), zipfile.ZIP_DEFLATED),
         (book.nav_path, _build_nav(book, volume), zipfile.ZIP_DEFLATED),
     ]
+    ncx = _build_ncx(book, volume)
+    if book.ncx_item is not None and ncx is not None:
+        entries.append((book.ncx_item.zip_path, ncx, zipfile.ZIP_DEFLATED))
     for resource in book.resource_paths:
         entries.append((resource, source.read(resource), zipfile.ZIP_DEFLATED))
     for chapter in volume:
@@ -640,20 +813,42 @@ def _verify_volume(path: Path, volume: tuple[Chapter, ...]) -> None:
     try:
         with zipfile.ZipFile(path) as zf:
             names = zf.namelist()
+            if len(names) != len(set(names)):
+                raise EpubError(f"{path.name}: duplicate archive entries")
             if not names or names[0] != "mimetype":
                 raise EpubError(f"{path.name}: mimetype is not the first entry")
+            mimetype = zf.getinfo("mimetype")
+            if mimetype.compress_type != zipfile.ZIP_STORED:
+                raise EpubError(f"{path.name}: mimetype is compressed")
+            if mimetype.header_offset != 0 or mimetype.extra:
+                raise EpubError(f"{path.name}: mimetype has a non-standard header")
             if zf.read("mimetype") != MIMETYPE:
                 raise EpubError(f"{path.name}: invalid mimetype payload")
             opf_path = _find_opf_path(zf)
             package = ET.fromstring(zf.read(opf_path))
+            metadata_el = _child(package, "metadata")
             manifest_el = _child(package, "manifest")
             spine_el = _child(package, "spine")
-            if manifest_el is None or spine_el is None:
-                raise EpubError(f"{path.name}: rebuilt package lacks manifest or spine")
-            by_id = {}
+            if metadata_el is None or manifest_el is None or spine_el is None:
+                raise EpubError(f"{path.name}: rebuilt package lacks metadata, manifest or spine")
+            unique_id = package.get("unique-identifier")
+            if not unique_id:
+                raise EpubError(f"{path.name}: rebuilt package has no unique-identifier")
+            if not any(
+                _local(elem.tag) == "identifier" and elem.get("id") == unique_id
+                for elem in metadata_el.iter()
+            ):
+                raise EpubError(f"{path.name}: unique-identifier does not match an identifier")
+            by_id: dict[str, ET.Element] = {}
             for elem in manifest_el:
-                if _local(elem.tag) == "item" and elem.get("id"):
-                    by_id[elem.get("id")] = elem
+                if _local(elem.tag) != "item":
+                    continue
+                item_id = elem.get("id")
+                if not item_id:
+                    raise EpubError(f"{path.name}: manifest item without id")
+                if item_id in by_id:
+                    raise EpubError(f"{path.name}: duplicate manifest id {item_id}")
+                by_id[item_id] = elem
             ordered: list[str] = []
             for elem in spine_el:
                 if _local(elem.tag) != "itemref":
@@ -662,7 +857,7 @@ def _verify_volume(path: Path, volume: tuple[Chapter, ...]) -> None:
                 if item is None:
                     raise EpubError(f"{path.name}: spine references an unknown item")
                 resolved = _resolve_zip_path(item.get("href") or "", posixpath.dirname(opf_path))
-                if resolved is None:
+                if resolved is None or resolved not in names:
                     raise EpubError(f"{path.name}: invalid spine href")
                 ordered.append(resolved)
             expected = [chapter.zip_path for chapter in volume]
@@ -672,30 +867,66 @@ def _verify_volume(path: Path, volume: tuple[Chapter, ...]) -> None:
                 data = zf.read(chapter.zip_path)
                 if _sha256(data) != chapter.sha256:
                     raise EpubError(f"{path.name}: chapter bytes changed for {chapter.zip_path}")
-            nav_item = next(
-                (elem for elem in manifest_el if "nav" in (elem.get("properties") or "").split()),
-                None,
-            )
-            if nav_item is None:
-                raise EpubError(f"{path.name}: rebuilt package has no nav document")
+            nav_items = [elem for elem in manifest_el if "nav" in (elem.get("properties") or "").split()]
+            if len(nav_items) != 1:
+                raise EpubError(f"{path.name}: rebuilt package must have exactly one nav document")
+            nav_item = nav_items[0]
+            if (nav_item.get("media-type") or "").lower() not in XHTML_TYPES:
+                raise EpubError(f"{path.name}: nav document is not XHTML")
             nav_path = _resolve_zip_path(nav_item.get("href") or "", posixpath.dirname(opf_path))
             if nav_path is None or nav_path not in names:
                 raise EpubError(f"{path.name}: nav document is missing")
             nav_root = ET.fromstring(zf.read(nav_path))
-            targets = {
+            nav_targets = [
                 _resolve_zip_path(elem.get("href") or "", posixpath.dirname(nav_path))
                 for elem in nav_root.iter()
                 if _local(elem.tag) == "a"
-            }
-            missing = [chapter.zip_path for chapter in volume if chapter.zip_path not in targets]
-            if missing:
-                raise EpubError(f"{path.name}: nav misses {missing}")
+            ]
+            if nav_targets != expected:
+                raise EpubError(f"{path.name}: nav order does not match the spine")
+            ncx_item = next(
+                (
+                    elem
+                    for elem in manifest_el
+                    if (elem.get("media-type") or "").lower() == "application/x-dtbncx+xml"
+                ),
+                None,
+            )
+            if ncx_item is not None:
+                ncx_path = _resolve_zip_path(ncx_item.get("href") or "", posixpath.dirname(opf_path))
+                if ncx_path is None or ncx_path not in names:
+                    raise EpubError(f"{path.name}: NCX document is missing")
+                ncx_root = ET.fromstring(zf.read(ncx_path))
+                ncx_targets = [
+                    _resolve_zip_path(elem.get("src") or "", posixpath.dirname(ncx_path))
+                    for elem in ncx_root.iter()
+                    if _local(elem.tag) == "content"
+                ]
+                if ncx_targets != expected:
+                    raise EpubError(f"{path.name}: NCX order does not match the spine")
     except zipfile.BadZipFile as exc:
         raise EpubError(f"{path.name}: not a valid zip archive: {exc}") from exc
+    except (KeyError, OSError, ET.ParseError) as exc:
+        raise EpubError(f"{path.name}: invalid EPUB: {exc}") from exc
 
 
 def _volume_filename(prefix: str, order: int, first: int, last: int) -> str:
     return f"{prefix}-{order:02d}-chapters-{first:03d}-{last:03d}.epub"
+
+
+def _plain_name(value: str, label: str) -> str:
+    if (
+        not value
+        or value in (".", "..")
+        or "/" in value
+        or "\\" in value
+        or ":" in value
+        or value != value.rstrip(" .")
+        or value.split(".", 1)[0].upper() in WINDOWS_RESERVED_NAMES
+        or Path(value).is_absolute()
+    ):
+        raise EpubError(f"{label} must be a plain file name")
+    return value
 
 
 def split_epub(
@@ -709,12 +940,15 @@ def split_epub(
 ) -> dict[str, object]:
     if not source.is_file():
         raise EpubError(f"source not found: {source}")
-    if "/" in prefix or "\\" in prefix or not prefix.strip():
-        raise EpubError("prefix must be a non-empty file name fragment")
+    prefix = _plain_name(prefix, "prefix")
+    manifest_name = _plain_name(manifest_name, "manifest name")
     book, zf = read_book(source)
     try:
         volumes = plan_volumes(book.chapters, chapters_per_volume)
-        output_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            output_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise EpubError(f"cannot create output directory {output_dir}: {exc}") from exc
         plan: list[tuple[int, tuple[Chapter, ...], Path]] = []
         for order, volume in enumerate(volumes, start=1):
             filename = _volume_filename(prefix, order, volume[0].index, volume[-1].index)
@@ -733,7 +967,11 @@ def split_epub(
                     raise EpubError(f"duplicate chapter in plan: {chapter.zip_path}")
                 seen.add(chapter.zip_path)
             _write_volume(path, book, zf, volume)
-            _verify_volume(path, volume)
+            try:
+                _verify_volume(path, volume)
+            except Exception:
+                path.unlink(missing_ok=True)
+                raise
             records.append(
                 {
                     "order": order,
@@ -768,8 +1006,12 @@ def split_epub(
         manifest_path = output_dir / manifest_name
         payload = json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
         tmp = manifest_path.with_name(manifest_path.name + ".tmp")
-        tmp.write_text(payload, encoding="utf-8", newline="\n")
-        tmp.replace(manifest_path)
+        try:
+            tmp.write_text(payload, encoding="utf-8", newline="\n")
+            tmp.replace(manifest_path)
+        finally:
+            if tmp.exists():
+                tmp.unlink()
         return manifest
     finally:
         zf.close()
@@ -814,7 +1056,7 @@ def main(argv: list[str] | None = None) -> int:
             manifest_name=args.manifest,
             force=args.force,
         )
-    except EpubError as exc:
+    except (EpubError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(f"wrote {manifest['volume_count']} volumes to {output_dir}")
