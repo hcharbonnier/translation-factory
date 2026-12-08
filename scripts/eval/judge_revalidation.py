@@ -415,6 +415,7 @@ def chapter_pairs(connection: sqlite3.Connection, windows: Sequence[Window]) -> 
             join translations t on t.id = q.translation_id
             join segments s on s.id = t.segment_id
             where s.chapter_id = ? and q.kind in ('deterministic', 'judge')
+              and t.status in ('accepted', 'flagged')
             order by q.id
             """,
             (_chapter_id(window),),
@@ -648,7 +649,7 @@ def provenance_report(path: Path) -> dict[str, Any]:
                 "select q.translation_id from qa_results q join translations t on t.id = q.translation_id "
                 "join segments s on s.id = t.segment_id where s.chapter_id in ("
                 + ",".join("?" for _ in sample)
-                + ") and q.kind = 'judge'",
+                + ") and q.kind = 'judge' and t.status in ('accepted', 'flagged')",
                 tuple(_chapter_id(window) for window in sample),
             ).fetchall()
         }
@@ -696,6 +697,7 @@ def sample_judge_rows(connection: sqlite3.Connection, windows: Sequence[Window])
         "join translations t on t.id = q.translation_id "
         "join segments s on s.id = t.segment_id "
         f"where s.chapter_id in ({placeholders}) and q.kind = 'judge' "
+        "and t.status in ('accepted', 'flagged') "
         "order by q.id",
         chapter_ids,
     ).fetchall()
