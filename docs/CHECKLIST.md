@@ -8,24 +8,24 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference de reconciliation au 08/12/2026 : HEAD `0c7d5d3` (branche `litellm`) ; la
-branche `main` a ete creee a `b701d59` depuis `litellm` et l'ancienne branche `master`
-a ete supprimee (aucun commit unique). L'image live documentee
-`translation-factory:litellm-1f9265e` est **anterieure** : les lots fusionnes depuis ne
-sont pas deployes, voir §18 et §19 ; a reactualiser a chaque fusion. Les compteurs de
-tests ci-dessous restent la mesure du 06/12 a `8cea1ad`, non rejouee a `0c7d5d3` dans
-cette mise a jour documentaire ; les verifications locales des lots du 08/12 sont citees
-par lot en §19.
-Chemin par defaut SQLite : **2886 tests verts, 2 skips** :
-`tests/unit/test_generic.py::test_target_language_id_with_real_lingua` (module optionnel
-`lingua` non installe dans cet environnement ; skip attendu, pas un echec) et
-`tests/unit/test_migrate.py::test_upgrade_schema_on_postgresql`
-(`FACTORY_TEST_PG_URL` absent, skip propre au chemin SQLite par defaut ; ce test ne
-tourne que sur le chemin PostgreSQL).
-`mypy --strict` (**198 fichiers**) et `ruff` propres sur les fichiers modifies ; webui `npm test` **rejoue le
-06/12** sur `ai` (**21 fichiers, 145 tests verts**) et `npm run build` OK
-(bundle i18n 1530 chaines / 76 libelles / 128 sujets d'aide ; audit G-1/G-4, reglages et
-journal d'audit synchronises).
+Reference de reconciliation au 08/12/2026 : HEAD `69ed523` (= `main` = `litellm`, merge de
+`fix/epub-inline-tag-inventory`) ; l'ancienne branche `master` a ete supprimee (aucun commit
+unique) et `main` a d'abord ete creee a `b701d59` depuis `litellm`. L'image deployee est
+`translation-factory:litellm-69ed523` (id
+`sha256:3e850f1420898fb7b4da71099dca1f9614dff59e101904f1c2391f6366808b85`), qui remplace
+`litellm-72683ab` ; `tf-web` sain, HTTP 200, donnees intactes (8 oeuvres, 41 chapitres,
+2564 segments, 5349 traductions, 3805 appels LLM), `open-webui` et `cloudflared` intacts,
+points de rollback `tf-web-prev-72683ab` et `tf-web-prev-b701d59` ; detail §20. Les compteurs
+de tests ci-dessous sont la mesure distante `ai` a `72683ab` (avant correction), completee
+par la suite ciblee a `69ed523` ; les verifications des lots du 08/12 sont citees en §19.
+Chemin par defaut SQLite, mesure `ai` a `72683ab` : **3458 passes, 2 skips, 1 echec**
+(regression `test_inline_tag_regex_inventory_is_not_divergent`, corrigee test-only en
+`69ed523`, suite ciblee **106 passes**). Les 2 skips sont les skips attendus du chemin
+SQLite (`tests/unit/test_generic.py::test_target_language_id_with_real_lingua`, module
+optionnel `lingua` non disponible ; `tests/unit/test_migrate.py::test_upgrade_schema_on_postgresql`,
+`FACTORY_TEST_PG_URL` absent, ce test ne tourne que sur le chemin PostgreSQL).
+`mypy --strict` et `ruff` propres a `72683ab` ; webui `npm test` sur `ai` (**201 tests**) et
+`npm run build` OK. Detail de la regression et du deploiement en §20.
 Flaky corrige le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
@@ -51,8 +51,12 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 - [x] Invariant 8 **bouclé et J8 terminé** (G-1 → G-4, 06/11) : audit → invalidation ciblée →
       re-traduction → ré-audit, borné et persisté ; dérive stylistique, tu/vous et noms à date et
       par segment ; seuls les `blocking` localisés rouvrent ; `AGENTS.md` mis à jour
-- [ ] Sauvegarde `pg_dump` planifiee + drill natif de restauration sur `ai` (scripts livres,
-      drill natif fait 02/12, unites systemd pretes mais non installees - voir section 10)
+- [!] Sauvegarde planifiee : automatisation SQLite installee au niveau utilisateur sur `ai`
+      (`<remote-workspace>/translation-factory-data/backup_sqlite.sh`, cron `15 3 * * *`,
+      `Connection.backup()` en ligne, `integrity_check=ok`, retention 14 jours, journal
+      `backups/backup.log`) ; les unites systemd livrees restent **non installees** (pas de
+      sudo general ; unites orientees PostgreSQL incompatibles avec la production SQLite) —
+      blocage documente, pas un defaut de code. Drill natif fait 02/12, voir section 10.
 
 ## 1. Socle pipeline — terminé (M0–M5, 15–16/10)
 
@@ -1744,6 +1748,13 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `deploy/factory-backup.timer` (quotidien a 03:17 UTC, `EnvironmentFile`
       `/etc/factory/backup.env`, `User=factory`, destination `0700`), installation documentee
       dans `deploy/README.md` ; **non installees sur un hote**.
+- [x] Sauvegarde SQLite automatisee au niveau utilisateur (08/12/2026, sans sudo) :
+      `<remote-workspace>/translation-factory-data/backup_sqlite.sh`, cron `15 3 * * *`,
+      `Connection.backup()` en ligne, `integrity_check=ok`, retention 14 jours, journal
+      `backups/backup.log` ; les sauvegardes pre-deploiement ont ete verifiees
+      `integrity_check=ok`. Les unites systemd livrees restent non installees (pas de sudo
+      general ; orientees PostgreSQL, incompatibles avec la production SQLite) : blocage
+      documente, pas un defaut de code.
 - [x] Suite complete sur PostgreSQL (02/12/2026) : avec `FACTORY_TEST_PG_URL` sur une base
       PostgreSQL 16 fraiche, **1815 tests passes, 0 skip** ; `test_upgrade_schema_on_postgresql`
       s'execute et passe. `translate-factory migrate` va de `0001` a `0029` (`alembic_version` =
@@ -2113,12 +2124,13 @@ Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
 
 ## 18. Lots fusionnés au 08/12/2026 (réconciliation `b701d59`)
 
-Etat de référence : réconciliation `b701d59`, image live documentée
+Etat de référence : réconciliation `b701d59`, image live documentée à cette date
 `translation-factory:litellm-1f9265e` (antérieure). Les lots ci-dessous sont fusionnés
-dans `litellm` et **non déployés** à la date de cette réconciliation. Les livraisons
-postérieures à `b701d59` sont en §19. Les migrations `0033` (provenance des appels juge),
-`0034` (limite de débit par backend) et `0035` (confirmation de la politique de traduction
-des noms) sont fusionnées, voir `docs/plan.md` section 8 (et §9 pour `0034`).
+dans `litellm` et **non déployés à la date de cette réconciliation** ; depuis, l'image
+live est `translation-factory:litellm-69ed523` (voir §20). Les livraisons postérieures à
+`b701d59` sont en §19. Les migrations `0033` (provenance des appels juge), `0034` (limite
+de débit par backend) et `0035` (confirmation de la politique de traduction des noms) sont
+fusionnées, voir `docs/plan.md` section 8 (et §9 pour `0034`).
 
 - [x] **Séquence pipeline côté serveur (06/12/2026)** : le run complet n'est plus une
       chaîne en processus mais un **coordinateur serveur** — la ligne `jobs` `stage=pipeline`
@@ -2250,9 +2262,10 @@ des noms) sont fusionnées, voir `docs/plan.md` section 8 (et §9 pour `0034`).
 
 ## 19. Livraisons de la session du 08/12/2026 (HEAD `0c7d5d3`)
 
-Etat : `litellm` à `0c7d5d3` ; `main` créée à `b701d59` (branche de référence, `master`
-supprimée sans commit unique). Tous les lots ci-dessous sont fusionnés dans `litellm` et
-**non déployés** ; l'image live reste `translation-factory:litellm-1f9265e`.
+Etat historique de la session : `litellm` à `0c7d5d3` ; `main` créée à `b701d59`
+(branche de référence, `master` supprimée sans commit unique). Tous les lots ci-dessous
+ont depuis été déployés avec `69ed523` (voir §20) ; à la date de cette section, l'image
+live documentée restait `translation-factory:litellm-1f9265e`.
 
 - [x] **Dépôt : `main` à `b701d59`, `master` supprimée** : `main` pointe sur `b701d59`
       (tête de `litellm` lors de la création, lot `fix/repair-no-additions`) ; `master`
@@ -2307,9 +2320,9 @@ supprimée sans commit unique). Tous les lots ci-dessous sont fusionnés dans `l
 - [x] **QE-1 — harnais de faisabilité** (`5287002`) : prototype évaluation-only, sans
       routage ; **MetricX-24-Hybrid-Large Apache-2.0** recommandé (reference-free),
       COMETKiwi rejeté (CC-BY-NC-SA-4.0) ; corrélation et rapport seulement. Le run
-      neuronal est **bloqué** par `ai` injoignable et le téléchargement de 2,29 GiB
-      (checkpoint section 10). Preuves : `5287002`, `eval/qe1/README.md`,
-      `.kilo/reports/eval-qe1-feasibility.md`.
+      neuronal n'est **pas exécuté** : blocage par le téléchargement du checkpoint
+      (2,29 GiB) et l'absence de GPU (checkpoint section 10). Preuves : `5287002`,
+      `eval/qe1/README.md`, `.kilo/reports/eval-qe1-feasibility.md`.
 - [x] **M6 — outillage inter-annotateurs / statistiques** (`02713d8`) : Cohen/Fleiss/
       Krippendorff, IC bootstrap, test des signes, permutation, d_z, rang-biserial, CLI
       d'accord et de scores MQM ; déterministe, sans LLM ni réseau. Preuves : `02713d8`,
@@ -2364,11 +2377,41 @@ supprimée sans commit unique). Tous les lots ci-dessous sont fusionnés dans `l
 
 ### 19.1 Blocages de la session
 
-- [!] **`ai` (<ai-host>) injoignable toute la session** : déploiement, unités systemd
-      de sauvegarde, run neuronal QE-1 et provenance des tests distants restent en attente ;
-      les lots ont utilisé des replis locaux bornés, documentés dans leur rapport de merge
-      (par exemple `.kilo/reports/eval-qe1-feasibility.md`,
-      `.kilo/reports/judge-revalidation.md`).
+- [!] **Run neuronal QE-1 non exécuté** : le harnais et le rapport sont livrés, mais le
+      run est bloqué par le téléchargement du checkpoint MetricX (2,29 GiB) et l'absence de
+      GPU ; `ai` est joignable en fin de session (suite complète à `72683ab`, §20).
 - [!] **Répertoires orphelins `.kilo/worktrees`** : le nettoyage reste en attente
       d'autorisation ; aucun répertoire n'a été supprimé.
+- [!] **Traductions multi-arcs limitées par le budget** : le run s'arrête proprement au
+      plafond de 300 appels (`BudgetExceeded`, aucun 402) après 9/20 chapitres et 476/1010
+      segments ; w002-w007 ne sont pas audités et le contexte série reste faible (résumé
+      antérieur tronqué à 104-183 caractères). Preuves : `0c7d5d3`, `c642222`, `ddb8f49`,
+      `.kilo/reports/series-multiarc-translation.md`.
+
+## 20. Déploiement final et correction de régression (08/12/2026, HEAD `69ed523`)
+
+Etat : `main` = `litellm` = `69ed523` (merge de `fix/epub-inline-tag-inventory`). Image
+déployée `translation-factory:litellm-69ed523` (id
+`sha256:3e850f1420898fb7b4da71099dca1f9614dff59e101904f1c2391f6366808b85`), qui remplace
+l'image `litellm-72683ab` ; `tf-web` sain, HTTP 200 ; données intactes (8 œuvres,
+41 chapitres, 2564 segments, 5349 traductions, 3805 appels LLM) ; `open-webui` et
+`cloudflared` intacts. Points de rollback : `tf-web-prev-72683ab` et `tf-web-prev-b701d59`.
+Les sauvegardes SQLite pré-déploiement ont été vérifiées `integrity_check=ok`.
+
+- [x] **Suite complète distante à `72683ab`** : **3458 passés, 2 skips, 1 échec** ; `ruff`
+      et `mypy` propres ; webui **201 tests** + build OK. L'échec local (flake/env) ne s'est
+      pas reproduit sur `ai` ; l'unique échec distant est la régression réelle ci-dessous.
+      Preuve : sortie de la suite complète sur `ai` à `72683ab`.
+- [x] **Régression réelle identifiée et corrigée** :
+      `test_inline_tag_regex_inventory_is_not_divergent` testait
+      `factory.export.epub._INLINE_TAG_RE`, supprimé par V11 (`3bbbffc`) ; `epub.py` utilise
+      désormais `_ALLOWED_TAGS` (vérifié : plus aucune occurrence de `_INLINE_TAG_RE` dans
+      `epub.py`). Correction **test-only** sur `fix/epub-inline-tag-inventory` (`57962e1`,
+      `d98282e`), fusionnée en `69ed523` : suite ciblée **106 tests passés** sur `ai` ;
+      tests comportementaux ajoutés pour l'imbrication, l'adjacence, `br`, l'échappement
+      `&`/`<` et les balises inconnues. Preuves : `57962e1`, `d98282e`, `69ed523`,
+      `.kilo/reports/epub-inline-tag-inventory.md`.
+- [!] **Suite complète non rejouée après la correction** : la suite ciblée (106 tests) est
+      verte à `69ed523` ; le rerun complet était en cours au moment de cette mise à jour,
+      aucun résultat complet vert n'est encore consigné.
 
