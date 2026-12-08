@@ -8,34 +8,35 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference de reconciliation au 08/12/2026 : HEAD `69ed523` (= `main` = `litellm`, merge de
-`fix/epub-inline-tag-inventory`) ; l'ancienne branche `master` a ete supprimee (aucun commit
+Reference de reconciliation au 08/12/2026 : HEAD `dd59fa6` (= `main` = `litellm`, merge de
+`feat/series-multiarc-final`) ; l'ancienne branche `master` a ete supprimee (aucun commit
 unique) et `main` a d'abord ete creee a `b701d59` depuis `litellm`. L'image deployee est
-`translation-factory:litellm-69ed523` (id
-`sha256:3e850f1420898fb7b4da71099dca1f9614dff59e101904f1c2391f6366808b85`), qui remplace
-`litellm-72683ab` ; `tf-web` sain, HTTP 200, donnees intactes (8 oeuvres, 41 chapitres,
-2564 segments, 5349 traductions, 3805 appels LLM), `open-webui` et `cloudflared` intacts,
-points de rollback `tf-web-prev-72683ab` et `tf-web-prev-b701d59` ; detail §20. Les compteurs
-de tests ci-dessous sont la mesure distante `ai` a `72683ab` (avant correction) puis la suite
-complete a `69ed523` (apres correction) ; les verifications des lots du 08/12 sont citees en
-§19.
-Chemin par defaut SQLite, mesure `ai` a `69ed523` : **3470 passes, 2 skips, 5 warnings,
-0 echec** en 163,09 s ; la mesure a `72683ab` (avant correction) etait **3458 passes,
-2 skips, 1 echec** (`test_inline_tag_regex_inventory_is_not_divergent`, corrige test-only).
+`translation-factory:litellm-6476e82` (id
+`sha256:4bee3c938f2b37bde8cfed1b30a1f85db13b48b92305f3322c34f1843a3d3cb1`), qui remplace
+`litellm-69ed523` ; `tf-web` sain, HTTP 200 ; point de rollback `tf-web-prev-69ed523` ;
+sauvegarde pre-deploiement `integrity_check=ok` ; `open-webui` et `cloudflared` intacts ;
+detail §20 (deploiement `69ed523`) et §21 (session post-deploiement). Les compteurs de tests
+ci-dessous sont la mesure distante `ai` a `72683ab` (avant correction), puis la suite complete
+a `69ed523` (apres correction), puis a `6476e82` (§21) ; les verifications des lots du 08/12
+sont citees en §19.
+Chemin par defaut SQLite, mesure `ai` a `6476e82` : **3483 passes, 2 skips, 0 echec** en
+132,48 s ; a `69ed523` : **3470 passes, 2 skips, 5 warnings, 0 echec** en 163,09 s ; a
+`72683ab` (avant correction) : **3458 passes, 2 skips, 1 echec**
+(`test_inline_tag_regex_inventory_is_not_divergent`, corrige test-only).
 Les 2 skips sont les skips attendus du chemin SQLite
 (`tests/unit/test_generic.py::test_target_language_id_with_real_lingua`, module
 optionnel `lingua` non disponible ; `tests/unit/test_migrate.py::test_upgrade_schema_on_postgresql`,
 `FACTORY_TEST_PG_URL` absent, ce test ne tourne que sur le chemin PostgreSQL).
-`mypy` (**209 fichiers source**) et `ruff check src tests` propres a `69ed523` ;
-webui `npm test` sur `ai` (**201 tests**) et `npm run build` OK. Detail de la regression et
-du deploiement en §20.
+`mypy` (**209 fichiers source**) et `ruff check src tests` propres a `69ed523`, et propres a
+`6476e82` (§21) ; webui `npm test` sur `ai` (**201 tests**) et `npm run build` OK. Detail de
+la regression et du deploiement en §20 ; session post-deploiement en §21.
 Flaky corrige le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
 committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 
-`ruff` est propre a `69ed523` (`uv run ruff check src tests`).
+`ruff` est propre a `6476e82` (`uv run ruff check src tests`, §21).
 
 Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts, 0 skip**
 (mesure PostgreSQL du 02/12, ligne distincte ; detail §10).
@@ -2325,7 +2326,8 @@ live documentée restait `translation-factory:litellm-1f9265e`.
       COMETKiwi rejeté (CC-BY-NC-SA-4.0) ; corrélation et rapport seulement. Le run
       neuronal n'est **pas exécuté** : blocage par le téléchargement du checkpoint
       (2,29 GiB) et l'absence de GPU (checkpoint section 10). Preuves : `5287002`,
-      `eval/qe1/README.md`, `.kilo/reports/eval-qe1-feasibility.md`.
+      `eval/qe1/README.md`, `.kilo/reports/eval-qe1-feasibility.md` ; run neuronal exécuté
+      depuis, voir §21.
 - [x] **M6 — outillage inter-annotateurs / statistiques** (`02713d8`) : Cohen/Fleiss/
       Krippendorff, IC bootstrap, test des signes, permutation, d_z, rang-biserial, CLI
       d'accord et de scores MQM ; déterministe, sans LLM ni réseau. Preuves : `02713d8`,
@@ -2376,7 +2378,8 @@ live documentée restait `translation-factory:litellm-1f9265e`.
       antérieur est tronqué par le budget de préfixe à 104-183 caractères pour 729-3047
       complets, donc le contexte est **faible** ; correction de budget proposée, prompts
       inchangés. Estimation : 600-700 appels pour les 20 chapitres sous le protocole juge
-      renforcé. Preuve : `.kilo/reports/series-multiarc-translation.md`.
+      renforcé. Preuve : `.kilo/reports/series-multiarc-translation.md` ; corrigé et
+      re-mesuré en §21.
 
 ### 19.1 Blocages de la session
 
@@ -2390,6 +2393,9 @@ live documentée restait `translation-factory:litellm-1f9265e`.
       segments ; w002-w007 ne sont pas audités et le contexte série reste faible (résumé
       antérieur tronqué à 104-183 caractères). Preuves : `0c7d5d3`, `c642222`, `ddb8f49`,
       `.kilo/reports/series-multiarc-translation.md`.
+
+Statut au 08/12/2026 (session post-déploiement, §21) : QE-1 exécuté sur `ai`, répertoires
+orphelins nettoyés, traduction série relancée avec le contexte corrigé puis poursuivie.
 
 ## 20. Déploiement final et correction de régression (08/12/2026, HEAD `69ed523`)
 
@@ -2420,4 +2426,55 @@ Les sauvegardes SQLite pré-déploiement ont été vérifiées `integrity_check=
       issues in **209 source files**. Le test auparavant en échec
       `test_inline_tag_regex_inventory_is_not_divergent` **passe**. Preuve : sortie de la
       suite complète sur `ai` à `69ed523`.
+
+## 21. Session post-déploiement (08/12/2026, HEAD `dd59fa6`)
+
+Etat : `main` = `litellm` = `dd59fa6` (merge de `feat/series-multiarc-final`). Image
+déployée `translation-factory:litellm-6476e82` (id
+`sha256:4bee3c938f2b37bde8cfed1b30a1f85db13b48b92305f3322c34f1843a3d3cb1`), qui remplace
+`litellm-69ed523` ; `tf-web` sain, HTTP 200 ; point de rollback `tf-web-prev-69ed523` ;
+sauvegarde pré-déploiement `integrity_check=ok` ; `open-webui` et `cloudflared` intacts.
+Cette section ne crée ni plan ni décision : elle enregistre l'état et les preuves.
+
+- [x] **QE-1 — run neuronal exécuté sur `ai`** : MetricX-24-Hybrid-Large v2p6 en bfloat16
+      (Apache-2.0), GPU gfx1100 (W7900), torch 2.9.1+rocm6.4 ; 60 segments / 26 fenêtres,
+      10 s, pic VRAM 2,54 Go. Corrélations : `judge_any` Spearman **0,307** (IC95
+      0,110-0,501, p=0,020), AUC **0,693** ; `det_nonname_any` rho **0,084** (p=0,548),
+      AUC **0,555**. Gate **atteint** -> `triage_candidate` ; base inchangée, aucun
+      changement de production, de juge ni de prompt. Preuve :
+      `.kilo/reports/qe1-metricx-run.md` (gitignoré).
+- [x] **Défaut de résumé antérieur corrigé** (`6476e82`) : `PRIOR_MIN_CHARS = 1000` et
+      `truncate_head(..., min_chars=...)` ; ordre de dégradation inchangé
+      style -> noyau -> œuvre -> antérieur ; dépassement borné documenté. Hashes non-série
+      et préquelle inchangés ; re-invalidation série documentée (le texte antérieur retenu
+      change -> nouveau `context_hash`/`scene_hash`). Décision :
+      `docs/decisions/2026-12-08-prior-summary-minimum.md`. Preuves : `6476e82`,
+      `tests/unit/test_prefix_budget.py`, `tests/unit/test_series_inheritance.py`.
+- [x] **Image `litellm-6476e82` déployée** : id
+      `sha256:4bee3c938f2b37bde8cfed1b30a1f85db13b48b92305f3322c34f1843a3d3cb1` ; `tf-web`
+      sain, HTTP 200 ; rollback `tf-web-prev-69ed523` ; sauvegarde base
+      `integrity_check=ok` ; `open-webui` et `cloudflared` intacts.
+- [x] **Suite complète sur `ai` à `6476e82`** : **3483 passés, 2 skips, 0 échec** en
+      132,48 s ; `ruff` et `mypy` propres. À `69ed523` : 3470 passés, 2 skips, 0 échec
+      (§20). Preuve : sortie de la suite complète sur `ai`.
+- [x] **Re-run de traduction série avec le contexte corrigé** (branche
+      `feat/series-multiarc-final`, fusionnée en `dd59fa6`) : plafond de **500 appels**
+      atteint proprement (aucun 402) ; w002-w004 entièrement re-traduits, w005/w006
+      chapitre 1, w007 non finalisé ; **11/17 chapitres, 499 nouveaux segments** ;
+      **500 appels / 0,309364 USD** enregistrés (0,655777 USD estimés) ; résumé antérieur
+      désormais à 1000 caractères (w007 729/729), **5/6 `context_hash` concordants**
+      (w007 périmé par le plafond), **6/6 sans fuite** ; audits w002/w003 `no_progress`,
+      w004 interrompu, w005-w007 non audités. Correctif cache-artefact du runner
+      (`289bc32`) et tests (`dd59fa6`). Preuves : `289bc32`, `dd59fa6`,
+      `.kilo/reports/series-multiarc-translation.md`.
+- [ ] **Continuation des 7 chapitres restants en cours** : w005 c14-15, w006 c17-18,
+      w007 c19-21 ; aucun résultat à la date de cette mise à jour.
+- [x] **Nettoyage des répertoires orphelins `.kilo/worktrees`** : 8 répertoires non
+      enregistrés supprimés (~3,1 Go), plus 2 après la fin des sessions actives ; seul le
+      worktree de continuation actif reste. Aucun `git worktree prune`, aucune suppression
+      de branche dans cette tâche. Preuve : sortie de la commande de nettoyage.
+- [!] **Blocages maintenus** : unités systemd de sauvegarde exclues par l'opérateur (pas de
+      sudo + unités orientées PostgreSQL incompatibles avec SQLite ; sauvegarde SQLite
+      utilisateur déjà installée, cron `15 3 * * *`, rétention 14 jours, `integrity_check=ok`,
+      §0/§10) ; continuation du corpus complet en cours ; QE-1 terminé.
 

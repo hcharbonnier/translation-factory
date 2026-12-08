@@ -114,10 +114,12 @@ inchangees), la grille du juge, les prompts ni les invariants ; J9/R1 restent ou
 - **Restent ouverts** (aucun n'est clos par ces lots) : panel juge / J9 / relecture
   humaine (adjudication obligatoire), second annotateur et kappa inter-annotateurs,
   corpus `ja->fr` optionnel et non bloquant, traductions multi-arcs `w001` (budget
-  dedie), installation des unites systemd, autorisation de nettoyage des repertoires
-  orphelins `.kilo/worktrees`, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**
+  dedie ; continuation en cours au 08/12, `docs/CHECKLIST.md` §21), installation des
+  unites systemd, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**
   (attestation de coherence post-migration `0004`, voir section 5 ; voir la note de
-  reconciliation du libelle `J9/R1` dans `docs/CHECKLIST.md` section 10).
+  reconciliation du libelle `J9/R1` dans `docs/CHECKLIST.md` section 10). Le nettoyage
+  des repertoires orphelins `.kilo/worktrees` a ete fait le 08/12 (`docs/CHECKLIST.md`
+  §21).
 
 ---
 
@@ -1957,9 +1959,12 @@ jalon**, soit **écartée par une décision écrite** :
   les cles d'idempotence ou l'invalidation.
   **Etat 08/12/2026** : harnais de faisabilite livre (`5287002`, `eval/qe1/README.md`) ;
   MetricX-24-Hybrid-Large Apache-2.0 recommande (reference-free), COMETKiwi rejete
-  (CC-BY-NC-SA-4.0). Le run neuronal n'est **pas execute** : telechargement du checkpoint
-  de 2,29 GiB et absence de GPU (checkpoint section 10) ; `ai` est joignable en fin de
-  session. Aucun routage, seuil ou hash modifie.
+  (CC-BY-NC-SA-4.0). Le run neuronal a **ete execute** sur `ai` (MetricX-24-Hybrid-Large
+  v2p6 bfloat16, GPU gfx1100 W7900, torch 2.9.1+rocm6.4 ; 60 segments / 26 fenetres,
+  10 s, pic VRAM 2,54 Go) : `judge_any` Spearman 0,307 (IC95 0,110-0,501, p=0,020),
+  AUC 0,693 ; `det_nonname_any` rho 0,084 (p=0,548), AUC 0,555 ; gate **atteint** ->
+  `triage_candidate`. Base inchangee, aucun routage, seuil, juge ni prompt modifie.
+  Preuve : `.kilo/reports/qe1-metricx-run.md` (gitignore), `docs/CHECKLIST.md` §21.
 - **Hors perimetre** : multi-candidats et refine source-ancre (rejetes, tableau J9 ci-dessus).
 - **Sortie** : rapport date, seuil pre-enregistre, verdict `integre` ou `rapport seul`.
 
@@ -1988,7 +1993,15 @@ livres ; S12.4 reste ouvert. Un run de traduction multi-arcs du corpus serie (`0
 est borne par le budget : 9/20 chapitres, 476/1010 segments, 300 appels / 0,266955 USD
 enregistres ; il estime 600-700 appels pour les 20 chapitres sous le protocole juge
 renforce. Le resume anterieur y est tronque a 104-183 caracteres (contexte faible) ;
-prompts inchanges.
+prompts inchanges. Ce defaut est corrige a `6476e82` (`PRIOR_MIN_CHARS = 1000`,
+`truncate_head(..., min_chars=...)`, decision
+`docs/decisions/2026-12-08-prior-summary-minimum.md`) : hashes non-serie et prequelle
+inchanges, re-invalidation serie documentee. Un re-run avec le contexte corrige (branche
+`feat/series-multiarc-final`, fusionnee en `dd59fa6`) atteint proprement le plafond de
+500 appels (aucun 402) : 11/17 chapitres, 499 nouveaux segments, 500 appels / 0,309364 USD
+enregistres ; resume anterieur a 1000 caracteres (w007 729/729), 5/6 `context_hash`
+concordants (w007 perime par le plafond), 6/6 sans fuite ; continuation des 7 chapitres
+restants en cours. Preuves : `6476e82`, `289bc32`, `dd59fa6`, `docs/CHECKLIST.md` §21.
 
 - **S12.1 - contexte serie dans `extract`** : le resume de serie (lu a travers, P3) entre dans
   l'entree d'extraction, dans une nouvelle version de prompt (numero attribue a la livraison) et
