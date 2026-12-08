@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
@@ -34,6 +34,7 @@ from factory.db.orm import (
     Translation,
     Work,
 )
+from factory.export.glossary import build_glossary
 from factory.llm.artifacts import artifact_id
 from factory.llm.client import LlmError, LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
@@ -1616,6 +1617,23 @@ async def export_work(
         detail={"work_id": work_id},
     )
     return JobOut.model_validate(job)
+
+
+@router.get("/works/{work_id}/glossary-export")
+async def glossary_export(
+    work_id: str,
+    auth: Viewer,
+    session: DbSession,
+) -> dict[str, Any]:
+    """Export (S12.2) : glossaire herite, lecture seule, sans impact sur les hashes."""
+    del auth
+    try:
+        export = await build_glossary(session, work_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    return export.as_dict()
 
 
 def encode_artifact_id(path: str | Path, artifacts_dir: str | Path) -> str:
