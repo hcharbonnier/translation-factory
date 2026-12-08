@@ -16,23 +16,26 @@ unique) et `main` a d'abord ete creee a `b701d59` depuis `litellm`. L'image depl
 `litellm-72683ab` ; `tf-web` sain, HTTP 200, donnees intactes (8 oeuvres, 41 chapitres,
 2564 segments, 5349 traductions, 3805 appels LLM), `open-webui` et `cloudflared` intacts,
 points de rollback `tf-web-prev-72683ab` et `tf-web-prev-b701d59` ; detail §20. Les compteurs
-de tests ci-dessous sont la mesure distante `ai` a `72683ab` (avant correction), completee
-par la suite ciblee a `69ed523` ; les verifications des lots du 08/12 sont citees en §19.
-Chemin par defaut SQLite, mesure `ai` a `72683ab` : **3458 passes, 2 skips, 1 echec**
-(regression `test_inline_tag_regex_inventory_is_not_divergent`, corrigee test-only en
-`69ed523`, suite ciblee **106 passes**). Les 2 skips sont les skips attendus du chemin
-SQLite (`tests/unit/test_generic.py::test_target_language_id_with_real_lingua`, module
+de tests ci-dessous sont la mesure distante `ai` a `72683ab` (avant correction) puis la suite
+complete a `69ed523` (apres correction) ; les verifications des lots du 08/12 sont citees en
+§19.
+Chemin par defaut SQLite, mesure `ai` a `69ed523` : **3470 passes, 2 skips, 5 warnings,
+0 echec** en 163,09 s ; la mesure a `72683ab` (avant correction) etait **3458 passes,
+2 skips, 1 echec** (`test_inline_tag_regex_inventory_is_not_divergent`, corrige test-only).
+Les 2 skips sont les skips attendus du chemin SQLite
+(`tests/unit/test_generic.py::test_target_language_id_with_real_lingua`, module
 optionnel `lingua` non disponible ; `tests/unit/test_migrate.py::test_upgrade_schema_on_postgresql`,
 `FACTORY_TEST_PG_URL` absent, ce test ne tourne que sur le chemin PostgreSQL).
-`mypy --strict` et `ruff` propres a `72683ab` ; webui `npm test` sur `ai` (**201 tests**) et
-`npm run build` OK. Detail de la regression et du deploiement en §20.
+`mypy` (**209 fichiers source**) et `ruff check src tests` propres a `69ed523` ;
+webui `npm test` sur `ai` (**201 tests**) et `npm run build` OK. Detail de la regression et
+du deploiement en §20.
 Flaky corrige le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
 committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 
-`ruff` est propre sur les fichiers modifies au 06/12/2026.
+`ruff` est propre a `69ed523` (`uv run ruff check src tests`).
 
 Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts, 0 skip**
 (mesure PostgreSQL du 02/12, ligne distincte ; detail §10).
@@ -2407,11 +2410,14 @@ Les sauvegardes SQLite pré-déploiement ont été vérifiées `integrity_check=
       `factory.export.epub._INLINE_TAG_RE`, supprimé par V11 (`3bbbffc`) ; `epub.py` utilise
       désormais `_ALLOWED_TAGS` (vérifié : plus aucune occurrence de `_INLINE_TAG_RE` dans
       `epub.py`). Correction **test-only** sur `fix/epub-inline-tag-inventory` (`57962e1`,
-      `d98282e`), fusionnée en `69ed523` : suite ciblée **106 tests passés** sur `ai` ;
-      tests comportementaux ajoutés pour l'imbrication, l'adjacence, `br`, l'échappement
-      `&`/`<` et les balises inconnues. Preuves : `57962e1`, `d98282e`, `69ed523`,
-      `.kilo/reports/epub-inline-tag-inventory.md`.
-- [!] **Suite complète non rejouée après la correction** : la suite ciblée (106 tests) est
-      verte à `69ed523` ; le rerun complet était en cours au moment de cette mise à jour,
-      aucun résultat complet vert n'est encore consigné.
+      `d98282e`), fusionnée en `69ed523` : suite ciblée **106 tests passés** sur `ai` avant
+      le rerun complet ; tests comportementaux ajoutés pour l'imbrication, l'adjacence,
+      `br`, l'échappement `&`/`<` et les balises inconnues. Preuves : `57962e1`, `d98282e`,
+      `69ed523`, `.kilo/reports/epub-inline-tag-inventory.md`.
+- [x] **Suite complète distante à `69ed523` (après correction)** : `uv run pytest -q` ->
+      **3470 passés, 2 skips, 5 warnings, 0 échec/erreur** en 163,09 s ;
+      `uv run ruff check src tests` -> all checks passed ; `uv run mypy` -> success, no
+      issues in **209 source files**. Le test auparavant en échec
+      `test_inline_tag_regex_inventory_is_not_divergent` **passe**. Preuve : sortie de la
+      suite complète sur `ai` à `69ed523`.
 
