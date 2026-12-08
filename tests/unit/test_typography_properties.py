@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
+
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from factory.export import epub as epub_mod
+from factory.export import jsonl as jsonl_mod
 from factory.export import typography as typ
+from factory.ingestion import cleaner as cleaner_mod
 from factory.ingestion import segmenter as segmenter_mod
 from factory.languages import REGISTRY
 from factory.qa import deterministic as deterministic_mod
@@ -65,18 +69,70 @@ def test_profile_preserves_alphanumeric_content(text: str, language: str) -> Non
 
 
 def test_inline_tag_regex_inventory_is_not_divergent() -> None:
-    patterns = {
-        deterministic_mod.INLINE_TAG_RE.pattern,
-        epub_mod._INLINE_TAG_RE.pattern,  # noqa: SLF001
-        segmenter_mod._INLINE_TAG_RE.pattern,  # noqa: SLF001
+    # V11 (commit 3bbbffc) moved the JSONL text cleaner and its regex from
+    # epub.py to jsonl.py. The EPUB path no longer matches tags with a regex:
+    # it escapes XML then re-implants the inventoried tokens via _ALLOWED_TAGS.
+    # The invariant is unchanged: every module that recognizes inline tags uses
+    # the same pattern, and the EPUB re-implantation covers exactly the tokens
+    # that pattern matches. Asserting epub_mod._INLINE_TAG_RE here is obsolete.
+    regexes = (
+        deterministic_mod.INLINE_TAG_RE,
+        segmenter_mod._INLINE_TAG_RE,  # noqa: SLF001
+        cleaner_mod._INLINE_TAG_RE,  # noqa: SLF001
+        jsonl_mod._INLINE_TAG_RE,  # noqa: SLF001
+    )
+    assert len({regex.pattern for regex in regexes}) == 1
+    assert len({regex.flags for regex in regexes}) == 1
+
+    shared = deterministic_mod.INLINE_TAG_RE
+    reimplanted = {dst for _src, dst in epub_mod._ALLOWED_TAGS}  # noqa: SLF001
+    candidates = {
+        "<i>",
+        "</i>",
+        "<b>",
+        "</b>",
+        "<br/>",
+        "<u>",
+        "</u>",
+        "<em>",
+        "</em>",
+        "<br>",
+        "<br />",
+        "<I>",
+        '<i class="x">',
     }
-    flags = {
-        deterministic_mod.INLINE_TAG_RE.flags,
-        epub_mod._INLINE_TAG_RE.flags,  # noqa: SLF001
-        segmenter_mod._INLINE_TAG_RE.flags,  # noqa: SLF001
-    }
-    assert len(patterns) == 1
-    assert len(flags) == 1
+    for candidate in candidates:
+        matched = shared.fullmatch(candidate) is not None
+        assert matched == (candidate in reimplanted), candidate
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_body"),
+    [
+        ("<i>a</i>", "<i>a</i>"),
+        ("<b>a</b><i>b</i>", "<b>a</b><i>b</i>"),
+        ("<i><b>a</b></i>", "<i><b>a</b></i>"),
+        ("a<br/>b", "a<br/>b"),
+        ("a & b < c", "a &amp; b &lt; c"),
+        ("<u>x</u>", "&lt;u&gt;x&lt;/u&gt;"),
+        ('<u class="x">y</u>', "&lt;u class=&quot;x&quot;&gt;y&lt;/u&gt;"),
+    ],
+)
+def test_epub_render_reimplants_only_inventoried_tags(
+    text: str, expected_body: str
+) -> None:
+    rendered = epub_mod._render_paragraph(text, "seg")  # noqa: SLF001
+    assert rendered == f'<p id="seg">{expected_body}</p>'
+
+
+def test_epub_render_preserves_known_and_escapes_unknown_tags() -> None:
+    rendered = epub_mod._render_paragraph("<i><b>a</b></i><br/>x<u>y</u>", "s1")  # noqa: SLF001
+    root = ET.fromstring(rendered)
+    assert root.tag == "p"
+    assert [child.tag for child in root] == ["i", "br"]
+    assert root[0][0].tag == "b" and root[0][0].text == "a"
+    assert root.find("u") is None
+    assert "".join(root.itertext()).endswith("<u>y</u>")
 
 
 @pytest.mark.parametrize("mark", [":", ";", "!", "?", "»"])

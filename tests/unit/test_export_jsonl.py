@@ -140,6 +140,27 @@ def test_clean_text_strips_inline_tags_and_normalizes_whitespace() -> None:
     assert clean_text('  <i>Un</i>\n<b>deux</b><br/>trois  ') == "Un deux trois"
 
 
+def test_clean_text_strips_nested_and_adjacent_tags_but_keeps_unknown_tags() -> None:
+    # Nested and adjacent inventoried tags are all removed.
+    assert clean_text("<i><b>Un</b></i><b>deux</b><i>trois</i>") == "Un deux trois"
+    # A tag outside the inline inventory is not markup: it stays literal text.
+    assert clean_text("<u>Un</u> <i>deux</i>") == "<u>Un</u> deux"
+
+
+def test_records_clean_inventoried_tags_from_target() -> None:
+    work = _work()
+    translations = _translations(work)
+    body = next(
+        segment
+        for chapter in work.chapters
+        for segment in chapter.segments
+        if segment.type != SegmentType.TITLE
+    )
+    translations[body.id] = _translation(body, "<i><b>Cible</b></i><br/>texte")
+    record = next(r for r in records_for_work(work, translations) if r["id"] == body.id)
+    assert record["target"] == "Cible texte"
+
+
 def test_write_records_sorts_escapes_and_is_idempotent(tmp_path: Path) -> None:
     work = _work()
     translations = _translations(work)
