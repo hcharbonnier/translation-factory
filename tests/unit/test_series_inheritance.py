@@ -643,6 +643,33 @@ def test_context_hash_tracks_prior_summary_version() -> None:
     assert base.scene_hash != none_prior.scene_hash
 
 
+#: Empreintes de référence d'une œuvre **sans résumé de série** (bible de
+#: `_bible_with_prior` vidée de son prior, prompt v4, modèle m/j) : le plancher
+#: `PRIOR_MIN_CHARS` ne doit rien changer hors série (invariant 6).
+_NO_PRIOR_CONTEXT_HASH = "802a5e2fb02e20d63ff456fb9eadedae876f8de1ba75a9d799a8f153a1d1dc52"
+_NO_PRIOR_SCENE_HASH = "266ab80dae939e4177e9e4f661953b478737f50f2c349a382302b751b2c48e9b"
+
+
+def test_non_series_hashes_unchanged_by_prior_floor() -> None:
+    """Une œuvre hors série garde exactement ses empreintes historiques."""
+    bible = _bible_with_prior()
+    bible.prior_summary = None
+    bible.prior_kind = None
+    ctx = _assembled(bible)
+    assert ctx.context_hash == _NO_PRIOR_CONTEXT_HASH
+    assert ctx.scene_hash == _NO_PRIOR_SCENE_HASH
+
+
+def test_prequel_without_prior_is_unaffected() -> None:
+    """Une préquelle n'a pas de résumé de série : mêmes empreintes qu'hors série."""
+    prequel = _bible_with_prior()
+    prequel.prior_summary = None
+    prequel.prior_kind = RelationKind.PREQUEL
+    ctx = _assembled(prequel)
+    assert ctx.context_hash == _NO_PRIOR_CONTEXT_HASH
+    assert ctx.scene_hash == _NO_PRIOR_SCENE_HASH
+
+
 def test_same_inputs_give_same_hashes() -> None:
     assert _assembled(_bible_with_prior()).context_hash == _assembled(_bible_with_prior()).context_hash
 

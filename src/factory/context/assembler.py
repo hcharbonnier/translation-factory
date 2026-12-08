@@ -108,6 +108,14 @@ WORK_SUMMARY_CHARS_PER_ARC = 400
 WORK_SUMMARY_MAX_CHARS = 3200
 #: Budget du résumé de série (œuvre de référence, lu à travers).
 PRIOR_SUMMARY_CHARS = 2000
+#: Plancher **utilisable** du résumé de série sous budget de préfixe (D-8,
+#: 08/12/2026) : dès qu'un résumé de série est présent, le repli partagé ne le
+#: réduit plus sous ce seuil. Le noyau puis le résumé d'œuvre cèdent avant lui
+#: (le guide de style reste jamais dégradé). Sans ce plancher, `truncate_head`
+#: recalait la coupe sur une fin de phrase et ne laissait que 104 à 183
+#: caractères visibles pour des résumés de 729 à 3047 caractères. Valeur de
+#: départ pré-enregistrée, à calibrer.
+PRIOR_MIN_CHARS = 1000
 #: Budget du préfixe stable en tokens (D-8) : guide de style + résumé de série +
 #: résumé de l'œuvre + noyau de bible. Au-delà, dégradation déterministe —
 #: noyau périphérique d'abord, puis résumés — jamais de troncature silencieuse.
@@ -743,13 +751,16 @@ def _core_line(
     return f"- {label} → {decision.target_form} ({etype}){alias_part}{strategy_part}"
 
 
-def _clip_summary(text: str, limit: int = WORK_SUMMARY_CHARS) -> str:
+def _clip_summary(
+    text: str, limit: int = WORK_SUMMARY_CHARS, *, min_chars: int = 0
+) -> str:
     """Troncature déterministe **par la tête** (D-7) : la fin du résumé est gardée.
 
     Implémentation partagée (`languages.truncate_head`) avec la borne de repli
-    des pliages — jamais deux troncatures qui divergeraient.
+    des pliages — jamais deux troncatures qui divergeraient. `min_chars` borne
+    le plancher après recalage sur une fin de phrase (repli sur une queue dure).
     """
-    return truncate_head(text, limit)[0]
+    return truncate_head(text, limit, min_chars=min_chars)[0]
 
 
 def _work_summary_budget(bible: Bible) -> int:
@@ -828,8 +839,11 @@ def _build_prefix_parts(
     Quatre composantes : guide de style (jamais dégradé), résumé de série,
     résumé de l'œuvre, noyau de bible. Au-delà de `PREFIX_BUDGET_TOKENS`, la
     périphérie du noyau cède **en premier** (l'ordre composite garde le cœur),
-    puis les résumés (l'œuvre avant la série) — et chaque retrait est annoncé
-    par une note : jamais de troncature silencieuse (A-8).
+    puis le résumé de l'œuvre, puis le résumé de série, qui conserve toutefois
+    un plancher utilisable (`PRIOR_MIN_CHARS`) : au-delà, il ne cède plus, même
+    si le préfixe reste au-dessus du budget (réservation bornée par
+    `PRIOR_SUMMARY_CHARS`). Chaque retrait est annoncé par une note : jamais de
+    troncature silencieuse (A-8).
     """
     style = _block_style_guide(bible)
     work_text = (
@@ -838,7 +852,11 @@ def _build_prefix_parts(
         else ""
     )
     prior_text = (
-        _clip_summary(bible.prior_summary.text, PRIOR_SUMMARY_CHARS)
+        _clip_summary(
+            bible.prior_summary.text,
+            PRIOR_SUMMARY_CHARS,
+            min_chars=PRIOR_MIN_CHARS,
+        )
         if bible.prior_summary is not None and bible.prior_summary.text
         else ""
     )
@@ -886,14 +904,21 @@ def _build_prefix_parts(
         decisions.pop()
         dropped = True
         text, parts = render()
-    # 2. Puis les résumés : l'œuvre cède avant la série.
+    # 2. Puis les résumés : l'œuvre cède avant la série. Le résumé de série
+    #    garde un plancher utilisable : une fois PRIOR_MIN_CHARS atteint, il ne
+    #    cède plus (le préfixe peut alors rester au-dessus du budget).
     for _which in ("work", "prior"):
+        floor = PRIOR_MIN_CHARS if _which == "prior" else 200
         while estimate_tokens(text) > budget_tokens:
             over = estimate_tokens(text) - budget_tokens
             source = work_text if _which == "work" else prior_text
             if not source:
                 break
-            shrunk = _clip_summary(source, max(200, len(source) - 3 * over))
+            shrunk = _clip_summary(
+                source,
+                max(floor, len(source) - 3 * over),
+                min_chars=floor if _which == "prior" else 0,
+            )
             if len(shrunk) >= len(source):
                 break
             if _which == "work":

@@ -2492,7 +2492,7 @@ def detect_source_language(text: str) -> str:
 _SENTENCE_ENDS: tuple[str, ...] = (". ", ".\n", "。", "！", "？", " !", " ?", "…")
 
 
-def truncate_head(text: str, limit: int) -> tuple[str, int]:
+def truncate_head(text: str, limit: int, *, min_chars: int = 0) -> tuple[str, int]:
     """Tronque **par la tête** (D-7) : la fin est conservée, le début cède.
 
     Jamais la fin d'un arc : la traîne du résumé — qui mène au point d'entrée
@@ -2502,12 +2502,20 @@ def truncate_head(text: str, limit: int) -> tuple[str, int]:
     `(texte conservé, caractères retirés)` — la dégradation n'est jamais
     silencieuse (A-8).
 
+    `min_chars` borne le plancher : quand le recalage sur une fin de phrase
+    laisserait moins que ce minimum, une queue dure de `min_chars` caractères
+    est conservée (repli explicite, jamais un résumé vidé). Le plancher est
+    borné par `limit` ; il ne s'applique qu'en cas de troncature réelle.
+
     Partagée par la troncature du préfixe stable (`context.assembler`) et la
     borne de repli des pliages (`prepass.summaries.bound_summary`) : une seule
     implémentation, jamais deux qui divergeraient.
     """
     if limit < 1:
         raise ValueError(f"limite de troncature invalide : {limit}")
+    if min_chars < 0:
+        raise ValueError(f"plancher de troncature invalide : {min_chars}")
+    min_chars = min(min_chars, limit)
     if len(text) <= limit:
         return text, 0
     cut = text[-limit:]
@@ -2522,4 +2530,8 @@ def truncate_head(text: str, limit: int) -> tuple[str, int]:
         space = cut.find(" ")
         kept = (cut[space + 1 :] if space >= 0 else cut).strip()
     kept = kept or cut.strip()
+    if len(kept) < min_chars:
+        tail = cut[-min_chars:]
+        trimmed = tail.strip()
+        kept = trimmed if len(trimmed) >= min_chars else tail
     return kept, len(text) - len(kept)

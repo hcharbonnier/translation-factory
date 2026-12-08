@@ -9,12 +9,18 @@ troncature silencieuse, A-8). Les résumés tronquent **par la tête** : la fin
 
 from __future__ import annotations
 
+import pytest
+
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
+    PREFIX_BUDGET_TOKENS,
+    PRIOR_MIN_CHARS,
     Continuity,
     Window,
     assemble_context,
 )
+from factory.languages import truncate_head
+from factory.llm.tokens import estimate_tokens
 from factory.models.bible import (
     Alias,
     Bible,
@@ -25,6 +31,7 @@ from factory.models.bible import (
     TermDecision,
 )
 from factory.models.ir import Segment, SegmentType, source_hash
+from factory.models.relations import RelationKind
 
 
 def _window(text: str = "texte sans entité", chapter_index: int = 2) -> Window:
@@ -46,6 +53,8 @@ def _bible(
     entities: list[Entity] | None = None,
     guide_text: str = "voix posée",
     work_summary: str | None = None,
+    prior_summary: str | None = None,
+    prior_kind: RelationKind | None = RelationKind.SEQUEL,
     arc_count: int = 0,
 ) -> Bible:
     if entities is None:
@@ -95,6 +104,18 @@ def _bible(
         decisions=decisions,
         style_guide=StyleGuide(work_id="w1", version=1, content={"voice": guide_text}),
         summaries=summaries,
+        prior_summary=(
+            Summary(
+                work_id="w0",
+                scope="work",
+                ref_id="w0",
+                text=prior_summary,
+                version=1,
+            )
+            if prior_summary is not None
+            else None
+        ),
+        prior_kind=prior_kind if prior_summary is not None else None,
     )
 
 
@@ -222,3 +243,93 @@ def test_summary_truncation_keeps_the_end_of_the_arc() -> None:
     ctx = _assemble(bible)
     assert ctx.work_summary.endswith("Fin de l'arc.")
     assert "SENTINELLE" not in ctx.work_summary
+
+
+# --- Plancher du résumé de série (fix 08/12/2026) ------------------------------
+
+
+def _prior_text(length: int) -> str:
+    """Résumé de série réaliste : phrases latines séparées, longueur exacte."""
+    unit = "Le tome precedent raconte une longue histoire. "
+    return (unit * (length // len(unit) + 1))[:length]
+
+
+#: Guide de style qui sature le préfixe sans dépasser le budget après repli :
+#: ~3000 tokens de guide, résumés d'œuvre et de série encore à plein.
+_SATURATED_GUIDE = "voix posee " * 545
+
+
+@pytest.mark.parametrize("prior_len", [729, 1500, 3047])
+def test_prior_summary_keeps_a_usable_minimum_under_saturated_prefix(
+    prior_len: int,
+) -> None:
+    """Un résumé de série présent ne descend jamais sous son plancher utilisable.
+
+    L'ancien repli partagé laissait 104 à 183 caractères visibles (recalage sur
+    une fin de phrase) pour des résumés de 729 à 3047 caractères. Le plancher
+    `PRIOR_MIN_CHARS` réserve la place : le résumé d'œuvre cède avant lui.
+    """
+    prior = _prior_text(prior_len)
+    work = _prior_text(2000)
+    bible = _bible(
+        decisions=[],
+        guide_text=_SATURATED_GUIDE,
+        work_summary=work,
+        prior_summary=prior,
+    )
+    ctx = _assemble(bible)
+
+    expected = min(PRIOR_MIN_CHARS, prior_len)
+    assert len(ctx.prior_work_summary) >= expected
+    if prior_len >= PRIOR_MIN_CHARS:
+        assert len(ctx.prior_work_summary) >= PRIOR_MIN_CHARS
+    # Le résumé d'œuvre cède **en premier**, et plus que le résumé de série.
+    assert len(ctx.work_summary) < len(work)
+    assert len(ctx.work_summary) <= len(ctx.prior_work_summary)
+    # Ordre de dégradation explicite : les deux notes, l'œuvre avant la série.
+    prefix = ctx.blocks[0]
+    assert "résumé de l'œuvre tronqué" in prefix
+    if len(ctx.prior_work_summary) < len(prior):
+        assert prefix.index("résumé de l'œuvre tronqué") < prefix.index(
+            "résumé de série tronqué"
+        )
+    else:
+        # Résumé plus court que le plancher : conservé entier, donc pas de note.
+        assert "résumé de série tronqué" not in prefix
+    # Le préfixe total reste borné (réservation comprise).
+    assert estimate_tokens(prefix) <= PREFIX_BUDGET_TOKENS
+
+
+def test_prior_summary_short_is_never_collapsed() -> None:
+    """Régression : un résumé de 729 caractères n'est plus réduit à 104 à 183."""
+    prior = _prior_text(729)
+    # Reproduction de l'ancien défaut : la coupe partagée à 200 caractères.
+    old = truncate_head(prior, 200)[0]
+    assert 0 < len(old) < 200, "l'ancien repli doit reproduire l'effondrement"
+
+    bible = _bible(
+        decisions=[],
+        guide_text=_SATURATED_GUIDE,
+        work_summary=_prior_text(2000),
+        prior_summary=prior,
+    )
+    ctx = _assemble(bible)
+    # Sous le plancher, un résumé court est conservé **entier**.
+    assert ctx.prior_work_summary == prior
+
+
+def test_truncate_head_minimum_falls_back_to_a_hard_tail() -> None:
+    """Le plancher ne se perd pas dans le recalage sur une fin de phrase."""
+    text = "A" * 3000 + ". " + "B" * 990
+    without_floor = truncate_head(text, 1000)[0]
+    assert len(without_floor) < 1000, "le recalage doit mordre sous le plancher"
+    kept, removed = truncate_head(text, 1000, min_chars=1000)
+    assert len(kept) >= 1000
+    assert removed == len(text) - len(kept)
+    assert kept.endswith("B" * 990)
+
+
+def test_truncate_head_minimum_is_clamped_to_the_limit() -> None:
+    text = "mot " * 1000
+    kept, _ = truncate_head(text, 50, min_chars=10_000)
+    assert len(kept) <= 50
