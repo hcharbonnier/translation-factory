@@ -471,6 +471,61 @@ class BibleOut(BaseModel):
     unknown_gender_count: int = 0
 
 
+class SeriesBibleRelationOut(BaseModel):
+    """A declared relation inside the series component (read-only)."""
+
+    work_id: str
+    related_work_id: str
+    kind: str
+
+
+class SeriesBibleWorkOut(BaseModel):
+    """Progress and provenance counts of one work in a series (read-only)."""
+
+    id: str
+    title: str
+    source_language: str
+    target_language: str
+    chapter_count: int = 0
+    chapter_status: dict[str, int] = {}
+    bible_version: int | None = None
+    archived_at: datetime | None = None
+    inherited_decisions: int = 0
+    local_decisions: int = 0
+    undecided_entities: int = 0
+
+
+class SeriesBibleEntryOut(BaseModel):
+    """One current entity decision in a series work, with its provenance.
+
+    `inherited` is true only for `auteur="inherited"`; `origin_work_id` and
+    `origin_ref_id` are the stable ids of the source work and source row.
+    """
+
+    work_id: str
+    entity_id: str
+    canonical_form: str
+    type: str
+    target_form: str | None = None
+    strategie: str | None = None
+    auteur: str | None = None
+    inherited: bool = False
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
+    origin_work_title: str | None = None
+    version: int | None = None
+
+
+class SeriesBibleOut(BaseModel):
+    """Grouped, read-only bible view of the series containing a work (S12.3)."""
+
+    series_key: str
+    focus_work_id: str
+    works: list[SeriesBibleWorkOut] = []
+    entries: list[SeriesBibleEntryOut] = []
+    relations: list[SeriesBibleRelationOut] = []
+
+
 class DecisionEditRequest(BaseModel):
     expected_version: int = Field(ge=0)
     target_form: str = Field(min_length=1, max_length=512)

@@ -273,6 +273,53 @@ export interface BibleData {
   unknown_gender_count: number;
 }
 
+/** Relation inside the series component (read-only grouped view). */
+export interface SeriesBibleRelation {
+  work_id: string;
+  related_work_id: string;
+  kind: RelationKind;
+}
+
+/** Progress and provenance counts of one work in a series. */
+export interface SeriesBibleWork {
+  id: string;
+  title: string;
+  source_language: string;
+  target_language: string;
+  chapter_count: number;
+  chapter_status: Record<string, number>;
+  bible_version: number | null;
+  archived_at: string | null;
+  inherited_decisions: number;
+  local_decisions: number;
+  undecided_entities: number;
+}
+
+/** Current decision of one entity in a series work, with stable provenance. */
+export interface SeriesBibleEntry {
+  work_id: string;
+  entity_id: string;
+  canonical_form: string;
+  type: string;
+  target_form: string | null;
+  strategie: string | null;
+  auteur: string | null;
+  inherited: boolean;
+  origin_work_id: string | null;
+  origin_ref_id: string | null;
+  origin_work_title: string | null;
+  version: number | null;
+}
+
+/** Grouped, read-only bible view of the series containing a work (S12.3). */
+export interface SeriesBible {
+  series_key: string;
+  focus_work_id: string;
+  works: SeriesBibleWork[];
+  entries: SeriesBibleEntry[];
+  relations: SeriesBibleRelation[];
+}
+
 /** Code stable d'un défaut de donnée de bible (l'interface porte le libellé). */
 export type BibleQualityCode =
   | "alias_unused"

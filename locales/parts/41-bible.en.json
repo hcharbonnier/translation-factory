@@ -1040,6 +1040,161 @@
       "context": "Tab of the vocabulary page showing read-only warnings about inconsistent bible data (alias ranges, decision validity, target script, nested aliases).",
       "help": "bible"
     },
+    "bible.tab.series": {
+      "text": "Series",
+      "context": "Tab of the vocabulary page showing the grouped, read-only bible of the declared series around this work.",
+      "help": "import.series"
+    },
+    "bible.series.intro": {
+      "text": "Read-only grouped view of the vocabulary across the declared series. Works are grouped by their series relations; inherited decisions show the work and source row they come from.",
+      "context": "Explanatory paragraph at the top of the series tab of the vocabulary page.",
+      "help": "import.series"
+    },
+    "bible.series.readonly": {
+      "text": "Read-only: this view writes nothing and never re-decides a term.",
+      "context": "Reminder in the series tab that the grouped view has no write action.",
+      "help": "import.series"
+    },
+    "bible.series.filter": {
+      "text": "Decision:",
+      "context": "Label of the decision filter of the series tab.",
+      "help": "import.series"
+    },
+    "bible.series.filter.all": {
+      "text": "all",
+      "context": "Option of the series decision filter showing inherited, local and undecided entries.",
+      "help": null
+    },
+    "bible.series.filter.inherited": {
+      "text": "inherited",
+      "context": "Option of the series decision filter showing only inherited entries.",
+      "help": null
+    },
+    "bible.series.filter.local": {
+      "text": "local",
+      "context": "Option of the series decision filter showing only local decisions.",
+      "help": null
+    },
+    "bible.series.filter.undecided": {
+      "text": "undecided",
+      "context": "Option of the series decision filter showing only entities without a decision.",
+      "help": null
+    },
+    "bible.series.series_key": {
+      "text": "Series {key}",
+      "context": "Technical identifier of the series component, next to the filter of the series tab.",
+      "help": null
+    },
+    "bible.series.works_title": {
+      "text": "Works in this series",
+      "context": "Title of the overview table listing the works of the series and their progress.",
+      "help": "import.series"
+    },
+    "bible.series.no_relations": {
+      "text": "No series relation is declared for this work yet.",
+      "context": "Message of the series tab when the work has no declared series relation.",
+      "help": "import.series"
+    },
+    "bible.series.col.work": {
+      "text": "Work",
+      "context": "Column of the series overview table showing the work title and identifier.",
+      "help": null
+    },
+    "bible.series.col.relations": {
+      "text": "Series relations",
+      "context": "Column of the series overview table showing the declared relations of the work.",
+      "help": null
+    },
+    "bible.series.col.chapters": {
+      "text": "Progress",
+      "context": "Column of the series overview table showing chapter counts by status.",
+      "help": null
+    },
+    "bible.series.col.bible": {
+      "text": "Bible",
+      "context": "Column of the series overview table showing the current bible version of the work.",
+      "help": null
+    },
+    "bible.series.col.decisions": {
+      "text": "Decisions",
+      "context": "Column of the series overview table showing inherited, local and undecided counts.",
+      "help": null
+    },
+    "bible.series.counts": {
+      "text": "{inherited} inherited, {local} local, {undecided} undecided",
+      "context": "Compact decision counts of one work in the series tab.",
+      "help": null
+    },
+    "bible.series.chapter_count": {
+      "text": "{count} chapters",
+      "context": "Chapter count chip of the series overview table.",
+      "help": null
+    },
+    "bible.series.focus": {
+      "text": "current work",
+      "context": "Badge marking the work whose vocabulary page is currently open.",
+      "help": null
+    },
+    "bible.series.inherited": {
+      "text": "Inherited",
+      "context": "Badge of a decision copied from another work of the series.",
+      "help": null
+    },
+    "bible.series.local": {
+      "text": "Local",
+      "context": "Badge of a decision made in the current work of the series.",
+      "help": null
+    },
+    "bible.series.undecided": {
+      "text": "Undecided",
+      "context": "Badge of an entity without a current decision.",
+      "help": null
+    },
+    "bible.series.origin": {
+      "text": "from",
+      "context": "Lead-in before the source work and source row of an inherited decision.",
+      "help": null
+    },
+    "bible.series.col.entity": {
+      "text": "Entity",
+      "context": "Column of a work decision table in the series tab showing the entity name.",
+      "help": null
+    },
+    "bible.series.col.type": {
+      "text": "Type",
+      "context": "Column of a work decision table in the series tab showing the entity type.",
+      "help": null
+    },
+    "bible.series.col.decision": {
+      "text": "Current decision",
+      "context": "Column of a work decision table in the series tab showing the target form and version.",
+      "help": null
+    },
+    "bible.series.col.origin": {
+      "text": "Origin",
+      "context": "Column of a work decision table in the series tab showing inherited or local provenance.",
+      "help": null
+    },
+    "bible.series.col.auteur": {
+      "text": "Author",
+      "context": "Column of a work decision table in the series tab showing who made the decision.",
+      "help": null
+    },
+    "bible.series.empty": {
+      "text": "No decision matches this filter.",
+      "context": "Empty state of a work decision table in the series tab.",
+      "help": null
+    },
+    "bible.series.loading": {
+      "text": "Loading the series view…",
+      "context": "Loading state of the series tab.",
+      "help": null
+    },
+    "bible.series.error": {
+      "text": "Could not load the series view.",
+      "context": "Error state of the series tab when the request fails.",
+      "help": null
+    },
     "bible.quality.intro": {
       "text": "Read-only checks for data problems that cause false QA alerts: aliases never used in their chapter range, decisions that start after the first appearance, target forms in an unexpected script, and aliases that only occur inside a longer word. Nothing is fixed automatically.",
       "context": "Explanatory paragraph at the top of the data quality tab.",
