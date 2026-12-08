@@ -8,6 +8,7 @@ actuel : v4).
 
 from __future__ import annotations
 
+import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -169,6 +170,26 @@ class StyleGuideContent(BaseModel):
     onomatopoeia: str = ""
     system_messages: str = ""
     address_and_names: str = ""
+
+    @field_validator("register_by_scene", mode="before")
+    @classmethod
+    def _coerce_register_by_scene(cls, value: object) -> object:
+        """Tolere un dictionnaire serialise en chaine JSON (sortie de modele).
+
+        Le modele rend parfois ``{"dialogue": "..."}`` comme **chaine** au lieu
+        d'un objet ; la sortie reste exploitable et le guide est stocke sans
+        rejet. Une chaine non JSON reste refusee par le schema.
+        """
+        if isinstance(value, str):
+            if not value.strip():
+                return {}
+            try:
+                parsed = json.loads(value)
+            except json.JSONDecodeError:
+                return value
+            if isinstance(parsed, dict):
+                return parsed
+        return value
 
 
 class ReviewVerdict(BaseModel):
