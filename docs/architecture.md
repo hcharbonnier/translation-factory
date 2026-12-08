@@ -19,9 +19,9 @@ Orchestration durable avec Temporal (workers Python)
 LangGraph, Celery, scripts maison
 Le problème est un workflow batch de plusieurs semaines : reprise, retries, quotas, signaux (pause, budget). Un framework d'agents n'apporte rien ici.
 D2
-PostgreSQL 16 + pgvector comme unique source de vérité
+PostgreSQL 16 comme unique source de vérité (pgvector optionnel, non activé par défaut)
 Neo4j, Qdrant
-Les relations utiles (entités, alias, dépendances) sont relationnelles. Les noms propres se retrouvent par correspondance exacte, pas par vecteur. pgvector ne sert que de secours (recherche de passages similaires).
+Les relations utiles (entités, alias, dépendances) sont relationnelles. Les noms propres se retrouvent par correspondance exacte, pas par vecteur. pgvector, non provisionné dans l'image par défaut, ne servirait que de secours optionnel (recherche de passages similaires).
 D3
 Pas de GraphRAG
 Graphe de connaissances
@@ -85,7 +85,7 @@ Limite le biais d'auto-préférence.
     └── 6. Export            → EPUB + typographie par langue cible
     │
     ├──► API LLM distante (OpenAI-compatible, hors périmètre du projet)
-    ├──► PostgreSQL (+ pgvector)
+    ├──► PostgreSQL 16 (pgvector optionnel)
     └──► Volume d'artefacts (content-addressed)
 Conteneurs Docker Compose : temporal, temporal-ui, postgres (deux bases : temporal et factory), worker (activités LLM, concurrence réglable), cli, web. Aucun composant LLM : la connexion aux API de modèles se configure dans la webui (backends en base, `docs/plan-migration-litellm.md`) ; `.env` ne porte que la connexion par défaut des appels sans backend rattaché. Optionnel plus tard : grafana. La webui (service `web`, plan `docs/plan-webui.md`) inclut la vue bilingue de relecture ; sa page System vérifie la joignabilité réelle (DB `SELECT 1`, RPC de santé Temporal, une sonde HTTP par backend LLM configuré — pas par modèle), distingue `not_configured` de `down` et signale un statut global `degraded` (D-W5, `docs/plan-webui.md`).
 4. Ingestion et représentation intermédiaire

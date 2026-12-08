@@ -127,7 +127,7 @@ translation-factory/
 | Langage | Python 3.12 | `uv` pour l'environnement et le lockfile |
 | Orchestration | Temporal (Python SDK) | workers Python, `continue-as-new` |
 | Passerelle LLM | SDK LiteLLM (`factory/llm/client.py`) vers une API **distante** | Aucun hébergement LLM dans le projet ; conf **en base**, éditée par la webui (D-M29) |
-| BDD | PostgreSQL 16 + pgvector | deux bases : `temporal` et `factory` |
+| BDD | PostgreSQL 16 (pgvector optionnel, non provisionné dans l'image par défaut) | deux bases : `temporal` et `factory` |
 | ORM / migrations | SQLAlchemy 2.0 (async) + Alembic | `psycopg` comme driver |
 | Validation | Pydantic v2 | schémas JSON des sorties LLM |
 | Matching d'alias | `pyahocorasick` | Aho-Corasick, pas de vecteur |
