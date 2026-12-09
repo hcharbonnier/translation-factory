@@ -1,15 +1,15 @@
-"""Normalisation du texte source, pilotée par le profil de langue.
+"""Normalization of the source text, driven by the language profile.
 
-Universel : Unicode NFC, unification des fins de ligne, suppression des espaces en
-début/fin de ligne.
-Spécifique CJK (profil ``is_cjk``) : conversion pleine largeur → demi-large et
-ponctuation CJK → équivalents demi-large.
-Spécifique ``zh-t`` : OpenCC traditionnel→simplifié (import paresseux, de sorte qu'un
-environnement sans ``opencc`` puisse traiter d'autres paires de langues).
-Langues espacées (``space_aware``) : les espaces intra-ligne sont préservés ; sinon
-(zh) les espaces multiples intra-ligne sont réduits à un (le texte chinois n'en a pas).
+Universal: Unicode NFC, line-ending unification, removal of leading/trailing
+whitespace per line.
+CJK-specific (``is_cjk`` profile): full-width -> half-width conversion and
+CJK punctuation -> half-width equivalents.
+``zh-t``-specific: OpenCC traditional->simplified (lazy import, so that an
+environment without ``opencc`` can process other language pairs).
+Spaced languages (``space_aware``): intra-line spaces are preserved; otherwise
+(zh) multiple intra-line spaces are reduced to one (Chinese text has none).
 
-Idempotent : ``normalize(normalize(x)) == normalize(x)``.
+Idempotent: ``normalize(normalize(x)) == normalize(x)``.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ _t2s: Any = None
 
 
 def _get_t2s() -> Any:
-    """Instancie (et met en cache) le convertisseur OpenCC traditionnel→simplifié."""
+    """Instantiate (and cache) the OpenCC traditional->simplified converter."""
     global _t2s
     if _t2s is None:
         from opencc import OpenCC
@@ -33,7 +33,7 @@ def _get_t2s() -> Any:
 
 
 def detect_language(text: str) -> str:
-    """Détection de la langue source (par script) — délégué à ``languages``."""
+    """Source language detection (by script) - delegated to ``languages``."""
     return detect_source_language(text)
 
 

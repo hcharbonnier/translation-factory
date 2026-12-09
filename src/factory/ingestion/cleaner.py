@@ -1,18 +1,18 @@
-"""Nettoyage : pubs, filigranes, liens, demandes de votes, paratexte.
+"""Cleaning: ads, watermarks, links, vote requests, paratext.
 
-Piloté par le profil de langue : les patterns de pubs / filigranes / notes
-d'auteur / crédits sont ceux du profil (profils ``zh-s``/``zh-t`` conservés tels
-quels ; crédits sur ``en``/``fr`` ; profils vides pour les autres langues). Les
-URLs sont retirées quel que soit le profil (règle universelle). Les notes
-d'auteur (作者说 / 作者的话 / 后记 / 本章说…) et le paratexte de
-traducteur/éditeur (E-5b : `Translator:` / `Traduit par`…) sont extraits dans
-``RemovedLine`` (texte + cause) — **rien n'est supprimé sans trace**.
+Driven by the language profile: the ad / watermark / author note / credit
+patterns are those of the profile (``zh-s``/``zh-t`` profiles kept as
+is; credits on ``en``/``fr``; empty profiles for the other languages). URLs
+are removed regardless of the profile (universal rule). Author notes
+(author notes / end notes / chapter comments...) and translator/editor paratext
+(E-5b: `Translator:` / `Traduit par`...) are extracted into
+``RemovedLine`` (text + cause) - **nothing is removed without trace**.
 
-Le repli structurel (E-5b) est agnostique du script : une même ligne courte
-répétée en tête de ``≥ min_ratio`` des chapitres est du paratexte
-(cause ``repeated-header``). Détection sur les textes **après** les règles de
-profil (``clean``), retrait par ``strip_repeated_headers``, seul le retrait
-porte la trace.
+The structural fallback (E-5b) is script-agnostic: the same short line
+repeated at the head of ``>= min_ratio`` of the chapters is paratext
+(cause ``repeated-header``). Detection on the texts **after** the profile
+rules (``clean``), removal by ``strip_repeated_headers``, only the removal
+carries the trace.
 """
 
 from __future__ import annotations
@@ -26,41 +26,41 @@ from factory.languages import get_profile
 
 _URL_RE = re.compile(r"https?://\S+|www\.\S+")
 
-#: Jetons de balisage inline neutralisés dans les vues de comparaison — mêmes
-#: jetons que ``segmenter._INLINE_TAG_RE`` (``<i>``, ``<b>``, ``<br/>``).
+#: Inline markup tokens neutralized in the comparison views - same
+#: tokens as ``segmenter._INLINE_TAG_RE`` (``<i>``, ``<b>``, ``<br/>``).
 _INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
 
-#: Causes de retrait du paratexte (table ``chapter_author_notes``, E-5b).
+#: Paratext removal causes (``chapter_author_notes`` table, E-5b).
 CAUSE_RULE = "rule"
 CAUSE_REPEATED = "repeated-header"
 
-#: Seuil de répétition structurelle (E-5b, plan §6.3) : une même ligne de tête
-#: présente dans ≥ 80 % des chapitres est du paratexte. Valeur de départ
-#: pré-enregistrée (27/10/2026), exposée dans ``Settings.paratext_repeat_ratio``
-#: et confirmée par la sonde V-14.
+#: Structural repetition threshold (E-5b, plan section 6.3): the same head line
+#: present in >= 80% of the chapters is paratext. Pre-registered starting
+#: value (27/10/2026), exposed in ``Settings.paratext_repeat_ratio``
+#: and confirmed by probe V-14.
 PARATEXT_REPEAT_RATIO_DEFAULT = 0.80
 
-#: « Ligne courte » (E-5b) : au-delà, une ligne n'est pas un crédit.
+#: "Short line" (E-5b): beyond this, a line is not a credit.
 PARATEXT_MAX_CHARS = 160
 
-#: « En tête » (E-5b) : les premières lignes non vides d'un chapitre.
+#: "At the head" (E-5b): the first non-empty lines of a chapter.
 PARATEXT_HEAD_LINES = 3
 
 
 @dataclass(frozen=True)
 class RemovedLine:
-    """Ligne de paratexte retirée, tracée avec sa cause (``rule`` | ``repeated-header``)."""
+    """Removed paratext line, traced with its cause (``rule`` | ``repeated-header``)."""
 
     text: str
     cause: str
 
 
 def header_key(line: str) -> str:
-    """Clef de comparaison d'une ligne de tête.
+    """Comparison key of a head line.
 
-    Le balisage inline et les espaces invisibles (NBSP, fines insécables) sont
-    neutralisés : une variante balisée ``<b>…</b>`` d'un même crédit partage la
-    clef de la forme nue (constaté sur ``example/``, chapitre 3).
+    Inline markup and invisible spaces (NBSP, thin no-break spaces) are
+    neutralized: a marked-up variant ``<b>...</b>`` of the same credit shares the
+    key of the bare form (observed on ``example/``, chapter 3).
     """
     view = _INLINE_TAG_RE.sub("", line)
     for space in ("\u00a0", "\u202f", "\u2009"):
@@ -69,12 +69,12 @@ def header_key(line: str) -> str:
 
 
 def _credit_view(line: str) -> str:
-    """Vue de matching de la règle de crédits : balisage et NBSP neutralisés."""
+    """Matching view of the credit rule: markup and NBSP neutralized."""
     return header_key(line)
 
 
 def _matches_credit(rules_credit: re.Pattern[str] | None, line: str) -> bool:
-    """Règle de profil (E-5b) : ancrée en début de ligne, ligne courte."""
+    """Profile rule (E-5b): anchored at line start, short line."""
     if rules_credit is None:
         return False
     view = _credit_view(line)
@@ -84,11 +84,11 @@ def _matches_credit(rules_credit: re.Pattern[str] | None, line: str) -> bool:
 
 
 def clean(text: str, language: str = "zh-s") -> tuple[str, list[RemovedLine]]:
-    """Retourne (texte nettoyé, paratexte retiré avec cause) selon le profil.
+    """Return (cleaned text, removed paratext with cause) according to the profile.
 
-    Les retraits de règles (URLs et pubs : sans trace, hors paratexte ; notes
-    d'auteur et crédits : ``RemovedLine(cause=rule)``) sont ligne à ligne.
-    Idempotent : ``clean(clean(x)[0]) == clean(x)``.
+    Rule removals (URLs and ads: without trace, outside paratext; author
+    notes and credits: ``RemovedLine(cause=rule)``) are line by line.
+    Idempotent: ``clean(clean(x)[0]) == clean(x)``.
     """
     rules = get_profile(language).cleaner
     removed: list[RemovedLine] = []
@@ -111,8 +111,8 @@ def clean(text: str, language: str = "zh-s") -> tuple[str, list[RemovedLine]]:
             note_match = rules.author_note.match(line)
             if note_match:
                 in_author_note = True
-                # Trace : le texte après le marqueur, ou la ligne du marqueur
-                # elle-même — jamais de retrait sans trace (E-5).
+                # Trace: the text after the marker, or the marker line
+                # itself - never a removal without trace (E-5).
                 rest = line[note_match.end():].strip()
                 removed.append(RemovedLine(rest or line, CAUSE_RULE))
                 continue
@@ -133,7 +133,7 @@ def clean(text: str, language: str = "zh-s") -> tuple[str, list[RemovedLine]]:
 
 
 def _head_lines(text: str, head_lines: int) -> list[str]:
-    """Premières lignes non vides d'un chapitre (« en tête », E-5b)."""
+    """First non-empty lines of a chapter ("at the head", E-5b)."""
     heads: list[str] = []
     for raw_line in text.split("\n"):
         line = raw_line.strip()
@@ -152,15 +152,15 @@ def detect_repeated_headers(
     max_chars: int = PARATEXT_MAX_CHARS,
     head_lines: int = PARATEXT_HEAD_LINES,
 ) -> set[str]:
-    """Repli structurel (E-5b) : clefs de tête courtes répétées (cause
+    """Structural fallback (E-5b): repeated short head keys (cause
     ``repeated-header``).
 
-    Une même ligne (au sens de :func:`header_key`) présente parmi les
-    ``head_lines`` premières lignes non vides d'au moins ``min_ratio`` des
-    chapitres **et** d'au moins deux chapitres est du paratexte. Seuil fixé
-    avant mesure (80 %, plan §6.3) : 20/20 chapitres détecté, 2/20 non. La
-    détection opère sur les textes **après** les règles de profil : une ligne
-    déjà retirée par ``clean`` (cause ``rule``) n'a pas besoin de ce repli.
+    The same line (in the sense of :func:`header_key`) present among the
+    first ``head_lines`` non-empty lines of at least ``min_ratio`` of the
+    chapters **and** of at least two chapters is paratext. Threshold set
+    before measurement (80%, plan section 6.3): 20/20 chapters detected, 2/20 not. The
+    detection operates on the texts **after** the profile rules: a line
+    already removed by ``clean`` (cause ``rule``) does not need this fallback.
     """
     counts: Counter[str] = Counter()
     total = 0
@@ -187,9 +187,9 @@ def strip_repeated_headers(
     *,
     head_lines: int = PARATEXT_HEAD_LINES,
 ) -> tuple[str, list[RemovedLine]]:
-    """Retire du **seul** en-tête les lignes dont la clef est dans ``repeated``
-    (cause ``repeated-header``) ; une occurrence plus bas dans le récit est
-    conservée."""
+    """Remove from the **head only** the lines whose key is in ``repeated``
+    (cause ``repeated-header``); an occurrence lower in the narrative is
+    kept."""
     if not repeated:
         return text, []
     removed: list[RemovedLine] = []

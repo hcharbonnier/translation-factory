@@ -1,12 +1,12 @@
-"""Rapport d'anomalies d'ingestion.
+"""Ingestion anomaly report.
 
-Le pipeline s'ARRÊTE sur un trou de numérotation (ou un doublon) : traduire avec un
-chapitre manquant produirait une œuvre incohérente. Il s'arrête aussi sur une œuvre
-VIDE (0 chapitre ou 0 caractère) : un succès à zéros masquerait un échec de décodage
-ou de découpage (plan ingestion TXT, D-T4). Les autres anomalies sont des warnings.
+The pipeline STOPS on a numbering hole (or a duplicate): translating with a
+missing chapter would produce an incoherent work. It also stops on an EMPTY
+work (0 chapters or 0 characters): a success with zeros would mask a decoding
+or splitting failure (TXT ingestion plan, D-T4). Other anomalies are warnings.
 
-Le rapport porte aussi le diagnostic de provenance : encodage retenu, mode de
-découpage de repli éventuel, renumérotation, règle de titres fournie, avertissements.
+The report also carries the provenance diagnostic: retained encoding, possible
+fallback splitting mode, renumbering, provided title rule, warnings.
 """
 
 from __future__ import annotations
@@ -26,15 +26,15 @@ class IngestionReport:
     duplicates: list[int] = field(default_factory=list)
     truncated: list[int] = field(default_factory=list)
     empty: list[int] = field(default_factory=list)
-    # Diagnostic / provenance (plan ingestion TXT) : None sur rapport reconstruit
-    # depuis l'IR persistée (endpoint GET), où ces informations ne sont pas stockées.
+    # Diagnostic / provenance (TXT ingestion plan): None on a report rebuilt
+    # from the persisted IR (GET endpoint), where this information is not stored.
     encoding: str | None = None
     fallback: str | None = None
     renumbered: bool = False
     chapter_regex: str | None = None
     warnings: list[str] = field(default_factory=list)
-    # Paratexte retiré (E-5b) : trace complète pour la revue humaine — jamais de
-    # suppression silencieuse (cause `rule` | `repeated-header`).
+    # Removed paratext (E-5b): full trace for human review - never a
+    # silent removal (cause `rule` | `repeated-header`).
     paratext: list[AuthorNote] = field(default_factory=list)
 
     @property
@@ -86,7 +86,7 @@ class IngestionReport:
 
 
 class IngestionError(RuntimeError):
-    """Anomalie fatale d'ingestion (trou, doublon, œuvre vide)."""
+    """Fatal ingestion anomaly (hole, duplicate, empty work)."""
 
 
 TRUNCATED_THRESHOLD = 50

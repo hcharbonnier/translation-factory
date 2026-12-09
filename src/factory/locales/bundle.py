@@ -1,13 +1,13 @@
-"""Bundle d'interface : une langue = un fichier JSON.
+"""UI bundle: one language = one JSON file.
 
-Le bundle est la source de vérité de l'interface : chaînes, libellés
-simple/technique et sujets d'aide contextuelle. Chaque chaîne porte son
-contexte d'usage et, pour les libellés d'action, le lien vers l'aide
-contextuelle associée — c'est ce lien qui permet au modèle de traduction de
-rendre un texte de qualité (il sait dans quel cas la chaîne est employée).
+The bundle is the source of truth of the interface: strings, simple/technical
+labels and contextual help topics. Each string carries its usage
+context and, for action labels, the link to the associated contextual
+help - it is this link that allows the translation model to
+render quality text (it knows in which case the string is used).
 
-Le fichier d'origine est l'anglais (`locales/en.json`) ; toute autre langue est
-produite par le modèle de traduction et écrite à côté.
+The source file is English (`locales/en.json`); any other language is
+produced by the translation model and written next to it.
 """
 
 from __future__ import annotations
@@ -19,21 +19,21 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-#: Langue source des bundles (invariant : l'anglais).
+#: Source language of the bundles (invariant: English).
 SOURCE_LOCALE = "en"
 
-#: Code de langue accepté : `fr`, `en`, `pt-BR`…
+#: Accepted language code: `fr`, `en`, `pt-BR`...
 LOCALE_CODE_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
 
 ItemKind = Literal["string", "label", "help"]
 
 
 class BundleError(ValueError):
-    """Bundle illisible ou incohérent."""
+    """Unreadable or inconsistent bundle."""
 
 
 class BundleString(BaseModel):
-    """Chaîne d'interface : texte, contexte d'usage, aide liée."""
+    """UI string: text, usage context, linked help."""
 
     text: str
     context: str = ""
@@ -41,7 +41,7 @@ class BundleString(BaseModel):
 
 
 class BundleLabel(BaseModel):
-    """Libellé à deux formulations (langage courant / technique)."""
+    """Label with two formulations (plain / technical language)."""
 
     simple: str
     tech: str
@@ -49,7 +49,7 @@ class BundleLabel(BaseModel):
 
 
 class BundleHelp(BaseModel):
-    """Sujet d'aide contextuelle."""
+    """Contextual help topic."""
 
     title: str
     plain: str
@@ -60,7 +60,7 @@ class BundleHelp(BaseModel):
 
 
 class Bundle(BaseModel):
-    """Bundle complet d'une langue."""
+    """Complete bundle of a language."""
 
     locale: str
     label: str = ""
@@ -73,7 +73,7 @@ class Bundle(BaseModel):
 
 
 class TranslationItem(BaseModel):
-    """Élément à traduire (chaîne, libellé ou sujet d'aide)."""
+    """Item to translate (string, label or help topic)."""
 
     kind: ItemKind
     key: str
@@ -86,15 +86,15 @@ class TranslationItem(BaseModel):
     technical: str = ""
     warning: str = ""
     related: list[str] = Field(default_factory=list)
-    # Contexte d'usage (jamais traduit) et aide liée (jamais traduite ici :
-    # elle est traduite comme un sujet à part entier).
+    # Usage context (never translated) and linked help (never translated here:
+    # it is translated as a topic in its own right).
     context: str = ""
     help_title: str = ""
     help_plain: str = ""
 
 
 def validate_locale_code(code: str) -> str:
-    """Normalise et valide un code de langue (jamais de chemin arbitraire)."""
+    """Normalize and validate a language code (never an arbitrary path)."""
     normalized = code.strip().lower().replace("_", "-")
     if not LOCALE_CODE_RE.match(normalized):
         raise BundleError(f"code de langue invalide : {code!r}")
@@ -102,12 +102,12 @@ def validate_locale_code(code: str) -> str:
 
 
 def bundle_path(locales_dir: str | Path, code: str) -> Path:
-    """Chemin du fichier d'une langue (le code est validé : pas de traversée)."""
+    """Path of a language file (the code is validated: no traversal)."""
     return Path(locales_dir) / f"{validate_locale_code(code)}.json"
 
 
 def load_bundle(path: str | Path) -> Bundle:
-    """Lit un bundle depuis le disque (JSON strict)."""
+    """Read a bundle from disk (strict JSON)."""
     file = Path(path)
     if not file.is_file():
         raise BundleError(f"bundle introuvable : {file}")
@@ -121,7 +121,7 @@ def load_bundle(path: str | Path) -> Bundle:
 
 
 def save_bundle(path: str | Path, bundle: Bundle) -> None:
-    """Écrit un bundle (UTF-8, JSON indenté, clé de fin de ligne)."""
+    """Write a bundle (UTF-8, indented JSON, trailing newline)."""
     file = Path(path)
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(
@@ -131,7 +131,7 @@ def save_bundle(path: str | Path, bundle: Bundle) -> None:
 
 
 def bundle_items(bundle: Bundle) -> list[TranslationItem]:
-    """Aplatit un bundle en éléments traduisibles (ordre stable)."""
+    """Flatten a bundle into translatable items (stable order)."""
     items: list[TranslationItem] = []
     for key, string_entry in bundle.strings.items():
         help_title = ""
@@ -178,7 +178,7 @@ def bundle_items(bundle: Bundle) -> list[TranslationItem]:
 
 
 def apply_items(bundle: Bundle, items: list[TranslationItem]) -> Bundle:
-    """Applique des éléments traduits à une copie du bundle."""
+    """Apply translated items to a copy of the bundle."""
     result = bundle.model_copy(deep=True)
     for item in items:
         if item.kind == "string":
@@ -204,7 +204,7 @@ def apply_items(bundle: Bundle, items: list[TranslationItem]) -> Bundle:
 def chunk_items(
     items: list[TranslationItem], *, max_chars: int = 12000, max_items: int = 40
 ) -> list[list[TranslationItem]]:
-    """Découpe les éléments en lots (taille de l'invocation LLM bornée)."""
+    """Split the items into batches (bounded LLM invocation size)."""
     chunks: list[list[TranslationItem]] = []
     current: list[TranslationItem] = []
     size = 0

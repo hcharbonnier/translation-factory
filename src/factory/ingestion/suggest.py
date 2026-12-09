@@ -1,27 +1,27 @@
-"""Assistant LLM « proposant de règle » de titres de chapitre (E8 v1.1).
+"""LLM assistant "suggesting a rule" for chapter titles (E8 v1.1).
 
-Le LLM (rôle ``chapter_rule_generator``, assigné dans la webui, appel distant
-via la passerelle — le projet n'héberge aucun LLM) reçoit un **payload structuré de
-candidats** (E8.1 : clusters de formes, lignes candidates + contexte, négatifs
-explicites) — jamais le texte brut en vrac — et propose une **regex** de titre
-de chapitre. Ce n'est PAS un segmenteur : la règle est appliquée par le parser,
-de façon purement déterministe.
+The LLM (role ``chapter_rule_generator``, assigned in the webui, remote call
+via the gateway - the project hosts no LLM) receives a **structured payload of
+candidates** (E8.1: shape clusters, candidate lines + context, explicit
+negatives) - never the raw text in bulk - and proposes a chapter title
+**regex**. This is NOT a segmenter: the rule is applied by the parser,
+in a purely deterministic way.
 
-Garde-fous (D-T6, invariants 1 et 6) :
-- **hors** ``ingest_file`` : l'ingestion reste sans appel LLM (D-T5) ; un import
-  automatisé n'applique jamais une règle suggérée fraîche — uniquement un
-  ruleset stocké, un ``--chapter-regex`` explicite, ou E2 ;
-- le contenu du payload est **non fiable** (extrait d'un roman) : délimité comme
-  tel dans le prompt, seule la sortie conforme au schéma a effet ;
-- la règle proposée passe la **validation mécanique** (``chapter_rules`` :
-  grammaire autorisée, codes de rejet typés) — échec → rejet motivé, jamais une
-  règle appliquée de force ;
-- appel **tracé** (``llm_calls`` : rôle, modèle, coût, latence, version de
-  prompt) ; cache par digest du contexte **et du prompt** (jamais le texte brut
-  dans la clé) — une édition du prompt en place sous la même étiquette de
-  version ne rejoue jamais une réponse périmée ;
-- provenance du ruleset retenu : ``schema_version``, versions prompt/modèle,
-  ``preprocess_version``, version des candidats, digest de la source.
+Guards (D-T6, invariants 1 and 6):
+- **outside** ``ingest_file``: ingestion remains without any LLM call (D-T5); an automated
+  import never applies a freshly suggested rule - only a
+  stored ruleset, an explicit ``--chapter-regex``, or E2;
+- the payload content is **untrusted** (excerpt from a novel): delimited as
+  such in the prompt, only the schema-conforming output has effect;
+- the proposed rule passes the **mechanical validation** (``chapter_rules``:
+  allowed grammar, typed rejection codes) - failure -> reasoned rejection, never a
+  rule applied by force;
+- **traced** call (``llm_calls``: role, model, cost, latency, prompt
+  version); cache by digest of the context **and the prompt** (never the raw text
+  in the key) - an in-place edit of the prompt under the same version
+  label never replays a stale response;
+- provenance of the retained ruleset: ``schema_version``, prompt/model versions,
+  ``preprocess_version``, candidates version, source digest.
 """
 
 from __future__ import annotations
@@ -56,8 +56,8 @@ from factory.llm.client import LlmError, LlmGateway
 SUGGEST_ROLE = "chapter_rule_generator"
 CHAPTER_RULE_PROMPT_FILE = "chapter_rule.md"
 
-# Versions de provenance (le prétraitement est un attribut enregistré, pas une
-# entrée de la ré-ingestion : celle-ci ne dépend que du ruleset stocké).
+# Provenance versions (preprocessing is a recorded attribute, not a
+# re-ingestion input: the latter depends only on the stored ruleset).
 SCHEMA_VERSION = 1
 PROMPT_LABEL = "chapter-rule-v2"
 PREPROCESS_VERSION = "decode_text-v1"
@@ -65,13 +65,13 @@ CANDIDATES_VERSION = "e81-v1"
 
 CODE_LLM_UNUSABLE = "LLM_UNUSABLE"
 
-# Seuil de l'avertissement E2_DIVERGENCE : l'heuristique E2 découpe très
-# différemment de la règle → alerte pour relecture, jamais un remplacement.
+# E2_DIVERGENCE warning threshold: the E2 heuristic splits very
+# differently from the rule -> alert for review, never a replacement.
 _E2_DIVERGENCE_MIN_DELTA = 3
 
 
 class ChapterRuleSuggestion(BaseModel):
-    """Sortie structurée du modèle : la règle (versionnée), pas le découpage."""
+    """Structured output of the model: the rule (versioned), not the splitting."""
 
     schema_version: int = Field(default=1)
     pattern: str = Field(min_length=1, max_length=MAX_PATTERN_CHARS)
@@ -80,7 +80,7 @@ class ChapterRuleSuggestion(BaseModel):
 
 @dataclass(frozen=True)
 class SuggestionOutcome:
-    """Résultat de l'assistant : règle retenue ou motif de rejet typé."""
+    """Assistant result: retained rule or typed rejection reason."""
 
     pattern: str | None
     examples: tuple[str, ...]
@@ -91,8 +91,8 @@ class SuggestionOutcome:
     warnings: tuple[str, ...] = ()
     uncovered: tuple[str, ...] = ()
     holes: tuple[int, ...] = ()
-    cuts: tuple[RuleMatch, ...] = ()  # aperçu des coupures (titres matchés)
-    long_chapters: tuple[int, ...] = ()  # numéros déclarés hors norme (LENGTH_OUTLIER)
+    cuts: tuple[RuleMatch, ...] = ()  # split preview (matched titles)
+    long_chapters: tuple[int, ...] = ()  # declared numbers out of range (LENGTH_OUTLIER)
     provenance: dict[str, str] = field(default_factory=dict)
     llm_call_id: int | None = None
 
@@ -103,13 +103,13 @@ def load_chapter_rule_prompt(prompts_dir: str | Path, version: str) -> str:
 
 
 def chapter_rule_idempotency_key(sample: str, prompt_version: str, prompt_text: str) -> str:
-    """Clé d'idempotence/cache : versions + digest du contexte **et du prompt**.
+    """Idempotency/cache key: versions + digest of the context **and the prompt**.
 
-    Convention des assistants webui (synonymes) : un même fichier re-proposé ne
-    relance pas le modèle. Le digest du prompt entre dans la clé : le fichier de
-    prompt peut être édité en place sous la même étiquette de version, et une
-    réponse issue de l'ancien prompt ne doit pas être rejouée (invariant 6).
-    Jamais le texte brut dans la clé, seulement des digests.
+    Webui assistant convention (synonyms): the same file proposed again does not
+    re-run the model. The prompt digest enters the key: the prompt file can be
+    edited in place under the same version label, and a response from the old
+    prompt must not be replayed (invariant 6). Never the raw text in the key,
+    only digests.
     """
     digest = hashlib.sha256(
         SCHEMA_VERSION.to_bytes(2, "big") + sample.encode("utf-8") + b"\x00" + prompt_text.encode("utf-8")
@@ -118,10 +118,10 @@ def chapter_rule_idempotency_key(sample: str, prompt_version: str, prompt_text: 
 
 
 def build_candidate_payload(text: str) -> dict[str, Any]:
-    """Payload structuré E8.1 : clusters, candidats contextualisés, négatifs.
+    """Structured E8.1 payload: clusters, contextualized candidates, negatives.
 
-    Le texte du roman est une donnée non fiable : le prompt le délimite comme
-    tel, et seule la sortie conforme au schéma a effet (anti-injection).
+    The novel text is untrusted data: the prompt delimits it as
+    such, and only the schema-conforming output has effect (anti-injection).
     """
     lines = text.split("\n")
     candidates = extract_candidates(text)
@@ -162,16 +162,16 @@ def build_candidate_payload(text: str) -> dict[str, Any]:
 
 
 def _line_pct(line_no: int, line_count: int) -> float:
-    """Position relative d'une ligne (0..1, ``line_no`` est 1-based)."""
+    """Relative position of a line (0..1, ``line_no`` is 1-based)."""
     return round((line_no - 1) / max(line_count - 1, 1), 3)
 
 
 def _spread_sample(candidates: list[Candidate], limit: int) -> list[Candidate]:
-    """Échantillon réparti sur tout le fichier, dans l'ordre.
+    """Sample spread over the whole file, in order.
 
-    Les premières lignes seules ne voient pas les formes de fin d'œuvre sur un
-    long roman (le format des titres peut évoluer) : l'échantillon est espacé
-    régulièrement, les clusters couvrant eux tout le fichier.
+    The first lines alone do not see end-of-work forms on a long
+    novel (the title format may evolve): the sample is spaced
+    regularly, the clusters covering the whole file themselves.
     """
     if len(candidates) <= limit:
         return candidates
@@ -181,7 +181,7 @@ def _spread_sample(candidates: list[Candidate], limit: int) -> list[Candidate]:
 
 
 def _negative_samples(lines: list[str], candidate_lines: set[int]) -> list[dict[str, Any]]:
-    """Négatifs explicites : TOC, séparateurs, numéros de page, dialogues d'une ligne."""
+    """Explicit negatives: TOC, separators, page numbers, single-line dialogues."""
     out: list[dict[str, Any]] = []
     for i, line in enumerate(lines[:2000]):
         if len(out) >= 10:
@@ -222,12 +222,12 @@ async def suggest_chapter_rule(
     prompts_dir: str | Path,
     prompt_version: str,
 ) -> SuggestionOutcome:
-    """Propose (et valide) une règle de titres pour un texte — un seul appel.
+    """Propose (and validate) a title rule for a text - a single call.
 
-    Le modèle propose une regex ; la **validation mécanique** décide. Une
-    réponse non exploitable ou une règle rejetée ne lèvent pas : le code et le
-    motif sont renvoyés pour affichage/métrique, l'échelle de repli du parser
-    (jamais 0 chapitre) reste le filet.
+    The model proposes a regex; the **mechanical validation** decides. An
+    unusable response or a rejected rule does not raise: the code and the
+    reason are returned for display/metric, the parser's fallback ladder
+    (never 0 chapters) remains the safety net.
     """
     sample = json.dumps(build_candidate_payload(text), ensure_ascii=False)
     system_prompt = load_chapter_rule_prompt(prompts_dir, prompt_version)
@@ -308,10 +308,10 @@ async def suggest_chapter_rule(
 
 
 def build_ruleset(outcome: SuggestionOutcome) -> dict[str, Any]:
-    """Ruleset sérialisable (`--output ruleset.json`) : pattern + provenance.
+    """Serializable ruleset (`--output ruleset.json`): pattern + provenance.
 
-    La ré-ingestion ne dépend que de ce fichier (via `--chapter-regex`) :
-    jamais d'un nouvel appel LLM (invariant 6).
+    Re-ingestion depends only on this file (via `--chapter-regex`):
+    never on a new LLM call (invariant 6).
     """
     return {
         "schema_version": SCHEMA_VERSION,
@@ -322,10 +322,10 @@ def build_ruleset(outcome: SuggestionOutcome) -> dict[str, Any]:
 
 
 def _e2_divergence(text: str, validation: ChapterRuleValidation) -> bool:
-    """Alerte si l'heuristique E2 découpe très différemment de la règle.
+    """Alert if the E2 heuristic splits very differently from the rule.
 
-    Avertissement, pas un rejet : forte divergence = signal pour relecture
-    humaine, jamais un remplacement silencieux de la règle par E2.
+    Warning, not a rejection: strong divergence = signal for human
+    review, never a silent replacement of the rule by E2.
     """
     if not validation.ok:
         return False

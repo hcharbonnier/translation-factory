@@ -1,12 +1,12 @@
-"""Webui : provenance consultable (W6.3, rapport de parité §4.5, invariant 9).
+"""Webui: readable provenance (W6.3, parity report section 4.5, invariant 9).
 
-Tout est déjà journalisé (`runs`, `llm_calls`, payloads content-addressés) ;
-cette API rend la consultation possible depuis l'UI :
-- `GET /api/llm-calls/detail` — journal paginé et filtrable des appels LLM ;
-- `GET /api/llm-calls/{id}/payload` — brouillon intermédiaire (artefact décodé) ;
-- `GET /api/llm-calls/{id}/debug` - payloads de debug persistes (bornes, assainis) ;
-- `GET /api/works/{id}/runs` — manifestes de run (modèles, prompts, bible, conf,
-  commit Git).
+Everything is already logged (`runs`, `llm_calls`, content-addressed payloads);
+this API makes consultation possible from the UI:
+- `GET /api/llm-calls/detail` - paginated and filterable log of LLM calls;
+- `GET /api/llm-calls/{id}/payload` - intermediate draft (decoded artifact);
+- `GET /api/llm-calls/{id}/debug` - persisted debug payloads (bounded, sanitized);
+- `GET /api/works/{id}/runs` - run manifests (models, prompts, bible, conf,
+  Git commit).
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ async def llm_calls_detail(
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict[str, Any]:
-    """Journal paginé des appels LLM (rôle, modèle, tokens, coût, versions, clés)."""
+    """Paginated log of LLM calls (role, model, tokens, cost, versions, keys)."""
     del auth
     stmt = select(LlmCall)
     count_stmt = select(func.count(LlmCall.id))
@@ -64,8 +64,8 @@ async def llm_calls_detail(
     rows = (
         await session.execute(
             stmt.add_columns(has_debug.label("has_debug_payload"))
-            # Les corps de debug ne sont pas lus par la liste ; seule leur
-            # presence est calculee en SQL.
+            # The debug bodies are not read by the list; only their
+            # presence is computed in SQL.
             .options(defer(LlmCall.request_payload), defer(LlmCall.response_payload))
             .order_by(LlmCall.id.desc())
             .limit(limit)
@@ -105,7 +105,7 @@ async def llm_calls_detail(
 async def llm_call_payload(
     call_id: int, request: Request, auth: Viewer, session: DbSession
 ) -> dict[str, Any]:
-    """Brouillon intermédiaire d'un appel : artefact content-addressé décodé."""
+    """Intermediate draft of a call: decoded content-addressed artifact."""
     del auth
     row = await session.get(LlmCall, call_id)
     if row is None or not row.payload_ref:
@@ -141,7 +141,7 @@ async def llm_call_debug(call_id: int, auth: Viewer, session: DbSession) -> dict
 
 @router.get("/works/{work_id}/runs")
 async def work_runs(work_id: str, auth: Viewer, session: DbSession) -> list[dict[str, Any]]:
-    """Manifestes de run de l'œuvre (append-only, invariant 9)."""
+    """Run manifests of the work (append-only, invariant 9)."""
     del auth
     patterns = [f"{prefix}{work_id}%" for prefix in RUN_PREFIXES]
     rows = (

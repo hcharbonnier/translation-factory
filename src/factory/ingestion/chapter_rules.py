@@ -1,26 +1,25 @@
-"""Règles de titres de chapitre : grammaire autorisée, candidats, validation (E8 v1.1).
+"""Chapter title rules: allowed grammar, candidates, validation (E8 v1.1).
 
-Deux garanties distinctes (ne jamais les confondre) :
-1. **Sûreté d'exécution** — une règle est parseée par un parser maison (jamais
-   ``re._parser``, jamais d'eval) en un AST de grammaire **autorisée** (whitelist),
-   puis compilée depuis le rendu canonique de l'AST ; l'exécution reste bornée
-   (longueur de pattern, quantificateurs bornés, matching par ligne).
-2. **Correction de la règle** — ``validate_chapter_rule`` applique les contrôles
-   mécaniques (codes de rejet typés) et prépare l'aperçu humain (coupures,
-   candidats non couverts = faux négatifs potentiels, trous, chapitres longs).
+Two distinct guarantees (never confuse them):
+1. **Execution safety** - a rule is parsed by a home-made parser (never
+   ``re._parser``, never eval) into an **allowed** grammar AST (whitelist),
+   then compiled from the canonical rendering of the AST; execution stays bounded
+   (pattern length, bounded quantifiers, matching per line).
+2. **Rule correctness** - ``validate_chapter_rule`` applies the mechanical
+   checks (typed rejection codes) and prepares the human preview (splits,
+   uncovered candidates = potential false negatives, holes, long chapters).
 
-Grammaire autorisée : littéraux, classes de caractères (plages, négation,
-échappements ``\\d\\s\\w``), ancres ``^`` (début de branche) / ``$`` (fin de
-branche), groupes ``(...)`` / ``(?:...)``, alternation, quantificateurs ``? * +``
-et ``{n,m}`` avec ``m <= 20``. Refusé : backreferences, lookarounds, flags,
-``\\p{...}``, quantificateur illimité sur un groupe, quantificateur sur un groupe
-à alternation ou à quantificateur imbriqué. Les numéraux non latins (romains,
-chinois/kanji, pleine largeur, arabes orientaux) passent par des classes
-explicites.
+Allowed grammar: literals, character classes (ranges, negation,
+escapes ``\\d\\s\\w``), anchors ``^`` (branch start) / ``$`` (branch
+end), groups ``(...)`` / ``(?:...)``, alternation, quantifiers ``? * +``
+and ``{n,m}`` with ``m <= 20``. Rejected: backreferences, lookarounds, flags,
+``\\p{...}``, unbounded quantifier on a group, quantifier on an alternation group
+or on a nested quantifier. Non-Latin numerals (Roman,
+Chinese/kanji, full-width, Eastern Arabic) go through explicit classes.
 
-Seuils : constantes documentées ci-dessous, pas de config tant qu'un besoin
-opérationnel n'existe pas. Les déclencheurs de la v2 sont fixés AVANT mesure
-(V2_MIN_GAIN_POINTS / V2_MAX_REJECTION_RATE) et ne sont pas révisables après.
+Thresholds: constants documented below, no config as long as an operational
+need does not exist. The v2 triggers are set BEFORE measurement
+(V2_MIN_GAIN_POINTS / V2_MAX_REJECTION_RATE) and are not revisable afterwards.
 """
 
 from __future__ import annotations
@@ -31,8 +30,8 @@ from dataclasses import dataclass
 from factory.languages import parse_chapter_number
 
 # ---------------------------------------------------------------------------
-# Codes typés (métrique par langue : distinguer erreurs de modèle, de grammaire
-# et de seuils).
+# Typed codes (per-language metric: distinguish model, grammar
+# and threshold errors).
 # ---------------------------------------------------------------------------
 
 CODE_PATTERN_INVALID = "PATTERN_INVALID"
@@ -47,60 +46,60 @@ CODE_LENGTH_OUTLIER = "LENGTH_OUTLIER"
 CODE_E2_DIVERGENCE = "E2_DIVERGENCE"
 
 # ---------------------------------------------------------------------------
-# Seuils (constants documentées).
+# Thresholds (documented constants).
 # ---------------------------------------------------------------------------
 
 MAX_PATTERN_CHARS = 200
-MAX_REPEAT_BOUND = 20  # {n,m} : m maximal
+MAX_REPEAT_BOUND = 20  # {n,m} : maximal m
 MIN_MATCHES = 2
 MAX_MATCHED_LINE_CHARS = 100
 MIN_LAST_MATCH_RATIO = 0.25
-LENGTH_OUTLIER_FACTOR = 5.0  # chapitre > 5x la médiane → LENGTH_OUTLIER
+LENGTH_OUTLIER_FACTOR = 5.0  # chapter > 5x the median -> LENGTH_OUTLIER
 MAX_EXAMPLES = 10
-MAX_CANDIDATES = 40  # payload E8.1 envoyé au modèle
+MAX_CANDIDATES = 40  # E8.1 payload sent to the model
 MAX_NEGATIVES = 10
 MAX_UNCOVERED = 10
 MAX_PREVIEW_MATCHES = 20
-# Bloc « liste » (TOC) : titres juxtaposés, sans corps de chapitre entre eux.
+# "List" block (TOC): juxtaposed titles, with no chapter body between them.
 TOC_BLOCK_MAX_GAP_CHARS = 60
 
-# Déclencheurs de la v2 (fixés le 19/10, avant toute mesure — non révisables) :
-# gain d'E8 sur E2 < V2_MIN_GAIN_POINTS, ou taux de rejet > V2_MAX_REJECTION_RATE
-# → aller-retour de génération (contre-exemples déterministes, sans reviewer).
+# v2 triggers (set on 19/10, before any measurement - not revisable):
+# E8 gain over E2 < V2_MIN_GAIN_POINTS, or rejection rate > V2_MAX_REJECTION_RATE
+# -> generation round trip (deterministic counterexamples, without reviewer).
 V2_MIN_GAIN_POINTS = 15.0
 V2_MAX_REJECTION_RATE = 40.0
 
-# Ligne type table des matières : points de suite, ou fin de ligne par un numéro
-# de page (tabulations / espaces multiples).
+# Table-of-contents-like line: leader dots, or line ending with a page
+# number (tabs / multiple spaces).
 TOC_LINE_RE = re.compile(r"\.{3,}|\t\s*\d+\s*$| {3,}\d+\s*$")
 SEPARATOR_LINE_RE = re.compile(r"^[\-*=#~·•…\s]{3,}$")
 
-# Ponctuation de continuation de phrase : un vrai titre ne commence pas là
-# (« 第三章，"异梦"。 » est une phrase qui cite un titre, pas un titre). Garde
-# générique partagée parser / validation E8. Le point ASCII « . » est volontairement
-# exclu : les lignes de TOC à points de suite (« Chapitre 1......1 ») doivent
-# rester matchées pour être détectées par TOC_LINE_RE en aval ; les points de
-# suspension CJK « … » et les virgules restent couverts.
+# Sentence-continuation punctuation: a real title does not start there
+# (a CJK sentence quoting a title is a sentence, not a title). Shared
+# generic guard parser / E8 validation. The ASCII dot "." is deliberately
+# excluded: TOC lines with leader dots ("Chapter 1......1") must
+# remain matched to be detected by TOC_LINE_RE downstream; the CJK
+# ellipsis and commas remain covered.
 TITLE_FORBIDDEN_LEAD = frozenset("，。！？；：、…,!?;:）」』》】)]}")
 
-# Séparateurs tolérés entre le numéro et le titre (« 第3章：归来 », « Chapitre 3 - X »).
-# Consommés par les patterns de profil ; la sonde de tête de titre les ignore aussi
-# pour les règles qui ne les consomment pas (--chapter-regex, E8) — sinon la règle
-# perdrait silencieusement ces chapitres (trous fataux).
+# Separators tolerated between the number and the title (e.g. a CJK title, "Chapitre 3 - X").
+# Consumed by the profile patterns; the title-head probe also ignores them
+# for rules that do not consume them (--chapter-regex, E8) - otherwise the rule
+# would silently lose these chapters (fatal holes).
 TITLE_LEAD_SEPARATORS = " .:：、—–-"
 
-# Nom de volume plausible : un intitulé, pas une note de fin de volume
-# (« 终 », « 预告： », « …迷宫！ » sont des notes ; « 天元篇 » est un nom).
+# Plausible volume name: a title, not an end-of-volume note
+# (short end markers are notes; a volume title is a name).
 VOLUME_NAME_MIN_CHARS = 2
 
-# Numéro de chapitre dans une ligne de titre : arabe (y compris pleine largeur
-# et arabes orientaux) ou romain majuscule d'au moins deux lettres. Les numéros
-# chinois/kanji relèvent des classes explicites des patterns de profil.
-# Les bornes sont « pas un caractère de mot ASCII » plutôt que ``\b`` : en
-# coréen (« 제1장 ») et en chinois (« 第1章 »), le chiffre est collé à des lettres
-# non-ASCII, donc sans frontière de mot Unicode ; ``\b`` manquait ces titres et
-# l'heuristique retombait sur le chapitre unique. Un chiffre collé à une lettre
-# ASCII (« COVID19 ») reste exclu.
+# Chapter number in a title line: Arabic (including full-width
+# and Eastern Arabic) or uppercase Roman of at least two letters. The
+# Chinese/kanji numbers fall under the explicit classes of the profile patterns.
+# The bounds are "not an ASCII word character" rather than ``\b``: in
+# Korean and Chinese, the digit is glued to non-ASCII letters,
+# hence with no Unicode word boundary; ``\b`` missed these titles and
+# the heuristic fell back to a single chapter. A digit glued to an ASCII
+# letter ("COVID19") remains excluded.
 _HEADING_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_])([0-9０-９٠-٩]+|[IVXLCDM]{2,8})(?![A-Za-z0-9_])"
 )
@@ -110,12 +109,12 @@ _CLOSING_CHARS = frozenset("'\"”’」』）)]}>》")
 
 
 def _normalize_newlines(text: str) -> str:
-    """Unifie CRLF/CR en LF avant toute lecture ligne à ligne (E8/aperçu)."""
+    """Unify CRLF/CR into LF before any line-by-line read (E8/preview)."""
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 class RuleRejection(ValueError):
-    """Rejet d'une règle, avec son code typé (hérite ValueError : compat parser)."""
+    """Rejection of a rule, with its typed code (inherits ValueError: parser compatibility)."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -123,7 +122,7 @@ class RuleRejection(ValueError):
 
 
 # ---------------------------------------------------------------------------
-# Grammaire autorisée : AST + parser maison + rendu canonique.
+# Allowed grammar: AST + home-made parser + canonical rendering.
 # ---------------------------------------------------------------------------
 
 
@@ -150,7 +149,7 @@ class _CharClass:
 
 @dataclass(frozen=True)
 class _Group:
-    options: tuple[tuple[object, ...], ...]  # alternation de concaténations
+    options: tuple[tuple[object, ...], ...]  # alternation of concatenations
     capturing: bool
 
 
@@ -158,7 +157,7 @@ class _Group:
 class _Quantified:
     atom: object
     minimum: int
-    maximum: int | None  # None = illimité (*, +, {n,}) — réservé aux atomes simples
+    maximum: int | None  # None = unbounded (*, +, {n,}) - reserved for simple atoms
 
 
 @dataclass(frozen=True)
@@ -177,7 +176,7 @@ _ESCAPE_LITERALS = frozenset("\\^$.[]()|*+?{}-/")
 
 
 def _parse_pattern(pattern: str) -> tuple[tuple[object, ...], ...]:
-    """Parse le pattern en AST (alternation de concaténations) ou lève _GrammarError."""
+    """Parse the pattern into an AST (alternation of concatenations) or raise _GrammarError."""
     options, index = _parse_alternation(pattern, 0)
     if index != len(pattern):
         raise _GrammarError(f"caractère inattendu à la position {index} : {pattern[index]!r}")
@@ -404,7 +403,7 @@ def _render_quant(node: _Quantified) -> str:
 
 
 def canonical_chapter_pattern(pattern: str) -> str:
-    """Valide le pattern contre la grammaire autorisée et renvoie sa forme canonique."""
+    """Validate the pattern against the allowed grammar and return its canonical form."""
     if not pattern or len(pattern) > MAX_PATTERN_CHARS:
         raise RuleRejection(
             CODE_PATTERN_INVALID,
@@ -425,24 +424,24 @@ def canonical_chapter_pattern(pattern: str) -> str:
 
 
 def compile_chapter_regex(pattern: str) -> re.Pattern[str]:
-    """Compile une règle de titres (utilisateur ou LLM) via la grammaire autorisée.
+    """Compile a title rule (user or LLM) via the allowed grammar.
 
-    Le pattern est d'abord parseé par le parser maison (whitelist) puis compilé
-    **depuis le rendu canonique de l'AST** — jamais le texte reçu directement.
-    Lève ``RuleRejection`` (sous-classe de ``ValueError``) avec un code typé.
+    The pattern is first parsed by the home-made parser (whitelist) then compiled
+    **from the canonical rendering of the AST** - never the received text directly.
+    Raises ``RuleRejection`` (subclass of ``ValueError``) with a typed code.
     """
     return re.compile(canonical_chapter_pattern(pattern))
 
 
 # ---------------------------------------------------------------------------
-# Candidats de titres (E8.1) : partagés par l'heuristique du parser, le payload
-# structuré et l'aperçu (faux négatifs potentiels).
+# Title candidates (E8.1): shared by the parser heuristic, the structured payload
+# and the preview (potential false negatives).
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Candidate:
-    """Ligne candidate au titre de chapitre (heuristique, pas une certitude)."""
+    """Line candidate for a chapter title (heuristic, not a certainty)."""
 
     line_no: int  # 1-based
     text: str
@@ -458,20 +457,20 @@ def heading_number(line: str) -> int | None:
 
 
 def title_start_ok(probe: str) -> bool:
-    """Vrai si ``probe`` peut commencer un titre de chapitre.
+    """True if ``probe`` can start a chapter title.
 
-    Garde générique (parser + validation E8) : une ligne dont le « titre » commence
-    par une ponctuation de continuation de phrase est une phrase qui cite un titre
-    (« 第三章，"异梦"。 »), pas un titre. Les ouvrantes (« 「《… ») restent légitimes.
-    Une run de séparateurs (« 第三章：归来 », « Chapitre 3 : le rêve ») est consommée
-    avant la sonde : ces titres sont légitimes, même quand la règle ne sépare pas.
+    Generic guard (parser + E8 validation): a line whose "title" starts
+    with sentence-continuation punctuation is a sentence quoting a title,
+    not a title. Opening marks remain legitimate.
+    A run of separators (e.g. "Chapitre 3 : X") is consumed
+    before the probe: these titles are legitimate, even when the rule does not separate.
     """
     stripped = probe.lstrip(TITLE_LEAD_SEPARATORS)
     return not stripped or stripped[0] not in TITLE_FORBIDDEN_LEAD
 
 
 def is_volume_name(title: str) -> bool:
-    """Vrai si ``title`` est un intitulé de volume plausible (pas une note)."""
+    """True if ``title`` is a plausible volume title (not a note)."""
     stripped = title.strip()
     if len(stripped) < VOLUME_NAME_MIN_CHARS:
         return False
@@ -487,12 +486,12 @@ def is_heading_line(line: str, prev_blank: bool, next_nonblank: bool) -> bool:
     if stripped[-1] in _SENTENCE_END_CHARS or stripped[-1] in _CLOSING_CHARS:
         return False
     if SEPARATOR_LINE_RE.match(stripped) or TOC_LINE_RE.search(stripped):
-        return False  # séparateurs et lignes de TOC ne sont jamais des titres
+        return False  # separators and TOC lines are never titles
     return prev_blank and next_nonblank
 
 
 def line_shape(line: str) -> str:
-    """Forme normalisée d'une ligne (clustering E8.1) : chiffres→9, lettres→a/A…"""
+    """Normalized shape of a line (E8.1 clustering): digits->9, letters->a/A..."""
     out: list[str] = []
     for ch in line:
         if ch.isdigit():
@@ -513,7 +512,7 @@ def line_shape(line: str) -> str:
 
 
 def extract_candidates(text: str) -> list[Candidate]:
-    """Lignes candidates au titre (E8.1) : courtes, isolées, sans ponctuation de fin."""
+    """Candidate title lines (E8.1): short, isolated, without ending punctuation."""
     lines = text.split("\n")
     out: list[Candidate] = []
     for i, line in enumerate(lines):
@@ -534,22 +533,22 @@ def extract_candidates(text: str) -> list[Candidate]:
 
 
 # ---------------------------------------------------------------------------
-# Validation mécanique d'une règle (E8.3) + aperçu.
+# Mechanical validation of a rule (E8.3) + preview.
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class RuleMatch:
     line_no: int  # 1-based
-    index: int  # numéro déclaré
+    index: int  # declared number
     text: str
-    position: float  # position relative de la ligne dans le texte (0..1)
-    chapter_chars: int  # caractères jusqu'au titre suivant (ou fin)
+    position: float  # relative position of the line in the text (0..1)
+    chapter_chars: int  # characters up to the next title (or end)
 
 
 @dataclass(frozen=True)
 class ChapterRuleValidation:
-    pattern: str  # forme canonique (celle qui sera compilée et stockée)
+    pattern: str  # canonical form (the one that will be compiled and stored)
     ok: bool
     code: str | None
     reason: str | None
@@ -563,13 +562,13 @@ class ChapterRuleValidation:
 
 
 def validate_chapter_rule(pattern: str, text: str) -> ChapterRuleValidation:
-    """Valide une règle de façon déterministe sur le texte complet (E8.3).
+    """Validate a rule deterministically on the full text (E8.3).
 
-    Rejets typés : PATTERN_INVALID, PATTERN_OUT_OF_GRAMMAR, TOO_FEW_MATCHES,
+    Typed rejections: PATTERN_INVALID, PATTERN_OUT_OF_GRAMMAR, TOO_FEW_MATCHES,
     UNREADABLE_NUMBER, NON_CONTIGUOUS_NUMBERS, BODY_LINE_MATCH,
-    CLUSTERED_MATCHES, TOC_SUSPECTED. Avertissements : LENGTH_OUTLIER.
-    L'aperçu (matches = coupures, uncovered = candidats non couverts, holes,
-    long_chapters) est produit même en cas de rejet, pour la relecture humaine.
+    CLUSTERED_MATCHES, TOC_SUSPECTED. Warnings: LENGTH_OUTLIER.
+    The preview (matches = splits, uncovered = uncovered candidates, holes,
+    long_chapters) is produced even in case of rejection, for human review.
     """
     try:
         canonical = canonical_chapter_pattern(pattern)
@@ -602,7 +601,7 @@ def validate_chapter_rule(pattern: str, text: str) -> ChapterRuleValidation:
             match.end() :
         ].strip()
         if not title_start_ok(title_probe):
-            continue  # phrase citant un titre, pas un titre (garde générique)
+            continue  # sentence quoting a title, not a title (generic guard)
         stripped = line.strip()
         if len(stripped) > MAX_MATCHED_LINE_CHARS:
             return ChapterRuleValidation(
@@ -660,7 +659,7 @@ def validate_chapter_rule(pattern: str, text: str) -> ChapterRuleValidation:
     merged: list[int] = []
     for number in raw_numbers:
         if merged and merged[-1] == number:
-            continue  # fragments adjacents de même numéro, fusionnés par le parser
+            continue  # adjacent fragments of the same number, merged by the parser
         merged.append(number)
     for prev, cur in zip(merged, merged[1:], strict=False):
         if cur != prev + 1:
@@ -743,17 +742,17 @@ def _rule_matches(
 def _toc_reason(
     numbers: list[int], rows: list[tuple[int, int, str, float, int]]
 ) -> str | None:
-    """Détecte une table des matières : lignes à points de suite ou bloc de titres
-    juxtaposés dont la séquence de numéros se répète.
+    """Detect a table of contents: lines with leader dots or a block of juxtaposed
+    titles whose number sequence repeats.
 
-    Une règle qui matche un TOC produirait des doublons non adjacents, fataux à
-    l'ingestion : la règle est rejetée (le dédoublonnage appartient à
-    l'application de ruleset, v2). La séquence répétée n'est un signal TOC que si
-    le premier bloc est une **liste** (titres juxtaposés, sans corps de chapitre
-    entre eux) : une renumérotation par volume (1, 2, … puis 1, 2, …) sépare au
-    contraire ses titres par le corps des chapitres et est laissée au contrôle de
-    contiguïté (NON_CONTIGUOUS_NUMBERS) — sinon le code typé fausserait la
-    métrique de rejet par langue.
+    A rule that matches a TOC would produce non-adjacent duplicates, fatal at
+    ingestion: the rule is rejected (deduplication belongs to the
+    ruleset application, v2). The repeated sequence is a TOC signal only if
+    the first block is a **list** (juxtaposed titles, with no chapter body
+    between them): a per-volume renumbering (1, 2, ... then 1, 2, ...) separates
+    its titles by the chapter body instead and is left to the contiguity
+    check (NON_CONTIGUOUS_NUMBERS) - otherwise the typed code would skew the
+    rejection metric per language.
     """
     for row in rows:
         if TOC_LINE_RE.search(row[2]):
@@ -773,7 +772,7 @@ def _toc_reason(
 
 
 def _is_list_block(rows: list[tuple[int, int, str, float, int]], start: int, k: int) -> bool:
-    """Vrai si les k matches à ``start`` sont juxtaposés (bloc de type liste/TOC)."""
+    """True if the k matches at ``start`` are juxtaposed (list/TOC-type block)."""
     for j in range(start, start + k - 1):
         line_end = rows[j][4] + len(rows[j][2]) + 1
         if rows[j + 1][4] - line_end > TOC_BLOCK_MAX_GAP_CHARS:

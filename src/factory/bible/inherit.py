@@ -1,31 +1,31 @@
-"""Héritage inter-œuvres : relations de série et copie de bible (invariants 1/6/9).
+"""Cross-work inheritance: series relations and bible copy (invariants 1/6/9).
 
-Une œuvre peut être déclarée `sequel` (suite directe), `same_universe` (même
-univers, pas une suite) ou `prequel` d'une œuvre existante — table
-`work_relations`. Deux régimes distincts :
+A work can be declared `sequel` (direct continuation), `same_universe` (same
+universe, not a sequel) or `prequel` of an existing work - table
+`work_relations`. Two distinct regimes:
 
-- **relations** : déclaration validée (jamais d'auto-lien, acyclicité de la
-  chaîne de lecture, langue cible identique) puis persistance idempotente ;
-- **héritage du lexique** : **copie matérielle** des familles de bible du parent
-  vers l'enfant (`auteur="inherited"`, provenance `origin_work_id` /
-  `origin_ref_id`) — le scoping par œuvre est préservé, chaque tome peut
-  diverger localement, l'invalidation reste locale (invariant 6). Les
-  **résumés**, eux, sont lus à travers (jamais copiés) : `persist.load_bible`
-  sert le résumé de l'œuvre précédente au contexte de traduction
+- **relations**: validated declaration (never a self-link, acyclicity of the
+  reading chain, same target language) then idempotent persistence;
+- **lexicon inheritance**: **material copy** of the parent's bible families to
+  the child (`auteur="inherited"`, provenance `origin_work_id` /
+  `origin_ref_id`) - the per-work scoping is preserved, each volume can
+  diverge locally, invalidation stays local (invariant 6). **Summaries**,
+  however, are read through (never copied): `persist.load_bible`
+  serves the previous work's summary to the translation context
   (`prior_summary` / `prior_kind`).
 
-Profils (`PROFILES`) : une préquelle n'hérite ni faits ni résumé
-(anachroniques) ; `same_universe` n'hérite par défaut ni faits ni relations
-(anti-spoiler) et limite le lexique aux entités réellement présentes dans le
-texte de l'enfant.
+Profiles (`PROFILES`): a prequel inherits neither facts nor summary
+(anachronistic); `same_universe` by default inherits neither facts nor relations
+(anti-spoiler) and limits the lexicon to the entities actually present in the
+child's text.
 
-Propagation (invariant 6) : `refresh_inheritance` reprend les versions du
-parent non encore héritées. Une ligne **divergée localement** (édition
-`human` plus récente que la dernière copie) n'est jamais écrasée — la
-divergence est assumée et comptée dans le rapport d'héritage. L'invalidation
-des chapitres périmés passe par `refresh_and_invalidate` / `invalidate_context_change`
-(webui et CLI partagent la même routine) — elle ne dépend pas du nombre de
-lignes copiées : le résumé lu à travers entre pourtant dans le `context_hash`.
+Propagation (invariant 6): `refresh_inheritance` takes up the parent's versions
+not yet inherited. A line **locally diverged** (a `human` edit more recent than
+the last copy) is never overwritten - the divergence is assumed and counted in
+the inheritance report. The invalidation of stale chapters goes through
+`refresh_and_invalidate` / `invalidate_context_change`
+(webui and CLI share the same routine) - it does not depend on the number of
+copied lines: the summary read through still enters the `context_hash`.
 """
 
 from __future__ import annotations
@@ -55,42 +55,42 @@ from factory.models.relations import SEQUENCE_KINDS, RelationKind, WorkRelation
 from factory.prepass.reduce import entity_id as mint_entity_id
 from factory.translation_policy import default_times, is_explicit, normalize_policy
 
-#: Convention « déjà révélé avant cette œuvre » (D4) : index de chapitre `0`.
-#: `_facts_a_date` et `_evidence_a_date` filtrent `révélé <= chapitre courant` :
-#  `0` est donc visible dès le chapitre 1 de l'enfant, sans re-basage.
+#: "Already revealed before this work" convention (D4): chapter index `0`.
+#: `_facts_a_date` and `_evidence_a_date` filter `revealed <= current chapter`:
+#  `0` is therefore visible from chapter 1 of the child, without rebasing.
 REVEALED_BEFORE = 0
 
-#: Étiquette de provenance des lignes copiées (`auteur`, invariants 2/9).
+#: Provenance label of copied lines (`auteur`, invariants 2/9).
 INHERITED_AUTHOR = "inherited"
 
-#: Taille d'un lot de chapitres pour le filtre de présence (jamais le roman
-#: entier en mémoire — R7, échelle web-novel).
+#: Size of a chapter batch for the presence filter (never the whole novel
+#: in memory - R7, web-novel scale).
 _PRESENCE_CHAPTER_BATCH = 200
 
 
 class RelationError(ValueError):
-    """Déclaration de relation refusée (auto-lien, cycle, langue cible…)."""
+    """Relation declaration refused (self-link, cycle, target language...)."""
 
 
 class InheritanceError(ValueError):
-    """Héritage impossible (parent absent, œuvre inconnue…)."""
+    """Inheritance impossible (absent parent, unknown work...)."""
 
 
 @dataclass(frozen=True)
 class InheritanceProfile:
-    """Ce qu'une nature de relation autorise à hériter (D3)."""
+    """What a relation kind allows to inherit (D3)."""
 
     facts: bool = False
     relations: bool = False
     address: bool = True
     style: bool = True
-    #: Résumé de l'œuvre précédente servi au contexte (continuité / univers).
+    #: Summary of the previous work served to the context (continuity / universe).
     summary: bool = True
-    #: Filtre le lexique aux entités dont un alias apparaît dans le texte enfant.
+    #: Filter the lexicon to entities whose an alias appears in the child text.
     filter_present: bool = False
-    #: Copie la politique de traduction des noms quand l'enfant n'en a pas.
-    #: Les trois natures de relation la propagent : c'est un choix editorial
-    #: de serie, pas une matiere anachronique comme les faits.
+    #: Copy the naming translation policy when the child has none.
+    #: The three relation kinds propagate it: it is an editorial choice
+    #: of the series, not anachronistic material like facts.
     policy: bool = True
 
 
@@ -105,7 +105,7 @@ PROFILES: dict[RelationKind, InheritanceProfile] = {
 
 @dataclass
 class InheritanceReport:
-    """Rapport d'héritage : ce qui a été copié, sauté ou divergé (par famille)."""
+    """Inheritance report: what was copied, skipped or diverged (per family)."""
 
     related_work_id: str
     kind: RelationKind
@@ -140,7 +140,7 @@ class InheritanceReport:
 
     @property
     def copied(self) -> int:
-        """Total des lignes effectivement copiées (toutes familles confondues)."""
+        """Total of lines actually copied (all families combined)."""
         return (
             self.entities
             + self.aliases
@@ -154,17 +154,17 @@ class InheritanceReport:
 
 @dataclass
 class InheritanceOutcome:
-    """Ensemble des rapports d'héritage d'une œuvre (une entrée par relation)."""
+    """Set of the inheritance reports of a work (one entry per relation)."""
 
     reports: list[InheritanceReport] = field(default_factory=list)
 
     @property
     def copied(self) -> int:
-        """Total des lignes copiées, toutes relations confondues."""
+        """Total of copied lines, all relations combined."""
         return sum(r.copied for r in self.reports)
 
 
-# --- Relations : validation et déclaration -------------------------------------
+# --- Relations: validation and declaration -------------------------------------
 
 
 async def _sequence_rows(session: AsyncSession) -> list[tuple[str, str, RelationKind]]:
@@ -180,10 +180,10 @@ async def _sequence_rows(session: AsyncSession) -> list[tuple[str, str, Relation
 
 
 def _before_edges(rows: list[tuple[str, str, RelationKind]]) -> dict[str, set[str]]:
-    """Graphe « lit avant » (X ⇒ Y = X se lit avant Y) pour la détection de cycle.
+    """Reading-order graph ("X => Y = X is read before Y") for cycle detection.
 
-    `sequel(w, r)` : r se lit avant w ; `prequel(w, r)` : w se lit avant r.
-    `same_universe` ne porte aucun ordre de lecture : hors graphe.
+    `sequel(w, r)`: r is read before w; `prequel(w, r)`: w is read before r.
+    `same_universe` carries no reading order: out of the graph.
     """
     edges: dict[str, set[str]] = {}
     for work_id, related_work_id, kind in rows:
@@ -211,10 +211,10 @@ def _reaches(edges: dict[str, set[str]], start: str, target: str) -> bool:
 def _would_cycle(
     rows: list[tuple[str, str, RelationKind]], work_id: str, related_work_id: str, kind: RelationKind
 ) -> bool:
-    """`True` si la nouvelle relation ferme un cycle de lecture.
+    """`True` if the new relation closes a reading cycle.
 
-    Seules les relations de **séquence** (`SEQUENCE_KINDS`) ordonnent la lecture ;
-    `same_universe` n'exprime aucun ordre et n'entre jamais dans le graphe.
+    Only **sequence** relations (`SEQUENCE_KINDS`) order the reading;
+    `same_universe` expresses no order and never enters the graph.
     """
     if kind not in SEQUENCE_KINDS:
         return False
@@ -236,15 +236,15 @@ async def validate_relation(
     *,
     child_languages: tuple[str, str] | None = None,
 ) -> list[str]:
-    """Valide la déclaration (D7) ; lève `RelationError` sinon.
+    """Validate the declaration (D7); raise `RelationError` otherwise.
 
-    Retourne les avertissements non bloquants (langue source différente).
-    `child_languages` = `(source, cible)` permet de valider **avant** la création
-    de la fiche enfant (import en cours) — sinon les langues viennent de la base.
+    Return the non-blocking warnings (different source language).
+    `child_languages` = `(source, target)` allows validating **before** the child
+    card creation (import in progress) - otherwise the languages come from the DB.
 
-    Une relation **déjà déclarée** (identique) n'est pas re-validée : la
-    re-ingestion rejoue la validation avec les mêmes paramètres, et la règle
-    « un seul prédécesseur `sequel` » se contredirait avec elle-même.
+    An **already declared** relation (identical) is not re-validated: the
+    re-ingestion replays the validation with the same parameters, and the rule
+    "a single `sequel` predecessor" would contradict itself.
     """
     if work_id == related_work_id:
         raise RelationError("une œuvre ne peut pas être liée à elle-même")
@@ -285,12 +285,12 @@ async def validate_relation(
 async def declare_relation(
     session: AsyncSession, work_id: str, related_work_id: str, kind: RelationKind
 ) -> tuple[WorkRelation, list[str]]:
-    """Valide puis enregistre la relation (idempotent) — D1/D7.
+    """Validate then record the relation (idempotent) - D1/D7.
 
-    Une relation déjà déclarée est retournée telle quelle (pas de re-validation :
-    elle contredirait la règle « un seul prédécesseur `sequel` » avec elle-même).
-    La politique de traduction des noms du parent est copiée dans l'enfant
-    **seulement** si celui-ci n'en a pas de locale (voir
+    An already declared relation is returned as is (no re-validation:
+    it would contradict the "a single `sequel` predecessor" rule with itself).
+    The parent's naming translation policy is copied into the child
+    **only** if the latter has no local one (see
     `inherit_translation_policy`).
     """
     existing = await persist.get_work_relation(session, work_id, related_work_id, kind)
@@ -306,22 +306,22 @@ async def declare_relation(
 async def inherit_translation_policy(
     session: AsyncSession, relation: WorkRelation
 ) -> bool:
-    """Copie la politique de traduction (noms + mesures) si l'enfant n'a pas de choix local.
+    """Copy the translation policy (names + measurements) if the child has no local choice.
 
-    Idempotent. Regles :
+    Idempotent. Rules:
 
-    - la nature de la relation doit autoriser l'heritage (`PROFILES[kind].policy`) ;
-    - une politique locale **explicite** (au moins une categorie de noms non
-      ``auto``, une mesure non ``original`` ou une convention horaire non
-      ``auto``) n'est jamais ecrasee ;
-    - un parent sans politique explicite ne transmet rien (pas d'``origin``
-      trompeur) ;
-    - la convention horaire est **locale a l'oeuvre** : elle n'est jamais
-      heritee (l'enfant repart sur ``auto`` et resout depuis sa propre langue
-      cible), comme le choix horaire est un reglage de lecture de l'oeuvre ;
-    - quand la copie a lieu, ``translation_policy_origin`` porte l'id du parent.
+    - the relation kind must allow inheritance (`PROFILES[kind].policy`);
+    - an **explicit** local policy (at least one name category not
+      ``auto``, a measurement not ``original`` or a time convention not
+      ``auto``) is never overwritten;
+    - a parent without an explicit policy transmits nothing (no misleading
+      ``origin``);
+    - the time convention is **local to the work**: it is never
+      inherited (the child restarts on ``auto`` and resolves from its own target
+      language), as the time choice is a reading setting of the work;
+    - when the copy happens, ``translation_policy_origin`` carries the parent's id.
 
-    Retourne ``True`` si la politique enfant a ete ecrite, ``False`` sinon.
+    Return ``True`` if the child policy was written, ``False`` otherwise.
     """
     if not PROFILES[relation.kind].policy:
         return False
@@ -334,18 +334,18 @@ async def inherit_translation_policy(
     if not is_explicit(parent.translation_policy):
         return False
     inherited = normalize_policy(parent.translation_policy)
-    # Reglage local : la convention horaire n'est jamais copiee depuis la
-    # serie. Un parent dont le seul choix explicite est horaire ne transmet
-    # donc rien (pas d'origin trompeur).
+    # Local setting: the time convention is never copied from the
+    # series. A parent whose only explicit choice is time-based therefore transmits
+    # nothing (no misleading origin).
     inherited["times"] = default_times()
     if not is_explicit(inherited):
         return False
     child.translation_policy = inherited
     child.translation_policy_origin = parent.id
-    # La confirmation explicite (`translation_policy_confirmed_at`) n'est
-    # jamais copiee : l'enfant demarre non confirme pour que l'utilisateur
-    # relise et valide ses reglages. On ne remet pas non plus a zero une
-    # confirmation deja posee sur l'enfant.
+    # The explicit confirmation (`translation_policy_confirmed_at`) is
+    # never copied: the child starts unconfirmed so that the user
+    # re-reads and validates its settings. A confirmation already set on the
+    # child is not reset to zero either.
     await session.flush()
     return True
 
@@ -356,7 +356,7 @@ async def remove_relation(
     return await persist.remove_work_relation(session, work_id, related_work_id, kind)
 
 
-# --- Héritage du lexique -------------------------------------------------------
+# --- Lexicon inheritance -------------------------------------------------------
 
 
 async def _present_entity_ids(
@@ -366,12 +366,12 @@ async def _present_entity_ids(
     *,
     chapter_batch: int = _PRESENCE_CHAPTER_BATCH,
 ) -> set[str]:
-    """Entités dont un alias apparaît dans le texte enfant, par lots de chapitres.
+    """Entities whose an alias appears in the child text, by chapter batches.
 
-    Jamais de concaténation du roman entier (échelle web-novel) : le matching
-    tourne sur un lot de chapitres et les résultats sont réunis — les alias
-    franchissant une frontière de lot ne peuvent pas plus la franchir entre
-    deux segments (jointure `\n`, invariant 3).
+    Never a concatenation of the whole novel (web-novel scale): the matching
+    runs on a batch of chapters and the results are merged - aliases
+    crossing a batch boundary cannot cross it between
+    two segments either (`\n` join, invariant 3).
     """
     chapter_ids = (
         (
@@ -407,7 +407,7 @@ async def _copy_entities(
     selected: set[str],
     report: InheritanceReport,
 ) -> dict[str, str]:
-    """Copie les entités sélectionnées ; renvoie la carte parent_id → child_id."""
+    """Copy the selected entities; return the parent_id -> child_id map."""
     existing_ids = set(
         (
             await session.execute(select(EntityRow.id).where(EntityRow.work_id == child_id))
@@ -431,8 +431,8 @@ async def _copy_entities(
             canonical_form=entity.canonical_form,
             first_chapter=REVEALED_BEFORE,
             revealed_at_chapter=REVEALED_BEFORE,
-            # C-2/D-8 : le genre et le rôle connus de l'œuvre de référence sont
-            # **révélés avant** le tome héritier (jamais re-tranchés, invariant 2).
+            # C-2/D-8: the gender and role known from the reference work are
+            # **revealed before** the heir volume (never re-decided, invariant 2).
             gender=entity.gender,
             gender_from_chapter=(
                 REVEALED_BEFORE if entity.gender is not None else entity.gender_from_chapter
@@ -446,8 +446,8 @@ async def _copy_entities(
         created.append((row, entity))
         existing_ids.add(child_entity_id)
         report.entities += 1
-    # D-4 : les liens d'alias sont remappés sur les IDs de l'œuvre héritière —
-    # la cible doit elle aussi avoir été copiée pour que le lien survive.
+    # D-4: alias links are remapped to the heir work's IDs -
+    # the target must also have been copied for the link to survive.
     for row, entity in created:
         if entity.alias_of and entity.alias_of in id_map:
             row.alias_of = id_map[entity.alias_of]
@@ -549,9 +549,9 @@ async def _copy_decisions(
                 valid_to_chapter=None,
                 version=next_version,
                 auteur=INHERITED_AUTHOR,
-                # Confiance déclarée du namer (N5) : copiée avec la décision —
-                # l'héritée n'est jamais re-tranchée, sa provenance reste
-                # complète (invariant 9).
+                # Declared confidence of the namer (N5): copied with the decision -
+                # the inherited one is never re-decided, its provenance remains
+                # complete (invariant 9).
                 confidence=decision.confidence,
                 origin_work_id=decision.origin_work_id or parent.work_id,
                 origin_ref_id=str(decision.id),
@@ -618,9 +618,9 @@ async def _copy_relations(
         if child_ids
         else []
     )
-    # Dernière version côté enfant par (subject, object, libellé) — même régime
-    # que `_copy_decisions` : une divergence `human` n'est jamais écrasée
-    # (invariant 2), et la re-copie est repérée par sa provenance.
+    # Last version on the child side per (subject, object, label) - same regime
+    # as `_copy_decisions`: a `human` divergence is never overwritten
+    # (invariant 2), and the re-copy is identified by its provenance.
     latest: dict[tuple[str, str, str], EntityRelationRow] = {}
     max_version: dict[tuple[str, str], int] = {}
     for row in rows:
@@ -630,8 +630,8 @@ async def _copy_relations(
             latest[key] = row
         pair = (row.subject_id, row.object_id)
         max_version[pair] = max(max_version.get(pair, 0), int(row.version))
-    # Dernière version côté parent (`load_bible` expose toutes les révisions,
-    # append-only) : seul l'état courant de la relation est hérité (D6).
+    # Last version on the parent side (`load_bible` exposes all revisions,
+    # append-only): only the current state of the relation is inherited (D6).
     parent_latest: dict[tuple[str, str, str], EntityRelation] = {}
     for relation in parent.relations:
         key = (relation.subject_id, relation.object_id, relation.relation)
@@ -691,9 +691,9 @@ async def _copy_address_rules(
         if child_ids
         else []
     )
-    # Dernière version côté enfant par (entity_a, entity_b, form) — même régime
-    # que `_copy_decisions` : une divergence `human` n'est jamais écrasée
-    # (invariant 2), et la re-copie est repérée par sa provenance.
+    # Last version on the child side per (entity_a, entity_b, form) - same regime
+    # as `_copy_decisions`: a `human` divergence is never overwritten
+    # (invariant 2), and the re-copy is identified by its provenance.
     latest: dict[tuple[str, str, str], AddressRuleRow] = {}
     max_version: dict[tuple[str, str], int] = {}
     for row in rows:
@@ -703,8 +703,8 @@ async def _copy_address_rules(
             latest[key] = row
         pair = (row.entity_a, row.entity_b)
         max_version[pair] = max(max_version.get(pair, 0), int(row.version))
-    # Dernière version côté parent (`load_bible` expose toutes les révisions,
-    # append-only) : seul l'état courant de la règle est hérité (D6).
+    # Last version on the parent side (`load_bible` exposes all revisions,
+    # append-only): only the current state of the rule is inherited (D6).
     parent_latest: dict[tuple[str, str, str], AddressRule] = {}
     for rule in parent.address_rules:
         key = (rule.entity_a, rule.entity_b, rule.form)
@@ -753,8 +753,8 @@ async def _copy_style_guide(
 ) -> None:
     if parent.style_guide is None:
         return
-    # Réf parent-qualifiée : deux parents porteurs du même numéro de version ne
-    # se masquent jamais (invariant 6 : la clé porte les IDs et versions).
+    # Parent-qualified ref: two parents carrying the same version number never
+    # mask each other (invariant 6: the key carries the IDs and versions).
     source_ref = f"{parent.work_id}:v{parent.style_guide.version}"
     rows = (
         (
@@ -767,8 +767,8 @@ async def _copy_style_guide(
         .scalars()
         .all()
     )
-    # Idempotence : la copie est repérée par sa provenance, même quand une
-    # dérivation locale (`prepass`) ou une édition `human` s'est empilée au-dessus.
+    # Idempotency: the copy is identified by its provenance, even when a
+    # local derivation (`prepass`) or a `human` edit has stacked above.
     if any(r.origin_ref_id == source_ref for r in rows):
         report.skipped += 1
         return
@@ -797,13 +797,13 @@ async def inherit_bible(
     session: AsyncSession,
     relation: WorkRelation,
 ) -> InheritanceReport:
-    """Copie le lexique du parent vers l'enfant selon le profil de la relation.
+    """Copy the parent's lexicon to the child according to the relation profile.
 
-    Idempotent : une ligne déjà copiée (même `origin_ref_id`) est sautée ; une
-    divergence locale (`auteur="human"`) est respectée et comptée. `flush` en
-    fin de copie — les lignes sont visibles dans la transaction courante ;
-    c'est l'appelant qui commit, **après** l'invalidation des chapitres périmés
-    (invariant 6 : copie et invalidation dans la même transaction).
+    Idempotent: an already copied line (same `origin_ref_id`) is skipped; a
+    local divergence (`auteur="human"`) is respected and counted. `flush` at
+    the end of the copy - the lines are visible in the current transaction;
+    it is the caller that commits, **after** the invalidation of stale chapters
+    (invariant 6: copy and invalidation in the same transaction).
     """
     child_id, parent_id = relation.work_id, relation.related_work_id
     profile = PROFILES[relation.kind]
@@ -841,17 +841,17 @@ async def inherit_bible(
 
 
 async def refresh_inheritance(session: AsyncSession, work_id: str) -> InheritanceOutcome:
-    """Propage les versions du parent non encore héritées vers `work_id` (D6).
+    """Propagate the parent's versions not yet inherited toward `work_id` (D6).
 
-    Rejoue `inherit_bible` pour chaque relation déclarée (idempotent) ; puis
-    `refresh_and_invalidate` (ou `invalidate_context_change`) marque stale les
-    chapitres périmés — sans condition sur le nombre de lignes copiées.
+    Replays `inherit_bible` for each declared relation (idempotent); then
+    `refresh_and_invalidate` (or `invalidate_context_change`) marks stale the
+    stale chapters - without condition on the number of copied lines.
     """
     outcome = InheritanceOutcome()
     relations = await persist.list_work_relations(session, work_id)
     for relation in relations:
-        # Une politique parentale publiee apres la declaration se propage sur la
-        # reprise explicite, sans jamais ecraser un choix local.
+        # A parental policy published after the declaration propagates on the
+        # explicit refresh, without ever overwriting a local choice.
         await inherit_translation_policy(session, relation)
         report = await inherit_bible(session, relation)
         outcome.reports.append(report)
@@ -861,12 +861,12 @@ async def refresh_inheritance(session: AsyncSession, work_id: str) -> Inheritanc
 async def invalidate_context_change(
     session: AsyncSession, work_id: str, settings: Any
 ) -> list[int]:
-    """Recalcule les empreintes et marque stale les chapitres périmés (invariant 6).
+    """Recompute the fingerprints and mark stale the stale chapters (invariant 6).
 
-    À appeler après **tout** changement de contexte effectif — copie héritée,
-    résumé lu à travers apparu ou mis à jour, relation ajoutée ou retirée — et
-    pas seulement après une copie de lignes : le résumé de l'œuvre de référence
-    entre dans le `context_hash` sans jamais être copié.
+    To call after **any** effective context change - inherited copy,
+    read-through summary appeared or updated, relation added or removed - and
+    not only after a copy of lines: the reference work's summary
+    enters the `context_hash` without ever being copied.
     """
     from factory.audit.invalidation import invalidate_stale
     from factory.llm.config_store import effective_models
@@ -892,10 +892,10 @@ async def invalidate_context_change(
 async def refresh_and_invalidate(
     session: AsyncSession, work_id: str, settings: Any
 ) -> tuple[InheritanceOutcome, list[int]]:
-    """`refresh_inheritance` puis invalidation systématique (routine partagée webui/CLI).
+    """`refresh_inheritance` then systematic invalidation (webui/CLI shared routine).
 
-    L'invalidation ne dépend pas du nombre de lignes copiées : un changement de
-    résumé du parent (lu à travers) seul doit marquer stale les chapitres.
+    Invalidation does not depend on the number of copied lines: a change of the
+    parent's summary (read through) alone must mark stale the chapters.
     """
     outcome = await refresh_inheritance(session, work_id)
     stale = await invalidate_context_change(session, work_id, settings)

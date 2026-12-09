@@ -1,11 +1,11 @@
-"""Budget et plafond de coût (W6.4, rapport de parité §4.6).
+"""Budget and cost cap (W6.4, parity report section 4.6).
 
-- État **auto** (`llm/budget.py`) : `ok` < 90 % ≤ `pause` < 100 % ≤ `stop`, calculé
-  sur la consommation totale des appels LLM (`llm_calls`) face au plafond
-  `FACTORY_BUDGET_USD` ;
-- État **opérateur** : commandes `pause` / `resume` / `stop` journalisées dans
-  `audit_log` (append-only, invariant 9) — la dernière commande fait foi, l'état
-  survit aux redémarrages sans table ni mutable state.
+- **Auto** state (`llm/budget.py`): `ok` < 90 % <= `pause` < 100 % <= `stop`, computed
+  on the total consumption of LLM calls (`llm_calls`) against the cap
+  `FACTORY_BUDGET_USD`;
+- **Operator** state: `pause` / `resume` / `stop` commands logged in
+  `audit_log` (append-only, invariant 9) - the last command prevails, the state
+  survives restarts without a table or mutable state.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ async def spent_usd(session: AsyncSession) -> float:
 
 
 def auto_status(limit_usd: float, spent: float) -> str:
-    """Seuils de `llm/budget.py` : `stop` ≥ 100 %, `pause` ≥ 90 %, sinon `ok`."""
+    """Thresholds of `llm/budget.py`: `stop` >= 100 %, `pause` >= 90 %, otherwise `ok`."""
     if limit_usd <= 0:
         return "ok"
     ratio = spent / limit_usd

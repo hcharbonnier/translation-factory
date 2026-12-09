@@ -1,11 +1,11 @@
-"""ArcWorkflow (M3) : enfant du livre, chapitres séquentiels (continuité).
+"""ArcWorkflow (M3): child of the book, sequential chapters (continuity).
 
-Exécuté en parallèle (concurrency bornée par le BookWorkflow). À l'intérieur,
-les chapitres sont séquentiels pour préserver la continuité (résumé du chapitre
-précédent + dernières lignes traduites en verbatim). Le premier chapitre d'un
-arc non initial (couture inter-arcs) est exclu de ce workflow parallèle : il est
-traduit uniquement par les passes ordonnées du BookWorkflow. Chaque chapitre est
-un ChapterWorkflow enfant (historique borné, reprise propre).
+Run in parallel (concurrency bounded by the BookWorkflow). Inside,
+chapters are sequential to preserve continuity (summary of the previous
+chapter + last translated lines verbatim). The first chapter of a
+non-initial arc (inter-arc seam) is excluded from this parallel workflow: it is
+translated only by the ordered passes of the BookWorkflow. Each chapter is
+a child ChapterWorkflow (bounded history, clean resume).
 """
 
 from __future__ import annotations

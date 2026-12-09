@@ -1,24 +1,24 @@
-"""Affinité de modèle pour les requêtes LLM (O2 du rapport de regroupement).
+"""Model affinity for LLM requests (O2 of the grouping report).
 
-Un sémaphore ordinaire sert les requêtes en file FIFO : deux requêtes concurrentes
-portant sur des modèles différents partent en alternance, et chaque alternance
-coûte du temps côté backend local (rechargement de poids, ou perte du cache de
-préfixe). La porte ci-dessous sert **les requêtes d'un même modèle d'abord** :
-quand une place se libère, elle réveille d'abord les demandes du modèle qui vient
-d'être servi ; à défaut, celles du modèle qui attend depuis le plus longtemps.
+An ordinary semaphore serves requests in FIFO order: two concurrent requests
+on different models leave alternately, and each alternation
+costs time on the local backend (weight reload, or prefix cache
+loss). The gate below serves **requests of the same model first**:
+when a slot frees up, it first wakes the requests of the model that was just
+served; failing that, those of the model that has been waiting the longest.
 
-L'affinité est **bornée** : au plus `batch` requêtes consécutives du même modèle
-sont servies, puis la porte passe à la file la plus ancienne. Sans cette borne,
-un flux continu de requêtes d'un modèle affamerait l'autre (blocage en tête de
-file) : le juge resterait en attente pendant toute la phase de traduction.
+Affinity is **bounded**: at most `batch` consecutive requests of the same model
+are served, then the gate moves to the oldest queue. Without this bound,
+a continuous stream of requests from one model would starve the other (head-of-line
+blocking): the judge would stay waiting during the whole translation phase.
 
-La borne de concurrence reste la même (`limit` requêtes en vol) et l'ordre de
-service **n'a aucun effet sémantique** : chaque appel LLM est indépendant et
-porte sa propre clé d'idempotence (invariant 6) — seule la répartition entre
-modèles change, jamais le résultat.
+The concurrency bound stays the same (`limit` in-flight requests) and the service
+order **has no semantic effect**: each LLM call is independent and
+carries its own idempotency key (invariant 6) - only the distribution between
+models changes, never the result.
 
-Usage : `async with gate.slot(model):` — la place est prise et relâchée comme
-avec un sémaphore, mais l'affinité est décidée par le modèle demandé.
+Usage: `async with gate.slot(model):` - the slot is taken and released as
+with a semaphore, but affinity is decided by the requested model.
 """
 
 from __future__ import annotations
@@ -28,23 +28,23 @@ from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-#: Nombre maximal de requêtes consécutives servies pour un même modèle avant que
-#: la porte ne serve une autre file. C'est la borne d'attente de l'autre modèle :
-#: il n'est jamais repoussé de plus de `batch` requêtes (blocage en tête de file
-#: borné). Assez grand pour sizeable garder le cache de préfixe stable (invariant
-#: 3), assez petit pour ne pas retarder la QA.
+#: Maximum number of consecutive requests served for the same model before the
+#: gate serves another queue. This is the other model's wait bound:
+#: it is never pushed back by more than `batch` requests (bounded head-of-line
+#: blocking). Large enough to keep the prefix cache stable (invariant
+#: 3), small enough not to delay the QA.
 DEFAULT_BATCH = 8
 
 
 class ModelAffinityGate:
-    """Borne de concurrence avec affinité de modèle.
+    """Concurrency bound with model affinity.
 
-    - `limit` requêtes en vol au maximum (même contrat qu'un sémaphore) ;
-    - à chaque libération de place, la file du modèle **dernièrement servi** est
-      servie en priorité (affinité), au plus `batch` fois de suite ; ensuite
-      celle du modèle qui attend depuis le plus longtemps (équité) ;
-    - les requêtes d'un même modèle ne se doublent jamais : chacune est servie
-      dans l'ordre d'arrivée.
+    - `limit` in-flight requests at most (same contract as a semaphore);
+    - on each slot release, the queue of the **most recently served** model is
+      served first (affinity), at most `batch` times in a row; then
+      that of the model that has been waiting the longest (fairness);
+    - requests of the same model never overlap: each is served
+      in arrival order.
     """
 
     def __init__(self, limit: int, *, batch: int = DEFAULT_BATCH) -> None:
@@ -55,8 +55,8 @@ class ModelAffinityGate:
         self._limit = limit
         self._batch = batch
         self._active = 0
-        # File par modèle : (rang d'arrivée, futur) — le rang sert au départage
-        # « file la plus ancienne ».
+        # Queue per model: (arrival rank, future) - the rank is used to break ties
+        # for "oldest queue".
         self._pending: dict[str, deque[tuple[int, asyncio.Future[None]]]] = {}
         self._seq = 0
         self._current: str | None = None
@@ -66,28 +66,28 @@ class ModelAffinityGate:
 
     @property
     def limit(self) -> int:
-        """Plafond de requêtes en vol."""
+        """Cap of in-flight requests."""
         return self._limit
 
     @property
     def batch(self) -> int:
-        """Nombre maximal de requêtes consécutives servies pour un même modèle."""
+        """Maximum number of consecutive requests served for the same model."""
         return self._batch
 
     @property
     def in_flight(self) -> int:
-        """Requêtes actuellement servies."""
+        """Requests currently served."""
         return self._active
 
     def _condition(self) -> asyncio.Condition:
-        """Condition liée à la boucle courante (créée à la première utilisation)."""
+        """Condition bound to the current loop (created on first use)."""
         loop = asyncio.get_running_loop()
         if self._cond is None:
             self._cond = asyncio.Condition()
             self._loop = loop
         elif self._loop is not loop:
-            # autre boucle (tests, worker) : la borne est ré-armée, les requêtes
-            # en vol de la boucle précédente ont disparu avec elle.
+            # another loop (tests, worker): the bound is re-armed, the in-flight
+            # requests of the previous loop disappeared with it.
             self._cond = asyncio.Condition()
             self._loop = loop
             self._active = 0
@@ -97,26 +97,26 @@ class ModelAffinityGate:
         return self._cond
 
     def _next_model(self) -> str | None:
-        """Modèle à servir ensuite (affinité bornée, puis ancienneté)."""
+        """Model to serve next (bounded affinity, then age)."""
         if not self._pending:
             return None
         current = self._current
         if current is not None and self._in_row < self._batch and self._pending.get(current):
             return current
-        # Équité : la file dont la demande attend depuis le plus longtemps. Le
-        # modèle courant est écarté s'il reste une autre file à servir (borne
-        # d'attente) ; sinon il n'y a rien d'autre et il reprend la main.
+        # Fairness: the queue whose request has been waiting the longest. The
+        # current model is set aside if another queue remains to serve (wait
+        # bound); otherwise there is nothing else and it takes over again.
         others = [m for m in self._pending if m != current]
         candidates = others or list(self._pending)
         return min(candidates, key=lambda m: self._pending[m][0][0])
 
     def _grant(self) -> None:
-        """Réveille les demandes servables (à appeler sous le verrou).
+        """Wake the serviceable requests (to call under the lock).
 
-        Le compteur `self._active` est incrémenté ici (section critique sans
-        `await` → atomique) et décrémenté hors du verrou dans `slot` : une
-        annulation pendant l'acquisition du verrou ne peut donc pas fuir de
-        place.
+        The `self._active` counter is incremented here (critical section without
+        `await` -> atomic) and decremented outside the lock in `slot`: a
+        cancellation during lock acquisition therefore cannot leak a
+        slot.
         """
         while self._active < self._limit:
             model = self._next_model()
@@ -127,8 +127,8 @@ class ModelAffinityGate:
             if not queue:
                 del self._pending[model]
             if fut.cancelled():
-                # Demande annulée pendant l'attente : rien à servir, la place
-                # n'a pas été comptée.
+                # Request cancelled during the wait: nothing to serve, the slot
+                # was not counted.
                 continue
             if model != self._current:
                 self._current = model
@@ -139,7 +139,7 @@ class ModelAffinityGate:
 
     @asynccontextmanager
     async def slot(self, model: str) -> AsyncIterator[None]:
-        """Place de concurrence pour une requête portant sur `model`."""
+        """Concurrency slot for a request on `model`."""
         loop = asyncio.get_running_loop()
         cond = self._condition()
         fut: asyncio.Future[None] = loop.create_future()
@@ -150,9 +150,9 @@ class ModelAffinityGate:
         try:
             await fut
         except asyncio.CancelledError:
-            # Annulation pendant l'attente : si la place avait déjà été
-            # accordée, elle est rendue ; sinon la demande annulée sera ignorée
-            # par `_grant` (futur annulé).
+            # Cancellation during the wait: if the slot had already been
+            # granted, it is returned; otherwise the cancelled request will be ignored
+            # by `_grant` (cancelled future).
             if fut.done() and not fut.cancelled():
                 self._active -= 1
             async with cond:
@@ -166,6 +166,6 @@ class ModelAffinityGate:
                 self._grant()
 
 
-#: Type du limiteur de concurrence accepté par la passerelle : sémaphore
-#: (FIFO, sans affinité) ou porte d'affinité (`slot(model)`).
+#: Type of the concurrency limiter accepted by the gateway: semaphore
+#: (FIFO, without affinity) or affinity gate (`slot(model)`).
 Limiter = asyncio.Semaphore | ModelAffinityGate

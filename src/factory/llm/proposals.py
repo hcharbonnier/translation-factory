@@ -1,15 +1,15 @@
-"""Leviers de raisonnement d'une proposition hors pipeline (D-J35, C2.2).
+"""Reasoning levers of an out-of-pipeline proposal (D-J35, C2.2).
 
-Une proposition (texte alternatif d'un segment, variantes d'un nom) substitue
-**en mémoire** le modèle du rôle pour un seul appel : la configuration stockée du
-rôle n'est jamais modifiée (D-M1/D-M12). Ce module isole la règle de
-compatibilité entre les leviers du rôle et le profil publié du modèle choisi,
-partagée par la relecture (`review.py`) et l'assistant synonymes multi-modèles.
+A proposal (alternative text of a segment, name variants) substitutes
+**in memory** the role's model for a single call: the stored configuration of the
+role is never modified (D-M1/D-M12). This module isolates the
+compatibility rule between the role's levers and the published profile of the chosen
+model, shared by the review (`review.py`) and the multi-model synonym assistant.
 
-`proposal_reasoning` est pure (aucune I/O) ; `build_proposal_config` lit les
-limites publiées du modèle choisi et applique le raisonnement effectif
-(`resolve_effective_reasoning`) avant le calcul du `spec` — provenance et clé
-d'idempotence portent donc ce qui part réellement (invariant 6).
+`proposal_reasoning` is pure (no I/O); `build_proposal_config` reads the
+published limits of the chosen model and applies the effective reasoning
+(`resolve_effective_reasoning`) before computing the `spec` - provenance and
+idempotency key therefore carry what actually leaves (invariant 6).
 """
 
 from __future__ import annotations
@@ -26,15 +26,15 @@ from factory.llm.roles import RoleConfig, resolve_effective_reasoning
 def proposal_reasoning(
     options: dict[str, Any] | None, base: RoleConfig
 ) -> tuple[bool | None, str | None, int | None, bool, str | None, bool]:
-    """Leviers de raisonnement compatibles avec le profil publie du modele choisi.
+    """Reasoning levers compatible with the published profile of the chosen model.
 
-    Retourne ``(thinking, effort, budget, fallback, note, allow_escalation)``.
-    Le role stocke garde ses parametres : l'override vit seulement pour l'appel
-    de proposition. Si un levier configure n'est pas supporte par le profil
-    (`toggle`, `effort`, `budget_tokens`), on ne l'envoie jamais : la proposition
-    part **sans raisonnement** et `fallback` le dit dans la reponse.
-    `allow_escalation` reste faux hors profil `effort`/libre, pour ne pas
-    reintroduire un `reasoning_effort` par l'escalade de fenetre (C2.2).
+    Returns ``(thinking, effort, budget, fallback, note, allow_escalation)``.
+    The stored role keeps its parameters: the override lives only for the proposal
+    call. If a configured lever is not supported by the profile
+    (`toggle`, `effort`, `budget_tokens`), it is never sent: the proposal
+    leaves **without reasoning** and `fallback` says so in the response.
+    `allow_escalation` stays false outside the `effort`/free profile, so as not to
+    reintroduce a `reasoning_effort` through window escalation (C2.2).
     """
     if base.thinking is False:
         return False, None, None, False, None, False
@@ -142,14 +142,14 @@ async def build_proposal_config(
     backend_id: str | None,
     reasoning_options: dict[str, Any] | None,
 ) -> tuple[RoleConfig, bool, str | None]:
-    """Config effective d'une proposition pour un modèle choisi.
+    """Effective config of a proposal for a chosen model.
 
-    Le modèle et le backend sont substitués **en mémoire** ; les leviers sont
-    filtrés par `proposal_reasoning` puis complétés par les défauts publiés
-    (`resolve_effective_reasoning`). Le transport de sortie structurée reste
-    celui du rôle de base : `supports_structured_output` est une information de
-    catalogue, jamais un filtre — un modèle qui ne peut pas servir le transport
-    échoue **pour son propre appel** et l'appelant le rapporte.
+    The model and the backend are substituted **in memory**; the levers are
+    filtered by `proposal_reasoning` then completed by the published defaults
+    (`resolve_effective_reasoning`). The structured output transport remains
+    that of the base role: `supports_structured_output` is catalogue
+    information, never a filter - a model that cannot serve the transport
+    fails **for its own call** and the caller reports it.
     """
     thinking, effort, budget, fallback, note, allow_escalation = proposal_reasoning(
         reasoning_options, base

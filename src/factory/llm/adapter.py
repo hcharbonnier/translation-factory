@@ -1,9 +1,9 @@
-"""Adaptation des réponses LLM : normalisation pour les modèles de raisonnement.
+"""Adaptation of LLM responses: normalization for reasoning models.
 
-Certains modèles de raisonnement (backend dev/test) placent le JSON dans le champ
-`reasoning` et laissent `content` vide, surtout en mode `response_format: json_object`.
-L'adaptateur normalise le message et extrait le JSON de manière robuste, derrière une
-interface unique (invariant : le code métier ne dépend pas du fournisseur).
+Some reasoning models (dev/test backend) place the JSON in the
+`reasoning` field and leave `content` empty, especially in `response_format: json_object`
+mode. The adapter normalizes the message and extracts the JSON robustly, behind a
+single interface (invariant: the business code does not depend on the provider).
 """
 
 from __future__ import annotations
@@ -13,13 +13,13 @@ from typing import Any
 
 
 class NoJsonError(ValueError):
-    """Aucun objet JSON valide trouvé dans la réponse."""
+    """No valid JSON object found in the response."""
 
 
 def normalize_message(message: dict[str, Any]) -> str:
-    """Extrait le contenu d'un message assistant, en gérant les modèles de raisonnement.
+    """Extract the content of an assistant message, handling reasoning models.
 
-    Privilégie `content` ; si vide, retombe sur `reasoning` / `reasoning_content`.
+    Prefers `content`; if empty, falls back to `reasoning` / `reasoning_content`.
     """
     content = message.get("content")
     if isinstance(content, str) and content.strip():
@@ -32,16 +32,16 @@ def normalize_message(message: dict[str, Any]) -> str:
 
 
 def message_content(message: dict[str, Any]) -> str:
-    """Contenu exploitable d'un message assistant, voies sync et batch confondues.
+    """Usable content of an assistant message, sync and batch paths combined.
 
-    Sortie structurée par function calling : l'instance valide revient dans
-    `tool_calls[*].function.arguments` (dict ou chaîne). Un tool call malformé
-    (`"function": null`, `arguments` absent ou non exploitable, entrée non objet —
-    réponses tronquées) ne lève jamais d'exception : il est ignoré et l'extraction
-    retombe sur les tool calls suivants puis sur `content`/`reasoning`
-    (`normalize_message`) ; sans rien d'exploitable, chaîne vide — l'appelant
-    normalise la réponse vide en erreur journalisée et retentée. Un seul
-    extracteur partagé : les deux voies d'appel ne peuvent pas diverger (invariant 9).
+    Structured output via function calling: the valid instance comes back in
+    `tool_calls[*].function.arguments` (dict or string). A malformed tool call
+    (`"function": null`, `arguments` absent or unusable, non-object entry -
+    truncated responses) never raises an exception: it is ignored and extraction
+    falls back to the following tool calls then to `content`/`reasoning`
+    (`normalize_message`); with nothing usable, an empty string - the caller
+    normalizes the empty response into a journaled and retried error. A single
+    shared extractor: the two call paths cannot diverge (invariant 9).
     """
     tool_calls = message.get("tool_calls") or []
     if isinstance(tool_calls, list):
@@ -53,15 +53,15 @@ def message_content(message: dict[str, Any]) -> str:
 
 
 def message_candidates(message: dict[str, Any]) -> list[str]:
-    """Contenus textuels candidats d'un message assistant, du plus fiable au moins fiable.
+    """Candidate textual contents of an assistant message, from most reliable to least reliable.
 
-    Un message peut porter la même information à plusieurs endroits : arguments
-    du *tool call* (transport `tools`), `content` (transport `response_format`),
-    `reasoning` / `reasoning_content` (certains modèles y logent le JSON et
-    laissent `content` vide). Le structured output essaie chaque candidat jusqu'à
-    ce qu'un seul soit conforme au schéma : une sortie tronquée dans le champ
-    principal ne doit pas faire échouer l'appel quand un autre champ porte la
-    réponse complète.
+    A message can carry the same information in several places: arguments
+    of the *tool call* (`tools` transport), `content` (`response_format` transport),
+    `reasoning` / `reasoning_content` (some models store the JSON there and
+    leave `content` empty). Structured output tries each candidate until
+    only one conforms to the schema: a truncated output in the main field
+    must not fail the call when another field carries the
+    complete response.
     """
     candidates: list[str] = []
     tool_calls = message.get("tool_calls") or []
@@ -81,11 +81,11 @@ def message_candidates(message: dict[str, Any]) -> list[str]:
 
 
 def _tool_arguments(call: Any) -> str | None:
-    """Arguments JSON d'un tool call ; `None` si l'entrée est malformée ou vide.
+    """JSON arguments of a tool call; `None` if the entry is malformed or empty.
 
-    Tolère `"function": null`, un `function` sans `arguments`, un `arguments`
-    non exploitable ou un `call` qui n'est pas un objet JSON — dégradation sûre,
-    jamais d'exception (les appels échoués doivent rester journalisables).
+    Tolerates `"function": null`, a `function` without `arguments`, an `arguments`
+    that is unusable or a `call` that is not a JSON object - safe degradation,
+    never an exception (failed calls must remain journalable).
     """
     if not isinstance(call, dict):
         return None
@@ -101,13 +101,13 @@ def _tool_arguments(call: Any) -> str | None:
 
 
 def select_json_content(candidates: list[str]) -> str:
-    """Premier candidat qui porte un objet JSON exploitable ; sinon le premier non vide.
+    """First candidate that carries a usable JSON object; otherwise the first non-empty.
 
-    Règle partagée par la voie synchrone et la voie batch (symétrie, invariant 9) :
-    pour une sortie structurée, on ne retient pas le premier champ *présent* mais
-    le premier champ *exploitable*. Une sortie tronquée dans le champ principal
-    (arguments de *tool call* coupés, `content` sans objet complet) ne fait donc
-    pas échouer l'appel quand un autre champ porte la réponse complète.
+    Rule shared by the synchronous and the batch path (symmetry, invariant 9):
+    for a structured output, we keep not the first *present* field but
+    the first *usable* field. A truncated output in the main field
+    (cut *tool call* arguments, `content` without a complete object) therefore does
+    not fail the call when another field carries the complete response.
     """
     for candidate in candidates:
         try:
@@ -119,7 +119,7 @@ def select_json_content(candidates: list[str]) -> str:
 
 
 def extract_json(text: str) -> Any:
-    """Extrait le premier objet JSON d'une chaîne (tolère du texte de raisonnement autour)."""
+    """Extract the first JSON object of a string (tolerates reasoning text around it)."""
     stripped = text.strip()
     try:
         return json.loads(stripped)
@@ -138,7 +138,7 @@ def extract_json(text: str) -> Any:
 
 
 def _first_balanced_object(text: str, start: int) -> str | None:
-    """Retourne le premier objet JSON équilibré commençant à `start`, sinon `None`."""
+    """Return the first balanced JSON object starting at `start`, otherwise `None`."""
     depth = 0
     in_str = False
     escape = False

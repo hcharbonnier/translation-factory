@@ -1,10 +1,10 @@
-"""Relations entre œuvres d'une même série littéraire (WorkRelation).
+"""Relations between works of the same literary series (WorkRelation).
 
-À l'import, une œuvre déclare sa relation à une œuvre existante :
-`sequel` (suite directe), `same_universe` (même univers, pas une suite) ou
-`prequel`. La relation pilote le profil d'héritage de la bible et des résumés
-(`factory.bible.inherit`) : continuité du lexique, résumé de l'œuvre précédente
-dans le contexte de traduction.
+At import, a work declares its relation to an existing work:
+`sequel` (direct continuation), `same_universe` (same universe, not a sequel) or
+`prequel`. The relation drives the bible and summary inheritance profile
+(`factory.bible.inherit`): continuity of the lexicon, summary of the previous work
+in the translation context.
 """
 
 from __future__ import annotations
@@ -20,16 +20,16 @@ class RelationKind(StrEnum):
     PREQUEL = "prequel"
 
 
-#: Relations dont la chaîne ordonne une série (tome 1 → tome 2 → …).
+#: Relations whose chain orders a series (volume 1 -> volume 2 -> ...).
 SEQUENCE_KINDS: frozenset[RelationKind] = frozenset({RelationKind.SEQUEL, RelationKind.PREQUEL})
 
 
 class WorkRelation(BaseModel):
-    """Lien déclaré par `work_id` vers `related_work_id` (append-only).
+    """Link declared by `work_id` toward `related_work_id` (append-only).
 
-    Contraintes applicatives (pas de contrainte DB) : jamais d'auto-lien,
-    acyclicité des `sequel` (un seul prédécesseur `sequel` par œuvre),
-    les deux œuvres existent et partagent la même langue cible.
+    Application constraints (no DB constraint): never a self-link,
+    acyclicity of `sequel` (a single `sequel` predecessor per work),
+    both works exist and share the same target language.
     """
 
     id: int | None = None

@@ -1,22 +1,22 @@
-"""Catalogue de modèles : listing fournisseur, cache, saisie manuelle (D-M6).
+"""Model catalog: provider listing, cache, manual entry (D-M6).
 
-Trois sources pour l'écran « Modèles » (plan §5.1) :
+Three sources for the "Models" screen (plan section 5.1):
 
-1. **le listing du fournisseur** — `GET {base_url}/models` (API OpenAI
-   compatible) : ce que le backend expose réellement ;
-2. **les métadonnées du registre** (LiteLLM / `models.dev`) — enrichies au
-   jalon SDK (M5) : contexte, coûts, paramètres de thinking publiés ;
-3. **la saisie libre** (`source="manual"`) : un identifiant hors catalogue est
-   utilisable immédiatement, métadonnées inconnues tolérées (§7.2).
+1. **the provider listing** - `GET {base_url}/models` (OpenAI-compatible
+   API): what the backend actually exposes;
+2. **the registry metadata** (LiteLLM / `models.dev`) - enriched at the
+   SDK milestone (M5): context, costs, published thinking parameters;
+3. **free entry** (`source="manual"`): an off-catalog identifier is
+   usable immediately, unknown metadata tolerated (section 7.2).
 
-Croisement `models.dev` (§14.1-4) : ses entrées portent les options de thinking
-dans la forme exacte `reasoning_options` (D-M16) — c'est la source des valeurs
-publiées ; le listing fournisseur complète quand il publie lui-même ses
-paramètres (`supported_parameters`, OpenRouter). L'enrichissement est
-**best-effort** : une source absente ne bloque jamais un listing ni une saisie.
+Cross-reference with `models.dev` (section 14.1-4): its entries carry the thinking
+options in the exact `reasoning_options` form (D-M16) - it is the source of the
+published values; the provider listing completes when it publishes its own
+parameters (`supported_parameters`, OpenRouter). Enrichment is
+**best-effort**: an absent source never blocks a listing or an entry.
 
-Ce module ne touche jamais au secret : la clé est résolue depuis la base par
-`llm.secrets` et n'apparaît dans aucune requête journalisée.
+This module never touches the secret: the key is resolved from the database by
+`llm.secrets` and appears in no journaled request.
 """
 
 from __future__ import annotations
@@ -32,12 +32,12 @@ from factory.db.orm import LlmBackend
 
 
 class CatalogError(RuntimeError):
-    """Listing fournisseur injoignable ou illisible."""
+    """Provider listing unreachable or unreadable."""
 
 
 @dataclass(frozen=True)
 class BackendHealth:
-    """Joignabilité d'un backend (sonde HTTP) : jamais de secret ni de corps."""
+    """Reachability of a backend (HTTP probe): never a secret or a body."""
 
     backend_id: str
     name: str
@@ -48,7 +48,7 @@ class BackendHealth:
 
 
 def _short_error(exc: BaseException) -> str:
-    """Type et message courts ; toute URL (donc tout credential d'URL) est masquée."""
+    """Short type and message; any URL (hence any URL credential) is masked."""
     message = " ".join(str(exc).split())
     message = re.sub(r"\w[\w+.-]*://\S+", "<url>", message)
     return f"{type(exc).__name__}: {message}"[:200] if message else type(exc).__name__
@@ -60,11 +60,11 @@ async def probe_backend(
     timeout_s: float = 3.0,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> BackendHealth:
-    """Sonde l'API d'un backend : toute réponse HTTP prouve la joignabilité.
+    """Probe a backend's API: any HTTP response proves reachability.
 
-    On n'appelle ni le listing ni un modèle (et on n'envoie aucun secret) :
-    une réponse 401/403/404/405 suffit. Seuls DNS/TCP/TLS/timeout/transport
-    sont « hors service ». Le corps de la réponse n'est jamais lu ni renvoyé.
+    We call neither the listing nor a model (and send no secret):
+    a 401/403/404/405 response is enough. Only DNS/TCP/TLS/timeout/transport
+    are "out of service". The response body is never read nor returned.
     """
     url = (backend.base_url or "").rstrip("/")
     if not url:
@@ -85,7 +85,7 @@ async def probe_backend(
             client.stream("GET", url) as response,
         ):
             status_code = response.status_code
-    except Exception as exc:  # noqa: BLE001 - l'échec est rapporté sans secret
+    except Exception as exc:  # noqa: BLE001 - the failure is reported without secret
         latency_ms = int((time.perf_counter() - started) * 1000)
         return BackendHealth(
             backend_id=backend.id,
@@ -104,23 +104,23 @@ async def probe_backend(
     )
 
 
-#: Registre communautaire de métadonnées (`models.dev`) — croisement des
-#: options de thinking publiées (§14.1-4) et des prix, pour les modèles que la
-#: carte du SDK ne couvre pas. Cache processus, TTL 24 h (§14.1-6) ; best-effort :
-#: injoignable → `{}`, jamais un échec de listing ou de saisie.
+#: Community metadata registry (`models.dev`) - cross-reference of the
+#: published thinking options (section 14.1-4) and prices, for the models the
+#: SDK map does not cover. Process cache, 24 h TTL (section 14.1-6); best-effort:
+#: unreachable -> `{}`, never a listing or entry failure.
 _MODELS_DEV_URL = "https://models.dev/api.json"
 _MODELS_DEV_TTL_S = 24 * 3600
 _models_dev_cache: tuple[float, dict[str, Any]] | None = None
 
 
 def model_card(model_name: str) -> dict[str, Any] | None:
-    """Carte du modèle dans le registre du SDK (contexte, coûts) — lecture seule.
+    """Model card in the SDK registry (context, costs) - read-only.
 
-    D-M6 : les métadonnées viennent du registre LiteLLM (`model_cost`) ; hors
-    carte (local, récent…) : `None` et le coût est compté à 0 $ (D-M22). Repli
-    sur le nom sans préfixe fournisseur (`google/gemini-2.5-pro` →
-    `gemini-2.5-pro`) : les identifiants OpenRouter portent un préfixe que la
-    carte ne connaît pas, sans changer le modèle qu'elle décrit.
+    D-M6: the metadata comes from the LiteLLM registry (`model_cost`); off the
+    map (local, recent...): `None` and the cost is counted at 0 $ (D-M22). Fallback
+    on the name without provider prefix (`google/gemini-2.5-pro` ->
+    `gemini-2.5-pro`): OpenRouter identifiers carry a prefix the
+    map does not know, without changing the model it describes.
     """
     from factory.llm.client import sdk_model_card
 
@@ -131,12 +131,12 @@ def model_card(model_name: str) -> dict[str, Any] | None:
     return sdk_model_card(base) if base else None
 
 
-#: Métadonnées **publiées** d'une entrée de listing fournisseur — ce que le
-#: backend expose réellement (OpenRouter publie beaucoup, un listing OpenAI
-#: classique seulement les identifiants). Ce sous-ensemble est conservé dans
-#: `llm_models.raw` (provenance, invariant 9) et alimente l'affichage.
+#: **Published** metadata of a provider listing entry - what the
+#: backend actually exposes (OpenRouter publishes a lot, a classic OpenAI
+#: listing only the identifiers). This subset is kept in
+#: `llm_models.raw` (provenance, invariant 9) and feeds the display.
 def listing_details(item: dict[str, Any]) -> dict[str, Any]:
-    """Extrait les métadonnées publiées d'une entrée de listing (best effort)."""
+    """Extract the published metadata of a listing entry (best effort)."""
     details: dict[str, Any] = {}
     if isinstance(item.get("context_length"), int):
         details["context_length"] = item["context_length"]
@@ -151,9 +151,9 @@ def listing_details(item: dict[str, Any]) -> dict[str, Any]:
     top = item.get("top_provider")
     if isinstance(top, dict) and isinstance(top.get("max_completion_tokens"), int):
         details["max_completion_tokens"] = top["max_completion_tokens"]
-    # OpenRouter publie `reasoning.mandatory` : le raisonnement ne peut pas y
-    # etre desactive. `can_disable`/`disable` sont acceptes comme variantes et
-    # conserves seulement s'ils refusent la desactivation.
+    # OpenRouter publishes `reasoning.mandatory`: reasoning cannot be
+    # disabled there. `can_disable`/`disable` are accepted as variants and
+    # kept only if they refuse disabling.
     flags = _reasoning_risk_flags(item.get("reasoning"))
     if flags:
         details["reasoning"] = flags
@@ -161,13 +161,13 @@ def listing_details(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _reasoning_risk_flags(reasoning: Any) -> dict[str, Any]:
-    """Drapeaux de listing qui interdisent de borner le raisonnement.
+    """Listing flags that forbid bounding reasoning.
 
-    Seuls les drapeaux **risquants** sont conserves (raisonnement impose ou
-    desactivation refusee), pour eviter tout faux `compatible` : `mandatory`
-    est lu par verite (bool, 1, chaine non vide), `can_disable`/`disable` ne
-    comptent que s'ils valent explicitement `false`. Les champs absents ou
-    contradictoires ne peuvent donc jamais retirer un risque publie.
+    Only the **risky** flags are kept (imposed reasoning or
+    refused disabling), to avoid any false `compatible`: `mandatory`
+    is read by truth (bool, 1, non-empty string), `can_disable`/`disable` only
+    count if they explicitly equal `false`. Absent or
+    contradictory fields therefore can never remove a published risk.
     """
     if not isinstance(reasoning, dict):
         return {}
@@ -182,14 +182,14 @@ def _reasoning_risk_flags(reasoning: Any) -> dict[str, Any]:
 
 
 def derive_reasoning_options(details: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Profil de thinking publié (D-M16) déduit des paramètres du listing.
+    """Published thinking profile (D-M16) derived from the listing parameters.
 
-    `reasoning_effort` publié → profil `effort` (valeurs non énumérées par le
-    listing : la saisie reste envoyée telle quelle, §7.2) ; `reasoning` /
-    `thinking` publiés → profil `toggle` (pensée on/off) ; sinon `None` —
-    métadonnées inconnues, tolérées. Un raisonnement **imposé** ou une
-    désactivation refusée (`reasoning.mandatory`, `can_disable: false`,
-    `disable: false`) est conservé dans le profil : la garde le marque
+    `reasoning_effort` published -> `effort` profile (values not enumerated by the
+    listing: the entry stays sent as is, section 7.2); `reasoning` /
+    `thinking` published -> `toggle` profile (thinking on/off); otherwise `None` -
+    unknown metadata, tolerated. **Imposed** reasoning or a
+    refused disabling (`reasoning.mandatory`, `can_disable: false`,
+    `disable: false`) is kept in the profile: the guard marks it
     incompatible.
     """
     details = details or {}
@@ -205,19 +205,19 @@ def derive_reasoning_options(details: dict[str, Any] | None) -> dict[str, Any] |
 
 
 def derive_structured_output(details: dict[str, Any] | None) -> bool | None:
-    """Sortie structurée publiée : `True` si le listing la propose, sinon inconnu."""
+    """Published structured output: `True` if the listing offers it, otherwise unknown."""
     params = (details or {}).get("supported_parameters") or []
     return True if "structured_outputs" in params or "response_format" in params else None
 
 
-#: `models.dev` publie la **liste** des profils supportés par un modèle ; la
-#: colonne `reasoning_options` n'en porte qu'un seul (D-M16) : on garde le plus
-#: expressif — effort (leviers + escalade, D-M20) puis budget puis toggle.
+#: `models.dev` publishes the **list** of profiles supported by a model; the
+#: `reasoning_options` column carries only one of them (D-M16): we keep the most
+#: expressive - effort (levers + escalation, D-M20) then budget then toggle.
 _DEV_PROFILE_PRIORITY: tuple[str, ...] = ("effort", "budget_tokens", "toggle")
 
 
 def dev_reasoning_options(dev: dict[str, Any]) -> dict[str, Any] | None:
-    """Profil `reasoning_options` depuis une entrée `models.dev` (valeurs incluses)."""
+    """`reasoning_options` profile from a `models.dev` entry (values included)."""
     published = dev.get("reasoning_options")
     if not isinstance(published, list):
         return None
@@ -237,10 +237,10 @@ def _dict_at(container: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 def effort_levels(sdk: dict[str, Any] | None) -> list[str]:
-    """Paliers d'effort que le SDK connaît pour le modèle (carte `model_cost`).
+    """Effort tiers the SDK knows for the model (`model_cost` map).
 
-    `reasoning_effort_levels` est la liste exacte des valeurs acceptées par le
-    SDK : c'est elle qui alimente le choix à l'écran (D-M16). Vide = inconnu.
+    `reasoning_effort_levels` is the exact list of values accepted by the
+    SDK: it is what feeds the on-screen choice (D-M16). Empty = unknown.
     """
     values = (sdk or {}).get("reasoning_effort_levels")
     if not isinstance(values, list):
@@ -251,12 +251,12 @@ def effort_levels(sdk: dict[str, Any] | None) -> list[str]:
 def apply_effort_values(
     reasoning_options: dict[str, Any] | None, levels: list[str]
 ) -> dict[str, Any] | None:
-    """Publie les valeurs d'effort **connues du SDK** dans le profil (D-M16).
+    """Publish the effort values **known to the SDK** into the profile (D-M16).
 
-    Quand le SDK connaît les paliers, ils deviennent la liste de valeurs du
-    profil `effort` (choix possibles à l'écran + domaine validé) ; un profil
-    `toggle` / `budget_tokens` est laissé tel quel — ces modèles n'ont pas de
-    palier d'effort. Sans palier connu, le profil reste inchangé.
+    When the SDK knows the tiers, they become the value list of the
+    `effort` profile (possible choices on screen + validated domain); a
+    `toggle` / `budget_tokens` profile is left as is - these models have no
+    effort tier. Without a known tier, the profile stays unchanged.
     """
     if not levels:
         return reasoning_options
@@ -270,7 +270,7 @@ def apply_effort_values(
 
 
 def sdk_structured_support(sdk: dict[str, Any] | None) -> bool | None:
-    """Sortie structurée : `True` si le SDK la sait supportée, sinon inconnu."""
+    """Structured output: `True` if the SDK knows it is supported, otherwise unknown."""
     if sdk and (sdk.get("supports_response_schema") or sdk.get("supports_native_structured_output")):
         return True
     return None
@@ -279,11 +279,11 @@ def sdk_structured_support(sdk: dict[str, Any] | None) -> bool | None:
 def models_dev_card(
     data: dict[str, Any], model_name: str, *, bucket: str | None = None
 ) -> dict[str, Any] | None:
-    """Entrée `models.dev` d'un modèle — bucket provider en tête, sinon balayage.
+    """`models.dev` entry of a model - provider bucket first, otherwise scan.
 
-    `models.dev` indexe par bucket fournisseur (`{bucket: {models: {id: …}}}`) ;
-    un même identifiant peut exister dans plusieurs buckets (prix différents) :
-    le bucket du backend (`provider_of`) est préféré, le reste sert de repli.
+    `models.dev` indexes by provider bucket (`{bucket: {models: {id: ...}}}`);
+    the same identifier can exist in several buckets (different prices):
+    the backend's bucket (`provider_of`) is preferred, the rest serves as fallback.
     """
     names = [name for name in ([bucket] if bucket else []) if name in data]
     names.extend(name for name in sorted(data) if name != bucket)
@@ -297,10 +297,10 @@ def models_dev_card(
 
 
 async def fetch_models_dev(*, timeout_s: float = 15.0) -> dict[str, Any]:
-    """Charge `models.dev` (cache processus, TTL 24 h) — `{}` si injoignable.
+    """Load `models.dev` (process cache, 24 h TTL) - `{}` if unreachable.
 
-    Registre optionnel (§14.1-4) : enrichir ne doit jamais bloquer un refresh
-    ni une saisie ; un échec est silencieux et mémorisé pour le TTL.
+    Optional registry (section 14.1-4): enriching must never block a refresh
+    or an entry; a failure is silent and remembered for the TTL.
     """
     global _models_dev_cache
     now = time.time()
@@ -311,7 +311,7 @@ async def fetch_models_dev(*, timeout_s: float = 15.0) -> dict[str, Any]:
             response = await client.get(_MODELS_DEV_URL)
             response.raise_for_status()
             payload = response.json()
-    except Exception:  # noqa: BLE001 — registre optionnel, jamais bloquant
+    except Exception:  # noqa: BLE001 - optional registry, never blocking
         return _models_dev_cache[1] if _models_dev_cache is not None else {}
     data = payload if isinstance(payload, dict) else {}
     _models_dev_cache = (now, data)
@@ -324,13 +324,13 @@ def enrich_fields(
     dev: dict[str, Any] | None,
     sdk: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Colonnes de `llm_models` dérivées des métadonnées publiées (best effort).
+    """`llm_models` columns derived from the published metadata (best effort).
 
-    Priorité : `models.dev` (profils complets avec valeurs, prix, contexte) puis
-    listing fournisseur (paramètres publiés) ; les **valeurs d'effort** connues
-    du SDK (`reasoning_effort_levels`, D-M16) priment sur toute autre source —
-    c'est la liste exacte des paliers qu'il acceptera. Ce qui n'est pas publié
-    reste `None` — jamais deviné. `raw` conserve les sources telles quelles
+    Priority: `models.dev` (complete profiles with values, prices, context) then
+    provider listing (published parameters); the **effort values** known
+    to the SDK (`reasoning_effort_levels`, D-M16) take precedence over any other source -
+    it is the exact list of tiers it will accept. What is not published
+    stays `None` - never guessed. `raw` keeps the sources as is
     (provenance, invariant 9).
     """
     listing = details or {}
@@ -367,12 +367,12 @@ def enrich_fields(
 
 
 def published_card(raw: Any) -> dict[str, Any] | None:
-    """Carte d'information depuis `llm_models.raw` (métadonnées publiées).
+    """Information card from `llm_models.raw` (published metadata).
 
-    Même forme que `sdk_card` — y compris ses clés `*_per_mtok` historiques qui
-    portent en fait une valeur **par token** (l'UI multiplie par 10^6). Prix
-    affiché ≠ coût compté : le budget reste sur la carte du SDK (D-M22), c'est
-    de l'information, pas de la facturation.
+    Same shape as `sdk_card` - including its historical `*_per_mtok` keys that
+    actually carry a value **per token** (the UI multiplies by 10^6). Displayed
+    price != counted cost: the budget stays on the SDK map (D-M22), it is
+    information, not billing.
     """
     if not isinstance(raw, dict):
         return None
@@ -405,7 +405,7 @@ def published_card(raw: Any) -> dict[str, Any] | None:
 
 
 def provider_of(base_url: str) -> str:
-    """Déduit la clé provider du registre LiteLLM depuis l'adresse (§8.1)."""
+    """Infer the LiteLLM registry provider key from the address (section 8.1)."""
     url = base_url.lower()
     if "openrouter.ai" in url:
         return "openrouter"
@@ -425,12 +425,12 @@ def provider_of(base_url: str) -> str:
 async def fetch_provider_models(
     backend: LlmBackend, *, api_key: str | None = None, timeout_s: float = 30.0
 ) -> dict[str, Any]:
-    """Interroge le listing de modèles du backend → `{models, details, latency_ms}`.
+    """Query the backend's model listing -> `{models, details, latency_ms}`.
 
-    `GET {base_url}/models` (format OpenAI) ; les identifiants sont renvoyés
-    tels quels (jamais de normalisation — l'id fournisseur est la vérité).
-    `details` regroupe les métadonnées **publiées** par modèle (contexte,
-    paramètres, prix) quand le listing en porte — vide sinon, sans erreur.
+    `GET {base_url}/models` (OpenAI format); the identifiers are returned
+    as is (never normalized - the provider id is the truth).
+    `details` groups the **published** metadata per model (context,
+    parameters, prices) when the listing carries it - empty otherwise, without error.
     """
     url = backend.base_url.rstrip("/") + "/models"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
@@ -440,7 +440,7 @@ async def fetch_provider_models(
             response = await client.get(url, headers=headers)
             response.raise_for_status()
             payload = response.json()
-    except Exception as exc:  # noqa: BLE001 — l'erreur est reportée telle quelle (D-M11 : sans secret)
+    except Exception as exc:  # noqa: BLE001 - the error is reported as is (D-M11: without secret)
         raise CatalogError(f"listing injoignable ({type(exc).__name__}: {exc})") from exc
     latency_ms = int((time.perf_counter() - started) * 1000)
     items = payload.get("data") if isinstance(payload, dict) else payload

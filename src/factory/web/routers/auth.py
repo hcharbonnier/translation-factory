@@ -1,4 +1,4 @@
-"""Webui : authentification (login, logout, moi, changement de mot de passe)."""
+"""Webui: authentication (login, logout, me, password change)."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _cookie_secure(request: Request) -> bool:
 async def _open_session(
     session: AsyncSession, request: Request, response: Response, user: UserRow
 ) -> tuple[str, str]:
-    """Crée une session serveur révocable et pose les cookies (D-W2)."""
+    """Create a revocable server session and set the cookies (D-W2)."""
     token = new_token()
     csrf = new_token()
     ttl = _session_ttl(request)
@@ -144,10 +144,10 @@ async def set_theme(
     auth: Annotated[AuthContext, Depends(get_auth)],
     session: DbSession,
 ) -> UserOut:
-    """Préférence de thème du compte (W6) : suit l'utilisateur, quel que soit le navigateur.
+    """Account theme preference (W6): follows the user, whatever the browser.
 
-    `theme=None` rend le compte au suivi navigateur (`localStorage` puis
-    `prefers-color-scheme`). La webui miroire la valeur dans `localStorage`.
+    `theme=None` returns the account to browser tracking (`localStorage` then
+    `prefers-color-scheme`). The webui mirrors the value in `localStorage`.
     """
     auth.user.theme = payload.theme
     audit.record(
@@ -167,7 +167,7 @@ async def my_sessions(
     auth: Annotated[AuthContext, Depends(get_auth)],
     session: DbSession,
 ) -> list[SessionOut]:
-    """Sessions personnelles (W6.5) : les siennes, avec révocation possible."""
+    """Personal sessions (W6.5): one's own, with possible revocation."""
     rows = (
         (
             await session.execute(
@@ -198,7 +198,7 @@ async def revoke_my_session(
     auth: Annotated[AuthContext, Depends(get_auth)],
     session: DbSession,
 ) -> dict[str, bool]:
-    """Révoque une de ses propres sessions (jamais celles d'un autre compte)."""
+    """Revoke one of one's own sessions (never those of another account)."""
     row = await session.get(UserSessionRow, session_id)
     if row is None or row.user_id != auth.user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="session introuvable")
@@ -236,8 +236,8 @@ async def change_password(
         )
     auth.user.password_hash = hash_password(payload.new_password)
     auth.user.must_change_password = False
-    # Rotation complète des sessions (y compris la courante) : toute session
-    # ouverte avant le changement de mot de passe est révoquée (D-W2).
+    # Full rotation of sessions (including the current one): any session
+    # opened before the password change is revoked (D-W2).
     await session.execute(delete(UserSessionRow).where(UserSessionRow.user_id == auth.user.id))
     await _open_session(session, request, response, auth.user)
     audit.record(

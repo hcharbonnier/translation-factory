@@ -1,1 +1,1 @@
-"""Orchestration Temporal (M3) : workflows durables, idempotence, reprise."""
+"""Temporal orchestration (M3): durable workflows, idempotency, resume."""

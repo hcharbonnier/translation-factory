@@ -1,1 +1,1 @@
-"""Passerelle LLM : rôles, gateway, adapter, budget."""
+"""LLM gateway: roles, gateway, adapter, budget."""

@@ -1,16 +1,16 @@
-"""Assistant synonymes (webui W3) : appels LLM **tracés**, rôle `analyst` (invariant 3).
+"""Synonyms assistant (webui W3): **traced** LLM calls, role `analyst` (invariant 3).
 
-Jamais un service externe muet : chaque appel passe par la passerelle (journal
-`llm_calls`, coût, latence, version de prompt et de bible). La clé d'idempotence
-— IDs, versions et hash de contenu du contexte (même convention que le map du
-pré-passe avec `chapter_hash`) — sert de cache court : un même clic répété ne
-relance pas le modèle (plan §9).
+Never a silent external service: each call goes through the gateway (log
+`llm_calls`, cost, latency, prompt and bible version). The idempotency key
+- IDs, versions and content hash of the context (same convention as the pre-pass
+map with `chapter_hash`) - serves as a short cache: the same repeated click does not
+re-run the model (plan section 9).
 
-La variante multi-modèles (`suggest_synonyms_multi`) interroge **chaque modèle
-actif sur un backend disponible**, quel que soit son rôle assigné : une
-passerelle par modèle, une clé d'idempotence par `spec` effectif (backend +
-modèle + leviers), et une isolation d'échec par modèle. Les propositions restent
-éphémères : aucune décision de bible n'est écrite.
+The multi-model variant (`suggest_synonyms_multi`) queries **each model
+active on an available backend**, whatever its assigned role: one
+gateway per model, one idempotency key per effective `spec` (backend +
+model + levers), and failure isolation per model. The proposals remain
+ephemeral: no bible decision is written.
 """
 
 from __future__ import annotations
@@ -36,12 +36,12 @@ from factory.orchestration.errors import JobCanceled
 SYNONYMS_PROMPT_FILE = "synonyms.md"
 SYNONYMS_ROLE = "analyst"
 
-#: Longueur maximale de `llm_calls.idempotency_key` (`String(128)`).
+#: Maximum length of `llm_calls.idempotency_key` (`String(128)`).
 IDEMPOTENCY_KEY_MAX = 128
 
 
 class SynonymCandidate(BaseModel):
-    """Variante proposée pour la forme cible, avec sa justification."""
+    """Variant proposed for the target form, with its justification."""
 
     form: str = Field(min_length=1, max_length=512)
     justification: str = Field(default="", max_length=2000)
@@ -53,10 +53,10 @@ class SynonymSuggestions(BaseModel):
 
 @dataclass(frozen=True)
 class SynonymModelTarget:
-    """Modèle actif sélectionné pour une proposition multi-modèles.
+    """Active model selected for a multi-model proposal.
 
-    `reasoning_options` est le profil publié du modèle (`llm_models`) : il borne
-    les leviers de raisonnement de l'appel, jamais le choix du modèle.
+    `reasoning_options` is the model's published profile (`llm_models`): it bounds
+    the reasoning levers of the call, never the model choice.
     """
 
     model_id: int
@@ -68,7 +68,7 @@ class SynonymModelTarget:
 
 @dataclass(frozen=True)
 class SynonymProposal:
-    """Résultat d'un modèle : candidats ou erreur isolée (jamais les deux)."""
+    """Result of one model: candidates or isolated error (never both)."""
 
     model_id: int
     model_name: str
@@ -96,17 +96,17 @@ def synonyms_idempotency_key(
     *,
     model_spec: str | None = None,
 ) -> str:
-    """Clé d'idempotence/cache : IDs + versions + hash de contenu (jamais le texte brut).
+    """Idempotency/cache key: IDs + versions + content hash (never the raw text).
 
-    L'empreinte de **contenu** du prompt (`prompt_text`) entre dans la clé : le
-    fichier peut être édité en place sous la même étiquette de version, une
-    réponse issue de l'ancien prompt n'est pas rejouée (invariant 6, §6.1).
+    The **content** fingerprint of the prompt (`prompt_text`) enters the key: the
+    file can be edited in place under the same version label, a
+    response from the old prompt is not replayed (invariant 6, section 6.1).
 
-    `model_spec` (multi-modèles) ajoute l'empreinte stable du modèle effectif
-    (backend + modèle + leviers) : sans elle, une clé partagée ferait lire la
-    réponse du premier modèle pour tous les suivants. L'empreinte est réduite à
-    16 hex ; si la clé dépassait `IDEMPOTENCY_KEY_MAX`, elle est compactée en un
-    digest du préimage (qui contient déjà l'empreinte du modèle).
+    `model_spec` (multi-model) adds the stable fingerprint of the effective model
+    (backend + model + levers): without it, a shared key would make the
+    response of the first model be read for all the following ones. The fingerprint is reduced to
+    16 hex; if the key exceeded `IDEMPOTENCY_KEY_MAX`, it is compacted into a
+    digest of the preimage (which already contains the model fingerprint).
     """
     digest = hashlib.sha256(context.encode("utf-8")).hexdigest()[:16]
     key = (
@@ -135,7 +135,7 @@ def synonyms_messages(
     context: str,
     system_prompt: str,
 ) -> list[dict[str, str]]:
-    """Messages de l'assistant synonymes (prompt fichier + payload JSON stable)."""
+    """Messages of the synonyms assistant (prompt file + stable JSON payload)."""
     user_payload = {
         "entity": {
             "id": entity_id,
@@ -173,7 +173,7 @@ async def suggest_synonyms(
     bible_version: int | None = None,
     model_spec: str | None = None,
 ) -> tuple[SynonymSuggestions, LlmCall]:
-    """Propose des variantes de la forme cible (rôle `analyst`, jamais `translator`)."""
+    """Propose variants of the target form (role `analyst`, never `translator`)."""
     system_prompt = load_synonyms_prompt(prompts_dir, prompt_version)
     messages = synonyms_messages(
         entity_id=entity_id,
@@ -207,12 +207,12 @@ async def suggest_synonyms(
 async def _latest_call(
     session: AsyncSession, key: str, *, after_id: int
 ) -> LlmCall | None:
-    """Dernière ligne `llm_calls` **créée par cet appel** (id > `after_id`).
+    """Last `llm_calls` line **created by this call** (id > `after_id`).
 
-    Le filtre d'id évite d'attribuer à un échec courant une ancienne ligne
-    d'erreur de la même clé (budget refusé avant tout journal). Best-effort :
-    l'échec LLM est déjà rapporté dans la proposition ; une panne de cette
-    lecture de provenance ne doit pas masquer le résultat.
+    The id filter avoids attributing to a current failure an old error
+    line of the same key (budget refused before any log). Best-effort:
+    the LLM failure is already reported in the proposal; a failure of this
+    provenance read must not mask the result.
     """
     try:
         return await session.scalar(
@@ -221,7 +221,7 @@ async def _latest_call(
             .order_by(LlmCall.id.desc())
             .limit(1)
         )
-    except Exception:  # noqa: BLE001 — provenance best-effort, jamais un second échec
+    except Exception:  # noqa: BLE001 - best-effort provenance, never a second failure
         return None
 
 
@@ -246,14 +246,14 @@ async def suggest_synonyms_multi(
     run_id: str,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> list[SynonymProposal]:
-    """Interroge chaque `(backend, modèle)` sélectionné, en isolant les échecs.
+    """Query each selected `(backend, model)`, isolating the failures.
 
-    Une **passerelle par modèle** (jamais de mutation d'une passerelle partagée
-    entre appels concurrents) reçoit la config effective du modèle choisi,
-    construite depuis la base `analyst` (modèle + backend + leviers compatibles).
-    La clé d'idempotence inclut le `spec` effectif : deux modèles ne partagent
-    jamais un cache. Un échec (budget, schéma, troncature, transport) devient une
-    proposition `error` pour ce seul modèle ; les autres résultats sont rendus.
+    One **gateway per model** (never a mutation of a shared gateway
+    between concurrent calls) receives the effective config of the chosen model,
+    built from the `analyst` DB (model + backend + compatible levers).
+    The idempotency key includes the effective `spec`: two models never share
+    a cache. A failure (budget, schema, truncation, transport) becomes an
+    `error` proposal for this model alone; the other results are returned.
     """
     system_prompt = load_synonyms_prompt(prompts_dir, prompt_version)
 
@@ -305,9 +305,9 @@ async def suggest_synonyms_multi(
                     bible_version=bible_version,
                     model_spec=cfg.spec,
                 )
-                # Frontière d'écriture : chaque modèle commite son appel avant
-                # que le suivant ne partage le verrou (SQLite) — la provenance
-                # d'un modèle réussi n'est jamais perdue par l'échec d'un autre.
+                # Write boundary: each model commits its call before
+                # the next one shares the lock (SQLite) - the provenance
+                # of a successful model is never lost by the failure of another.
                 await unit.commit()
                 return SynonymProposal(
                     model_id=target.model_id,
@@ -322,10 +322,10 @@ async def suggest_synonyms_multi(
                 )
             except JobCanceled:
                 raise
-            except Exception as exc:  # noqa: BLE001 — isolation par modèle
-                # La passerelle a déjà journalisé et commité sa ligne `error`
-                # (invariant 9) : l'échec est rapporté, jamais avalé. On récupère
-                # sa provenance (id, coût, latence) même en échec.
+            except Exception as exc:  # noqa: BLE001 - isolation per model
+                # The gateway has already logged and committed its `error` line
+                # (invariant 9): the failure is reported, never swallowed. We recover
+                # its provenance (id, cost, latency) even on failure.
                 failed = (
                     None
                     if key is None

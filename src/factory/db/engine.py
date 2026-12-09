@@ -1,4 +1,4 @@
-"""Engine asynchrone SQLAlchemy (psycopg en production, aiosqlite en tests)."""
+"""Asynchronous SQLAlchemy engine (psycopg in production, aiosqlite in tests)."""
 
 from __future__ import annotations
 
@@ -148,8 +148,8 @@ def make_engine(
         kwargs["connect_args"] = {"timeout": 30.0}
     engine = create_async_engine(resolved_url, **kwargs)
     if is_sqlite:
-        # WAL : les lecteurs (statuts, progression) ne bloquent plus la fin
-        # d'une transaction d'écriture ; le mode est persistant dans le fichier.
+        # WAL: readers (statuses, progress) no longer block the end
+        # of a write transaction; the mode is persistent in the file.
         @event.listens_for(engine.sync_engine, "connect")
         def _sqlite_pragmas(dbapi_connection: Any, _record: Any) -> None:
             cursor = dbapi_connection.cursor()
@@ -163,23 +163,23 @@ def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
-#: Colonnes ajoutées par les migrations Alembic, rejouées en dev SQLite
-#: (`create_all` ne modifie pas les tables déjà présentes : une base dev en
-#: retard casserait chaque requête, cf. incident `works.archived_at`).
-#: Une migration qui ajoute une colonne doit être rejouée ici —
-#: (table, colonne, DDL, correctifs de données) ; idempotent.
+#: Columns added by the Alembic migrations, replayed in SQLite dev
+#: (`create_all` does not alter already present tables: a lagging dev
+#: database would break every query, cf. `works.archived_at` incident).
+#: A migration that adds a column must be replayed here -
+#: (table, column, DDL, data fixes); idempotent.
 SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
-    # `0011` : la colonne est antérieure au mécanisme de rejeu (créé après
-    # l'incident `works.archived_at`) — une base dev SQLite créée avant
-    # `0011` (ex. `pilot.db`, cf. bascule D-J11 : `translate` → JobManager
-    # → « no such column: jobs.progress ») doit la rattraper comme les autres.
+    # `0011`: the column predates the replay mechanism (created after
+    # the `works.archived_at` incident) - a SQLite dev database created before
+    # `0011` (e.g. `pilot.db`, cf. D-J11 switch: `translate` -> JobManager
+    # -> "no such column: jobs.progress") must catch up like the others.
     ("jobs", "progress", "ALTER TABLE jobs ADD COLUMN progress JSON", ()),
     (
         "llm_models",
         "active",
         "ALTER TABLE llm_models ADD COLUMN active BOOLEAN NOT NULL DEFAULT 0",
-        # Meme contrat que la migration `0018` : seules les saisies manuelles
-        # etaient des choix explicites de l'admin.
+        # Same contract as migration `0018`: only manual entries
+        # were explicit admin choices.
         ("UPDATE llm_models SET active = 1 WHERE source = 'manual'",),
     ),
     (
@@ -212,17 +212,17 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE qa_results ADD COLUMN threshold_set VARCHAR(64)",
         (),
     ),
-    # `0024` (J4) : empreinte de prompt sur les traductions — colonne ajoutée
-    # sans rejeu déclaré, rattrapée ici (doctrine : toute colonne de migration
-    # figure dans les correctifs SQLite).
+    # `0024` (J4): prompt fingerprint on translations - column added
+    # without a declared replay, caught up here (doctrine: every migration
+    # column appears in the SQLite patches).
     (
         "translations",
         "prompt_fingerprint",
         "ALTER TABLE translations ADD COLUMN prompt_fingerprint VARCHAR(64)",
         (),
     ),
-    # `0025` (J5, pré-passe v2) : genre, homonymes, lien d'alias daté, faits
-    # bornés (la table `person_markers` est créée par `create_all`).
+    # `0025` (J5, pre-pass v2): gender, homonyms, dated alias link, bounded
+    # facts (the `person_markers` table is created by `create_all`).
     (
         "entities",
         "gender",
@@ -271,7 +271,7 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE character_facts ADD COLUMN camp VARCHAR(128)",
         (),
     ),
-    # `0026` (J6) : niveau d'appel dirigé (P9), rôle narratif du noyau (D-8).
+    # `0026` (J6): directed address level (P9), core narrative role (D-8).
     (
         "address_matrix",
         "niveau",
@@ -284,16 +284,16 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE entities ADD COLUMN role VARCHAR(16)",
         (),
     ),
-    # `0027` (F-9, T11) : temperature par role LLM, nullable sans backfill.
+    # `0027` (F-9, T11): temperature per LLM role, nullable without backfill.
     (
         "llm_roles",
         "temperature",
         "ALTER TABLE llm_roles ADD COLUMN temperature FLOAT",
         (),
     ),
-    # `0030` : thinking / effort / budget portes par le role. Backfill unique
-    # depuis le modele affecte (meme contrat que la migration), colonne par
-    # colonne pour rester valable si le rejeu est partiel.
+    # `0030`: thinking / effort / budget carried by the role. Single backfill
+    # from the assigned model (same contract as the migration), column by
+    # column to stay valid if the replay is partial.
     (
         "llm_roles",
         "thinking",
@@ -330,16 +330,16 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
             ") WHERE reasoning_budget IS NULL",
         ),
     ),
-    # `0031` : payloads de debug opt-in sur le journal LLM. Nullables, aucun
-    # backfill ; rejouees en dev SQLite comme les autres colonnes de migration.
+    # `0031`: opt-in debug payloads on the LLM log. Nullable, no
+    # backfill; replayed in SQLite dev like the other migration columns.
     ("llm_calls", "request_payload", "ALTER TABLE llm_calls ADD COLUMN request_payload JSON", ()),
     ("llm_calls", "response_payload", "ALTER TABLE llm_calls ADD COLUMN response_payload TEXT", ()),
     ("llm_calls", "request_bytes", "ALTER TABLE llm_calls ADD COLUMN request_bytes INTEGER", ()),
     ("llm_calls", "response_bytes", "ALTER TABLE llm_calls ADD COLUMN response_bytes INTEGER", ()),
     ("llm_calls", "thinking", "ALTER TABLE llm_calls ADD COLUMN thinking JSON", ()),
-    # `0032` : politique de traduction des noms propres, additive et nullable
-    # (NULL = `auto` sur les trois categories : aucune oeuvre existante ne
-    # change de comportement, aucun backfill).
+    # `0032`: proper-name translation policy, additive and nullable
+    # (NULL = `auto` on the three categories: no existing work
+    # changes behavior, no backfill).
     (
         "works",
         "translation_policy",
@@ -352,8 +352,8 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE works ADD COLUMN translation_policy_origin VARCHAR(64)",
         (),
     ),
-    # `0033` : provenance des appels (unite de travail et passe de juge).
-    # Nullables, aucun backfill ; rejouees en dev SQLite comme les autres.
+    # `0033`: call provenance (unit of work and judge pass).
+    # Nullable, no backfill; replayed in SQLite dev like the others.
     ("llm_calls", "job_id", "ALTER TABLE llm_calls ADD COLUMN job_id INTEGER", ()),
     ("llm_calls", "chapter_id", "ALTER TABLE llm_calls ADD COLUMN chapter_id VARCHAR(40)", ()),
     ("llm_calls", "window_id", "ALTER TABLE llm_calls ADD COLUMN window_id VARCHAR(64)", ()),
@@ -366,17 +366,17 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE llm_calls ADD COLUMN hard_window_reason VARCHAR(64)",
         (),
     ),
-    # `0034` : debit LLM par backend, nullable sans backfill (NULL herite du
-    # reglage global `llm_rate_limit_per_second`) ; rejouee en dev SQLite.
+    # `0034`: LLM rate per backend, nullable without backfill (NULL inherits the
+    # global setting `llm_rate_limit_per_second`); replayed in SQLite dev.
     (
         "llm_backends",
         "rate_limit_per_second",
         "ALTER TABLE llm_backends ADD COLUMN rate_limit_per_second FLOAT",
         (),
     ),
-    # `0035` : confirmation explicite de la politique de traduction, nullable
-    # sans backfill (les oeuvres existantes restent non confirmees) ; rejouee
-    # en dev SQLite comme les autres colonnes de migration.
+    # `0035`: explicit confirmation of the translation policy, nullable
+    # without backfill (existing works remain unconfirmed); replayed
+    # in SQLite dev like the other migration columns.
     (
         "works",
         "translation_policy_confirmed_at",
@@ -386,12 +386,12 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
 )
 
 
-#: Index ajoutes par les migrations Alembic, rejoues en dev SQLite (un
-#: `create_all` sur une table existante ne cree pas ses index : une base dev
-#: anterieure a la migration ne les recoit jamais). Une migration qui ajoute
-#: un index doit etre rejouee ici - (index, DDL) ; idempotent.
+#: Indexes added by the Alembic migrations, replayed in SQLite dev (a
+#: `create_all` on an existing table does not create its indexes: a dev database
+#: older than the migration never receives them). A migration that adds
+#: an index must be replayed here - (index, DDL); idempotent.
 SQLITE_INDEX_PATCHES: tuple[tuple[str, str], ...] = (
-    # `0029` (historique d'audit) : filtre par oeuvre + tri `round DESC, id`.
+    # `0029` (audit history): filter by work + sort `round DESC, id`.
     (
         "ix_audit_findings_work_round",
         "CREATE INDEX ix_audit_findings_work_round "
@@ -401,9 +401,9 @@ SQLITE_INDEX_PATCHES: tuple[tuple[str, str], ...] = (
 
 
 async def ensure_schema(engine: AsyncEngine) -> None:
-    """Crée le schéma s'il est absent (convenance dev SQLite).
+    """Create the schema if absent (SQLite dev convenience).
 
-    En production (PostgreSQL), le schéma est géré par Alembic (`alembic upgrade head`).
+    In production (PostgreSQL), the schema is managed by Alembic (`alembic upgrade head`).
     """
     if engine.url.get_backend_name() != "sqlite":
         return

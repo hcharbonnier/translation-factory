@@ -1,4 +1,4 @@
-"""Bus d'événements en processus pour la progression en direct (SSE, D-W1/D-W3)."""
+"""In-process event bus for live progress (SSE, D-W1/D-W3)."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ _HISTORY_LIMIT = 20
 
 
 class EventBus:
-    """Pub/sub par œuvre : les abonnés SSE reçoivent les événements de progression.
+    """Per-work pub/sub: SSE subscribers receive progress events.
 
-    Un petit historique est rejoué à l'abonnement : un client qui se connecte
-    juste après une transition (pause, fin d'étape) voit l'état récent.
+    A small history is replayed on subscription: a client connecting right after a
+    transition (pause, end of stage) sees the recent state.
     """
 
     def __init__(self) -> None:

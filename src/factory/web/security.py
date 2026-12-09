@@ -1,7 +1,7 @@
-"""Webui : couche sécurité (D-W2) — hash argon2, jetons de session, CSRF.
+"""Webui: security layer (D-W2) - argon2 hash, session tokens, CSRF.
 
-Les jetons sont générés aléatoirement et **jamais stockés en clair** : seule leur
-empreinte SHA-256 (`token_hash`, `csrf_hash`) est persistée en base.
+Tokens are generated randomly and **never stored in clear text**: only their
+SHA-256 fingerprint (`token_hash`, `csrf_hash`) is persisted in the database.
 """
 
 from __future__ import annotations

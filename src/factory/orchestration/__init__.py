@@ -1,8 +1,8 @@
-"""Orchestration des étapes pilotables (D-W3) : jobs, pause/reprise/relance.
+"""Orchestration of controllable stages (D-W3): jobs, pause/resume/relaunch.
 
-Deux exécuteurs derrière la même interface de cycle de vie :
-- **local** (ingest, prepass, audit, export, translate sans Temporal) : pause
-  coopérative entre unités via un checkpoint consulté par les pipelines ;
-- **Temporal** (traduction durable) : signaux `pause`/`resume`/`stop` du
-  BookWorkflow (M3), pilotés par un pont injectable (`temporal.TemporalBridge`).
+Two executors behind the same lifecycle interface:
+- **local** (ingest, prepass, audit, export, translate without Temporal): cooperative
+  pause between units via a checkpoint consulted by the pipelines;
+- **Temporal** (durable translation): `pause`/`resume`/`stop` signals of the
+  BookWorkflow (M3), driven by an injectable bridge (`temporal.TemporalBridge`).
 """

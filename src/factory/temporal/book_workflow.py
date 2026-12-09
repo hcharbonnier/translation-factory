@@ -1,10 +1,10 @@
-"""BookWorkflow (M3/M4) : racine, séquence des arcs, continue-as-new, budget, couture, audit.
+"""BookWorkflow (M3/M4): root, sequence of arcs, continue-as-new, budget, seam, audit.
 
-- Arcs exécutés en parallèle (concurrency `arc_concurrency`), par lots.
-- `continue-as-new` entre les lots pour borner l'historique (des milliers de ch.).
-- Signaux `pause` / `resume` / `stop` : plafond de budget branché sur Temporal.
-- M4 : couture (seam) entre arcs adjacents, audit de cohérence, invalidation.
-- Manipule des IDs uniquement (invariant 1) ; l'agrégat final est lu en base.
+- Arcs run in parallel (concurrency `arc_concurrency`), in batches.
+- `continue-as-new` between batches to bound the history (thousands of ch.).
+- `pause` / `resume` / `stop` signals: budget ceiling wired to Temporal.
+- M4: seam between adjacent arcs, consistency audit, invalidation.
+- Manipulates IDs only (invariant 1); the final aggregate is read from the DB.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from factory.translation.pipeline import ChapterResult, resume_stabilization_ord
 
 
 class BudgetStopped(ApplicationError):
-    """Plafond de budget atteint (signal `stop` ou statut `stop`) : arrêt du run."""
+    """Budget ceiling reached (`stop` signal or `stop` status): run stopped."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message, non_retryable=True)
@@ -65,11 +65,11 @@ class BookWorkflow:
 
     @workflow.signal
     def stop(self) -> None:
-        """Arrêt **différé** : le run s'interrompt au prochain gate (lot d'arcs terminé).
+        """**Deferred** stop: the run stops at the next gate (arc batch finished).
 
-        Réservé à l'arrêt différé (le bouton « Arrêter » de la webui annule le
-        workflow, ce qui interrompt les activités en cours et leurs requêtes
-        LLM — cf. `RealTemporalBridge.stop`).
+        Reserved for deferred stop (the webui "Stop" button cancels the
+        workflow, which interrupts running activities and their LLM requests
+        -- cf. `RealTemporalBridge.stop`).
         """
         self._stopped = True
 
@@ -78,12 +78,11 @@ class BookWorkflow:
         return {"paused": self._paused, "stopped": self._stopped, "at_gate": self._at_gate}
 
     async def _wait_while_paused(self) -> None:
-        """Attend la reprise tant qu'une pause est demandée (BF-01).
+        """Wait for resume while a pause is requested (BF-01).
 
-        La pause s'applique aux **frontières de lot** : aucune activité, aucune
-        couture et aucun nouveau lot d'arcs ne démarre tant que la reprise n'est
-        pas demandée — le lot en cours, lui, va à son terme (jamais d'unité
-        coupée en plein milieu).
+        The pause applies to **batch boundaries**: no activity, no
+        seam and no new arc batch starts until resume is requested -- the current
+        batch, however, runs to completion (never a unit cut mid-way).
         """
         if not self._paused:
             return
@@ -94,21 +93,21 @@ class BookWorkflow:
             raise BudgetStopped("run stoppé (signal `stop`)")
 
     async def _wait_resume(self) -> None:
-        """Pause **forcée** à chaque frontière de lot (mode `gate`, approbation manuelle)."""
+        """**Forced** pause at each batch boundary (`gate` mode, manual approval)."""
         self._paused = True
         await self._wait_while_paused()
 
     async def _seam_arc(
         self, work_id: str, arc: ArcInfo, seam_chapters: int
     ) -> list[ChapterResult]:
-        """Stabilise une couture et sa cascade N-1 → N, au plus une fois par chapitre.
+        """Stabilize a seam and its N-1 -> N cascade, at most once per chapter.
 
-        Les `seam_chapters` premiers chapitres sont toujours réévalués. Si le
-        dernier chapitre d'un paquet change, le paquet suivant est réévalué ;
-        sinon son contexte est stable et la cascade s'arrête. Une activité qui
-        ne renvoie aucun résultat arrête également la progression (comportement
-        conservateur, sans réinventer d'état). Retourne les résultats de
-        couture (D-9 : leurs locuteurs alimentent le balayage delta).
+        The first `seam_chapters` chapters are always re-evaluated. If the
+        last chapter of a packet changes, the next packet is re-evaluated;
+        otherwise its context is stable and the cascade stops. An activity that
+        returns no result also stops progression (conservative behavior, without
+        reinventing state). Returns the seam results (D-9: their speakers feed the
+        delta sweep).
         """
         collected: list[ChapterResult] = []
         if seam_chapters <= 0 or arc.arc_index == 0:
@@ -135,14 +134,14 @@ class BookWorkflow:
     async def _stabilize_resume(
         self, work_id: str, plan: list[int], seam_chapters: int
     ) -> None:
-        """Point fixe de reprise, identique a la stabilisation de `run_translation`.
+        """Resume fixpoint, identical to the stabilization of `run_translation`.
 
-        Temporal ne rejoue pas une activite d'arc deja terminee : sans cette
-        passe, un segment marque `stale` pendant une pause (ou une couture dont
-        l'amont a change) resterait servi. Chaque chapitre est revalide dans
-        l'ordre de dependance via `translate_chapter` ; un chapitre a jour est
-        saute sans appel LLM (`_is_finalized`). Le decoupage reprend la borne
-        de couture pour rester dans le timeout de `seam_activity`.
+        Temporal does not replay an already finished arc activity: without this
+        pass, a segment marked `stale` during a pause (or a seam whose
+        upstream changed) would remain served. Each chapter is revalidated in
+        dependency order via `translate_chapter`; a chapter up to date is
+        skipped without an LLM call (`_is_finalized`). The split reuses the seam
+        bound to stay within the timeout of `seam_activity`.
         """
         step = max(1, seam_chapters)
         for position in range(0, len(plan), step):
@@ -160,21 +159,21 @@ class BookWorkflow:
         seam_chapters: int = 2, paused: bool = False, force: bool = False,
         stabilization: list[int] | None = None,
     ) -> BookSummary:
-        # Robustesse de deserialisation : quand le SDK ne peut pas appliquer les
-        # types (nombre d'arguments transmis different de la signature, defauts
-        # non fournis), les arcs arrivent en dicts — on les renormalise ici.
+        # Deserialization robustness: when the SDK cannot apply the
+        # types (number of arguments passed differs from the signature, defaults
+        # not provided), arcs arrive as dicts -- renormalize them here.
         arcs = [a if isinstance(a, ArcInfo) else ArcInfo(**dict(a)) for a in arcs]
-        # Plan de stabilisation de reprise (harmonisation CLI/Temporal) : etabli
-        # sur les arcs complets du premier run, puis porte par `continue-as-new`
-        # (le run suivant ne voit que les arcs restants). Meme regle que le CLI :
-        # tous les chapitres dans l'ordre N-1 -> N, staleness residuelle comprise.
+        # Resume stabilization plan (CLI/Temporal harmonization): established
+        # on the full arcs of the first run, then carried by `continue-as-new`
+        # (the next run only sees the remaining arcs). Same rule as the CLI:
+        # all chapters in N-1 -> N order, including residual staleness.
         plan = stabilization
         if plan is None:
             plan = resume_stabilization_order(
                 index for arc in arcs for index in arc.chapter_indices
             )
-        # Etat de pause porte par `continue-as-new` (BF-01) : un signal recu
-        # juste avant la bascule ne se perd pas — le run suivant reprend en pause.
+        # Pause state carried by `continue-as-new` (BF-01): a signal received
+        # just before the switch is not lost -- the next run resumes paused.
         self._paused = self._paused or paused
         offset = 0
         while offset < len(arcs):
@@ -193,8 +192,8 @@ class BookWorkflow:
             batch_results = await asyncio.gather(*handles)
 
             has_more = offset < len(arcs)
-            # La pause manuelle reste une frontière **entre lots**. Le budget et
-            # la couture, eux, sont contrôlés après chaque lot, dernier compris.
+            # Manual pause remains a boundary **between batches**. Budget and
+            # seam, however, are checked after each batch, last included.
             if has_more and gate:
                 await self._wait_resume()
             elif self._paused:
@@ -212,28 +211,28 @@ class BookWorkflow:
                     else "run stoppé : plafond de budget atteint"
                 )
             if status == "pause":
-                # Pause **budgétaire** : attente forcée jusqu'à un signal de
-                # reprise (l'opérateur arbitre avant tout appel LLM suivant).
+                # **Budget** pause: forced wait until a resume signal
+                # (the operator arbitrates before any further LLM call).
                 await self._wait_resume()
             elif self._paused:
                 await self._wait_while_paused()
 
-            # M4/A-4 : couture du dernier lot incluse, puis cascade bornée.
+            # M4/A-4: seam of the last batch included, then bounded cascade.
             seam_results: list[ChapterResult] = []
             for arc in batch:
                 seam_results.extend(await self._seam_arc(work_id, arc, seam_chapters))
 
-            # D-9 : balayage delta à la frontière de lot — « entre deux lots et
-            # en fin de run » (le balayage de chaque lot s'exécute à sa
-            # frontière, dernière comprise ; un lot = `arc_concurrency` arcs
-            # partageant la même version de bible, invariant 8). Append-only :
-            # aucune décision n'est modifiée, les découvertes restent non
-            # décidées jusqu'au namer ; `invalidate_stale` ne marque que les
-            # fenêtres dont le texte contient la nouvelle forme.
+            # D-9: delta sweep at the batch boundary -- "between two batches and
+            # at the end of the run" (the sweep of each batch runs at its
+            # boundary, last included; a batch = `arc_concurrency` arcs
+            # sharing the same bible version, invariant 8). Append-only:
+            # no decision is modified, discoveries remain undecided
+            # until the namer; `invalidate_stale` only marks the
+            # windows whose text contains the new form.
             #
-            # `workflow.patched` : les runs déjà en vol ont un historique qui
-            # contient les activités de fin (audit/métadonnées) sans ce
-            # balayage ; sans marqueur, leur rejeu diverge (NonDeterminismError).
+            # `workflow.patched`: runs already in flight have a history that
+            # contains the end activities (audit/metadata) without this
+            # sweep; without a marker, their replay diverges (NonDeterminismError).
             if workflow.patched("d9-delta-discovery"):
                 observations = [
                     DeltaObservation(form=form, chapter=result.chapter_index)
@@ -252,9 +251,9 @@ class BookWorkflow:
                     start_to_close_timeout=DELTA_ACTIVITY_TIMEOUT,
                     retry_policy=RETRY_POLICY,
                 )
-                # A-8 : échecs de balayage et canal 2 inactif ne sont jamais
-                # silencieux (le résultat d'activité n'est pas un bilan
-                # persistant — on le trace explicitement).
+                # A-8: sweep failures and inactive channel 2 are never
+                # silent (the activity result is not a persistent report --
+                # it is traced explicitly).
                 if isinstance(delta_outcome, dict):
                     sweep_failures = delta_outcome.get("sweep_failures") or []
                     sweep_skipped = bool(delta_outcome.get("sweep_skipped"))
@@ -286,19 +285,19 @@ class BookWorkflow:
                     )
                 )
 
-        # Harmonisation de la reprise (CLI <-> Temporal) : le point fixe M4 est
-        # la cloture du dernier lot, comme la stabilisation de `run_translation`.
-        # Temporal ne rejouant pas les activites d'arc deja terminees, cette
-        # passe est la seule qui rattrape une staleness residuelle (segment
-        # marque `stale` pendant une pause) et re-coud une couture dont l'amont
-        # a change. `workflow.patched` preserve le rejeu des historiques
-        # anterieurs a ce correctif.
+        # Resume harmonization (CLI <-> Temporal): the M4 fixpoint is
+        # the closure of the last batch, like the stabilization of `run_translation`.
+        # Since Temporal does not replay already finished arc activities, this
+        # pass is the only one that catches residual staleness (segment
+        # marked `stale` during a pause) and re-sews a seam whose upstream
+        # changed. `workflow.patched` preserves the replay of histories
+        # earlier than this fix.
         if workflow.patched("resume-harmonization-fixpoint"):
             await self._stabilize_resume(work_id, plan, seam_chapters)
 
-        # M4/G-1 : audit de cohérence **fermé** à la fin du run — les écarts
-        # `blocking` sont invalidés ciblé, re-traduits et re-audités (borné).
-        # Les activités finales suivent la même frontière de pause (BF-01).
+        # M4/G-1: consistency audit **closed** at the end of the run -- the
+        # `blocking` discrepancies are targeted-invalidated, re-translated and re-audited (bounded).
+        # The final activities follow the same pause boundary (BF-01).
         await self._wait_while_paused()
         await workflow.execute_activity(
             arc_audit_activity,
@@ -307,8 +306,8 @@ class BookWorkflow:
             retry_policy=RETRY_POLICY,
         )
 
-        # E-4 : étape « métadonnées » (titre/auteur cible pour l'export DC),
-        # idempotente — une reprise ne rappelle pas le modèle sans changement.
+        # E-4: "metadata" step (target title/author for DC export),
+        # idempotent -- a resume does not call the model again without a change.
         await self._wait_while_paused()
         await workflow.execute_activity(
             work_metadata_activity,

@@ -1,24 +1,23 @@
-"""Exemples d'usage source d'une entité (occurrences) — lecture seule (W3/W6).
+"""Source usage examples of an entity (occurrences) - read-only (W3/W6).
 
-Le matching est celui de l'invariant 3 : Aho-Corasick sur la table d'alias de
-l'entité, jamais une recherche approximative ni `segment_terms` (qui ne couvre
-que les fenêtres déjà traduites). Un balayage des `segments.source_text` de
-l'œuvre est préfiltré par les formes les plus fréquentes de l'entité (SQL
-`contains`, borné), puis confirmé par l'automate — le préfiltre ne décide jamais
-à lui seul, il évite seulement de charger tout le corpus.
+The matching is that of invariant 3: Aho-Corasick on the entity's alias table,
+never an approximate search or `segment_terms` (which only covers the already
+translated windows). A sweep of the work's `segments.source_text` is prefiltered
+by the entity's most frequent forms (SQL `contains`, bounded), then confirmed by
+the automaton - the prefilter never decides on its own, it only avoids loading
+the whole corpus.
 
-**Dates d'alias** : quand la surface trouvée porte une plage
-`from_chapter`/`to_chapter` dans la table d'alias, la plage s'applique : une
-occurrence hors plage est ignorée. La forme canonique sans ligne d'alias datée
-reste valable sur toute l'œuvre. C'est le choix retenu ici : on préfère un
-exemple manquant à un exemple attribué à une entité avant qu'elle ne porte ce
-nom dans le récit.
+**Alias dates**: when the found surface carries a `from_chapter`/`to_chapter`
+range in the alias table, the range applies: an occurrence outside the range is
+ignored. The canonical form without a dated alias line remains valid over the
+whole work. This is the choice retained here: a missing example is preferred
+over an example attributed to an entity before it bears that name in the narrative.
 
-Borne : une seule occurrence par segment (la première dans le texte), `total`
-plafonné à `OCCURRENCE_TOTAL_CAP` (annoncé par `truncated`), lignes lues
-plafonnées à `OCCURRENCE_SCAN_CAP` (même signal), résultats paginés
-(`limit`/`offset`) et plafonnés par chapitre (`per_chapter`). Aucune écriture,
-aucun log d'extrait.
+Bound: a single occurrence per segment (the first in the text), `total`
+capped at `OCCURRENCE_TOTAL_CAP` (announced by `truncated`), lines read
+capped at `OCCURRENCE_SCAN_CAP` (same signal), paginated results
+(`limit`/`offset`) and capped per chapter (`per_chapter`). No write,
+no excerpt log.
 """
 
 from __future__ import annotations
@@ -33,25 +32,25 @@ from factory.db.orm import Chapter, Segment, Translation
 from factory.db.persist import FINAL_STATUSES
 from factory.models.bible import Bible
 
-#: Nombre de formes retenues pour le préfiltre SQL (les plus fréquentes).
+#: Number of forms retained for the SQL prefilter (the most frequent).
 OCCURRENCE_SCAN_FORMS = 32
 
-#: Plafond du `total` annoncé : le comptage s'arrête à cette borne et
-#: `truncated` le signale (endpoint borné, jamais un parcours complet infini).
+#: Cap of the announced `total`: the count stops at this bound and
+#: `truncated` signals it (bounded endpoint, never an infinite full scan).
 OCCURRENCE_TOTAL_CAP = 1000
 
-#: Plafond de lignes préfiltrées lues : borne le coût d'un balayage où le
-#: préfiltre SQL matche largement mais où l'automate, les dates d'alias ou
-#: `per_chapter` rejettent. `truncated` signale l'arrêt anticipé.
+#: Cap of prefiltered lines read: bounds the cost of a sweep where the
+#: SQL prefilter matches widely but the automaton, the alias dates or
+#: `per_chapter` reject. `truncated` signals the early stop.
 OCCURRENCE_SCAN_CAP = 20000
 
-#: Nombre de segments lus par lot SQL (borne la mémoire du balayage).
+#: Number of segments read per SQL batch (bounds the sweep memory).
 _OCCURRENCE_BATCH = 200
 
 
 @dataclass(frozen=True)
 class Occurrence:
-    """Une occurrence source, ancrée dans son extrait (lecture seule)."""
+    """A source occurrence, anchored in its excerpt (read-only)."""
 
     segment_id: str
     chapter_index: int
@@ -67,7 +66,7 @@ class Occurrence:
 
 @dataclass(frozen=True)
 class OccurrencePage:
-    """Page d'occurrences + bornes (`total`/`truncated`)."""
+    """Occurrence page + bounds (`total`/`truncated`)."""
 
     entity_id: str
     canonical_form: str
@@ -81,11 +80,11 @@ class OccurrencePage:
 def _alias_forms(
     bible: Bible, entity_id: str, canonical_form: str
 ) -> tuple[list[str], dict[str, tuple[int | None, int | None]]]:
-    """Formes de recherche bornées (canonique incluse) et plages de validité.
+    """Bounded search forms (canonical included) and validity ranges.
 
-    Les lignes d'alias sont triées par version décroissante : la version la plus
-    récente d'une surface fixe sa plage. La forme canonique reste toujours dans
-    le préfiltre, même si sa fréquence est faible (c'est le repère de l'entité).
+    The alias lines are sorted by decreasing version: the most recent version of
+    a surface fixes its range. The canonical form always remains in
+    the prefilter, even if its frequency is low (it is the entity's anchor).
     """
     rows = sorted(
         (a for a in bible.aliases if a.entity_id == entity_id),
@@ -110,7 +109,7 @@ def _alias_forms(
 def _valid_at(
     dates: dict[str, tuple[int | None, int | None]], form: str, chapter: int
 ) -> bool:
-    """La surface est-elle valable au chapitre donné (plage d'alias si datée)."""
+    """Is the surface valid at the given chapter (alias range if dated)."""
     window = dates.get(form)
     if window is None:
         return True
@@ -124,12 +123,12 @@ def _valid_at(
 def _centered_excerpt(
     text: str, start: int, end: int, max_chars: int
 ) -> tuple[str, int, int]:
-    """Extrait centré sur le match, ancres relatives à l'extrait.
+    """Excerpt centered on the match, anchors relative to the excerpt.
 
-    L'extrait contient toujours la forme entière (`excerpt[match_start:match_end]
-    == form`) ; si `max_chars` est plus court que la forme, l'extrait est la forme
-    seule. Le budget de contexte est réparti de part et d'autre du match, puis
-    décalé aux bords pour remplir la fenêtre.
+    The excerpt always contains the whole form (`excerpt[match_start:match_end]
+    == form`); if `max_chars` is shorter than the form, the excerpt is the form
+    alone. The context budget is split on both sides of the match, then
+    shifted at the edges to fill the window.
     """
     length = end - start
     target = max(max_chars, length)
@@ -153,10 +152,10 @@ async def find_occurrences(
     per_chapter: int = 3,
     max_chars: int = 240,
 ) -> OccurrencePage:
-    """Exemples d'usage source d'une entité (lecture seule, borné).
+    """Source usage examples of an entity (read-only, bounded).
 
-    Voir le module : préfiltre borné, confirmation Aho-Corasick, dates d'alias,
-    une occurrence par segment, ordre `(chapitre, segment, position)`.
+    See the module: bounded prefilter, Aho-Corasick confirmation, alias dates,
+    one occurrence per segment, order `(chapter, segment, position)`.
     """
     entity = next((e for e in bible.entities if e.id == entity_id), None)
     if entity is None:
@@ -228,8 +227,8 @@ async def find_occurrences(
     per_chapter_counts: dict[int, int] = {}
     scanned = 0
     while True:
-        # Borne dure : au-delà du plafond, une sonde d'une ligne distingue un
-        # arrêt complet d'un arrêt anticipé (jamais de lecture d'un lot de plus).
+        # Hard bound: beyond the cap, a one-line probe distinguishes a
+        # complete stop from an early stop (never read one more batch).
         if scanned >= OCCURRENCE_SCAN_CAP:
             more = (
                 await session.execute(base.limit(1).offset(scanned))

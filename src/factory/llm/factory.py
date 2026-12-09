@@ -1,14 +1,14 @@
-"""Construction de la passerelle LLM depuis la configuration + .env (dev/test).
+"""Build the LLM gateway from the configuration + .env (dev/test).
 
-Les variables `OPENAI_URL` / `OPENAI_APIKEY` (fichier `.env`, hors dépôt) donnent
-l'accès à un modèle fonctionnel pendant le développement ; elles ne sont pas la
-configuration de l'application (celle-ci reste portée par `FACTORY_*` et la
-base de configuration, D-M1/D-M29).
+The `OPENAI_URL` / `OPENAI_APIKEY` variables (`.env` file, outside the repo) give
+access to a working model during development; they are not the
+application configuration (that one remains carried by `FACTORY_*` and the
+configuration database, D-M1/D-M29).
 
-La surcharge dev/test d'un **modèle** unique (D-M13) n'est pas lue ici : elle
-vient de la résolution de config (`config_store.dev_override_model` — base
-avant env) et porte le drapeau `ModelsConfig.dev_override`. Un seul point de
-décision : le modèle appelé est toujours celui affiché (bannière dev comprise).
+The dev/test override of a single **model** (D-M13) is not read here: it
+comes from the config resolution (`config_store.dev_override_model` - database
+before env) and carries the `ModelsConfig.dev_override` flag. A single point of
+decision: the called model is always the one displayed (dev banner included).
 """
 
 from __future__ import annotations
@@ -37,26 +37,26 @@ def build_gateway(
     rate_limiters: RateLimitRegistry | None = None,
     json_mode: bool | None = None,
 ) -> LlmGateway:
-    # Plafond de requêtes concurrentes vers le backend (`llm_max_concurrency`,
-    # 0 = illimité) : file d'attente dans la passerelle. Un limiteur partagé
-    # peut être injecté (`limiter`) pour borner globalement des passerelles
-    # distinctes — nécessaire au worker Temporal, qui construit une passerelle
-    # par activité ; sinon il est dérivé des réglages (cas CLI).
-    # La porte d'affinité (O2) sert les requêtes d'un même modèle d'abord :
-    # même plafond, moins de bascules de modèle côté backend local (borne
-    # d'équité : l'autre modèle n'attend jamais plus de `batch` requêtes).
+    # Cap of concurrent requests to the backend (`llm_max_concurrency`,
+    # 0 = unlimited): queue in the gateway. A shared limiter
+    # can be injected (`limiter`) to globally bound distinct
+    # gateways - needed by the Temporal worker, which builds one gateway
+    # per activity; otherwise it is derived from the settings (CLI case).
+    # The affinity gate (O2) serves requests of the same model first:
+    # same cap, fewer model switches on the local backend (fairness
+    # bound: the other model never waits more than `batch` requests).
     if limiter is None and settings.llm_max_concurrency > 0:
         limiter = ModelAffinityGate(settings.llm_max_concurrency)
-    # Debit d'emissions (appels/s, 0 = illimite) : registre processus-local. Un
-    # registre partage peut etre injecte (worker Temporal, gestionnaire de jobs)
-    # pour borner l'ensemble des passerelles du processus ; sinon il est propre
-    # a cette passerelle (cas CLI). Les retries applicatifs franchissent la porte.
+    # Emission rate (calls/s, 0 = unlimited): process-local registry. A
+    # shared registry can be injected (Temporal worker, job manager)
+    # to bound all the gateways of the process; otherwise it is specific
+    # to this gateway (CLI case). Application-level retries pass through the gate.
     if rate_limiters is None:
         rate_limiters = RateLimitRegistry()
-    # Les variables OPENAI_* (fichier .env, hors dépôt) donnent l'accès dev/test à un
-    # modèle fonctionnel. Elles ne sont pas la config de l'application (FACTORY_*).
-    # override=False (défaut) : idempotent, ne surcharge jamais les vars déjà présentes
-    # (ex. FACTORY_DB_URL passé par l'environnement).
+    # The OPENAI_* variables (.env file, outside the repo) give dev/test access to a
+    # working model. They are not the application config (FACTORY_*).
+    # override=False (default): idempotent, never overrides vars already present
+    # (e.g. FACTORY_DB_URL passed by the environment).
     load_dotenv(override=False)
     base_url = os.environ.get("OPENAI_URL") or settings.llm_base_url
     api_key = os.environ.get("OPENAI_APIKEY") or settings.llm_api_key
@@ -72,15 +72,15 @@ def build_gateway(
         base_url=base_url,
         api_key=api_key,
         run_id=run_id,
-        # Dev/test (D-M13) : le modèle de surcharge est un modèle de raisonnement
-        # qui, en `response_format: json_object`, place le JSON dans `reasoning` et
-        # laisse `content` vide — le mode JSON est désactivé quand la surcharge est
-        # active (`models.dev_override`) : le prompt impose déjà le JSON strict.
-        # `json_mode` explicite (route chapitre : sortie texte libre) : un appel
-        # sans schéma ne doit jamais être contraint en JSON — le fallback
-        # `response_format: json_object` y ferait s'effondrer le modèle en
-        # dictionnaire dégénéré (mesuré : 11 129 tokens de raisonnement pour
-        # 78 octets de sortie).
+        # Dev/test (D-M13): the override model is a reasoning model
+        # which, in `response_format: json_object`, places the JSON in `reasoning` and
+        # leaves `content` empty - JSON mode is disabled when the override is
+        # active (`models.dev_override`): the prompt already enforces strict JSON.
+        # Explicit `json_mode` (chapter route: free text output): a call
+        # without a schema must never be constrained to JSON - the fallback
+        # `response_format: json_object` would there collapse the model into a
+        # degenerate dictionary (measured: 11 129 reasoning tokens for
+        # 78 bytes of output).
         json_mode=(
             (not models.dev_override) if json_mode is None else json_mode
         ),

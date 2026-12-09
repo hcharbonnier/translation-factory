@@ -1,4 +1,4 @@
-﻿"""CLI `translate-factory` : ingest | prepass | translate | audit | export | status | cost."""
+﻿"""CLI `translate-factory`: ingest | prepass | translate | audit | export | status | cost."""
 
 from __future__ import annotations
 
@@ -86,12 +86,12 @@ def ingest(
         typer.Option("--of", help="ID de l'œuvre de référence (série littéraire)"),
     ] = None,
 ) -> None:
-    """Ingeste une œuvre (M0) : parser, normalisation, nettoyage, segmentation, arcs.
+    """Ingest a work (M0): parse, normalize, clean, segment, arcs.
 
-    Avec `--relation sequel|same_universe|prequel --of <work_id>`, l'œuvre est
-    déclarée suite / même univers / préquelle de l'œuvre de référence : la
-    relation est validée (langue cible identique, pas de cycle) puis enregistrée ;
-    le pré-passe héritera de son lexique et de son résumé (continuité de série).
+    With `--relation sequel|same_universe|prequel --of <work_id>`, the work is
+    declared a sequel / same universe / prequel of the reference work: the
+    relation is validated (identical target language, no cycle) then recorded;
+    the pre-pass will inherit its lexicon and its summary (series continuity).
     """
     from factory.bible.inherit import RelationError
     from factory.models.relations import RelationKind
@@ -143,13 +143,13 @@ def suggest_chapter_rules(
         typer.Option(help="Écrire le ruleset retenu (pattern + provenance) en JSON"),
     ] = None,
 ) -> None:
-    """Propose une règle de titres de chapitre (regex) via un LLM rapide (E8 v1.1).
+    """Propose a chapter title rule (regex) via a fast LLM (E8 v1.1).
 
-    Payload de candidats structuré → proposition du modèle → **validation
-    mécanique** (grammaire autorisée, codes de rejet typés) → aperçu humain
-    (coupures, candidats non couverts, trous, chapitres longs). La règle retenue
-    se réutilise avec `ingest --chapter-regex` ; l'ingestion reste sans appel LLM.
-    Un import automatisé n'applique jamais une règle suggérée fraîche.
+    Structured candidate payload -> model proposal -> **mechanical
+    validation** (allowed grammar, typed rejection codes) -> human preview
+    (cuts, uncovered candidates, holes, long chapters). The retained rule
+    is reused with `ingest --chapter-regex`; ingestion stays LLM-free.
+    An automated import never applies a freshly suggested rule.
     """
 
     async def run() -> None:
@@ -222,7 +222,7 @@ def suggest_chapter_rules(
 
 @app.command()
 def status() -> None:
-    """État de la base : œuvres, chapitres, segments, relations de série."""
+    """Database state: works, chapters, segments, series relations."""
 
     async def run(session: AsyncSession) -> None:
         works = (await session.execute(select(WorkRow))).scalars().all()
@@ -245,7 +245,7 @@ def series(
         str | None, typer.Argument(help="ID d'une œuvre (défaut : toutes les relations)")
     ] = None,
 ) -> None:
-    """Relations de série : sequel (suite) | same_universe | prequel (préquelle)."""
+    """Series relations: sequel | same_universe | prequel."""
 
     async def run(session: AsyncSession) -> None:
         if work_id is not None:
@@ -275,13 +275,13 @@ def series(
 def titles(
     work_id: Annotated[str, typer.Argument(help="ID de l'œuvre dont on crée les segments `title`")],
 ) -> None:
-    """Migration E-4 : segments `title` pour une œuvre déjà ingérée.
+    """Migration E-4: `title` segments for an already ingested work.
 
-    Chaque chapitre titré sans segment d'index 0 reçoit un segment `title`
-    (`p00000`, type `title`) — les segments existants gardent leurs IDs
-    (invariant 1). La traduction de ces segments suit par le pipeline normal
-    (`translate`) : bible, juge, hash comme les autres. La ré-ingestion crée
-    ces segments directement ; cette commande est le chemin de migration.
+    Each titled chapter without an index-0 segment receives a `title` segment
+    (`p00000`, type `title`) -- existing segments keep their IDs
+    (invariant 1). Translation of these segments follows through the normal pipeline
+    (`translate`): bible, judge, hash like the others. Re-ingestion creates
+    these segments directly; this command is the migration path.
     """
     from factory.db.orm import Chapter as ChapterRow
     from factory.models.ir import SegmentType, segment_id, source_hash
@@ -346,13 +346,13 @@ def inherit_refresh(
         typer.Option(help="Marquer stale les chapitres périmés après propagation"),
     ] = True,
 ) -> None:
-    """Propage les versions du lexique de référence non encore héritées (D6).
+    """Propagates not-yet-inherited reference lexicon versions (D6).
 
-    Rejoue la copie pour chaque relation déclarée (idempotent), puis — sauf
-    `--no-invalidate` — recalcule les empreintes et marque stale les chapitres
-    dont le contexte hérité a changé (invariant 6) — sans condition sur les
-    lignes copiées : le résumé lu à travers entre dans le `context_hash`.
-    Même routine que l'écran webui (`refresh_and_invalidate`).
+    Replays the copy for each declared relation (idempotent), then -- except
+    `--no-invalidate` -- recomputes the fingerprints and marks stale the chapters
+    whose inherited context changed (invariant 6) -- without condition on the
+    copied rows: the summary read through enters the `context_hash`.
+    Same routine as the webui screen (`refresh_and_invalidate`).
     """
 
     async def run() -> None:
@@ -392,7 +392,7 @@ def inherit_refresh(
 
 @app.command()
 def cost() -> None:
-    """Coût cumulé des appels LLM (M2+)."""
+    """Cumulative cost of LLM calls (M2+)."""
 
     async def run(session: AsyncSession) -> None:
         total = (
@@ -419,7 +419,7 @@ def model_switches(
         bool, typer.Option("--json", help="Sortie JSON (evenements complets)")
     ] = False,
 ) -> None:
-    """Commutations de modele effectif observees dans un run (llm_calls)."""
+    """Effective model switches observed in a run (llm_calls)."""
     if work_id is None and run_id is None and job_id is None:
         typer.echo("preciser --work-id, --run-id ou --job-id")
         raise typer.Exit(code=1)
@@ -455,20 +455,20 @@ async def _run_job(
     params: dict[str, Any],
     format_result: Callable[[dict[str, Any]], str],
 ) -> None:
-    """Lance une étape **comme job** : même suivi que la webui (D-W3).
+    """Runs a stage **as a job**: same tracking as the webui (D-W3).
 
-    La CLI exécutait l'étape en direct : aucun job n'était créé — le run était
-    invisible dans la webui (ni progression, ni arrêt) et échappait au verrou
-    « étape déjà en cours » : un run CLI et un run webui pouvaient tourner en
-    parallèle sur la même œuvre. Tout passe par le gestionnaire : la ligne
-    `jobs` est le suivi partagé des deux interfaces, `triggered_by=cli` trace
-    l'origine (invariant 9) et la webui pilote le job (pause, arrêt, relance).
+    The CLI used to run the stage directly: no job was created -- the run was
+    invisible in the webui (no progress, no stop) and escaped the
+    "stage already running" lock: a CLI run and a webui run could run in
+    parallel on the same work. Everything goes through the manager: the
+    `jobs` row is the shared tracking of both interfaces, `triggered_by=cli` traces
+    the origin (invariant 9) and the webui drives the job (pause, stop, restart).
     """
     settings = await resolve_effective_settings(get_settings())
     engine = make_engine(settings)
-    # Le bootstrap a deja prepare le schema (create_all en dev SQLite, Alembic
-    # en PostgreSQL, idempotent) : le moteur reel est dimensionne depuis les
-    # reglages effectifs.
+    # The bootstrap already prepared the schema (create_all in dev SQLite, Alembic
+    # in PostgreSQL, idempotent): the real engine is sized from the
+    # effective settings.
     sessions = make_session_factory(engine)
     try:
         manager = JobManager(
@@ -509,18 +509,18 @@ def prepass(
         ),
     ] = False,
 ) -> None:
-    """Pré-passe (M1) : map → reduce → nomenclature → style → revue → gel bible v0.
+    """Pre-pass (M1): map -> reduce -> naming -> style -> review -> bible v0 freeze.
 
-    Lancée comme **job** : suivi et pilotage depuis la webui (pause, arrêt,
-    relance) — la CLI et la webui partagent la même file.
+    Launched as a **job**: tracking and driving from the webui (pause, stop,
+    restart) -- the CLI and the webui share the same queue.
 
-    `--chapters N` restreint la bible aux N premiers chapitres (pilote) : le map, la
-    résolution d'entités et la nomenclature ne couvrent que ce bloc, la bible gelée
-    ne contient que les termes de ces chapitres.
+    `--chapters N` restricts the bible to the first N chapters (pilot): the map, the
+    entity resolution and the naming cover only that block, the frozen bible
+    contains only the terms of these chapters.
 
-    Série littéraire : si l'œuvre déclare une relation (`ingest --relation`), le
-    lexique de l'œuvre de référence est d'abord hérité (alias, décisions, faits,
-    matrice, guide de style) — `--no-inherit` désactive la copie.
+    Literary series: if the work declares a relation (`ingest --relation`), the
+    reference work's lexicon is inherited first (aliases, decisions, facts,
+    matrix, style guide) -- `--no-inherit` disables the copy.
     """
 
     def summary(result: dict[str, Any]) -> str:
@@ -569,22 +569,22 @@ def rename_entities(
         ),
     ] = "identity",
 ) -> None:
-    """Re-tranche les décisions « identité » historiques (N7, append-only, idempotent).
+    """Re-decides historical "identity" decisions (N7, append-only, idempotent).
 
-    Migration des bibles gelées avant le plan nommage : les replis
-    `auteur="nomenclature"`, stratégie « identité » — des **non-décisions**
-    appliquées comme terminologie obligatoire — sont soumises au rôle namer
-    (v+1 par entité, l'historique reste), relus par la revue ciblée (relecteur
-    puis conseil), puis les segments dépendants sont invalidés (invariant 6).
+    Migration of bibles frozen before the naming plan: the
+    `auteur="nomenclature"` fallbacks, strategy "identity" -- **non-decisions**
+    applied as mandatory terminology -- are submitted to the namer role
+    (v+1 per entity, the history stays), reviewed by the targeted review (reviewer
+    then council), then the dependent segments are invalidated (invariant 6).
 
-    `--scope undecided` (N6) nomme à la place les entités **sans décision
-    courante** — même chaîne, même idempotence : une entité nommée sort du
-    périmètre au re-jeu, une entité `human`/`inherited` n'y entre jamais.
+    `--scope undecided` (N6) instead names the entities **without a current
+    decision** -- same chain, same idempotence: a named entity leaves the
+    scope on re-run, a `human`/`inherited` entity never enters it.
 
-    Un aperçu d'impact (borne haute : les formes cibles ne sont pas encore
-    connues) précède toute écriture ; une entité déjà re-tranchée
-    (`namer`, `council`, `human`, `inherited`) est sautée (idempotent).
-    Lancé comme **job** : suivi et pilotage depuis la webui.
+    An impact preview (upper bound: the target forms are not yet
+    known) precedes any write; an already re-decided entity
+    (`namer`, `council`, `human`, `inherited`) is skipped (idempotent).
+    Launched as a **job**: tracking and driving from the webui.
     """
     from factory.bible import rename as rename_mod
 
@@ -685,11 +685,11 @@ def translate(
     work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à traduire")],
     temporal: Annotated[bool, typer.Option(help="Orchestrer via Temporal (M3)")] = False,
 ) -> None:
-    """Traduction (M2/M3) : contexte → scène → traduction → QA → réparation.
+    """Translation (M2/M3): context -> scene -> translation -> QA -> repair.
 
-    Lancée comme **job** : suivi et pilotage depuis la webui. Par défaut :
-    exécution locale. Avec `--temporal` : orchestration durable (BookWorkflow,
-    reprise, idempotence, budget) pilotée par le gestionnaire de jobs.
+    Launched as a **job**: tracking and driving from the webui. By default:
+    local execution. With `--temporal`: durable orchestration (BookWorkflow,
+    resume, idempotence, budget) driven by the job manager.
     """
 
     def summary(result: dict[str, Any]) -> str:
@@ -713,9 +713,9 @@ def bench(
     ] = False,
     probe_size: Annotated[int, typer.Option(help="Nombre de sondes de contamination")] = 5,
 ) -> None:
-    """Banc d'essai (M2/C2.4) : échantillon stratifié + sondes + extrapolation.
+    """Benchmark (M2/C2.4): stratified sample + probes + extrapolation.
 
-    Lancé comme **job** : suivi et pilotage depuis la webui (pause, reprise).
+    Launched as a **job**: tracking and driving from the webui (pause, resume).
     """
 
     def summary(result: dict[str, Any]) -> str:
@@ -736,7 +736,7 @@ def audit(
     work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à auditer")],
     invalidate: Annotated[bool, typer.Option(help="Marquer stale + file de re-traduction")] = False,
 ) -> None:
-    """Audit de cohérence (M4) : variantes de terme, entités sans décision, tu/vous."""
+    """Consistency audit (M4): term variants, entities without decision, tu/vous."""
 
     async def run() -> None:
         settings = get_settings()
@@ -801,7 +801,7 @@ def export(
         typer.Option("--jsonl-only", help="Écrire uniquement le JSONL d'alignement (pas d'EPUB)"),
     ] = False,
 ) -> None:
-    """Export (M5) : reconstruction EPUB + JSONL bilingue depuis l'IR."""
+    """Export (M5): EPUB reconstruction + bilingual JSONL from the IR."""
 
     async def run() -> None:
         settings = get_settings()
@@ -846,10 +846,10 @@ def export_glossary(
         typer.Option("--format", help="Format : json, csv ou both"),
     ] = "both",
 ) -> None:
-    """Export (S12.2) : glossaire herite, lecture seule, sans impact sur les hashes.
+    """Export (S12.2): inherited glossary, read-only, no impact on the hashes.
 
-    Chaque entree porte son auteur et sa provenance (`origin_work_id` /
-    `origin_ref_id`) ; une ligne heritee est marquee `inherited=true`.
+    Each entry carries its author and its provenance (`origin_work_id` /
+    `origin_ref_id`); an inherited row is marked `inherited=true`.
     """
 
     if fmt not in ("json", "csv", "both"):
@@ -907,19 +907,19 @@ def calibrate(
         typer.Option(help="Barre de décision : e6 (grille complète) ou major (D-J8, la mesure de capacité)"),
     ] = "e6",
 ) -> None:
-    """Calibration du juge (C2.1) : accord juge/humain + seuil de confiance suggéré.
+    """Judge calibration (C2.1): judge/human agreement + suggested confidence threshold.
 
-    V-8 : table de fiabilité + ECE (seuil pré-enregistré 0,10) et comparaison
-    désaccord inter-passes vs confiance auto-déclarée (H14) quand les lignes
-    portent les votes V-8a (`passes`).
+    V-8: reliability table + ECE (pre-registered threshold 0.10) and comparison of
+    inter-pass disagreement vs self-declared confidence (H14) when the rows
+    carry the V-8a votes (`passes`).
 
-    B-8 (avec `--test`) : balayage des quatre décideurs (poids MQM, seuil
-    d'échec, confiance, mode de confirmation) **sur dev**, évaluation du jeu
-    retenu **sur test**, précision de la confirmation (H15), garde de capacité
-    du juge (kappa minimal par paire, `Settings.judge_kappa_min`) ; le résultat
-    est écrit en `artifacts/annotations/<paire>.thresholds.json` (ThresholdSet
-    daté + rapports). Le recalibrage est manuel : reportez les valeurs dans
-    `Settings` / `qa/routing` (protocole dans `evaluation/calibration.py`).
+    B-8 (with `--test`): sweep of the four deciders (MQM weights, failure
+    threshold, confidence, confirmation mode) **on dev**, evaluation of the retained
+    set **on test**, confirmation precision (H15), judge capacity guard
+    (minimum kappa per pair, `Settings.judge_kappa_min`); the result
+    is written to `artifacts/annotations/<pair>.thresholds.json` (dated
+    ThresholdSet + reports). Recalibration is manual: report the values in
+    `Settings` / `qa/routing` (protocol in `evaluation/calibration.py`).
     """
     from factory.evaluation import calibration
     from factory.qa import thresholds as thresholds_mod
@@ -1019,11 +1019,11 @@ def annotate_export(
         int, typer.Option(help="Nombre de segments à annoter (stratifié par type)")
     ] = 60,
 ) -> None:
-    """V-16 : exporte la feuille d'annotation **aveugle** (J1, plan Annexe E.6).
+    """V-16: exports the **blind** annotation sheet (J1, plan Appendix E.6).
 
-    Échantillon stratifié déterministe sur les lignes publiées, découpage
-    dev/test fixé à l'export (`sha256(chapter_id) mod 2`). Aucun signal machine
-    (issues du juge, contrôles, verdicts) dans la feuille : relecture en aveugle.
+    Deterministic stratified sample on the published rows, dev/test split
+    fixed at export (`sha256(chapter_id) mod 2`). No machine signal
+    (judge issues, checks, verdicts) in the sheet: blind review.
     """
     if not WORK_ID_PATTERN.match(work_id):
         raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
@@ -1063,11 +1063,11 @@ def annotate_merge(
         typer.Option(help="Répertoire de sortie (défaut : artifacts/annotations)"),
     ] = None,
 ) -> None:
-    """V-16 : fusionne les décisions humaines avec la sortie machine → format `calibrate`.
+    """V-16: merges human decisions with the machine output -> `calibrate` format.
 
-    Écrit `<œuvre>.dev.jsonl` et `<œuvre>.test.jsonl` (schéma de
-    `evaluation/calibration.py`) : issues/confiance du juge et contrôles
-    déterministes lus sur les lignes **publiées**, plis ceux de l'export.
+    Writes `<work>.dev.jsonl` and `<work>.test.jsonl` (schema of
+    `evaluation/calibration.py`): judge issues/confidence and deterministic
+    checks read on the **published** rows, folds those of the export.
     """
     if not WORK_ID_PATTERN.match(work_id):
         raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
@@ -1112,15 +1112,15 @@ def annotate_fill(
         typer.Option(help="Règle de décision mécanique : e6 (grille complète) ou major (barre majeure D-J8)"),
     ] = "e6",
 ) -> None:
-    """V-16 : remplit la colonne `human` par un modèle proxy (délégation opérateur).
+    """V-16: fills the `human` column by a proxy model (operator delegation).
 
-    Décision d'opérateur du 29/10 : proxy `anthropic/claude-sonnet-5.5`
-    (raisonnement `low`, autre famille que le traducteur pilote — garde D-M9) en
-    remplacement de l'annotation humaine. Écart méthodologique à consigner : les
-    étiquettes sont machine, `calibrate` mesure un accord inter-modèles. La
-    décision est **mécanique** sur la grille MQM (E.6) : ≥ 1 défaut
-    critical/major → `repair`, sinon ≥ 1 minor → `flagged`, sinon `accepted`.
-    Les lignes déjà annotées sont conservées (reprise idempotente).
+    Operator decision of 29/10: proxy `anthropic/claude-sonnet-5.5`
+    (reasoning `low`, different family from the pilot translator -- D-M9 guard) in
+    place of human annotation. Methodological deviation to record: the
+    labels are machine, `calibrate` measures an inter-model agreement. The
+    decision is **mechanical** on the MQM grid (E.6): >= 1 defect
+    critical/major -> `repair`, otherwise >= 1 minor -> `flagged`, otherwise `accepted`.
+    Already annotated rows are kept (idempotent resume).
     """
     if not WORK_ID_PATTERN.match(work_id):
         raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
@@ -1149,9 +1149,9 @@ def annotate_fill(
                         model=model,
                         thinking=True,
                         reasoning_effort=proxy_annotation.DEFAULT_PROXY_EFFORT,
-                        # `auto` : json_schema d'abord — les modèles Claude
-                        # refusent `tool_choice` forcé (handover : output_mode
-                        # par rôle, jamais global).
+                        # `auto`: json_schema first -- Claude models
+                        # refuse a forced `tool_choice` (handover: output_mode
+                        # per role, never global).
                         output_mode="auto",
                     )
                 },
@@ -1210,15 +1210,15 @@ def repair_eval(
     ] = None,
     concurrency: Annotated[int, typer.Option(help="Segments évalués en parallèle")] = 4,
 ) -> None:
-    """Stage 1 : évaluation « réparation ciblée » vs « re-traduction » (opérateur, 29/10).
+    """Stage 1: "targeted repair" vs "re-translation" evaluation (operator, 29/10).
 
-    Projet d'évaluation, pas un patch pipeline (E.17.4 bis) : 50 segments
-    publiés (passages denses en culture + passages jugés difficiles, triviaux
-    exclus), les deux routes exécutées via la pipeline réelle, score par le juge
-    de référence `anthropic/claude-sonnet-5.5` sur la grille de `judge.md`, tests
-    d'hypothèses minimales H1-H4 (échec dès major ; `minor+` en colonne comparative), arbitrage chiffré. Les
-    constantes de routage ne sont pas touchées ; `judge.md` n'est pas édité sans
-    décision d'opérateur (E.17.4 ter).
+    Evaluation project, not a pipeline patch (E.17.4 bis): 50 published
+    segments (culture-dense passages + passages judged difficult, trivial
+    ones excluded), both routes executed through the real pipeline, scored by the
+    reference judge `anthropic/claude-sonnet-5.5` on the `judge.md` grid, minimal
+    hypothesis tests H1-H4 (fail on major; `minor+` in a comparative column), quantified arbitration. The
+    routing constants are not touched; `judge.md` is not edited without an
+    operator decision (E.17.4 ter).
     """
     if not WORK_ID_PATTERN.match(work_id):
         raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
@@ -1299,13 +1299,13 @@ def rejudge(
         typer.Option(help="Limiter aux chapitres (ex : 1-5 ou 3,7 ; défaut : tous)"),
     ] = None,
 ) -> None:
-    """Re-juge les fenêtres publiées avec le rôle `judge` courant (D-J1).
+    """Re-judges the published windows with the current `judge` role (D-J1).
 
-    Remplace la paire QA de chaque fenêtre (une paire par fenêtre, BF-10) sans
-    **jamais** toucher aux traductions publiées : pas de réparation, pas de
-    re-traduction — verdict consultatif (W9). Sert au changement de juge (garde
-    de capacité B-8) et au re-juge après évolution de `judge.md` (empreinte de
-    contenu dans les clés). Scène B-7 rejouée du cache d'idempotence.
+    Replaces the QA pair of each window (one pair per window, BF-10) without
+    **ever** touching the published translations: no repair, no
+    re-translation -- advisory verdict (W9). Used for a judge change (capacity
+    guard B-8) and for re-judging after an evolution of `judge.md` (content
+    fingerprint in the keys). B-7 scene replayed from the idempotence cache.
     """
     if not WORK_ID_PATTERN.match(work_id):
         raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
@@ -1387,16 +1387,16 @@ def translator_ab(
         ),
     ] = False,
 ) -> None:
-    """Banc A/B de traducteurs : même source, deux modèles, même proxy (D-P2).
+    """Translator A/B bench: same source, two models, same proxy (D-P2).
 
-    Re-traduit les segments du jeu avec le candidat via la **route réelle**
-    (aucune ligne publiée touchée, clés dédiées `ab-…`), les fait étiqueter par
-    le proxy `claude-sonnet-5.5` (grille E.6, à l'aveugle comme le jeu) et
-    compare **par segment** à l'étiquette publiée : barre majeure (`repair`,
-    l'axe de qualité), refus E.6 (saturant, informatif), table appariée,
-    améliorations/dégradations, coût du run par rôle. Le rôle `translator` étant
-    le pivot (invalidation du corpus), la bascule se décide sur ce rapport —
-    application manuelle ensuite.
+    Re-translates the game segments with the candidate via the **real route**
+    (no published row touched, dedicated keys `ab-...`), has them labeled by
+    the proxy `claude-sonnet-5.5` (E.6 grid, blind like the game) and
+    compares **per segment** to the published label: major bar (`repair`,
+    the quality axis), E.6 rejection (saturating, informative), paired table,
+    improvements/degradations, run cost per role. The `translator` role being
+    the pivot (corpus invalidation), the switch is decided on this report --
+    manual application afterwards.
     """
     if not WORK_ID_PATTERN.match(work_id):
         raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
@@ -1425,8 +1425,8 @@ def translator_ab(
                 version=models.version,
                 roles={
                     **models.roles,
-                    # D-M17 : le routage est par rôle — le candidat **est** le
-                    # rôle translator de ce gateway (aucune bascule silencieuse).
+                    # D-M17: routing is per role -- the candidate **is** the
+                    # translator role of this gateway (no silent switch).
                     "translator": ab_mod.candidate_translator_config(
                         translator_cfg, model, thinking
                     ),
@@ -1545,15 +1545,15 @@ def chapter_ab(
         ),
     ] = False,
 ) -> None:
-    """Banc « chapitre entier » : le chapitre est traduit en une fois, en texte libre.
+    """Full-chapter bench: the chapter is translated at once, as free text.
 
-    La route segmentée (commande `translator-ab`) impose un segment par segment ;
-    ici le modèle reçoit le chapitre continu et rend une traduction continue, dont
-    les traductions par segment sont **extraites** par alignement monotone à
-    transitions m-n : fusions 2-1 / 1-2 détectées, côté source fusionné pour
-    garder des paires 1-1. Comparaison appariée avec les traductions publiées
-    fondues (proxy E.6 + juge 0-10, aveugle) ; la qualité d'alignement (types de
-    transition) est rapportée **à part** de la qualité de traduction.
+    The segmented route (`translator-ab` command) imposes one segment at a time;
+    here the model receives the continuous chapter and returns a continuous translation, whose
+    per-segment translations are **extracted** by monotone alignment with
+    m-n transitions: 2-1 / 1-2 merges detected, source side merged to
+    keep 1-1 pairs. Paired comparison with the published translations
+    merged (proxy E.6 + judge 0-10, blind); alignment quality (transition
+    types) is reported **separately** from translation quality.
     """
     if not WORK_ID_PATTERN.match(work_id):
         raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
@@ -1584,7 +1584,7 @@ def chapter_ab(
                 version=models.version,
                 roles={
                     **models.roles,
-                    # D-M17 : le candidat **est** le rôle translator du gateway.
+                    # D-M17: the candidate **is** the translator role of the gateway.
                     "translator": ab_mod.candidate_translator_config(
                         translator_cfg, model, thinking
                     ),
@@ -1597,9 +1597,9 @@ def chapter_ab(
                 },
             )
             chab_run_id = f"chab-{label}" if label is not None else f"chab-{work_id}"
-            # json_mode=False : la traduction libre sort en **texte** — le
-            # fallback `response_format: json_object` du gateway contraindrait
-            # le modèle en JSON et l'effondrerait en dictionnaire dégénéré.
+            # json_mode=False: free translation comes out as **text** -- the
+            # gateway `response_format: json_object` fallback would constrain
+            # the model into JSON and collapse it into a degenerate dictionary.
             gateway = build_gateway(
                 settings, models, sessions, run_id=chab_run_id, json_mode=False
             )
@@ -1826,7 +1826,7 @@ def probe_variant_cap_cmd(
         ),
     ] = False,
 ) -> None:
-    """Reliquat de variantes hors du plan de lots (D-3)."""
+    """Variant remainder outside the batch plan (D-3)."""
     data = _probe_json(groups_file)
     groups: dict[str, list[Any]] = {}
 
@@ -1883,7 +1883,7 @@ def probe_hard_window_rate_cmd(
         ),
     ] = False,
 ) -> None:
-    """Part des fenetres escaladees, avec cause de l'escalade (F-9)."""
+    """Share of escalated windows, with the cause of the escalation (F-9)."""
     from factory.context.assembler import Window
 
     bible = _probe_bible(bible_file)
@@ -1941,7 +1941,7 @@ def probe_typography_delta_cmd(
         ),
     ] = False,
 ) -> None:
-    """Part de segments dont le texte publie differe de la typographie calculee."""
+    """Share of segments whose published text differs from the computed typography."""
     records = [
         (
             str(_probe_field(row, "segment_id")),
@@ -1983,7 +1983,7 @@ def probe_ratio_calibration_cmd(
         ),
     ] = False,
 ) -> None:
-    """Calibration des bornes de ratio sur des traductions humaines (H5)."""
+    """Calibration of ratio bounds on human translations (H5)."""
     try:
         records = probes.ratio_records_from_jsonl(parallel_file)
     except (OSError, ValueError, TypeError, KeyError) as exc:
@@ -2033,7 +2033,7 @@ def probe_alignment_coverage_cmd(
         ),
     ] = False,
 ) -> None:
-    """Couverture de l'aligneur paragraphe entre deux versions (V13, lecture seule)."""
+    """Coverage of the paragraph aligner between two versions (V13, read-only)."""
     try:
         rows = parallel_corpus.parallel_chapter_texts(
             source, target, target_language=target_language
@@ -2089,7 +2089,7 @@ def probe_ratio_bounds_cmd(
         ),
     ] = False,
 ) -> None:
-    """Bornes de ratio par type proposees sur traductions reelles (V-7)."""
+    """Proposed per-type ratio bounds on real translations (V-7)."""
     records = [
         (
             str(_probe_field(row, "type")),
@@ -2139,7 +2139,7 @@ def probe_names_cmd(
         ),
     ] = False,
 ) -> None:
-    """Banc FP/FN du controle des noms de bible (J2-bis)."""
+    """FP/FN bench of the bible names check (J2-bis)."""
     from factory.context.alias_index import AliasIndex
 
     bible = _probe_bible(bible_file)
@@ -2198,7 +2198,7 @@ def probe_judge_severity_cmd(
         ),
     ] = False,
 ) -> None:
-    """Severite du juge : rappel sur les refus humains et precision (J2-bis)."""
+    """Judge severity: recall on human rejections and precision (J2-bis)."""
     records = [
         (
             str(_probe_field(row, "segment_id")),
@@ -2243,7 +2243,7 @@ def probe_copy_of_source_cmd(
         ),
     ] = False,
 ) -> None:
-    """Banc FP/FN de copy_of_source, target_script, target_language_id (V-13)."""
+    """FP/FN bench of copy_of_source, target_script, target_language_id (V-13)."""
     records = [
         (
             str(_probe_field(row, "source")),
@@ -2295,7 +2295,7 @@ def probe_judge_agreement_cmd(
         ),
     ] = False,
 ) -> None:
-    """Desaccord inter-passes du juge (V-8, H9), mesure informative."""
+    """Judge inter-pass disagreement (V-8, H9), informative measure."""
     raw = _probe_json(records_file)
     if not isinstance(raw, list):
         raise typer.BadParameter("JSON attendu : liste de fenetres")
@@ -2349,7 +2349,7 @@ def probe_credits_cmd(
         ),
     ] = False,
 ) -> None:
-    """Banc FP/FN de la detection des credits de traducteur/editeur (V-14)."""
+    """FP/FN bench of translator/editor credit detection (V-14)."""
     chapters = [
         (str(_probe_field(row, "chapter_id")), str(_probe_field(row, "text")))
         for row in _probe_jsonl(chapters_file)
@@ -2414,7 +2414,7 @@ def probe_judge_length_bias_cmd(
         ),
     ] = False,
 ) -> None:
-    """Association entre score du juge et longueur relative (V-9, H8)."""
+    """Association between judge score and relative length (V-9, H8)."""
     if stub is not None and stub not in ("biased", "neutral"):
         raise typer.BadParameter("--stub attendu : biased ou neutral")
     if stub is not None and records_file is not None:
@@ -2459,7 +2459,7 @@ def probe_judge_length_bias_cmd(
 
 @app.command()
 def worker() -> None:
-    """Lance le worker Temporal (M3) : poll le task queue, exécute les activités."""
+    """Starts the Temporal worker (M3): polls the task queue, runs the activities."""
     from factory.temporal.app import run_worker
 
     configure_logging(get_settings().log_level)
@@ -2468,10 +2468,10 @@ def worker() -> None:
 
 @app.command()
 def migrate() -> None:
-    """Met le schéma à jour (idempotent) : Alembic sur PostgreSQL, create_all en dev SQLite.
+    """Brings the schema up to date (idempotent): Alembic on PostgreSQL, create_all in dev SQLite.
 
-    Équivalent de `alembic upgrade head` avec l'URL de `FACTORY_DB_URL` ; les
-    services `web` et `worker` font la même chose au démarrage.
+    Equivalent of `alembic upgrade head` with the `FACTORY_DB_URL` URL; the
+    `web` and `worker` services do the same at startup.
     """
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -2493,20 +2493,20 @@ def web(
         typer.Option(help="Servir les assets statiques du front (webui/dist) en plus de l'API"),
     ] = True,
 ) -> None:
-    """Sert la webui (W1) : API FastAPI + assets statiques (dérrière un reverse proxy en prod)."""
+    """Serves the webui (W1): FastAPI API + static assets (behind a reverse proxy in prod)."""
     import uvicorn
 
     from factory.orchestration.manager import JobManager
     from factory.orchestration.temporal import RealTemporalBridge
     from factory.web.app import create_app
 
-    # Configurer tot depuis `.env` rend visibles les logs d'amorcage
-    # (migrations PostgreSQL) ; le niveau effectif (base) est reapplique apres
+    # Configuring early from `.env` makes the bootstrap logs visible
+    # (PostgreSQL migrations); the effective level (database) is reapplied after
     # resolution.
     base = get_settings()
     configure_logging(base.log_level)
-    # Les reglages effectifs (base avant `.env`, D-M23) resolvent le pool et
-    # les valeurs de session/arc ; le bootstrap a deja prepare le schema.
+    # The effective settings (database before `.env`, D-M23) resolve the pool and
+    # the session/arc values; the bootstrap already prepared the schema.
     settings = asyncio.run(resolve_effective_settings(base))
     configure_logging(settings.log_level)
     engine = make_engine(settings)
@@ -2527,7 +2527,7 @@ def web(
         orchestrator=manager,
     )
     typer.echo(f"webui : http://{host}:{port}")
-    # `log_config=None` : uvicorn laisse la racine (stdout) gérer ses logs.
+    # `log_config=None`: uvicorn lets the root (stdout) manage its logs.
     uvicorn.run(web_app, host=host, port=port, log_config=None)
 
 
@@ -2544,10 +2544,10 @@ def web_user(
         bool, typer.Option(help="Désactiver le compte au lieu de le créer/mettre à jour")
     ] = False,
 ) -> None:
-    """Seeds et migration de rôles (W5) : crée ou met à jour un compte webui hors UI.
+    """Role seeds and migration (W5): creates or updates a webui account outside the UI.
 
-    Idempotent : le compte existant voit son rôle et/ou son mot de passe ajustés ;
-    toute réinitialisation de mot de passe révoque les sessions ouvertes.
+    Idempotent: the existing account has its role and/or password adjusted;
+    any password reset revokes the open sessions.
     """
     from sqlalchemy import delete, select
 

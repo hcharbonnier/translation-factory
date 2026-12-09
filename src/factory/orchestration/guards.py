@@ -1,14 +1,14 @@
-"""Gardes d'exécution partagées (BF-05/BF-06) — état budget et règles de lancement.
+"""Shared execution guards (BF-05/BF-06) -- budget state and launch rules.
 
-Deux préoccupations centralisées ici pour être appliquées **de la même façon** par
-tous les points d'entrée (Webui, API directe, CLI, Temporal, relecture) :
+Two concerns centralized here so they are applied **the same way** by all entry
+points (Webui, direct API, CLI, Temporal, review):
 
-- l'état **opérateur** du budget (`pause` / `resume` / `stop` journalisés dans
-  `audit_log`) et la liste des étapes qui consomment du LLM ;
-- la règle de lancement : une œuvre archivée, un budget hors `running` ou un job
-  actif bloquent l'exécution — sans dépendre du bouton utilisé dans l'UI.
+- the **operator** budget state (`pause` / `resume` / `stop` logged in
+  `audit_log`) and the list of stages that consume the LLM;
+- the launch rule: an archived work, a budget outside `running`, or an active job
+  block execution -- without depending on the button used in the UI.
 
-`factory.web.budgetstate` ré-exporte ces primitives pour les écrans système.
+`factory.web.budgetstate` re-exports these primitives for the system screens.
 """
 
 from __future__ import annotations
@@ -29,14 +29,14 @@ BUDGET_ACTIONS: dict[str, str] = {
     "budget.resume": "running",
     "budget.stop": "stopped",
 }
-# Étapes refusées hors budget `running` : `pipeline` (enchaînement complet) est
-# inclus car il déclenche des étapes consommatrices de LLM (pré-passe, traduction) ;
-# `rename` (re-nommage N7) consomme le namer, le relecteur et le conseil.
+# Stages refused outside the `running` budget: `pipeline` (full chain) is
+# included because it triggers LLM-consuming stages (pre-pass, translation);
+# `rename` (N7 renaming) consumes the namer, the reviewer and the council.
 LLM_STAGES = frozenset({"prepass", "rename", "translate", "bench", "pipeline"})
 
 
 async def operator_state(session: AsyncSession) -> tuple[str, datetime | None]:
-    """État opérateur du budget : dernière commande journalisée (`running` par défaut)."""
+    """Operator budget state: last logged command (`running` by default)."""
     row = (
         (
             await session.execute(
@@ -55,18 +55,18 @@ async def operator_state(session: AsyncSession) -> tuple[str, datetime | None]:
 
 logger = logging.getLogger(__name__)
 
-# Roles dont une commutation de spec est comptee au niveau du run : ce sont les
-# seuls roles dont le changement invalide le corpus traduit (invariant 6).
+# Roles whose spec switch is counted at run level: these are the
+# only roles whose change invalidates the translated corpus (invariant 6).
 MODEL_SWITCH_ROLES = frozenset({"translator", "judge"})
 
 
 def role_specs(models: Any) -> dict[str, str]:
-    """Spec effectif de chaque role configure (modele + reglages de requete)."""
+    """Effective spec of each configured role (model + request settings)."""
     return {role: cfg.spec for role, cfg in models.roles.items()}
 
 
 async def snapshot_role_specs(session_factory: async_sessionmaker[AsyncSession]) -> dict[str, str]:
-    """Snapshot des specs de roles actifs, lu depuis la config en base."""
+    """Snapshot of the active role specs, read from the DB config."""
     async with session_factory() as session:
         models = await effective_models(session)
         await session.commit()
@@ -74,21 +74,21 @@ async def snapshot_role_specs(session_factory: async_sessionmaker[AsyncSession])
 
 
 class ModelDriftGuard:
-    """Compare les specs actifs au snapshot du run, avertit sans jamais arreter.
+    """Compare active specs with the run snapshot, warn without ever stopping.
 
-    Un changement de modele en cours de run coute deja une invalidation
-    (invariant 6) : il est signale une fois par role et par divergence, jamais
-    transforme en echec. La deduplication porte sur `(role, attendu, courant)`,
-    si bien qu'un retour a une valeur deja signalee ne re-avertit pas et qu'une
-    nouvelle valeur signale une nouvelle divergence.
+    A model change during a run already costs an invalidation
+    (invariant 6): it is reported once per role and per divergence, never
+    turned into a failure. Deduplication keys on `(role, expected, current)`,
+    so a return to an already reported value does not warn again and a
+    new value reports a new divergence.
     """
 
     def __init__(self, snapshot: Mapping[str, str]) -> None:
         self._snapshot = dict(snapshot)
         self._warned: set[tuple[str, str, str]] = set()
         self._divergences: list[dict[str, str | None]] = []
-        # Derniere spec observee par role de commutation, amorcee sur le snapshot
-        # du run : la premiere observation divergente compte deja une commutation.
+        # Last spec observed per switch role, seeded from the run snapshot:
+        # the first divergent observation already counts as a switch.
         self._last_specs: dict[str, str | None] = {
             role: self._snapshot.get(role) for role in MODEL_SWITCH_ROLES
         }
@@ -104,7 +104,7 @@ class ModelDriftGuard:
 
     @property
     def model_switches(self) -> int:
-        """Nombre de commutations translator/judge observees depuis le snapshot."""
+        """Number of translator/judge switches observed since the snapshot."""
         return self._switch_count
 
     def _observe_switches(self, current: Mapping[str, str]) -> None:
@@ -116,7 +116,7 @@ class ModelDriftGuard:
             self._switch_count += 1
 
     def observe(self, current: Mapping[str, str]) -> list[dict[str, str | None]]:
-        """Enregistre les divergences nouvelles, journalise, retourne ces dernieres."""
+        """Record new divergences, log them, and return them."""
         self._observe_switches(current)
         fresh: list[dict[str, str | None]] = []
         for role in sorted(set(self._snapshot) | set(current)):
@@ -144,11 +144,10 @@ class ModelDriftGuard:
         return fresh
 
     async def check(self, session_factory: async_sessionmaker[AsyncSession]) -> list[dict[str, str | None]]:
-        """Frontiere de run : compare la config active au snapshot initial.
+        """Run boundary: compare the active config with the initial snapshot.
 
-        Fail-open : une lecture de configuration impossible ne doit jamais
-        interrompre le run (la garde est un avertissement, pas une condition
-        d'execution).
+        Fail-open: an unreadable configuration must never interrupt the run
+        (the guard is a warning, not an execution condition).
         """
         try:
             current = await snapshot_role_specs(session_factory)

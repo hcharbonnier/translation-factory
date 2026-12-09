@@ -1,12 +1,12 @@
-"""Politique de traduction des noms propres, par oeuvre.
+"""Proper-name translation policy, per work.
 
-Colonnes additives, nullables :
+Additive, nullable columns:
 
-- ``works.translation_policy`` : JSON ``{characters, organizations, places}``
-  (valeurs ``auto|translate|keep|meaningful``). ``NULL`` = ``auto`` sur les
-  trois categories : les oeuvres existantes ne changent pas de comportement.
-- ``works.translation_policy_origin`` : id de l'oeuvre de reference quand la
-  politique a ete heritee d'une serie (``NULL`` pour une politique locale).
+- ``works.translation_policy``: JSON ``{characters, organizations, places}``
+  (values ``auto|translate|keep|meaningful``). ``NULL`` = ``auto`` on the
+  three categories: the existing works do not change behavior.
+- ``works.translation_policy_origin``: id of the reference work when the
+  policy was inherited from a series (``NULL`` for a local policy).
 
 Revision ID: 0032
 Revises: 0031

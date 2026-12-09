@@ -1,25 +1,25 @@
-"""Confirmation explicite de la politique de traduction, par oeuvre.
+"""Explicit confirmation of the translation policy, per work.
 
-Colonne **nullable** sur `works.translation_policy_confirmed_at` :
+**Nullable** column on `works.translation_policy_confirmed_at`:
 
-- `NULL` : la politique n'a jamais ete confirmee par un utilisateur ; la
-  pre-passe rappelle de la definir avant de lancer (avertissement cote webui).
-- horodatage UTC : chaque `PUT /works/{id}/translation-policy` reussi pose la
-  date courante, action explicite de l'utilisateur. Enregistrer les
-  valeurs par defaut suffit : une politique par defaut confirmee ne declenche
-  aucun avertissement.
+- `NULL`: the policy has never been confirmed by a user; the
+  pre-pass reminds to define it before launching (warning on the webui side).
+- UTC timestamp: each successful `PUT /works/{id}/translation-policy` sets the
+  current date, an explicit user action. Recording the
+  default values is enough: a confirmed default policy triggers
+  no warning.
 
-La confirmation est une **metadonnee** : elle ne fait pas partie du JSON de
-politique, de l'empreinte de politique, de l'empreinte de nommage de pre-passe
-ni du `context_hash` de traduction. Elle n'invalide donc rien. Aucun backfill :
-les oeuvres existantes restent non confirmees jusqu'a leur prochaine
-enregistrement.
+The confirmation is **metadata**: it is not part of the policy JSON,
+of the policy fingerprint, of the pre-pass naming fingerprint
+nor of the translation `context_hash`. It therefore invalidates nothing. No backfill:
+the existing works stay unconfirmed until their next
+save.
 
-L'heritage de serie ne copie jamais cette date : un tome enfant demarre non
-confirme pour que l'utilisateur relise et valide ses reglages (les decisions de
-politique elles-memes continuent d'heriter).
+Series inheritance never copies this date: a child volume starts
+unconfirmed so that the user re-reads and validates its settings (the policy
+decisions themselves continue to be inherited).
 
-Migration additive et reversible ; SQLite (mode dev) comme PostgreSQL.
+Additive and reversible migration; SQLite (dev mode) as PostgreSQL.
 
 Revision ID: 0035
 Revises: 0034

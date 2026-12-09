@@ -1,9 +1,9 @@
-"""Worker Temporal (M3) : dépendances + enregistrement des workflows et activités.
+"""Temporal worker (M3): dependencies + registration of workflows and activities.
 
-`run_worker` est le point d'entrée du conteneur `worker` (docker-compose) :
-il initialise le conteneur de dépendances (base, modèles, passerelle LLM), se
-connecte à Temporal et poll le task queue. Les activités sont sans état et
-idempotentes ; la reprise après crash est assurée par Temporal + l'idempotence.
+`run_worker` is the entry point of the `worker` container (docker-compose):
+it initializes the dependency container (database, models, LLM gateway), connects
+to Temporal and polls the task queue. Activities are stateless and
+idempotent; crash recovery is ensured by Temporal + idempotency.
 """
 
 from __future__ import annotations
@@ -59,28 +59,28 @@ ACTIVITIES: list[Callable[..., Any]] = [
 
 
 def build_worker(client: Client, settings: Settings, engine: AsyncEngine | None = None) -> Worker:
-    """Construit le worker : initialise les dépendances et enregistre les workflows/activités."""
-    # Le moteur est fourni par `run_worker` (dimensionne depuis les reglages
-    # effectifs) ; le repli garde `build_worker` utilisable seul (tests).
+    """Build the worker: initialize dependencies and register workflows/activities."""
+    # The engine is provided by `run_worker` (sized from the effective
+    # settings); the fallback keeps `build_worker` usable on its own (tests).
     engine = engine if engine is not None else make_engine(settings)
     sessions = make_session_factory(engine)
-    # Plafond de requêtes concurrentes vers le backend : un seul limiteur pour tout
-    # le worker, partagé par les passerelles des activités (construites par appel —
-    # sinon chaque activité aurait son propre plafond, pas un plafond global).
-    # Dérivé des réglages **effectifs** (base avant `.env`) à la première
-    # activité, puis épinglé pour le worker. Porte d'affinité (O2) : même
-    # plafond, les requêtes d'un même modèle se suivent.
+    # Concurrent request ceiling toward the backend: a single limiter for the whole
+    # worker, shared by the activity gateways (built per call -- otherwise each
+    # activity would have its own ceiling, not a global one).
+    # Derived from the **effective** settings (DB before `.env`) on the first
+    # activity, then pinned for the worker. Affinity gate (O2): same
+    # ceiling, requests for the same model follow each other.
     llm_limiter: ModelAffinityGate | None = None
-    # Debit d'emissions (appels/s, par backend) : un seul registre pour tout le
-    # worker, partage par les passerelles des activites (construites par appel).
-    # Portee **processus-local** : aucun limiteur distribue.
+    # Emission rate (calls/s, per backend): a single registry for the whole
+    # worker, shared by the activity gateways (built per call).
+    # **Process-local** scope: no distributed limiter.
     llm_rate_limiters = RateLimitRegistry()
 
     async def make_gateway(run_id: str) -> LlmGateway:
         nonlocal llm_limiter
-        # Config de rôles **et** réglages résolus à la construction (base,
-        # D-M1/D-M23/D-M29) : jamais de copie périmée au fil des
-        # activités ; `app_settings` prime sur `.env`.
+        # Role config **and** settings resolved at build time (DB,
+        # D-M1/D-M23/D-M29): never a stale copy across
+        # activities; `app_settings` takes precedence over `.env`.
         async with session_scope(sessions) as session:
             models = await effective_models(session)
             effective = await effective_settings(session, settings)
@@ -111,18 +111,18 @@ def build_worker(client: Client, settings: Settings, engine: AsyncEngine | None 
 
 
 async def run_worker() -> None:
-    """Boucle du worker : connecte à Temporal et poll le task queue (jusqu'à arrêt)."""
-    # Configurer tot depuis `.env` rend visibles les logs d'amorcage
-    # (migrations PostgreSQL) ; le niveau effectif (base) est reapplique apres
+    """Worker loop: connect to Temporal and poll the task queue (until stop)."""
+    # Configure early from `.env` so the bootstrap logs are visible
+    # (PostgreSQL migrations); the effective level (DB) is reapplied after
     # resolution.
     base = get_settings()
     configure_logging(base.log_level)
-    # Les reglages effectifs (base avant `.env`, D-M23) resolvent le pool et les
-    # valeurs lues par les activites ; le bootstrap prepare le schema
-    # (idempotent) avant que le moteur reel ne soit cree. L'instantane effectif
-    # est porte par `deps.settings` ; chaque activite re-resout par-dessus via
-    # `effective_settings`, donc les changements DB ulterieurs s'appliquent
-    # (seule une cle retiree de la base garderait l'instantane).
+    # The effective settings (DB before `.env`, D-M23) resolve the pool and the
+    # values read by the activities; the bootstrap prepares the schema
+    # (idempotent) before the real engine is created. The effective snapshot
+    # is carried by `deps.settings`; each activity re-resolves over it via
+    # `effective_settings`, so later DB changes apply
+    # (only a key removed from the DB would keep the snapshot).
     settings = await resolve_effective_settings(base)
     configure_logging(settings.log_level)
     engine = make_engine(settings)

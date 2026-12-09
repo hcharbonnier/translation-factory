@@ -1,12 +1,12 @@
-"""Debit LLM par backend : surcharge optionnelle du reglage global.
+"""LLM rate per backend: optional override of the global setting.
 
-Colonne **nullable** sur `llm_backends.rate_limit_per_second` :
-- `NULL` : herite du reglage global `llm_rate_limit_per_second` ;
-- `0` : illimite pour ce backend ;
-- `> 0` : intervalle minimal strict entre deux emissions (appels par seconde).
+**Nullable** column on `llm_backends.rate_limit_per_second`:
+- `NULL`: inherits the global setting `llm_rate_limit_per_second`;
+- `0`: unlimited for this backend;
+- `> 0`: strict minimum interval between two emissions (calls per second).
 
-Aucun backfill : les backends existants heritent du global. Migration additive
-et reversible ; SQLite (mode dev) comme PostgreSQL.
+No backfill: the existing backends inherit from the global. Additive
+and reversible migration; SQLite (dev mode) as PostgreSQL.
 
 Revision ID: 0034
 Revises: 0033

@@ -1,16 +1,16 @@
-"""Roles LLM : thinking / effort / budget portes par le role (decision operateur).
+"""LLM roles: thinking / effort / budget carried by the role (operator decision).
 
-Le mode de raisonnement (`thinking`, `reasoning_effort`, `reasoning_budget`)
-n'est plus un reglage du **modele** mais du **role** qui l'affecte : deux roles
-partageant le meme modele peuvent desormais penser differemment.
+The reasoning mode (`thinking`, `reasoning_effort`, `reasoning_budget`)
+is no longer a setting of the **model** but of the **role** that assigns it: two roles
+sharing the same model can now think differently.
 
 - `llm_roles.thinking`, `llm_roles.reasoning_effort`,
-  `llm_roles.reasoning_budget` : colonnes nullables ; `NULL` = aucun reglage
-  explicite (le provider garde son defaut).
-- Backfill **une seule fois** : chaque ligne de role existante copie les valeurs
-  de son modele actuellement affecte, pour preserver exactement le comportement
-  anterieur. Les colonnes legacy de `llm_models` restent en place (depreciees,
-  jamais lues par la resolution) : la migration est additive et reversible.
+  `llm_roles.reasoning_budget`: nullable columns; `NULL` = no explicit
+  setting (the provider keeps its default).
+- Backfill **once**: each existing role row copies the values
+  of its currently assigned model, to preserve exactly the previous
+  behavior. The legacy columns of `llm_models` remain in place (deprecated,
+  never read by the resolution): the migration is additive and reversible.
 
 Revision ID: 0030
 Revises: 0029
@@ -25,9 +25,9 @@ down_revision = "0029"
 branch_labels = None
 depends_on = None
 
-#: Copie unique modele -> role (sous-requete correlee, SQL standard, valable
-#: SQLite comme PostgreSQL). Le modele est identifie par son backend stable et
-#: son nom ; une affectation orpheline reste `NULL`, jamais inventee.
+#: Single model -> role copy (correlated subquery, standard SQL, valid for
+#: SQLite as for PostgreSQL). The model is identified by its stable backend and
+#: its name; an orphan assignment stays `NULL`, never invented.
 _BACKFILL_ROLE_FROM_MODEL = sa.text(
     "UPDATE llm_roles SET "
     " thinking = ("

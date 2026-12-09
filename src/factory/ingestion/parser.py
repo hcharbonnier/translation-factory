@@ -1,29 +1,29 @@
-"""Parser TXT / EPUB → texte brut structuré en chapitres (avant nettoyage).
+"""TXT / EPUB parser -> raw text structured into chapters (before cleaning).
 
-Le découpage en chapitres repose sur les patterns de titre de chapitre du profil de
-langue (``languages.ChapterRule``) : chinois ``第N章/节/回/卷`` (numéros arabes —
-y compris pleine largeur — ou chinois), latins ``Chapter N`` / ``Chapitre N`` …
-(numéros arabes ou romains). Deux replis garantissent qu'un texte produise
-toujours au moins un chapitre (plan ingestion TXT) : l'heuristique de titres
-agnostique du script (``heuristic_chapters`` : lignes isolées courtes, numéros
-monotones, titres connus type Prologue) puis le chapitre unique de repli. Le
-texte avant le premier titre (préambule) est conservé, jamais jeté. Pour l'EPUB, le
-conteneur (ZIP, OPF, métadonnées) est délégué à ``ebooklib`` ; les documents XHTML
-sont ordonnés par le spine (ordre de lecture canonique de l'EPUB), à défaut par le
-TOC, à défaut par le manifeste. Le document de navigation (nav/ncx) est exclu :
-ses entrées « Chapter N » créeraient des chapitres vides en doublon. Le contenu de
-chaque document est converti en texte par ``_html_to_tokens`` (BeautifulSoup,
-backend lxml) : seul le balisage inline ``<i>``, ``<b>``, ``<br/>`` est conservé
-sous forme de jetons, équilibré ligne par ligne (exigence du segmenteur).
+Chapter splitting relies on the language profile's chapter title patterns
+(``languages.ChapterRule``): Chinese chapter/section/volume markers (Arabic numbers -
+including full-width - or Chinese), Latin ``Chapter N`` / ``Chapitre N`` ...
+(Arabic or Roman numbers). Two fallbacks guarantee that a text always produces
+at least one chapter (TXT ingestion plan): the script-agnostic title heuristic
+(``heuristic_chapters``: short isolated lines, monotonic numbers,
+known titles like Prologue) then the single fallback chapter. The
+text before the first title (preamble) is kept, never dropped. For EPUB, the
+container (ZIP, OPF, metadata) is delegated to ``ebooklib``; the XHTML documents
+are ordered by the spine (canonical EPUB reading order), failing that by the
+TOC, failing that by the manifest. The navigation document (nav/ncx) is excluded:
+its "Chapter N" entries would create duplicate empty chapters. The content of
+each document is converted to text by ``_html_to_tokens`` (BeautifulSoup,
+lxml backend): only the inline markup ``<i>``, ``<b>``, ``<br/>`` is kept
+as tokens, balanced line by line (segmenter requirement).
 
-La langue source d'un EPUB provient de sa déclaration ``DC:language`` (garanties
-par comparaison au script réel du texte, voir ``_epub_language``), à défaut de la
-détection par script. La langue résolue est exposée sur ``ParsedWork.language`` :
-le pipeline la consomme sans re-détecter (une re-détection par script sur le texte
-des chapitres contournerait le garde-fou du parser). Les fragments adjacents de
-même numéro (chapitre scindé en plusieurs fichiers, artefact courant des EPUB
-Calibre) sont fusionnés (``_merge_adjacent_split_chapters``) : le doublon fatal de
-``report.build_report`` ne se déclenche que pour des doublons non adjacents.
+The source language of an EPUB comes from its ``DC:language`` declaration (guaranteed
+by comparison to the actual script of the text, see ``_epub_language``), failing that from
+script detection. The resolved language is exposed on ``ParsedWork.language``:
+the pipeline consumes it without re-detecting (a script re-detection on the chapter
+text would bypass the parser guard). Adjacent fragments of the
+same number (chapter split into several files, a common Calibre EPUB artifact)
+are merged (``_merge_adjacent_split_chapters``): the fatal duplicate of
+``report.build_report`` only triggers for non-adjacent duplicates.
 """
 
 from __future__ import annotations
@@ -71,9 +71,9 @@ class RawChapter:
     index: int
     title: str | None
     text: str
-    # Volume ouvert par ce chapitre (marqueur de la couche `volume_rules` vu
-    # avant son titre) : None = pas de marqueur ; "" = marqueur sans titre.
-    # Sert de frontière d'arc, jamais de numérotation.
+    # Volume opened by this chapter (marker of the `volume_rules` layer seen
+    # before its title): None = no marker; "" = marker without title.
+    # Serves as arc boundary, never as numbering.
     volume_title: str | None = None
 
 
@@ -82,33 +82,33 @@ class ParsedWork:
     title: str
     author: str | None
     chapters: list[RawChapter] = field(default_factory=list)
-    # Langue source résolue par le parser (détection par script pour le TXT,
-    # métadonnée EPUB + garde-fou, ou paramètre explicite). Le pipeline la
-    # consomme telle quelle au lieu de re-détecter en aval.
+    # Source language resolved by the parser (script detection for TXT,
+    # EPUB metadata + guard, or explicit parameter). The pipeline
+    # consumes it as is instead of re-detecting downstream.
     language: str | None = None
-    # Mode de découpage de repli éventuel (provenance / diagnostic) :
-    # "heuristic-headings" (titres heuristiques, index séquentiels) ou
-    # "single-chapter" (tout le texte dans un chapitre unique). None = patterns
-    # de titres du profil.
+    # Possible fallback splitting mode (provenance / diagnostic):
+    # "heuristic-headings" (heuristic titles, sequential indexes) or
+    # "single-chapter" (whole text in a single chapter). None = profile
+    # title patterns.
     fallback: str | None = None
-    # Index de chapitre renumérotés séquentiellement (chemins de repli).
+    # Chapter indexes renumbered sequentially (fallback paths).
     renumbered: bool = False
 
 
-# Heuristique de titres (repli agnostique du script, E2.2) : les primitives de
-# détection (numéro, ligne de titre, extraction de candidats) vivent dans
-# `chapter_rules`, partagées avec la validation E8.
+# Title heuristic (script-agnostic fallback, E2.2): the detection primitives
+# (number, title line, candidate extraction) live in
+# `chapter_rules`, shared with E8 validation.
 _MIN_PROSE_BLOCK_CHARS = 60
 
 
 def _normalize_newlines(text: str) -> str:
-    """Unifie CRLF/CR en LF avant tout découpage.
+    """Unify CRLF/CR into LF before any splitting.
 
-    Le découpage se fait ligne à ligne sur ``\\n`` : un fichier CR seul (ancien
-    Mac) ne produisait qu'une ligne, donc un chapitre unique ; en CRLF, les
-    ``\\r`` restaient collés aux lignes internes. La normalisation est
-    déterministe et s'applique à tous les chemins (règles, heuristique,
-    chapitre unique), avant toute extraction de titre.
+    Splitting is done line by line on ``\\n``: a CR-only file (old
+    Mac) produced only one line, hence a single chapter; in CRLF, the
+    ``\\r`` stayed glued to the inner lines. The normalization is
+    deterministic and applies to all paths (rules, heuristic,
+    single chapter), before any title extraction.
     """
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
@@ -122,7 +122,7 @@ def _effective_rules(
 
 
 def _match_chapter_title(line: str, rules: tuple[ChapterRule, ...]) -> tuple[int, str | None] | None:
-    """Retourne (numéro, titre) si la ligne est un titre de chapitre des règles."""
+    """Return (number, title) if the line is a chapter title of the rules."""
     for rule in rules:
         match = rule.pattern.match(line)
         if not match:
@@ -135,7 +135,7 @@ def _match_chapter_title(line: str, rules: tuple[ChapterRule, ...]) -> tuple[int
         title = ((groups[1] if len(groups) > 1 else "") or "").strip()
         probe = title or line[match.end() :].strip()
         if not title_start_ok(probe):
-            continue  # phrase citant un titre (« 第三章，"异梦"。 »), pas un titre
+            continue  # sentence quoting a title, not a title
         return number, (title or None)
     return None
 
@@ -145,16 +145,16 @@ def _split_lines_into_chapters(
     rules: tuple[ChapterRule, ...],
     volume_rules: tuple[ChapterRule, ...] = (),
 ) -> tuple[list[RawChapter], list[str]]:
-    """Découpe par titres de chapitre ; retourne (chapitres, préambule).
+    """Split by chapter titles; return (chapters, preamble).
 
-    Le préambule (lignes avant le premier titre) est rendu à part : l'appelant
-    le conserve (préfixé au premier chapitre) au lieu de le jeter en silence
-    (E4). Un texte sans aucun titre ne produit aucun chapitre — les replis sont
-    la responsabilité de ``parse_text``. Les en-têtes de volume (``volume_rules``)
-    ne créent jamais de chapitre : placés comme un titre (ligne isolée), ils
-    ouvrent le **chapitre suivant** (``volume_title``, frontière d'arc) uniquement
-    s'ils le précèdent sans texte entre les deux — une note de fin de volume ou
-    une annonce (« 第四卷预告： ») reste du texte (non-perte) et ne nomme rien.
+    The preamble (lines before the first title) is returned separately: the caller
+    keeps it (prefixed to the first chapter) instead of silently dropping it
+    (E4). A text with no title produces no chapter - the fallbacks are
+    the responsibility of ``parse_text``. The volume headers (``volume_rules``)
+    never create a chapter: placed like a title (isolated line), they
+    open the **next chapter** (``volume_title``, arc boundary) only
+    if they precede it with no text between the two - an end-of-volume note or
+    an announcement remains text (non-loss) and names nothing.
     """
     chapters: list[RawChapter] = []
     preamble: list[str] = []
@@ -192,14 +192,14 @@ def _split_lines_into_chapters(
             prose_since_volume = False
             continue
         volume = _match_chapter_title(line, volume_rules) if volume_rules else None
-        # Plausibilité de contenu d'une ligne de titre (ponctuation de fin de
-        # phrase, TOC, séparateurs, longueur) : « Part 2 of him wanted to
-        # leave. » est une phrase de corps, pas un en-tête. La preuve structurelle
-        # (« ligne isolée ») est portée par l'adjacence au titre plus bas, pas par
-        # les voisins immédiats — un en-tête peut suivre le corps sans ligne vide.
+        # Content plausibility of a title line (end-of-sentence
+        # punctuation, TOC, separators, length): "Part 2 of him wanted to
+        # leave." is a body sentence, not a heading. The structural proof
+        # ("isolated line") is carried by adjacency to the title below, not by
+        # the immediate neighbors - a heading may follow the body without a blank line.
         if volume is not None and is_heading_line(line, prev_blank=True, next_nonblank=True):
-            # Nom d'arc : un intitulé plausible, sinon aucun (« 终 », « 预告： »
-            # sont des notes de volume, pas des noms).
+            # Arc name: a plausible title, otherwise none (short end markers
+            # are volume notes, not names).
             title = volume[1] or ""
             pending_volume = title.strip(TITLE_LEAD_SEPARATORS) if is_volume_name(title) else ""
             has_pending_volume = True
@@ -215,7 +215,7 @@ def _split_lines_into_chapters(
 
 
 def _prepend_preamble(chapter: RawChapter, preamble: list[str]) -> None:
-    """Préfixe le préambule au texte du premier chapitre (aucune perte, E4)."""
+    """Prefix the preamble to the text of the first chapter (no loss, E4)."""
     kept = [line for line in preamble if line.strip()]
     if not kept:
         return
@@ -226,18 +226,18 @@ def _prepend_preamble(chapter: RawChapter, preamble: list[str]) -> None:
 def heuristic_chapters(
     text: str, profile: LanguageProfile
 ) -> tuple[list[RawChapter], bool] | None:
-    """Repli agnostique du script : titres = lignes courtes isolées (E2.2).
+    """Script-agnostic fallback: titles = short isolated lines (E2.2).
 
-    Deux modes :
-    - **numéroté / titres connus** : au moins un candidat porte un numéro (ou
-      matche un titre non numéroté du profil, ex. « Prologue ») ; les numéros
-      déclarés doivent être strictement croissants — sinon rejet, le repli
-      « chapitre unique » s'applique. Les chapitres sont indexés séquentiellement
-      (1..N), le numéro déclaré reste visible dans le titre.
-    - **non numéroté** : aucun candidat structuré ; lignes isolées courtes
-      (≥ 2) dont chaque bloc de prose suivant fait ≥ 60 caractères.
+    Two modes:
+    - **numbered / known titles**: at least one candidate carries a number (or
+      matches a non-numbered title of the profile, e.g. "Prologue"); the declared
+      numbers must be strictly increasing - otherwise rejected, the "single
+      chapter" fallback applies. Chapters are indexed sequentially
+      (1..N), the declared number remains visible in the title.
+    - **non-numbered**: no structured candidate; short isolated lines
+      (>= 2) whose each following prose block is >= 60 characters.
 
-    Retourne (chapitres, renuméroté) ou None si le découpage est rejeté.
+    Return (chapters, renumbered) or None if the splitting is rejected.
     """
     text = _normalize_newlines(text)
     lines = text.split("\n")
@@ -293,21 +293,21 @@ def parse_text(
     language: str | None = None,
     chapter_regex: str | None = None,
 ) -> ParsedWork:
-    """Découpe un texte brut en chapitres — **jamais 0 chapitre** (E2).
+    """Split raw text into chapters - **never 0 chapters** (E2).
 
-    Échelle de repli :
-    1. patterns de titres du profil (ou la règle ``chapter_regex`` fournie) ;
-    2. en-têtes de volume du profil (œuvre numérotée par volumes seuls)
-       → ``fallback="volume-headings"`` ;
-    3. heuristique de titres agnostique du script → ``fallback="heuristic-headings"``
-       (index séquentiels, ``renumbered=True``) ;
-    4. chapitre unique de repli → ``fallback="single-chapter"`` : un one-shot
-       sans marqueur est une œuvre valide, pas une erreur.
+    Fallback ladder:
+    1. profile title patterns (or the provided ``chapter_regex`` rule);
+    2. profile volume headers (work numbered by volumes only)
+       -> ``fallback="volume-headings"``;
+    3. script-agnostic title heuristic -> ``fallback="heuristic-headings"``
+       (sequential indexes, ``renumbered=True``);
+    4. single fallback chapter -> ``fallback="single-chapter"``: a one-shot
+       without marker is a valid work, not an error.
 
-    Le texte avant le premier titre (préambule) est préfixé au premier chapitre
-    (E4) : aucune perte. Pour le profil ``other``, l'heuristique (2) est testée
-    AVANT les patterns latins (filet de sécurité) : le détecteur est agnostique
-    du script (« Глава 1 », « الفصل 12 »…), pas une liste de mots latins.
+    The text before the first title (preamble) is prefixed to the first chapter
+    (E4): no loss. For the ``other`` profile, the heuristic (2) is tested
+    BEFORE the Latin patterns (safety net): the detector is script-agnostic
+    (chapter headings in any script), not a list of Latin words.
     """
     raw = _normalize_newlines(raw)
     resolved = language if language is not None else detect_language(raw)
@@ -323,8 +323,8 @@ def parse_text(
         return chapters
 
     def from_volumes() -> list[RawChapter]:
-        # Repli de dernier recours : une œuvre numérotée par volumes seuls
-        # (« 第N巻 » comme unique numérotation) — les volumes deviennent chapitres.
+        # Last-resort fallback: a work numbered by volumes only
+        # (a volume marker as the sole numbering) - the volumes become chapters.
         chapters, preamble = _split_lines_into_chapters(raw, profile.volume_rules)
         chapters = _merge_adjacent_split_chapters(chapters)
         if chapters and preamble:
@@ -366,15 +366,15 @@ def parse_text(
 
 
 def parse_epub(path: str, language: str | None = None, chapter_regex: str | None = None) -> ParsedWork:
-    """Parse un EPUB via ``ebooklib`` : documents XHTML ordonnés par le spine.
+    """Parse an EPUB via ``ebooklib``: XHTML documents ordered by the spine.
 
-    Ordre des documents : spine (ordre de lecture canonique) > TOC > manifeste.
-    Le document de navigation est exclu (chapitres fantômes en doublon). Sans
-    ``language`` explicite, la langue vient de la métadonnée ``DC:language`` vérifiée
-    contre le script réel du texte (``_epub_language``). La langue résolue est
-    exposée sur ``ParsedWork.language`` : le pipeline la consomme sans re-détecter.
-    Les fragments adjacents d'un chapitre scindé sont fusionnés. ``chapter_regex``
-    (échappatoire E3.5) remplace les patterns de titre du profil.
+    Document order: spine (canonical reading order) > TOC > manifest.
+    The navigation document is excluded (duplicate phantom chapters). Without
+    an explicit ``language``, the language comes from the ``DC:language`` metadata checked
+    against the actual script of the text (``_epub_language``). The resolved language is
+    exposed on ``ParsedWork.language``: the pipeline consumes it without re-detecting.
+    Adjacent fragments of a split chapter are merged. ``chapter_regex``
+    (E3.5 escape hatch) replaces the profile title patterns.
     """
     from ebooklib import ITEM_DOCUMENT, epub
 
@@ -410,19 +410,19 @@ def parse_epub(path: str, language: str | None = None, chapter_regex: str | None
     fallback: str | None = None
     renumbered = False
     for text in block_texts:
-        # Le préambule de chaque document (couverture, page de titre) est
-        # volontairement ignoré : artefacts de mise en page, pas du récit.
+        # The preamble of each document (cover, title page) is
+        # deliberately ignored: layout artifacts, not the narrative.
         chapters.extend(_split_lines_into_chapters(text, rules, profile.volume_rules)[0])
     if not chapters and profile.volume_rules and chapter_regex is None:
-        # Repli de dernier recours (voir parse_text) : œuvre numérotée par volumes.
+        # Last-resort fallback (see parse_text): work numbered by volumes.
         for text in block_texts:
             chapters.extend(_split_lines_into_chapters(text, profile.volume_rules)[0])
         if chapters:
             fallback = "volume-headings"
     if not chapters:
-        # Repli agnostique du script (comme `parse_text`, E2) : titres = lignes
-        # isolées courtes. Les documents sont joints par une ligne vide pour que
-        # le premier titre de chacun reste « isolé » (limite de document).
+        # Script-agnostic fallback (like `parse_text`, E2): titles = short
+        # isolated lines. The documents are joined by a blank line so that
+        # the first title of each remains "isolated" (document boundary).
         heuristic = heuristic_chapters(
             "\n\n".join(t for t in block_texts if t.strip()), profile
         )
@@ -430,11 +430,11 @@ def parse_epub(path: str, language: str | None = None, chapter_regex: str | None
             chapters, renumbered = heuristic
             fallback = "heuristic-headings"
     if not chapters:
-        # Repli structurel de l'EPUB : un document = un chapitre (l'unité de
-        # lecture du format). **Jamais 0 chapitre** (E2) : sans ce repli, un
-        # EPUB dont aucun titre ne matche rendait une œuvre vide, et
-        # l'ingestion criait « aucun texte extrait (encodage indéchiffrable) »
-        # alors que le texte était là, entier, dans chaque document.
+        # Structural EPUB fallback: one document = one chapter (the reading
+        # unit of the format). **Never 0 chapters** (E2): without this fallback, an
+        # EPUB whose no title matched returned an empty work, and
+        # ingestion cried "no text extracted (undecipherable encoding)"
+        # while the text was there, whole, in each document.
         index = 0
         for item, text in zip(ordered, block_texts, strict=True):
             if not text.strip():
@@ -457,10 +457,10 @@ def parse_epub(path: str, language: str | None = None, chapter_regex: str | None
 
 
 def _document_heading(item: Any, text: str) -> str | None:
-    """Titre de repli d'un document EPUB (mode « un document = un chapitre »).
+    """Fallback title of an EPUB document ("one document = one chapter" mode).
 
-    Première ligne courte (titre en tête de document), à défaut le titre du
-    manifeste, à défaut le nom du fichier sans extension.
+    First short line (title at the head of the document), failing that the
+    manifest title, failing that the file name without extension.
     """
     first = next((line.strip() for line in text.split("\n") if line.strip()), "")
     if first and len(first) <= 80:
@@ -473,22 +473,22 @@ def _document_heading(item: Any, text: str) -> str | None:
 
 
 def _epub_language(book: Any, text: str) -> str:
-    """Langue source de l'EPUB : la métadonnée ``DC:language`` d'abord, la détection
-    par script à défaut — ou si le texte contredit la déclaration.
+    """Source language of the EPUB: the ``DC:language`` metadata first, script
+    detection failing that - or if the text contradicts the declaration.
 
-    La détection seule se laisse détourner : un unique hanzi (glose, nom) dans un
-    texte massivement latin suffit à classer l'œuvre en chinois, ce qui détruit le
-    découpage en chapitres (mauvais profil). La déclaration reste sujette à
-    garde-fou : ``zh`` est départagé par sous-étiquettes (``hans``/``hant``,
-    région) ou par fréquence de caractères ; ``en``/``fr`` exigent que le latin
-    domine le script ; toute contradiction ou code inconnu retombe sur
+    Detection alone is easily diverted: a single hanzi (gloss, name) in a
+    massively Latin text is enough to classify the work as Chinese, which destroys
+    chapter splitting (wrong profile). The declaration remains subject to a
+    guard: ``zh`` is separated by subtags (``hans``/``hant``,
+    region) or by character frequency; ``en``/``fr`` require that Latin
+    dominates the script; any contradiction or unknown code falls back to
     ``detect_source_language``.
 
-    Le code déclaré est **normalisé** (`normalize_language_code`) : les producteurs
-    écrivent ``en_US`` (souligné), ``eng`` (ISO 639-2) ou ``zh-Hans`` autant que
-    ``en`` — sans quoi la déclaration est méconnue et la détection par script
-    reprend la main (mesuré : EPUB anglais déclaré ``en_US`` + hanzi résiduel →
-    classé ``zh-s``, 0 chapitre).
+    The declared code is **normalized** (`normalize_language_code`): producers
+    write ``en_US`` (underscore), ``eng`` (ISO 639-2) or ``zh-Hans`` as much as
+    ``en`` - otherwise the declaration is unrecognized and script detection
+    takes over (measured: English EPUB declared ``en_US`` + residual hanzi ->
+    classified ``zh-s``, 0 chapters).
     """
     declared = book.get_metadata("DC", "language")
     if not declared:
@@ -509,14 +509,14 @@ def _epub_language(book: Any, text: str) -> str:
 
 
 def _merge_adjacent_split_chapters(chapters: list[RawChapter]) -> list[RawChapter]:
-    """Fusionne les fragments adjacents de même numéro en un chapitre logique.
+    """Merge adjacent fragments of the same number into one logical chapter.
 
-    Les EPUB générés par Calibre découpent souvent un long chapitre en plusieurs
-    fichiers, chacun répétant le titre en tête (ex. ``Chapter_3_split_000/001``) ;
-    leur parsing produit des chapitres consécutifs de même index, signalés en
-    doublon fatal par ``report.build_report``. La fusion concatène les textes,
-    conserve le premier titre non vide. Les doublons NON adjacents restent des
-    anomalies (le rapport les détecte toujours).
+    Calibre-generated EPUBs often split a long chapter into several
+    files, each repeating the title at the head (e.g. ``Chapter_3_split_000/001``);
+    their parsing produces consecutive chapters of the same index, reported as
+    fatal duplicates by ``report.build_report``. The merge concatenates the texts,
+    keeps the first non-empty title. NON-adjacent duplicates remain
+    anomalies (the report still detects them).
     """
     merged: list[RawChapter] = []
     for chapter in chapters:
@@ -534,11 +534,11 @@ def _merge_adjacent_split_chapters(chapters: list[RawChapter]) -> list[RawChapte
 
 
 def _order_documents(book: Any, items: list[Any]) -> list[Any]:
-    """Ordre de lecture des documents : spine > TOC > manifeste, sans perte.
+    """Reading order of the documents: spine > TOC > manifest, without loss.
 
-    Le spine est l'ordre canonique de l'EPUB ; à sa lecture, ``book.spine`` vaut
-    ``[(idref, linear), ...]``. Les documents hors spine ou non résolus sont
-    ajoutés en fin d'ordre (ordre du manifeste) afin de ne rien perdre.
+    The spine is the canonical EPUB order; on reading, ``book.spine`` is
+    ``[(idref, linear), ...]``. Documents outside the spine or unresolved are
+    added at the end of the order (manifest order) so that nothing is lost.
     """
     by_id = {item.get_id(): item for item in items}
     ordered: list[Any] = []
@@ -556,8 +556,8 @@ def _order_documents(book: Any, items: list[Any]) -> list[Any]:
 
 
 def _order_by_toc(book: Any, items: list[Any]) -> list[Any]:
-    """Ordre par le sommaire : gère ``Link``, ``Section`` et entrées imbriquées
-    ``(Section, [enfants])`` telles que produites par ebooklib (nav et ncx)."""
+    """Order by the table of contents: handles ``Link``, ``Section`` and nested
+    entries ``(Section, [children])`` as produced by ebooklib (nav and ncx)."""
     hrefs: list[str] = []
 
     def _collect(entries: Any) -> None:
@@ -594,7 +594,7 @@ def _order_by_toc(book: Any, items: list[Any]) -> list[Any]:
 
 
 def _toc_href(entry: Any) -> str | None:
-    """HREF d'une entrée de sommaire : fragment retiré, pourcentage décodé."""
+    """HREF of a table-of-contents entry: fragment removed, percent-decoded."""
     href = getattr(entry, "href", None)
     if not isinstance(href, str) or not href:
         return None
@@ -628,16 +628,16 @@ def _unseal_inline(inline: list[str], out: list[str]) -> None:
 
 
 def _html_to_tokens(html: str) -> str:
-    """Convertit le XHTML d'un document EPUB en texte + jetons inline ``<i>/<b>/<br/>``.
+    """Convert the XHTML of an EPUB document into text + inline tokens ``<i>/<b>/<br/>``.
 
-    Vraie analyse structurée (BeautifulSoup, backend lxml) plutôt que regex :
-    attributs contenant ``>``, entités, commentaires et contenus ``<script>``,
-    ``<style>``, ``<head>`` sont traités correctement ; les BOM (\ufeff) résiduels
-    des fichiers sont retirés. Aux frontières de ligne (``<br/>``, début et fin de
-    bloc), le balisage inline ouvert est fermé puis rouvert : chaque ligne produite
-    est équilibrée, comme l'exige le segmenteur, et un bloc commence toujours sa
-    propre ligne. Les lignes sont dépouillées de leurs espaces de tête/queue et
-    les lignes vides retirées.
+    Real structured parsing (BeautifulSoup, lxml backend) rather than regex:
+    attributes containing ``>``, entities, comments and contents of ``<script>``,
+    ``<style>``, ``<head>`` are handled correctly; residual BOMs (\ufeff) of the
+    files are removed. At line boundaries (``<br/>``, start and end of
+    block), the open inline markup is closed then reopened: each produced line
+    is balanced, as the segmenter requires, and a block always starts its
+    own line. Lines are stripped of leading/trailing whitespace and
+    empty lines removed.
     """
     soup = BeautifulSoup(html, "lxml")
     out: list[str] = []
@@ -668,8 +668,8 @@ def _walk_html(node: Tag, out: list[str], inline: list[str]) -> None:
             if name in _BLOCK_TAGS:
                 _seal_inline(inline, out)
                 if out and not out[-1].endswith("\n"):
-                    # Un bloc commence toujours sa propre ligne, même précédé de
-                    # texte libre ou de balisage inline (XHTML non strict).
+                    # A block always starts its own line, even preceded by
+                    # free text or inline markup (non-strict XHTML).
                     out.append("\n")
                 _walk_html(child, out, [])
                 out.append("\n")

@@ -1,8 +1,8 @@
-"""Schémas de sortie LLM de la phase de traduction (M2).
+"""LLM output schemas of the translation phase (M2).
 
-Ces modèles valident les réponses structurées de la passerelle : analyse de scène
-(rôle `analyst`), passe de traduction et réparation (rôle `translator`). Ils
-reflètent `prompts/v1/scene.md`, `translate.md` et `repair.md`.
+These models validate the gateway's structured responses: scene analysis
+(role `analyst`), translation and repair pass (role `translator`). They
+mirror `prompts/v1/scene.md`, `translate.md` and `repair.md`.
 """
 
 from __future__ import annotations
@@ -13,21 +13,21 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class Speaker(BaseModel):
-    """Locuteur d'un segment de dialogue (analyse de scène).
+    """Speaker of a dialogue segment (scene analysis).
 
-    `entity` : alias exact de la bible si le locuteur s'y rattache ; sinon la
-    **forme de surface** lue dans la source (F-2 : les locuteurs non rattachés
-    alimentent la découverte delta, D-9) ; `unknown` seulement si aucune forme
-    n'est lisible.
+    `entity`: exact bible alias if the speaker is attached to it; otherwise the
+    **surface form** read from the source (F-2: unattached speakers
+    feed the delta discovery, D-9); `unknown` only if no form
+    is readable.
 
-    `politeness` (F-2, énuméré) : vocabulaire de la matrice d'appel — forme T-V
-    canonique (`tu` = informel, `vous` = formel) ou niveau de registre
-    (`familier`/`neutre`/`respectueux`/`honorifique`) ; `unknown` quand rien ne
-    se dégue.
+    `politeness` (F-2, enumerated): vocabulary of the address matrix - canonical
+    T-V form (`tu` = informal, `vous` = formal) or register level
+    (`familier`/`neutre`/`respectueux`/`honorifique`); `unknown` when nothing
+    emerges.
     """
 
     segment_id: str
-    entity: str  # alias exact de la bible, forme de surface si non rattaché, ou "unknown"
+    entity: str  # exact bible alias, surface form if unattached, or "unknown"
     addressed_to: str | None = None
     politeness: Literal[
         "unknown", "tu", "vous", "familier", "neutre", "respectueux", "honorifique"
@@ -35,7 +35,7 @@ class Speaker(BaseModel):
 
 
 class SceneReference(BaseModel):
-    """Référence culturelle / chengyu / poésie, avec l'intention de traitement."""
+    """Cultural reference / chengyu / poetry, with the treatment intent."""
 
     segment_id: str
     reference: str
@@ -44,7 +44,7 @@ class SceneReference(BaseModel):
 
 
 class SceneAnalysis(BaseModel):
-    """Sortie structurée de l'analyse de scène (rôle `analyst`)."""
+    """Structured output of the scene analysis (role `analyst`)."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -56,16 +56,16 @@ class SceneAnalysis(BaseModel):
 
 
 class TranslationItem(BaseModel):
-    """Un segment traduit : ID stable + texte cible."""
+    """One translated segment: stable ID + target text."""
 
     id: str
     target: str
 
 
 class TranslationOutput(BaseModel):
-    """Sortie de la passe de traduction / réparation (rôle `translator`).
+    """Output of the translation / repair pass (role `translator`).
 
-    Un objet par segment de la fenêtre, même ordre, aucun segment omis.
+    One object per segment of the window, same order, no segment omitted.
     """
 
     translations: list[TranslationItem] = Field(default_factory=list)

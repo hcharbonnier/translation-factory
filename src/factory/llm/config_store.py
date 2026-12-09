@@ -1,24 +1,24 @@
-"""Configuration LLM en base : backends, modèles, rôles, réglages (D-M1).
+"""LLM configuration in the database: backends, models, roles, settings (D-M1).
 
-La base est la **seule source de vérité** (D-M1/D-M29) : la webui est son
-seul éditeur, il n'existe plus aucune configuration de modèles hors base
-(`models.yaml` supprimé — fichier, repli de démarrage et import, D-M29).
-Contenu :
+The database is the **single source of truth** (D-M1/D-M29): the webui is its
+only editor, there is no longer any model configuration outside the database
+(`models.yaml` removed - file, startup fallback and import, D-M29).
+Content:
 
-- `llm_backends` — provider + adresse + secret chiffré (D-M3) ;
-- `llm_models` — modèles enregistrés et profil de thinking publié par le
-  provider (D-M6/D-M16) ; les colonnes legacy de mode actif ne sont plus lues ;
-- `llm_roles` — affectation d'un modèle à un rôle + leviers de raisonnement
-  (thinking / effort / budget) portés par le rôle, validation **structurelle**
-  seulement (D-M9) ;
-- `app_settings` — réglages ex-`.env`, schéma typé `SETTING_SCHEMAS`
-  (D-M23/D-M26) ;
-- `llm_config_versions` — journal de config (audit + épinglage de run, D-M12),
-  consultable, **sans restore** (D-M19).
+- `llm_backends` - provider + address + encrypted secret (D-M3);
+- `llm_models` - registered models and thinking profile published by the
+  provider (D-M6/D-M16); the legacy active-mode columns are no longer read;
+- `llm_roles` - assignment of a model to a role + reasoning levers
+  (thinking / effort / budget) carried by the role, **structural** validation
+  only (D-M9);
+- `app_settings` - ex-`.env` settings, typed schema `SETTING_SCHEMAS`
+  (D-M23/D-M26);
+- `llm_config_versions` - config log (audit + run pinning, D-M12),
+  consultable, **without restore** (D-M19).
 
-Le `spec` du rôle charge `backend:<id stable>` (D-M8) : deux backends servant
-le même nom de modèle sont deux requêtes différentes (invariant 6) ; renommer
-un backend n'invalide rien.
+The role `spec` loads `backend:<stable id>` (D-M8): two backends serving
+the same model name are two different requests (invariant 6); renaming
+a backend invalidates nothing.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ from factory.llm.roles import (
     resolve_effective_reasoning,
 )
 
-#: Rôles du pipeline (annexe 2 du plan : une carte-guide par rôle).
+#: Pipeline roles (appendix 2 of the plan: one guide card per role).
 KNOWN_ROLES: tuple[str, ...] = (
     "extractor",
     "analyst",
@@ -70,53 +70,53 @@ KNOWN_ROLES: tuple[str, ...] = (
     "reviewer",
     "council",
     "chapter_rule_generator",
-    # Nommage éditorial (plan nommage N2/D-N2) : tranche les entités sans
-    # règle mécanique. Optionnel : sans affectation, le nommage retombe sur
-    # `analyst` — il n'entre **pas** dans les rôles requis (D-N6).
+    # Editorial naming (naming plan N2/D-N2): settles entities without a
+    # mechanical rule. Optional: without an assignment, naming falls back to
+    # `analyst` - it does **not** enter the required roles (D-N6).
     "namer",
 )
 
-#: Rôles requis pour déclarer la configuration « prête » : tout `KNOWN_ROLES`
-#: sauf le `namer`, optionnel (repli `analyst` — son absence ne bloque rien).
+#: Roles required to declare the configuration "ready": all `KNOWN_ROLES`
+#: except the `namer`, optional (`analyst` fallback - its absence blocks nothing).
 REQUIRED_ROLES: frozenset[str] = frozenset(KNOWN_ROLES) - {"namer"}
 
-#: Protocoles d'appel supportés via le SDK LiteLLM (§0.6).
+#: Call protocols supported via the LiteLLM SDK (section 0.6).
 PROTOCOLS: tuple[str, ...] = ("openai_chat", "openai_responses")
 
-#: Origine d'un modèle enregistré (§7.2 : saisie libre toujours possible).
+#: Origin of a registered model (section 7.2: free entry always possible).
 MODEL_SOURCES: tuple[str, ...] = ("provider", "manual", "catalog")
 
-#: Types de profil de thinking publiés par les providers (D-M16).
+#: Thinking profile types published by providers (D-M16).
 REASONING_PROFILE_TYPES: tuple[str, ...] = ("effort", "toggle", "budget_tokens")
 
 
 class ConfigError(ValueError):
-    """Configuration invalide (contrat structurel, §6.4)."""
+    """Invalid configuration (structural contract, section 6.4)."""
 
 
 class SettingValidationError(ConfigError):
-    """Réglage refusé par `SETTING_SCHEMAS` (D-M26 : 400 à l'écriture)."""
+    """Setting refused by `SETTING_SCHEMAS` (D-M26: 400 on write)."""
 
 
 class ConflictError(ConfigError):
-    """Ressource encore utilisée ou déjà existante (409)."""
+    """Resource still in use or already existing (409)."""
 
 
 class NotFoundError(ConfigError):
-    """Ressource absente (404)."""
+    """Missing resource (404)."""
 
 
 class ReasoningCompatibilityError(ConfigError):
-    """Modele incapable de borner le raisonnement demande par le role (400).
+    """Model unable to bound the reasoning requested by the role (400).
 
-    Erreur typee : la webui peut la distinguer d'une erreur structurelle et
-    afficher l'explication profile-aware (budget dur, effort indicatif, ou
-    desactivation du raisonnement).
+    Typed error: the webui can distinguish it from a structural error and
+    display the profile-aware explanation (hard budget, indicative effort, or
+    disabling of reasoning).
     """
 
 
 # ---------------------------------------------------------------------------
-# Schéma typé des réglages d'application (D-M26)
+# Typed schema of the application settings (D-M26)
 # ---------------------------------------------------------------------------
 
 SettingKind = Literal["bool", "int", "float", "str", "enum", "path", "str|null", "int|null", "date"]
@@ -124,11 +124,11 @@ SettingKind = Literal["bool", "int", "float", "str", "enum", "path", "str|null",
 
 @dataclass(frozen=True)
 class SettingSpec:
-    """Description d'un réglage : type, défaut, contraintes, présentation.
+    """Description of a setting: type, default, constraints, presentation.
 
-    Le formulaire de l'écran « Réglages » est **généré depuis ce registre** —
-    pas de double déclaration type/UI. Les libellés d'aide sont des clés i18n
-    (`settings.<clé>.label` / `settings.<clé>.help`).
+    The "Settings" screen form is **generated from this registry** -
+    no double type/UI declaration. The help labels are i18n keys
+    (`settings.<key>.label` / `settings.<key>.help`).
     """
 
     key: str
@@ -150,14 +150,14 @@ class SettingSpec:
         return f"settings.{self.key}.help"
 
     def validate(self, value: Any) -> Any:
-        """Valide une valeur contre le schéma → valeur typée.
+        """Validate a value against the schema -> typed value.
 
-        Type strict (jamais de coercion silencieuse d'un `str` vers `int`) ;
-        `bool` n'est jamais accepté comme nombre ; `int` l'est comme `float`
-        (arrondi natif JSON) ; `path` = chemin **relatif**, refuse s'il sort du
-        perimetre (`..`, absolu) sauf `allow_absolute` (repertoires racine, dont
-        l'ancrage plateforme est legitime : Docker monte `/data/artifacts`) ;
-        `str|null` normalise `""` en `None`.
+        Strict type (never a silent coercion of a `str` to `int`);
+        `bool` is never accepted as a number; `int` is as a `float`
+        (native JSON rounding); `path` = **relative** path, refused if it leaves the
+        perimeter (`..`, absolute) except `allow_absolute` (root directories, whose
+        platform anchoring is legitimate: Docker mounts `/data/artifacts`);
+        `str|null` normalizes `""` to `None`.
         """
         if self.kind == "bool":
             if not isinstance(value, bool):
@@ -171,8 +171,8 @@ class SettingSpec:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise SettingValidationError(f"{self.key} : nombre attendu (reçu {type(value).__name__})")
             number = float(value)
-            # Un réglage n'est jamais NaN/infini : `NaN` échapperait aux bornes
-            # (`NaN < minimum` est faux) et `inf` produirait des intervalles nuls.
+            # A setting is never NaN/infinite: `NaN` would escape the bounds
+            # (`NaN < minimum` is false) and `inf` would produce zero intervals.
             if not math.isfinite(number):
                 raise SettingValidationError(f"{self.key} : nombre fini attendu (reçu {value})")
             return self._check_bounds(number)
@@ -240,9 +240,9 @@ class SettingSpec:
         return path
 
 
-#: Correspondance réglage admin → champ `Settings` (ex-`.env`, D-M23) : la base
-#: prime toujours sur `.env` (§6.3) — une valeur présente dans `app_settings`
-#: remplace la valeur d'environnement.
+#: Admin setting -> `Settings` field mapping (ex-`.env`, D-M23): the database
+#: always takes precedence over `.env` (section 6.3) - a value present in `app_settings`
+#: replaces the environment value.
 SETTINGS_FIELDS: dict[str, str] = {
     "budget_usd": "budget_usd",
     "budget_token_cap": "budget_token_cap",
@@ -298,12 +298,12 @@ SETTINGS_FIELDS: dict[str, str] = {
 
 
 def _default(key: str) -> Any:
-    """Défaut d'un réglage = défaut du champ `Settings` correspondant.
+    """Default of a setting = default of the corresponding `Settings` field.
 
-    Source unique : jamais restaté dans le registre (un défaut recopié finit
-    par diverger de `Settings` et selon la couche qui lit l'une ou l'autre).
-    Les clés sans champ (`dev_override_model`, D-M13) portent leur défaut
-    explicitement dans `_specs()`.
+    Single source: never restated in the registry (a copied default ends up
+    diverging from `Settings` and depending on which layer reads which one).
+    Keys without a field (`dev_override_model`, D-M13) carry their default
+    explicitly in `_specs()`.
     """
     from factory.config import Settings
 
@@ -312,20 +312,20 @@ def _default(key: str) -> Any:
 
 
 def _specs() -> tuple[SettingSpec, ...]:
-    """Registre `SETTING_SCHEMAS` — inventaire complet de l'ex-`.env` (§6.3).
+    """`SETTING_SCHEMAS` registry - complete inventory of the ex-`.env` (section 6.3).
 
-    Défauts issus de `Settings` (`_default`) ; plafond des passes du juge issu
-    de `qa.judge` (`JUDGE_PASSES_MAX`, amorces distinctes) — deux sources
-    divergentes laisseraient l'écran « Réglages » accepter une valeur que
-    `judge_window` refuserait à l'exécution.
+    Defaults from `Settings` (`_default`); judge pass cap from
+    `qa.judge` (`JUDGE_PASSES_MAX`, distinct seeds) - two divergent
+    sources would let the "Settings" screen accept a value that
+    `judge_window` would refuse at execution.
     """
     from factory.qa.judge import JUDGE_PASSES_MAX
 
     return (
         SettingSpec("budget_usd", "float", _default("budget_usd"), minimum=0.0, order=10),
-        # Plafond optionnel en tokens (entree + sortie) par run : `None` = desactive.
-        # Couvre les modeles hors carte de cout du SDK (comptes a 0 $), ou
-        # `budget_usd` ne peut jamais se declencher.
+        # Optional token cap (input + output) per run: `None` = disabled.
+        # Covers models absent from the SDK cost map (counted at 0 $), where
+        # `budget_usd` can never trip.
         SettingSpec(
             "budget_token_cap",
             "int|null",
@@ -333,11 +333,11 @@ def _specs() -> tuple[SettingSpec, ...]:
             minimum=1,
             order=11,
         ),
-        # Politique de collecte OpenRouter par requete : `deny` (defaut, decision
-        # operateur du 02/12/2026) ou `allow` ; `null` = aucun champ envoye. La
-        # valeur ajoute `provider.data_collection` aux seuls backends OpenRouter.
-        # Kind `str|null` + `choices` : null est une valeur legitime, toute autre
-        # chaine est refusee.
+        # OpenRouter collection policy per request: `deny` (default, operator
+        # decision of 02/12/2026) or `allow`; `null` = no field sent. The
+        # value adds `provider.data_collection` to OpenRouter backends only.
+        # Kind `str|null` + `choices`: null is a legitimate value, any other
+        # string is refused.
         SettingSpec(
             "llm_data_collection",
             "str|null",
@@ -345,18 +345,18 @@ def _specs() -> tuple[SettingSpec, ...]:
             choices=("deny", "allow"),
             order=12,
         ),
-        # Zero data retention OpenRouter par requete : `true` (defaut, decision
-        # operateur du 02/12/2026) ajoute `provider.zdr` aux seuls backends
-        # OpenRouter ; `false` n'envoie rien.
+        # OpenRouter zero data retention per request: `true` (default, operator
+        # decision of 02/12/2026) adds `provider.zdr` to OpenRouter backends
+        # only; `false` sends nothing.
         SettingSpec(
             "llm_zdr",
             "bool",
             _default("llm_zdr"),
             order=13,
         ),
-        # Debug opt-in du journal LLM (payloads de requete/reponse). Off par
-        # defaut ; la valeur est lue a la construction de la passerelle, donc
-        # appliquee au prochain job/activite sans redemarrage.
+        # Opt-in debug of the LLM log (request/response payloads). Off by
+        # default; the value is read when building the gateway, so
+        # applied to the next job/activity without restart.
         SettingSpec(
             "llm_debug_payloads",
             "bool",
@@ -365,9 +365,9 @@ def _specs() -> tuple[SettingSpec, ...]:
         ),
         SettingSpec("llm_timeout_s", "float", _default("llm_timeout_s"), minimum=0.001, order=20),
         SettingSpec("llm_max_concurrency", "int", _default("llm_max_concurrency"), minimum=0, order=21),
-        # Debit maximal d'emissions LLM par seconde et par backend (0 = illimite).
-        # Intervalle minimal strict, partage par les passerelles du processus ;
-        # un backend peut surcharger ce defaut (`llm_backends.rate_limit_per_second`).
+        # Maximum LLM emission rate per second and per backend (0 = unlimited).
+        # Strict minimum interval, shared by the process gateways;
+        # a backend can override this default (`llm_backends.rate_limit_per_second`).
         SettingSpec(
             "llm_rate_limit_per_second",
             "float",
@@ -375,9 +375,9 @@ def _specs() -> tuple[SettingSpec, ...]:
             minimum=0.0,
             order=22,
         ),
-        # Retries applicatifs (D-M25 revise) : le SDK ne rejoue plus, la
-        # passerelle seule reessaie les pannes transitoires. Chaque tentative
-        # franchit la porte de debit ci-dessus.
+        # Application-level retries (D-M25 revised): the SDK no longer replays, the
+        # gateway alone retries transient failures. Each attempt
+        # passes through the rate gate above.
         SettingSpec(
             "llm_max_attempts",
             "int",
@@ -409,10 +409,10 @@ def _specs() -> tuple[SettingSpec, ...]:
             minimum=1,
             order=25,
         ),
-        # Seuils de routage et de score QA (plan §2.1) : valeurs
-        # pre-enregistrees le 27/10/2026, editables ici comme les autres
-        # seuils de qualite. Un encodage existant en base reste prioritaire
-        # (`effective_settings`), jamais ecrase par ces defauts.
+        # QA routing and score thresholds (plan section 2.1): values
+        # pre-registered on 27/10/2026, editable here like the other
+        # quality thresholds. An existing encoding in the database remains
+        # authoritative (`effective_settings`), never overwritten by these defaults.
         SettingSpec(
             "mqm_weight_critical",
             "float",
@@ -480,9 +480,9 @@ def _specs() -> tuple[SettingSpec, ...]:
             maximum=1.0,
             order=34,
         ),
-        # Boucle d'audit fermée (G-1) et dérive stylistique (G-2) : réglages
-        # exécutés par le stage `audit`, donc éditables là où vivent les autres
-        # seuils (la webui les affiche sans code dédié).
+        # Closed audit loop (G-1) and stylistic drift (G-2): settings
+        # executed by the `audit` stage, hence editable where the other
+        # thresholds live (the webui displays them without dedicated code).
         SettingSpec(
             "audit_max_rounds",
             "int",
@@ -556,9 +556,9 @@ def _specs() -> tuple[SettingSpec, ...]:
             maximum=0.5,
             order=44,
         ),
-        # Garde de capacité du juge (B-8, D-J5) : κ minimal par paire — en
-        # dessous, le rôle `judge` n'est pas éligible à porter le routage seul.
-        # Configurable et modifiable par l'admin (30/10 : abaissé à 0,35).
+        # Judge capacity guard (B-8, D-J5): minimum kappa per pair - below
+        # it, the `judge` role is not eligible to carry routing alone.
+        # Configurable and changeable by the admin (30/10: lowered to 0.35).
         SettingSpec(
             "judge_kappa_min",
             "float",
@@ -598,9 +598,9 @@ def _specs() -> tuple[SettingSpec, ...]:
             maximum=1.0,
             order=50,
         ),
-        # Paratexte répété (E-5b, plan §6.3) : part des chapitres porteuse d'une
-        # même ligne de tête courte pour qu'elle soit du paratexte (repli
-        # structurel). Fixée par la sonde V-14 (20/20 détecté, 2/20 non).
+        # Repeated paratext (E-5b, plan section 6.3): share of chapters carrying a
+        # same short header line for it to be paratext (structural
+        # fallback). Set by probe V-14 (20/20 detected, 2/20 not).
         SettingSpec(
             "paratext_repeat_ratio",
             "float",
@@ -609,10 +609,10 @@ def _specs() -> tuple[SettingSpec, ...]:
             maximum=1.0,
             order=51,
         ),
-        # Repertoires racine du deploiement : absolu accepte (Docker monte
-        # `/data/artifacts`), le `..` reste refuse. Les sous-chemins fournis par
-        # l'utilisateur (artefact, `output_dir` d'export) gardent leur propre
-        # garde de confinement, jamais affaiblie par cette permissivite.
+        # Deployment root directories: absolute accepted (Docker mounts
+        # `/data/artifacts`), `..` remains refused. The sub-paths provided by
+        # the user (artifact, export `output_dir`) keep their own
+        # confinement guard, never weakened by this permissiveness.
         SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=52, allow_absolute=True),
         SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=53, allow_absolute=True),
         SettingSpec("archive_dir", "path", _default("archive_dir"), order=54, allow_absolute=True),
@@ -646,16 +646,16 @@ def _specs() -> tuple[SettingSpec, ...]:
     )
 
 
-#: Registre typé des réglages : clé → type, défaut, contraintes (D-M26).
+#: Typed registry of settings: key -> type, default, constraints (D-M26).
 SETTING_SCHEMAS: dict[str, SettingSpec] = {spec.key: spec for spec in _specs()}
 
 
 def validate_setting(key: str, value: Any) -> Any:
-    """Valide un réglage contre le registre → valeur typée.
+    """Validate a setting against the registry -> typed value.
 
-    Toute clé inconnue est refusée (pas de `extra`) ; toute violation est une
-    erreur de saisie (`SettingValidationError`, 400 côté API), jamais découverte
-    à l'exécution.
+    Any unknown key is refused (no `extra`); any violation is an
+    entry error (`SettingValidationError`, 400 on the API side), never discovered
+    at execution.
     """
     spec = SETTING_SCHEMAS.get(key)
     if spec is None:
@@ -664,12 +664,12 @@ def validate_setting(key: str, value: Any) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# Réglages d'application (`app_settings`)
+# Application settings (`app_settings`)
 # ---------------------------------------------------------------------------
 
 
 async def get_setting(session: AsyncSession, key: str) -> Any:
-    """Valeur typée d'un réglage (défaut du schéma si non renseigné)."""
+    """Typed value of a setting (schema default if unset)."""
     spec = SETTING_SCHEMAS.get(key)
     if spec is None:
         raise SettingValidationError(f"réglage inconnu : {key}")
@@ -680,12 +680,12 @@ async def get_setting(session: AsyncSession, key: str) -> Any:
 
 
 async def all_settings(session: AsyncSession) -> dict[str, Any]:
-    """Tous les réglages, typés, défauts remplis (lecture admin / manifeste).
+    """All settings, typed, defaults filled (admin read / manifest).
 
-    Une clé absente de `app_settings` prend son défaut **effectif** (résolu
-    depuis `Settings`, donc `.env` compris), jamais le défaut de classe : sinon
-    l'admin affiche une valeur que le pipeline n'utilise pas, et un simple blur
-    la persisterait en base, écrasant la configuration d'exécution.
+    A key absent from `app_settings` takes its **effective** default (resolved
+    from `Settings`, hence `.env` included), never the class default: otherwise
+    the admin displays a value the pipeline does not use, and a simple blur
+    would persist it in the database, overwriting the execution configuration.
     """
     from factory.config import get_settings
 
@@ -703,7 +703,7 @@ async def all_settings(session: AsyncSession) -> dict[str, Any]:
 
 
 async def set_setting(session: AsyncSession, key: str, value: Any, user_id: int | None = None) -> Any:
-    """Écrit un réglage validé (D-M26) ; bump de `config_version`."""
+    """Write a validated setting (D-M26); bump of `config_version`."""
     typed = validate_setting(key, value)
     row = await session.get(AppSetting, key)
     if row is None:
@@ -718,7 +718,7 @@ async def set_setting(session: AsyncSession, key: str, value: Any, user_id: int 
 
 
 async def seed_default_settings(session: AsyncSession, user_id: int | None = None) -> int:
-    """Amorçage : écrit les défauts du schéma absents de la table (idempotent)."""
+    """Seeding: write the schema defaults absent from the table (idempotent)."""
     created = 0
     for key, spec in SETTING_SCHEMAS.items():
         if await session.get(AppSetting, key) is None:
@@ -731,7 +731,7 @@ async def seed_default_settings(session: AsyncSession, user_id: int | None = Non
 
 
 def _jsonable(value: Any) -> Any:
-    """Valeur stockable en JSON (les `Path` sont conservés en `str`)."""
+    """Value storable in JSON (`Path` values are kept as `str`)."""
     return str(value) if isinstance(value, Path) else value
 
 
@@ -741,7 +741,7 @@ def _jsonable(value: Any) -> Any:
 
 
 def new_backend_id() -> str:
-    """Id stable d'un backend (`bk_` + 12 hex) — porté par le `spec` (D-M8)."""
+    """Stable id of a backend (`bk_` + 12 hex) - carried by the `spec` (D-M8)."""
     return f"bk_{_secrets.token_hex(6)}"
 
 
@@ -855,7 +855,7 @@ async def update_backend(
         _check_concurrency(max_concurrency)
         backend.max_concurrency = max_concurrency
     if clear_rate_limit:
-        # Retour a l'heritage du reglage global (NULL), comme `clear_api_key`.
+        # Back to inheriting the global setting (NULL), like `clear_api_key`.
         backend.rate_limit_per_second = None
     elif rate_limit_per_second is not None:
         _check_rate_limit(rate_limit_per_second)
@@ -871,13 +871,13 @@ async def update_backend(
 async def delete_backend(
     session: AsyncSession, backend_id: str, user_id: int | None = None, bump: bool = True
 ) -> list[str]:
-    """Suppression — **refusée tant que des modèles ajoutés y sont enregistrés** (409).
+    """Deletion - **refused as long as added models are registered on it** (409).
 
-    La garde porte sur les modèles **ajoutés** (`active`, pas sur les rôles) :
-    les candidats de catalogue (relevé fournisseur, jamais ajoutés) ne sont
-    qu'un cache et partent **avec** le backend (FK `llm_models.backend_id`) ;
-    les affectations orphelines (modèle jamais enregistré) sont retirées aussi
-    — jamais d'affectation sans backend — et retournées pour l'avertissement.
+    The guard covers the **added** models (`active`, not the roles):
+    catalogue candidates (provider survey, never added) are only a cache
+    and leave **with** the backend (FK `llm_models.backend_id`);
+    orphan assignments (model never registered) are also removed
+    - never an assignment without a backend - and returned for the warning.
     """
     backend = await get_backend(session, backend_id)
     models = await list_models(session, backend_id, active=True)
@@ -889,7 +889,7 @@ async def delete_backend(
             f"backend {backend.name} encore utilisé par {len(models)} modèle(s) ajouté(s) : "
             f"{shown} (supprimer ces modèles d'abord)"
         )
-    # Candidats de catalogue = cache de relevé : ils meurent avec le backend.
+    # Catalogue candidates = survey cache: they die with the backend.
     await session.execute(delete(LlmModel).where(LlmModel.backend_id == backend_id))
     users = await _drop_role_assignments(session, backend_id=backend_id)
     await session.delete(backend)
@@ -904,15 +904,15 @@ async def _backend_by_name(session: AsyncSession, name: str) -> LlmBackend | Non
 
 
 # ---------------------------------------------------------------------------
-# Modèles (`llm_models`)
+# Models (`llm_models`)
 # ---------------------------------------------------------------------------
 
 
 async def list_models(
     session: AsyncSession, backend_id: str | None = None, *, active: bool | None = None
 ) -> list[LlmModel]:
-    """Modèles enregistrés — `active=True` ne renvoie que les modèles **ajoutés**
-    à l'instance (choix de l'admin), jamais les simples candidats de catalogue."""
+    """Registered models - `active=True` returns only the models **added**
+    to the instance (admin choice), never the mere catalogue candidates."""
     stmt = select(LlmModel).order_by(LlmModel.model_name)
     if backend_id is not None:
         stmt = stmt.where(LlmModel.backend_id == backend_id)
@@ -927,9 +927,9 @@ async def get_model(session: AsyncSession, backend_id: str, model_name: str) -> 
     )
 
 
-#: Champ absent d'une mise à jour partielle : conserver la valeur courante.
-#: `None` explicite efface la valeur ; `_UNSET` ne touche pas la colonne
-#: (contrat §0.2 — y compris `raw`/`fetched_at`, provenance du fetch provider,
+#: Field absent from a partial update: keep the current value.
+#: An explicit `None` clears the value; `_UNSET` does not touch the column
+#: (contract section 0.2 - including `raw`/`fetched_at`, provenance of the provider fetch,
 #: invariant 9).
 _UNSET: Any = object()
 
@@ -950,26 +950,26 @@ async def upsert_model(
     reason: str | None = None,
     bump: bool = True,
 ) -> LlmModel:
-    """Ajoute ou configure un modele (D-M6/D-M16).
+    """Add or configure a model (D-M6/D-M16).
 
-    Le modele ne porte plus de choix de raisonnement : `thinking`,
-    `reasoning_effort` et `reasoning_budget` sont des reglages du **role**
-    (migration `0030`). Seul le profil publie (`reasoning_options`) est stocke
-    ici : c'est la source des valeurs autorisees et des bornes.
+    The model no longer carries a reasoning choice: `thinking`,
+    `reasoning_effort` and `reasoning_budget` are **role** settings
+    (migration `0030`). Only the published profile (`reasoning_options`) is stored
+    here: it is the source of the allowed values and of the bounds.
 
-    Mise a jour **partielle** : un champ absent conserve sa valeur courante,
-    la validation porte sur les valeurs **effectives** (apres fusion). La
-    provenance (`raw`, `fetched_at`) et les metadonnees decouvertes ne sont
-    jamais effacees par une mise a jour qui ne les mentionne pas. `active`
-    marque l'ajout a l'instance : absent a la creation, le modele est ajoute
-    (actif) ; un releve de catalogue cree lui des candidats inactifs.
+    **Partial** update: an absent field keeps its current value,
+    the validation applies to the **effective** values (after merge). The
+    provenance (`raw`, `fetched_at`) and the discovered metadata are never
+    cleared by an update that does not mention them. `active`
+    marks the addition to the instance: absent on creation, the model is added
+    (active); a catalogue survey creates inactive candidates.
     """
     await get_backend(session, backend_id)
     _check_non_empty("model_name", model_name, max_len=256)
     row = await get_model(session, backend_id, model_name)
     if row is None:
-        # Création via l'API = ajout **à l'instance** : le modèle est actif
-        # (choix de l'admin). Seul un relevé de catalogue crée des candidats.
+        # Creation via the API = addition **to the instance**: the model is active
+        # (admin choice). Only a catalogue survey creates candidates.
         row = LlmModel(backend_id=backend_id, model_name=model_name, source="manual", active=True)
         session.add(row)
 
@@ -1014,13 +1014,13 @@ async def delete_model(
     user_id: int | None = None,
     bump: bool = True,
 ) -> list[str]:
-    """Suppression — **autorisée même assignée à des rôles**, avec avertissement.
+    """Deletion - **allowed even if assigned to roles**, with a warning.
 
-    Les affectations des rôles concernés sont **retirées avec le modèle** (le
-    rôle redevient « à assigner », jamais une assignation fantôme) et leurs
-    noms sont retournés pour que l'avertissement parte à chaque couche (UI,
-    audit). La suppression reste un choix de l'admin : elle n'est jamais
-    refusée, elle est signalée.
+    The assignments of the affected roles are **removed with the model** (the
+    role becomes "to assign" again, never a phantom assignment) and their
+    names are returned so that the warning is emitted at each layer (UI,
+    audit). The deletion remains an admin choice: it is never
+    refused, it is reported.
     """
     row = await get_model(session, backend_id, model_name)
     if row is None:
@@ -1036,7 +1036,7 @@ async def delete_model(
 
 
 def _profile_type(reasoning_options: dict[str, Any] | None) -> str | None:
-    """Type de profil publie, valide contre les types connus (D-M16)."""
+    """Published profile type, validated against the known types (D-M16)."""
     if reasoning_options is None:
         return None
     if not isinstance(reasoning_options, dict):
@@ -1051,7 +1051,7 @@ def _profile_type(reasoning_options: dict[str, Any] | None) -> str | None:
 
 
 def _check_reasoning_options(reasoning_options: dict[str, Any] | None) -> None:
-    """Le profil publie doit etre d'un type connu (le modele ne porte plus de choix)."""
+    """The published profile must be of a known type (the model no longer carries a choice)."""
     _profile_type(reasoning_options)
 
 
@@ -1064,19 +1064,19 @@ def _check_reasoning_choice(
     role: str,
     model: str,
 ) -> None:
-    """Choix de raisonnement du role parmi les options publiees (D-M7/D-M16).
+    """Reasoning choice of the role among the published options (D-M7/D-M16).
 
-    Source unique de la validation, partagee par la sauvegarde de role et
-    l'apercu d'impact. Profil publie (`reasoning_options`) -> le choix doit y
-    etre conforme ; profil inconnu -> controle structurel **et** garde de
-    borne (aucun profil publie ne permet de garantir la borne). Regle absolue :
-    `thinking: false` + un levier de raisonnement est refuse.
+    Single source of the validation, shared by the role save and the
+    impact preview. Published profile (`reasoning_options`) -> the choice must
+    conform to it; unknown profile -> structural check **and** bound guard
+    (no published profile can guarantee the bound). Absolute rule:
+    `thinking: false` + a reasoning lever is refused.
 
-    Garde de borne : un modele dont le raisonnement ne peut pas etre borne
-    (profil inconnu, ou raisonnement impose) refuse la sauvegarde quand le role
-    demande du raisonnement. Un modele `toggle` qui honore `thinking: false`
-    reste utilisable des que le role coupe la pensee ; un modele `effort` reste
-    autorise mais est signale `indicative` par `reasoning_compatibility`.
+    Bound guard: a model whose reasoning cannot be bounded
+    (unknown profile, or imposed reasoning) refuses the save when the role
+    requests reasoning. A `toggle` model that honors `thinking: false`
+    remains usable as soon as the role cuts thinking; an `effort` model remains
+    allowed but is reported `indicative` by `reasoning_compatibility`.
     """
     if thinking is not None and not isinstance(thinking, bool):
         raise ConfigError("thinking : booléen attendu")
@@ -1094,9 +1094,9 @@ def _check_reasoning_choice(
             if reasoning_budget is not None:
                 raise ConfigError("profil `effort` : reasoning_budget non applicable")
             values = reasoning_options.get("values") if isinstance(reasoning_options, dict) else None
-            # Valeurs non énumérées par le provider (profil publié sans liste) :
-            # la saisie reste envoyée telle quelle (§7.2) — seule une liste publiée
-            # restreint les choix (D-M7/D-M16).
+            # Values not enumerated by the provider (published profile without a list):
+            # the entry stays sent as is (section 7.2) - only a published list
+            # restricts the choices (D-M7/D-M16).
             if (
                 reasoning_effort is not None
                 and isinstance(values, list)
@@ -1133,7 +1133,7 @@ def _check_reasoning_choice(
 def _reasoning_guard_message(
     role: str, model: str, compat: ReasoningCompatibility
 ) -> str:
-    """Message profile-aware : pourquoi le modele est refuse, quoi choisir."""
+    """Profile-aware message: why the model is refused, what to choose."""
     if compat.reason == REASONING_REASON_MANDATORY:
         return (
             f"role `{role}` : le modele `{model}` impose le raisonnement et ignore "
@@ -1149,7 +1149,7 @@ def _reasoning_guard_message(
 
 
 # ---------------------------------------------------------------------------
-# Rôles (`llm_roles`)
+# Roles (`llm_roles`)
 # ---------------------------------------------------------------------------
 
 
@@ -1170,18 +1170,18 @@ async def save_role(
     reason: str | None = None,
     bump: bool = True,
 ) -> LlmRole:
-    """Affectation d'un modèle à un rôle — validation **structurelle** (D-M9).
+    """Assignment of a model to a role - **structural** validation (D-M9).
 
-    Les contrats bloquants (§6.4) : `max_token` entier > 0 ; `temperature`
-    nombre dans [0, 2] (plage des providers, jamais une valeur inventée) ;
-    `output_mode ∈ {tool_call, json_schema, auto}` ; `effort_ladder` liste
-    d'au moins 2 paliers distincts, croissante selon les options publiées du
-    modèle quand elles existent.
+    Blocking contracts (section 6.4): `max_token` integer > 0; `temperature`
+    number in [0, 2] (provider range, never an invented value);
+    `output_mode in {tool_call, json_schema, auto}`; `effort_ladder` list
+    of at least 2 distinct tiers, increasing according to the published options of the
+    model when they exist.
 
-    Les leviers de raisonnement (`thinking` / `reasoning_effort` /
-    `reasoning_budget`) sont **portés par le rôle** (migration `0030`) : ils
-    sont validés contre le profil publié du modèle choisi, avec la même règle
-    que l'aperçu d'impact et l'ancien réglage de modèle.
+    The reasoning levers (`thinking` / `reasoning_effort` /
+    `reasoning_budget`) are **carried by the role** (migration `0030`): they
+    are validated against the published profile of the chosen model, with the same rule
+    as the impact preview and the former model setting.
     """
     if role not in KNOWN_ROLES:
         raise ConfigError(f"rôle inconnu : {role} (attendu : {', '.join(KNOWN_ROLES)})")
@@ -1228,12 +1228,12 @@ async def save_role(
 
 
 def _check_temperature(role: str, temperature: float | None) -> None:
-    """`temperature` : nombre dans [0, 2], `bool` exclu (F-9, T11).
+    """`temperature`: number in [0, 2], `bool` excluded (F-9, T11).
 
-    `None` = pas de réglage explicite : le défaut du rôle s'applique au
-    chargement. La contrainte des modèles raisonnants (température forcée à 1
-    quand la pensée est active) est appliquée à la requête, pas ici : elle
-    dépend du modèle réellement appelé.
+    `None` = no explicit setting: the role default applies on
+    load. The constraint of reasoning models (temperature forced to 1
+    when thinking is active) is applied at request time, not here: it
+    depends on the model actually called.
     """
     if temperature is None:
         return
@@ -1246,12 +1246,12 @@ def _check_temperature(role: str, temperature: float | None) -> None:
 def _check_effort_ladder(
     role: str, effort_ladder: list[str] | None, model_row: LlmModel | None
 ) -> list[str] | None:
-    """`effort_ladder` : escalade des fenêtres difficiles (§5.4/D-M20).
+    """`effort_ladder`: escalation of hard windows (section 5.4/D-M20).
 
-    Liste d'au moins 2 paliers **distincts** ; quand le modèle publie une
-    profil à efforts, les paliers doivent en faire partie et y être
-    croissants. Un profil `toggle` ou `budget_tokens` n'escalade pas (D-M20) :
-    toute échelle y est refusée.
+    List of at least 2 **distinct** tiers; when the model publishes an
+    effort profile, the tiers must be part of it and be
+    increasing. A `toggle` or `budget_tokens` profile does not escalate (D-M20):
+    any ladder is refused there.
     """
     if effort_ladder is None:
         return None
@@ -1261,9 +1261,9 @@ def _check_effort_ladder(
         raise ConfigError(f"rôle `{role}` : `effort_ladder` doit compter au moins 2 paliers")
     if len(set(effort_ladder)) != len(effort_ladder):
         raise ConfigError(f"rôle `{role}` : `effort_ladder` doit être sans doublon")
-    # Règle d'ordre **unique**, partagée avec l'escalade
-    # (`roles.ensure_effort_ladder_ordered`) : une échelle acceptée ici est
-    # toujours valide pour `escalate_effort`.
+    # **Single** order rule, shared with escalation
+    # (`roles.ensure_effort_ladder_ordered`): a ladder accepted here is
+    # always valid for `escalate_effort`.
     try:
         ensure_effort_ladder_ordered(role, effort_ladder)
     except RoleConfigError as exc:
@@ -1298,14 +1298,14 @@ def validate_role_projection(
     reasoning_budget: int | None,
     effort_ladder: list[str] | None,
 ) -> None:
-    """Valide une projection backend/modèle pour un rôle — source **unique**.
+    """Validate a backend/model projection for a role - **single** source.
 
-    Partagée par l'aperçu d'impact (`role_impact`), la lecture du plan
-    (`model_plan.plan_view`) et son application (`model_plan.apply_plan`) : le
-    profil publié (`_check_reasoning_choice`, garde D-J35 comprise) et l'échelle
-    (`_check_effort_ladder`) sont donc vérifiés exactement de la même façon
-    partout. Une projection acceptée par la vue ne peut pas être refusée par
-    l'application, et inversement — pas de rôle ignoré silencieusement.
+    Shared by the impact preview (`role_impact`), the plan read
+    (`model_plan.plan_view`) and its application (`model_plan.apply_plan`): the
+    published profile (`_check_reasoning_choice`, D-J35 guard included) and the ladder
+    (`_check_effort_ladder`) are therefore checked in exactly the same way
+    everywhere. A projection accepted by the view cannot be refused by the
+    application, and vice versa - no silently ignored role.
     """
     options = model_row.reasoning_options if model_row is not None else None
     _check_reasoning_choice(
@@ -1327,12 +1327,12 @@ async def load_roles(session: AsyncSession) -> dict[str, LlmRole]:
 async def _drop_role_assignments(
     session: AsyncSession, *, backend_id: str, model: str | None = None
 ) -> list[str]:
-    """Retire les affectations de rôles — noms triés, pour l'avertissement.
+    """Remove role assignments - sorted names, for the warning.
 
-    Une affectation ne survit jamais à la disparition de son modèle ou de son
-    backend : le rôle redevient **à assigner** (visible, D-M29), jamais une
-    assignation fantôme pointant vers du vide. La suppression est immédiate
-    (contrainte FK `llm_roles.backend_id`) avant celle du backend parent.
+    An assignment never survives the disappearance of its model or its
+    backend: the role becomes **to assign** again (visible, D-M29), never a
+    phantom assignment pointing to the void. The deletion is immediate
+    (FK constraint `llm_roles.backend_id`) before that of the parent backend.
     """
     criteria = [LlmRole.backend_id == backend_id]
     if model is not None:
@@ -1346,15 +1346,15 @@ async def _drop_role_assignments(
 
 
 async def load_models_config(session: AsyncSession) -> ModelsConfig:
-    """Configuration effective en mémoire : rôles depuis la base (D-M1).
+    """Effective configuration in memory: roles from the database (D-M1).
 
-    Le thinking (`thinking` / `reasoning_effort` / `reasoning_budget`) vient du
-    **rôle** (migration `0030`) : deux rôles partageant le modèle peuvent penser
-    différemment. Le profil publié (`llm_models.reasoning_options`) sert à
-    filtrer l'échelle d'escalade (D-M20) et à résoudre le raisonnement effectif
-    (`_resolve_role_config`) : un profil `toggle`/`budget_tokens` n'escalade
-    pas, et une borne absente reçoit son défaut sur le modèle avant le `spec`.
-    Les colonnes legacy du modèle ne sont plus lues ici.
+    Thinking (`thinking` / `reasoning_effort` / `reasoning_budget`) comes from the
+    **role** (migration `0030`): two roles sharing the model can think
+    differently. The published profile (`llm_models.reasoning_options`) is used to
+    filter the escalation ladder (D-M20) and to resolve the effective reasoning
+    (`_resolve_role_config`): a `toggle`/`budget_tokens` profile does not escalate,
+    and a missing bound receives its default on the model before the `spec`.
+    The legacy model columns are no longer read here.
     """
     role_rows = await load_roles(session)
     model_rows = {
@@ -1375,7 +1375,7 @@ async def load_models_config(session: AsyncSession) -> ModelsConfig:
 
 
 def _model_window_limits(role: RoleConfig, row: LlmModel | None) -> ModelWindowLimits:
-    """Résout une carte de modèle sans requête réseau ni secret."""
+    """Resolve a model card without a network request or secret."""
     from factory.llm.catalog import model_card, published_card
 
     published = published_card(row.raw) if row is not None else None
@@ -1400,11 +1400,11 @@ def _model_window_limits(role: RoleConfig, row: LlmModel | None) -> ModelWindowL
 async def resolve_model_window_limits(
     session: AsyncSession, role: RoleConfig
 ) -> ModelWindowLimits:
-    """Résout les limites hors `ModelsConfig` (surcharge dev et tests).
+    """Resolve the limits outside `ModelsConfig` (dev override and tests).
 
-    Le chargement normal utilise `_model_window_limits` sur les lignes déjà lues
-    et épingle le résultat dans `ModelsConfig.window_limits`. Hors base et hors
-    carte, les valeurs restent inconnues : jamais une capacité illimitée.
+    Normal loading uses `_model_window_limits` on the already-read rows
+    and pins the result in `ModelsConfig.window_limits`. Outside the database and
+    off the map, the values remain unknown: never an unlimited capacity.
     """
 
     row: LlmModel | None = None
@@ -1451,9 +1451,9 @@ def _role_config(row: LlmRole, model_row: LlmModel | None) -> RoleConfig:
 
 
 def _filter_ladder(ladder: tuple[str, ...], published: Any) -> tuple[str, ...]:
-    """Filtre l'échelle sur les paliers publiés par le modèle (D-M20).
+    """Filter the ladder on the tiers published by the model (D-M20).
 
-    Sans profil publié (saisie libre), l'échelle est conservée telle quelle.
+    Without a published profile (free entry), the ladder is kept as is.
     """
     if not isinstance(published, list):
         return ladder
@@ -1463,13 +1463,13 @@ def _filter_ladder(ladder: tuple[str, ...], published: Any) -> tuple[str, ...]:
 def _resolve_role_config(
     row: LlmRole, model_row: LlmModel | None, *, model_override: str | None = None
 ) -> tuple[RoleConfig, ModelWindowLimits]:
-    """Config effective d'un rôle : résolution puis raisonnement effectif.
+    """Effective config of a role: resolution then effective reasoning.
 
-    Le raisonnement effectif (budget/effort par défaut) est appliqué **avant**
-    le calcul du `spec` : la provenance et la clé d'idempotence portent ce qui
-    part réellement (`resolve_effective_reasoning`). `model_override` sert à la
-    surcharge dev/test : les limites et le profil sont ceux du modèle de
-    surcharge, pas ceux du modèle stocké.
+    The effective reasoning (default budget/effort) is applied **before**
+    the `spec` computation: the provenance and the idempotency key carry what
+    actually leaves (`resolve_effective_reasoning`). `model_override` is used for the
+    dev/test override: the limits and the profile are those of the override
+    model, not those of the stored model.
     """
     cfg = _role_config(row, model_row)
     if model_override is not None:
@@ -1480,12 +1480,12 @@ def _resolve_role_config(
 
 
 async def effective_settings(session: AsyncSession, base: Any = None) -> Any:
-    """Réglages effectifs : la base prime sur `.env` (D-M23, §6.3).
+    """Effective settings: the database takes precedence over `.env` (D-M23, section 6.3).
 
-    Les valeurs présentes dans `app_settings` remplacent celles de
-    l'environnement ; les absentes gardent la valeur de base (`Settings`). Le
-    dev override (`dev_override_model`) n'est pas un champ `Settings` : il est
-    appliqué par `effective_models`.
+    The values present in `app_settings` replace those of the
+    environment; the absent ones keep the base value (`Settings`). The
+    dev override (`dev_override_model`) is not a `Settings` field: it is
+    applied by `effective_models`.
     """
     from factory.config import get_settings
 
@@ -1503,12 +1503,12 @@ async def effective_settings(session: AsyncSession, base: Any = None) -> Any:
 
 
 async def dev_override_model(session: AsyncSession) -> str | None:
-    """Modèle dev/test actif (D-M13) — **point de lecture unique** de la surcharge.
+    """Active dev/test model (D-M13) - **single read point** of the override.
 
-    La base (`dev_override_model`) prime ; l'environnement (`OPENAI_MODEL`)
-    n'est plus lu que comme commodité de dev/test hors base. Une seconde
-    source indépendante ferait appeler un modèle différent de celui affiché
-    (bannière dev comprise).
+    The database (`dev_override_model`) takes precedence; the environment (`OPENAI_MODEL`)
+    is only read as a dev/test convenience outside the database. A second
+    independent source would call a different model from the one displayed
+    (dev banner included).
     """
     override = await get_setting(session, "dev_override_model")
     if override:
@@ -1519,18 +1519,18 @@ async def dev_override_model(session: AsyncSession) -> str | None:
 
 
 async def effective_models(session: AsyncSession) -> ModelsConfig:
-    """Config de rôles à utiliser : la base (D-M1/D-M29), après surcharge dev/test
+    """Role config to use: the database (D-M1/D-M29), after dev/test override
     (`dev_override_model`, D-M13).
 
-    Point d'entrée unique des sites de lecture (M2) : la base est la seule
-    source — aucun fichier, aucun repli. Un rôle non assigné manque à l'appel
-    et échoue avec un message explicite (`ModelsConfig.get`).
+    Single entry point of the read sites (M2): the database is the only
+    source - no file, no fallback. An unassigned role is missing from the call
+    and fails with an explicit message (`ModelsConfig.get`).
 
-    Sous surcharge, la config est **reconstruite** depuis les lignes stockées
-    avec le modèle de surcharge : le raisonnement effectif (budget/effort par
-    défaut) est résolu contre le profil et les limites de ce modèle, comme le
-    ferait `load_models_config` sur une affectation réelle. Les défauts dérivés
-    de l'ancien modèle ne fuient donc jamais.
+    Under override, the config is **rebuilt** from the stored rows
+    with the override model: the effective reasoning (default budget/effort)
+    is resolved against the profile and the limits of that model, as
+    `load_models_config` would do on a real assignment. The defaults derived
+    from the old model therefore never leak.
     """
     config = await load_models_config(session)
     override = await dev_override_model(session)
@@ -1553,7 +1553,7 @@ async def effective_models(session: AsyncSession) -> ModelsConfig:
 
 
 # ---------------------------------------------------------------------------
-# Résolution : la base, seule source (D-M29)
+# Resolution: the database, single source (D-M29)
 # ---------------------------------------------------------------------------
 
 
@@ -1562,31 +1562,31 @@ async def assigned_roles(session: AsyncSession) -> set[str]:
 
 
 async def config_ready(session: AsyncSession) -> bool:
-    """`True` quand les rôles requis sont assignés en base.
+    """`True` when the required roles are assigned in the database.
 
-    Le `namer` est optionnel (repli `analyst`, plan nommage D-N6) : la
-    configuration reste « prête » sans lui. Sans repli fichier (D-M29), une
-    config partielle est **visible** (l'UI liste les rôles non assignés) mais
-    chaque rôle manquant échoue à l'appel avec un message explicite : rien
-    n'est servi par un autre chemin.
+    The `namer` is optional (`analyst` fallback, naming plan D-N6): the
+    configuration remains "ready" without it. Without a file fallback (D-M29), a
+    partial config is **visible** (the UI lists the unassigned roles) but
+    each missing role fails at call time with an explicit message: nothing
+    is served by another path.
     """
     return await assigned_roles(session) >= REQUIRED_ROLES
 
 
 # ---------------------------------------------------------------------------
-# Journal de configuration (`llm_config_versions`, D-M4/D-M12)
+# Configuration log (`llm_config_versions`, D-M4/D-M12)
 # ---------------------------------------------------------------------------
 
 
 async def current_config_version(session: AsyncSession) -> int:
-    """Dernière version de configuration (compteur applicatif, D-M4)."""
+    """Last configuration version (application counter, D-M4)."""
     return int(await session.scalar(select(func.max(LlmConfigVersion.version))) or 0)
 
 
 async def bump_config_version(
     session: AsyncSession, *, changed_by: int | None = None, reason: str | None = None
 ) -> int:
-    """Enregistre un instantané de config (sans secret) et incrémente la version."""
+    """Record a config snapshot (without secret) and increment the version."""
     version = await current_config_version(session) + 1
     session.add(
         LlmConfigVersion(
@@ -1601,7 +1601,7 @@ async def bump_config_version(
 
 
 async def config_snapshot(session: AsyncSession) -> dict[str, Any]:
-    """Instantané de la config effective — **jamais** de secret (D-M11)."""
+    """Snapshot of the effective config - **never** a secret (D-M11)."""
     backends = []
     for backend in await list_backends(session):
         backends.append(
@@ -1613,8 +1613,8 @@ async def config_snapshot(session: AsyncSession) -> dict[str, Any]:
                 "protocol": backend.protocol,
                 "key_set": backend.api_key_enc is not None,
                 "key_hint": backend.key_hint,
-                # Indices seuls (`…abcd`) : les valeurs d'en-têtes sont des
-                # credentials et ne figurent jamais dans un instantané (D-M11).
+                # Hints only (`...abcd`): the header values are
+                # credentials and never appear in a snapshot (D-M11).
                 "extra_headers": _sec.header_hints(backend.extra_headers),
                 "timeout_s": backend.timeout_s,
                 "max_concurrency": backend.max_concurrency,
@@ -1665,7 +1665,7 @@ async def config_snapshot(session: AsyncSession) -> dict[str, Any]:
 
 
 async def list_config_versions(session: AsyncSession, limit: int = 50) -> list[LlmConfigVersion]:
-    """Historique de configuration — consultation seule, **pas de restore** (D-M19)."""
+    """Configuration history - consultation only, **no restore** (D-M19)."""
     return list(
         await session.scalars(
             select(LlmConfigVersion).order_by(LlmConfigVersion.version.desc()).limit(limit)
@@ -1674,7 +1674,7 @@ async def list_config_versions(session: AsyncSession, limit: int = 50) -> list[L
 
 
 # ---------------------------------------------------------------------------
-# Contrats structurels (§6.4)
+# Structural contracts (section 6.4)
 # ---------------------------------------------------------------------------
 
 
@@ -1693,11 +1693,11 @@ def _seal_key(api_key: str | None) -> tuple[str | None, str | None, str | None]:
 
 
 def _seal_headers(extra_headers: dict[str, str] | None) -> dict[str, Any] | None:
-    """En-têtes additionnels scellés au repos (D-M3/D-M11).
+    """Additional headers sealed at rest (D-M3/D-M11).
 
-    Les valeurs (`Authorization`, `X-API-Key`, …) sont des credentials comme la
-    clé API : chiffrées au repos, jamais en clair en base, en snapshot ni en
-    export. Même régime que `_seal_key` : pas de clé maîtresse ⇒ refus.
+    The values (`Authorization`, `X-API-Key`, ...) are credentials like the
+    API key: encrypted at rest, never in clear in the database, in a snapshot nor in an
+    export. Same regime as `_seal_key`: no master key => refusal.
     """
     if not extra_headers:
         return None
@@ -1748,10 +1748,10 @@ def _check_headers(extra_headers: dict[str, str] | None) -> None:
         if not isinstance(key, str) or not key.strip() or not isinstance(value, str):
             raise ConfigError("extra_headers : paires chaîne/chaîne non vides attendues")
         if not value.strip():
-            # Un en-tête vide écrase silencieusement la valeur calculée par le
-            # SDK : `Authorization: ` vide remplace la clé API et la requête
-            # part **non authentifiée** (le endpoint répond 401, sans dire
-            # pourquoi) — jamais d'en-tête fantôme.
+            # An empty header silently overrides the value computed by the
+            # SDK: an empty `Authorization: ` replaces the API key and the request
+            # leaves **unauthenticated** (the endpoint answers 401, without saying
+            # why) - never a phantom header.
             hint = (
                 " (il écrase la clé API du backend : l'appel partirait non authentifié)"
                 if key.strip().lower() == "authorization"
@@ -1775,7 +1775,7 @@ def _check_concurrency(max_concurrency: int) -> None:
 
 
 def _check_rate_limit(rate: float | None) -> None:
-    """Debit du backend : `None` (heritage), `0` (illimite) ou nombre fini > 0."""
+    """Backend rate: `None` (inherit), `0` (unlimited) or finite number > 0."""
     if rate is None:
         return
     if isinstance(rate, bool) or not isinstance(rate, (int, float)):
@@ -1791,12 +1791,12 @@ def _check_rate_limit(rate: float | None) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Export (§6.4) et rotation des secrets (§4.4)
+# Export (section 6.4) and secret rotation (section 4.4)
 # ---------------------------------------------------------------------------
 
 
 async def export_config(session: AsyncSession) -> dict[str, Any]:
-    """Export JSON de la configuration — **jamais** de secret (D-M11, §6.4)."""
+    """JSON export of the configuration - **never** a secret (D-M11, section 6.4)."""
     from factory.db.orm import utcnow
 
     return {
@@ -1808,12 +1808,12 @@ async def export_config(session: AsyncSession) -> dict[str, Any]:
 
 
 async def rotate_stored_secrets(session: AsyncSession, user_id: int | None = None) -> dict[str, Any]:
-    """Rechiffre les clés stockées avec la clé maîtresse courante (§4.4).
+    """Re-encrypt the stored keys with the current master key (section 4.4).
 
-    Une ligne chiffrée avec une **autre** clé maîtresse est illisible (la clé
-    perdue ne se reconstruit pas) : signalée `needs_reentry` pour ressaisie.
-    La rotation **ne change pas** la `config_version` (D-M4) : aucune traduction
-    invalidée.
+    A row encrypted with an **other** master key is unreadable (the lost
+    key cannot be reconstructed): reported `needs_reentry` for re-entry.
+    The rotation **does not change** the `config_version` (D-M4): no translation
+    invalidated.
     """
     rotated: list[str] = []
     needs_reentry: list[str] = []
@@ -1830,8 +1830,8 @@ async def rotate_stored_secrets(session: AsyncSession, user_id: int | None = Non
                 backend.api_key_enc = token
                 backend.key_cipher_id = cipher
             if backend.extra_headers:
-                # En-têtes re-scellés avec la clé courante (D-M3) ; une valeur
-                # illisible (clé perdue) signale la ressaisie, comme la clé API.
+                # Headers re-sealed with the current key (D-M3); an unreadable
+                # value (lost key) reports the re-entry, like the API key.
                 backend.extra_headers = _sec.seal_headers(_sec.open_headers(backend.extra_headers))
         except _sec.SecretError:
             needs_reentry.append(backend.name)
@@ -1843,7 +1843,7 @@ async def rotate_stored_secrets(session: AsyncSession, user_id: int | None = Non
 
 
 # ---------------------------------------------------------------------------
-# Rayon d'invalidation d'un changement de rôle (§7.4, D-M24)
+# Invalidation scope of a role change (section 7.4, D-M24)
 # ---------------------------------------------------------------------------
 
 
@@ -1866,17 +1866,17 @@ async def role_impact(
     effort_ladder: list[str] | None = None,
     output_mode: str | None = None,
 ) -> dict[str, Any]:
-    """Rayon d'invalidation du changement projeté pour un rôle.
+    """Invalidation scope of the projected change for a role.
 
-    `spec` identique → « aucun effet » ; différent → volume de segments /
-    chapitres dont la traduction publiée a été produite avec l'ancien `spec`
-    (invariant 6 : ils seraient re-traités, comme dans un build). Pour
-    `translator`, l'impact est **global** → confirmation explicite côté UI.
+    Identical `spec` -> "no effect"; different -> volume of segments /
+    chapters whose published translation was produced with the old `spec`
+    (invariant 6: they would be reprocessed, as in a build). For
+    `translator`, the impact is **global** -> explicit confirmation on the UI side.
 
-    Absence de paramètre = conserver la valeur courante ; les drapeaux
-    `clear_*` projettent explicitement le **retrait** du réglage (comme
-    `save_role` avec la valeur `None`) — le retrait change le `spec` et
-    invalide, ou retombe sur le défaut du rôle.
+    Absent parameter = keep the current value; the `clear_*` flags
+    explicitly project the **removal** of the setting (like
+    `save_role` with the value `None`) - the removal changes the `spec` and
+    invalidates, or falls back to the role default.
     """
     if role not in KNOWN_ROLES:
         raise NotFoundError(f"rôle inconnu : {role}")
@@ -1891,12 +1891,12 @@ async def role_impact(
     if clear_reasoning_budget and reasoning_budget is not None:
         raise ConfigError("clear_reasoning_budget et reasoning_budget sont exclusifs")
     _check_temperature(role, temperature)
-    # Référence = la config qui a produit les traductions publiées : la même
-    # résolution que `get_config_drift` (§7.4) — surcharge dev comprise.
+    # Reference = the config that produced the published translations: the same
+    # resolution as `get_config_drift` (section 7.4) - dev override included.
     current = (await effective_models(session)).roles.get(role)
     current_spec = current.spec if current is not None else None
-    # Valeurs « conservées » de la projection : l'affectation **stockée** (ce
-    # que la modification change), défauts de `save_role` à défaut de ligne.
+    # "Kept" values of the projection: the **stored** assignment (what
+    # the modification changes), `save_role` defaults in the absence of a row.
     stored = (await load_roles(session)).get(role)
     target_backend = (
         backend_id
@@ -1953,8 +1953,8 @@ async def role_impact(
     model_row = (
         await get_model(session, target_backend, target_model) if target_backend is not None else None
     )
-    # Validation projetée unique : même helper que la lecture du plan
-    # (`plan_view`) et son application (`apply_plan`), donc aucune divergence.
+    # Single projected validation: same helper as the plan read
+    # (`plan_view`) and its application (`apply_plan`), so no divergence.
     validate_role_projection(
         role,
         target_model,
@@ -1964,10 +1964,10 @@ async def role_impact(
         reasoning_budget=projected_budget,
         effort_ladder=projected_ladder,
     )
-    # Projection = **exactement** ce que `load_models_config` produira après
-    # `save_role` : même constructeur `_resolve_role_config` (reasoning du rôle,
-    # échelle filtrée D-M20, raisonnement effectif résolu). Toute règle
-    # parallèle afficherait un `new_spec` qui n'existera jamais.
+    # Projection = **exactly** what `load_models_config` will produce after
+    # `save_role`: same `_resolve_role_config` constructor (role reasoning,
+    # filtered ladder D-M20, effective reasoning resolved). Any parallel rule
+    # would display a `new_spec` that will never exist.
     saved_row = LlmRole(
         role=role,
         backend_id=target_backend,
@@ -1994,10 +1994,10 @@ async def role_impact(
         result["message"] = "aucun effet : le spec du rôle est inchangé"
         return result
     if result["global_impact"]:
-        # Jamais de compte exact ici : pour `translator`, le `spec` vise
-        # l'intégralité du corpus publié (la plus grosse table) — le
-        # balayage demanderait un parcours complet pour un nombre déjà
-        # annoncé global (§7.4). La confirmation explicite porte l'impact.
+        # Never an exact count here: for `translator`, the `spec` targets
+        # the entire published corpus (the largest table) - the
+        # scan would require a full traversal for a number already
+        # announced as global (section 7.4). The explicit confirmation carries the impact.
         result["message"] = (
             "ce changement re-traite le rôle, comme dans un build "
             "(impact global sur les traductions publiées)"

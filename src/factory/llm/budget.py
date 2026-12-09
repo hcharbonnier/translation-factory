@@ -1,15 +1,15 @@
-"""Plafond de budget par run.
+"""Budget cap per run.
 
-En M1, le budget est consulté avant chaque appel LLM et lève `BudgetExceeded`
-quand le plafond est atteint. Les signaux Temporal `pause` (90 %) / `stop` (100 %)
-seront branchés en M3 ; la logique de seuil est déjà isolée ici.
+In M1, the budget is checked before each LLM call and raises `BudgetExceeded`
+when the cap is reached. The Temporal signals `pause` (90 %) / `stop` (100 %)
+will be wired in M3; the threshold logic is already isolated here.
 
-Deux plafonds indépendants, tous deux consultes avant chaque appel :
+Two independent caps, both checked before each call:
 
-- `limit_usd` (historique) : cout USD des appels du run ;
-- `limit_tokens` (optionnel) : total des tokens entree + sortie du run. Il
-  couvre les modeles absents de la carte de cout du SDK (`model_cost`), comptes
-  a 0 $ pour lesquels le plafond USD ne peut jamais se declencher.
+- `limit_usd` (historical): USD cost of the run's calls;
+- `limit_tokens` (optional): total input + output tokens of the run. It
+  covers models absent from the SDK cost map (`model_cost`), counted
+  at 0 $, for which the USD cap can never trip.
 """
 
 from __future__ import annotations
@@ -26,52 +26,52 @@ from factory.db.orm import LlmCall
 
 logger = logging.getLogger(__name__)
 
-#: Runs deja avertis (un gateway est construit par activite pour un meme run) :
-#: la deduplication est portee par l'identifiant de run, pas par l'instance.
-#: La structure est bornee (FIFO) pour qu'un worker de longue duree, qui traite
-#: de nombreux runs, ne grossisse pas sans limite. Semantique de la borne : les
-#: `_UNPRICED_WARNING_LIMIT` runs les plus recents sont memorises ; l'eviction ne
-#: touche que le plus ancien. Un run evince (donc hors de la fenetre) peut a
-#: nouveau emettre l'avertissement s'il est revu apres eviction : c'est assume et
-#: borne, seuls les runs de la fenetre gardent la garantie "au plus une fois".
-#: Concurrence : les activites Temporal d'un meme processus executent la
-#: mutation en code synchrone sans `await` intermediaire, donc la section est
-#: atomique sous le GIL ; aucun verrou n'est necessaire pour cet usage.
+#: Runs already warned (one gateway is built per activity for the same run):
+#: deduplication is carried by the run identifier, not by the instance.
+#: The structure is bounded (FIFO) so that a long-lived worker, which handles
+#: many runs, does not grow without limit. Bound semantics: the
+#: `_UNPRICED_WARNING_LIMIT` most recent runs are remembered; eviction only
+#: touches the oldest. An evicted run (hence outside the window) may
+#: emit the warning again if it is seen after eviction: this is assumed and
+#: bounded, only the runs in the window keep the "at most once" guarantee.
+#: Concurrency: the Temporal activities of the same process execute the
+#: mutation in synchronous code without an intermediate `await`, so the section is
+#: atomic under the GIL; no lock is needed for this use.
 _UNPRICED_WARNING_LIMIT = 1024
 _WARNED_UNPRICED_RUNS: OrderedDict[object, None] = OrderedDict()
 
-#: Modeles dont le cout s'est revele inconnu a l'appel (ni rapporte par le
-#: provider, ni trouve dans la carte du SDK), par run. Meme semantique de borne
-#: et de deduplication que `_WARNED_UNPRICED_RUNS`, mais par (run, modele) :
-#: un modele peut etre cartographie et echouer au calcul (identifiant force,
-#: usage absent), ce que l'inventaire statique ne voit pas.
+#: Models whose cost proved unknown at call time (neither reported by the
+#: provider nor found in the SDK map), per run. Same bound and deduplication
+#: semantics as `_WARNED_UNPRICED_RUNS`, but per (run, model):
+#: a model can be mapped and fail at computation (forced identifier,
+#: absent usage), which the static inventory does not see.
 _WARNED_UNKNOWN_COST_RUNS: OrderedDict[object, set[str]] = OrderedDict()
 
 
 def reset_unpriced_warning_state() -> None:
-    """Reinitialise la deduplication des avertissements (tests)."""
+    """Reset the warning deduplication (tests)."""
     _WARNED_UNPRICED_RUNS.clear()
     _WARNED_UNKNOWN_COST_RUNS.clear()
 
 
 class BudgetExceeded(RuntimeError):
-    """Plafond de budget atteint : arrêt des appels LLM."""
+    """Budget cap reached: stop of LLM calls."""
 
 
 @dataclass
 class Budget:
     limit_usd: float
-    #: Un run logique peut couvrir plusieurs identifiants techniques (traduction
-    #: et coutures Temporal). Le tuple préserve l'ordre et évite tout état mutable.
+    #: A logical run can cover several technical identifiers (translation
+    #: and Temporal seams). The tuple preserves order and avoids any mutable state.
     run_id: str | tuple[str, ...] | None = None
-    #: Plafond optionnel en tokens (entree + sortie) ; `None` ou <= 0 = desactive.
+    #: Optional token cap (input + output); `None` or <= 0 = disabled.
     limit_tokens: int | None = None
-    #: Roles dont le modele est absent de la carte de cout du SDK (ou a cout nul),
-    #: sous forme `(role, modele)`. Sert uniquement a l'avertissement unique.
+    #: Roles whose model is absent from the SDK cost map (or has zero cost),
+    #: as `(role, model)`. Used only for the single warning.
     unpriced_roles: tuple[tuple[str, str], ...] = ()
     _warned_unpriced: bool = field(default=False, init=False, repr=False, compare=False)
-    #: Cle stable propre a l'instance quand aucun `run_id` n'est fourni (evite
-    #: les collisions d'`id()` apres recyclage memoire).
+    #: Stable key specific to the instance when no `run_id` is provided (avoids
+    #: `id()` collisions after memory reuse).
     _instance_key: object = field(default_factory=object, init=False, repr=False, compare=False)
 
     async def spent(self, session: AsyncSession) -> float:
@@ -80,7 +80,7 @@ class Budget:
         return float((await session.execute(stmt)).scalar_one())
 
     async def spent_tokens(self, session: AsyncSession) -> int:
-        """Total des tokens entree + sortie journalises pour le run."""
+        """Total input + output tokens journaled for the run."""
         stmt = select(
             func.coalesce(func.sum(LlmCall.input_tokens + LlmCall.output_tokens), 0)
         )
@@ -88,7 +88,7 @@ class Budget:
         return int((await session.execute(stmt)).scalar_one())
 
     async def _totals(self, session: AsyncSession) -> tuple[float, int]:
-        """Cout USD et tokens entree + sortie du run en une seule agregation."""
+        """USD cost and input + output tokens of the run in a single aggregation."""
         stmt = select(
             func.coalesce(func.sum(LlmCall.cost_usd), 0.0),
             func.coalesce(func.sum(LlmCall.input_tokens + LlmCall.output_tokens), 0),
@@ -105,7 +105,7 @@ class Budget:
         return stmt
 
     def _warn_unpriced_once(self) -> None:
-        """Signale une fois par run les roles comptes a 0 $ (n'arrete jamais)."""
+        """Warn once per run about roles counted at 0 $ (never stops)."""
         if self._warned_unpriced or self.limit_usd <= 0 or not self.unpriced_roles:
             return
         self._warned_unpriced = True
@@ -124,12 +124,12 @@ class Budget:
         )
 
     def warn_unknown_cost(self, model: str) -> None:
-        """Signale une fois par run un cout d'appel inconnu (n'arrete jamais).
+        """Warn once per run about an unknown call cost (never stops).
 
-        Appele par la passerelle quand ni le provider ni la carte du SDK ne
-        donnent de montant. L'appel est journalise a 0 USD ; ce message est la
-        seule trace que le plafond USD sous-compte. La deduplication est bornee
-        (meme fenetre FIFO que les modeles hors carte) et par (run, modele).
+        Called by the gateway when neither the provider nor the SDK map
+        gives an amount. The call is journaled at 0 USD; this message is the
+        only trace that the USD cap undercounts. Deduplication is bounded
+        (same FIFO window as the off-map models) and per (run, model).
         """
         if self.limit_usd <= 0:
             return
@@ -152,7 +152,7 @@ class Budget:
         )
 
     async def check(self, session: AsyncSession) -> None:
-        """Lève `BudgetExceeded` si un plafond est atteint (avant tout appel LLM)."""
+        """Raise `BudgetExceeded` if a cap is reached (before any LLM call)."""
         self._warn_unpriced_once()
         usd_active = self.limit_usd > 0
         token_cap = self.limit_tokens
@@ -171,23 +171,23 @@ class Budget:
             )
 
     async def ratio(self, session: AsyncSession) -> float:
-        """Fraction du budget USD consommée (0.0 si pas de plafond)."""
+        """Fraction of the USD budget consumed (0.0 if no cap)."""
         if self.limit_usd <= 0:
             return 0.0
         return await self.spent(session) / self.limit_usd
 
     async def ratio_tokens(self, session: AsyncSession) -> float:
-        """Fraction du plafond de tokens consommée (0.0 si pas de plafond)."""
+        """Fraction of the token cap consumed (0.0 if no cap)."""
         if self.limit_tokens is None or self.limit_tokens <= 0:
             return 0.0
         return await self.spent_tokens(session) / self.limit_tokens
 
     async def status(self, session: AsyncSession) -> str:
-        """État du budget : `ok` (< 90 %), `pause` (90–100 %), `stop` (>= 100 %).
+        """Budget state: `ok` (< 90 %), `pause` (90-100 %), `stop` (>= 100 %).
 
-        Les signaux Temporal `pause` / `stop` seront branchés en M3 ; la logique de
-        seuil est isolée ici pour être testable sans orchestrateur. Le ratio
-        retenu est le plus haut des deux plafonds configures (USD, tokens).
+        The Temporal signals `pause` / `stop` will be wired in M3; the threshold
+        logic is isolated here to be testable without an orchestrator. The ratio
+        kept is the highest of the two configured caps (USD, tokens).
         """
         r = max(await self.ratio(session), await self.ratio_tokens(session))
         if r >= 1.0:

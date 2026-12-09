@@ -1,10 +1,10 @@
-"""Activités Temporal de traduction (M3) : sans état, idempotentes, bornées.
+"""Temporal translation activities (M3): stateless, idempotent, bounded.
 
-Chaque activité est ré-exécutable sans effet de bord double : la clé
-d'idempotence est consultée avant tout appel LLM (passerelle) et la
-finalisation d'un chapitre est vérifiée avant re-traduction (`context_hash`,
-invariant 6). Timeout + retry avec backoff sont bornés par `ACTIVITY_TIMEOUT`
-et `RETRY_POLICY`.
+Each activity is re-executable without a double side effect: the idempotency
+key is consulted before any LLM call (gateway) and the finalization of a
+chapter is checked before re-translation (`context_hash`, invariant 6).
+Timeout + retry with backoff are bounded by `ACTIVITY_TIMEOUT` and
+`RETRY_POLICY`.
 """
 
 from __future__ import annotations
@@ -29,12 +29,12 @@ from factory.temporal.deps import get_deps
 from factory.translation import metadata as metadata_step
 from factory.translation.pipeline import ChapterResult, retranslate_segments, translate_chapter
 
-# Bornes par activité (M3) : timeout de fermeture + retry avec backoff.
-# 20 min : un chapitre enchaîne plusieurs appels LLM successifs (scène,
-# traduction, juge, réparation éventuelle), chacun borné par
-# `FACTORY_LLM_TIMEOUT` (600 s par défaut) — 5 min ne couvrait même plus un
-# seul appel lent. Les reprises Temporal sont idempotentes : les appels déjà
-# journalisés (`llm_calls` en `ok`) ne sont pas rejoués.
+# Bounds per activity (M3): close timeout + retry with backoff.
+# 20 min: a chapter chains several successive LLM calls (scene,
+# translation, judge, possible repair), each bounded by
+# `FACTORY_LLM_TIMEOUT` (600 s by default) -- 5 min no longer covered even a
+# single slow call. Temporal resumes are idempotent: calls already
+# logged (`llm_calls` in `ok`) are not replayed.
 ACTIVITY_TIMEOUT = timedelta(minutes=20)
 RETRY_POLICY = RetryPolicy(
     maximum_attempts=3,
@@ -51,17 +51,17 @@ FINAL_STATUSES = ("accepted", "flagged")
 async def translate_chapter_activity(
     work_id: str, chapter_index: int, force: bool = False
 ) -> ChapterResult:
-    """Traduit un chapitre (idempotent) : contexte → scène → traduction → QA → réparation.
+    """Translate a chapter (idempotent): context -> scene -> translation -> QA -> repair.
 
-    `force` (re-traduction forcée, BF-02) : mêmes segments, nouvelles tentatives
-    via `retranslate_segments` — exactement la sémantique du mode local, QA et
-    routage compris. Sans `force`, l'idempotence saute un chapitre finalisé avec
-    le même `context_hash`.
+    `force` (forced re-translation, BF-02): same segments, new attempts
+    via `retranslate_segments` -- exactly the semantics of local mode, QA and
+    routing included. Without `force`, idempotency skips a finalized chapter with
+    the same `context_hash`.
     """
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
-        # Réglages effectifs (D-M23) : `app_settings` prime sur `.env` — jamais
-        # les réglages de démarrage, périmés dès qu'un admin les modifie.
+        # Effective settings (D-M23): `app_settings` takes precedence over `.env` -- never
+        # the startup settings, stale as soon as an admin modifies them.
         settings = await effective_settings(session, deps.settings)
         gateway = await deps.gateway_factory(f"translate-{work_id}")
         if force:
@@ -96,10 +96,10 @@ async def translate_chapter_activity(
 
 @activity.defn
 async def work_metadata_activity(work_id: str) -> None:
-    """Étape « métadonnées » (E-4) : titre et auteur de l'œuvre en langue cible.
+    """Metadata step (E-4): title and author of the work in the target language.
 
-    Idempotente (clé sur hash des sources + empreinte du prompt) : re-jouée par
-    reprise Temporal, elle ne rappelle pas le modèle sans changement.
+    Idempotent (key on source hash + prompt fingerprint): replayed by
+    Temporal resume, it does not call the model again without a change.
     """
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
@@ -121,14 +121,14 @@ async def work_metadata_activity(work_id: str) -> None:
 
 @activity.defn
 async def budget_status_activity(work_id: str) -> str:
-    """État du budget du run : `ok` (< 90 %), `pause` (90–100 %), `stop` (>= 100 %)."""
+    """Run budget state: `ok` (< 90 %), `pause` (90-100 %), `stop` (>= 100 %)."""
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
         settings = await effective_settings(session, deps.settings)
         budget = Budget(
             settings.budget_usd,
-            # A-5 : le plafond agrège tous les runs de production — traduction,
-            # coutures **et** corrections de la boucle d'audit (G-1, A-5).
+            # A-5: the ceiling aggregates all production runs -- translation,
+            # seams **and** corrections of the audit loop (G-1, A-5).
             run_id=(
                 f"translate-{work_id}",
                 f"seam-{work_id}",
@@ -146,22 +146,22 @@ class BookSummary:
     total_accepted: int
     total_flagged: int
     total_repairs: int
-    # Seconde chance (segments flaggés) : segments dont le texte publié vient de
-    # la tentative dédiée (`used` = publication courante), tentatives exécutées
-    # et coût du rôle `second_chance_translator` (cumul des appels des passes arc
-    # et couture, journalisés dans `llm_calls`, invariant 9).
+    # Second chance (flagged segments): segments whose published text comes from
+    # the dedicated attempt (`used` = current publication), attempts executed
+    # and cost of the `second_chance_translator` role (cumulative calls of the arc
+    # and seam passes, logged in `llm_calls`, invariant 9).
     second_chance_used: int = 0
     second_chance_attempts: int = 0
     second_chance_cost_usd: float = 0.0
-    # D-9 : entités découvertes par les phases delta (append-only, non décidées
-    # jusqu'au namer) — agrégé depuis la base (idempotent), jamais un cumul de
-    # résultats d'activités.
+    # D-9: entities discovered by the delta phases (append-only, undecided
+    # until the namer) -- aggregated from the DB (idempotent), never a sum of
+    # activity results.
     delta_entities: int = 0
 
 
 @activity.defn
 async def summarize_activity(work_id: str) -> BookSummary:
-    """Agrège les traductions finales de l'œuvre depuis la base (idempotent, borné)."""
+    """Aggregate the final translations of the work from the DB (idempotent, bounded)."""
     deps = get_deps()
 
     def _final_count(status_clause: ColumnElement[bool]) -> Any:
@@ -192,13 +192,13 @@ async def summarize_activity(work_id: str) -> BookSummary:
             )
             .scalar_one()
         )
-        # Seconde chance : un seul périmètre pour les trois compteurs (ablation,
-        # `docs/rapport.md` §6) — les appels des passes arc (`translate-{work_id}`)
-        # **et** couture (`seam-{work_id}`), et les lignes finales produites par
-        # l'un des specs réellement journalisés sous le rôle dédié (jamais le
-        # spec courant seul, qui omettrait les publications d'une configuration
-        # antérieure). `used` = publication courante ; `attempts`/`cost` =
-        # cumul des appels du travail — `used > 0` implique `attempts > 0`.
+        # Second chance: a single scope for the three counters (ablation,
+        # `docs/rapport.md` section 6) -- the calls of the arc passes (`translate-{work_id}`)
+        # **and** seam (`seam-{work_id}`), and the final lines produced by
+        # one of the specs actually logged under the dedicated role (never the
+        # current spec alone, which would omit publications from an earlier
+        # configuration). `used` = current publication; `attempts`/`cost` =
+        # cumulative calls of the work -- `used > 0` implies `attempts > 0`.
         second = (await effective_models(session)).roles.get(SECOND_CHANCE_ROLE)
         second_used = 0
         second_attempts = 0

@@ -1,9 +1,9 @@
-"""Schémas de sortie LLM du pré-passe (M1).
+"""LLM output schemas of the pre-pass (M1).
 
-Ces modèles valident les réponses structurées de la passerelle (extraction par
-chapitre, guide de style, revue croisée, fusion d'entités ambigües). Ils
-reflètent le schéma d'extraction versionné (`prompts/{version}/extract.json`,
-actuel : v4).
+These models validate the gateway's structured responses (per-chapter
+extraction, style guide, cross review, ambiguous entity merge). They
+mirror the versioned extraction schema (`prompts/{version}/extract.json`,
+current: v4).
 """
 
 from __future__ import annotations
@@ -27,30 +27,30 @@ class ExtractedEntity(BaseModel):
     form: str
     type: EntityType
     role: EntityRole
-    # C-1 (D-Q1) : genre grammatical observé **avec la preuve source** —
-    # `unknown` par défaut, jamais deviné (« unknown plutôt qu'inventer »).
-    # `plural` couvre les collectifs (factions, foules).
+    # C-1 (D-Q1): grammatical gender observed **with the source evidence** -
+    # `unknown` by default, never guessed ("unknown rather than invent").
+    # `plural` covers collectives (factions, crowds).
     gender: Literal["masculine", "feminine", "neuter", "plural", "unknown"] = "unknown"
     gender_evidence: str = ""
-    # D-4 : discriminant d'homonyme (« le mendiant » / « l'empereur ») — deux
-    # formes identiques avec des désambiguïsants divergents sont des homonymes,
-    # pas une seule entité.
+    # D-4: homonym discriminator ("the beggar" / "the emperor") - two
+    # identical forms with divergent disambiguators are homonyms,
+    # not a single entity.
     disambiguator: str = ""
-    # D-4 : lien d'alias daté — « cette forme est un alias de la forme X »,
-    # observé dans **ce** chapitre : le chapitre de révélation de l'identité,
-    # jamais la première occurrence de la surface.
+    # D-4: dated alias link - "this form is an alias of form X",
+    # observed in **this** chapter: the chapter of the identity reveal,
+    # never the first occurrence of the surface form.
     alias_of: str | None = None
 
     @field_validator("role", mode="before")
     @classmethod
     def _tolerant_role(cls, value: object) -> object:
-        """Tolérance de normalisation sur le champ `role` (indice heuristique).
+        """Normalization tolerance on the `role` field (heuristic hint).
 
-        Le modèle confond parfois `type` et `role` (ex. `role: "place"`) ; une
-        valeur inconnue est normalisée en `"mention"` (rôle neutre) plutôt que de
-        faire échouer toute la sortie — `role` n'alimente qu'une heuristique
-        d'ambiguïté dans le reduce, jamais une décision de terminologie. Les
-        valeurs valides passent inchangées.
+        The model sometimes confuses `type` and `role` (e.g. `role: "place"`); an
+        unknown value is normalized to `"mention"` (neutral role) rather than
+        failing the whole output - `role` only feeds an ambiguity
+        heuristic in the reduce, never a terminology decision. Valid
+        values pass through unchanged.
         """
         if isinstance(value, str):
             normalized = value.strip().lower()
@@ -70,35 +70,35 @@ class ExtractedRelation(BaseModel):
 class ExtractedFact(BaseModel):
     entity: str
     fact: str
-    # D-5 : facettes structurées de la fiche — quand non vides, le fait pose
-    # aussi le statut (« mort ») ou le camp (« Empire ») de l'entité à sa date.
+    # D-5: structured facets of the card - when non-empty, the fact also
+    # sets the status ("dead") or the camp ("Empire") of the entity at its date.
     statut: str = ""
     camp: str = ""
 
 
 class ExtractedAddress(BaseModel):
-    """Forme d'appel observée entre deux entités (distinction T-V, toute langue).
+    """Address form observed between two entities (T-V distinction, any language).
 
-    `subject`/`object` sont des **formes extraites** (alias) ; `form` est l'étiquette
-    canonique de la distinction T-V (`tu` = informel, `vous` = formel) — terme de
-    linguistique standard, indépendant de la langue. Le profil cible associe ces
-    étiquettes à ses marqueurs (`PolitenessRules.markers`).
+    `subject`/`object` are **extracted forms** (aliases); `form` is the canonical
+    label of the T-V distinction (`tu` = informal, `vous` = formal) - a standard
+    linguistics term, independent of the language. The target profile maps these
+    labels to its markers (`PolitenessRules.markers`).
     """
 
     subject: str
     object: str
     form: Literal["tu", "vous"]
     evidence: str = ""
-    # C-1 : honorifique de surface employé par `subject` vers `object`
-    # (« 様 », « Monsieur ») — marqueur de personne persisté daté (C-2).
+    # C-1: surface honorific used by `subject` toward `object`
+    # (e.g. an honorific suffix, "Monsieur") - dated persisted person marker (C-2).
     honorific: str = ""
-    # P9 : niveau de registre de l'appel, au-delà du T-V. Observé dans le texte
-    # (honorifique, emphase, distance) ; « neutre » quand rien ne se dégage.
+    # P9: register level of the address, beyond T-V. Observed in the text
+    # (honorific, emphasis, distance); "neutre" when nothing emerges.
     niveau: Literal["familier", "neutre", "respectueux", "honorifique"] = "neutre"
 
 
 class ExtractedSelfRef(BaseModel):
-    """Auto-désignation (C-1) : « 俺 »/« 僕 »/« 私 », « je »/« moi » + registre."""
+    """Self-designation (C-1): first-person pronoun forms, "je"/"moi" + register."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -118,7 +118,7 @@ class RiskNote(BaseModel):
 
 
 class ChapterExtraction(BaseModel):
-    """Sortie structurée de l'extraction d'un chapitre (rôle `extractor`)."""
+    """Structured output of the extraction of a chapter (role `extractor`)."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -135,31 +135,31 @@ class ChapterExtraction(BaseModel):
 
 
 class DeltaEntity(BaseModel):
-    """Surface d'entité du balayage delta (D-9) : forme exacte + type."""
+    """Entity surface of the delta sweep (D-9): exact form + type."""
 
     form: str
     type: EntityType
 
 
 class DeltaExtraction(BaseModel):
-    """Sortie structurée du balayage delta d'entités (D-9, rôle `extractor`).
+    """Structured output of the entity delta sweep (D-9, role `extractor`).
 
-    Volontairement étroite (une seule sortie) : le delta cherche des **formes**
-    nouvelles, pas des décisions. Le type accompagne la forme pour la
-    priorisation du noyau (D-8) ; genre, rôle et liens d'alias restent hors
-    périmètre (jamais devinés, jamais tranchés ici — invariant 2).
+    Deliberately narrow (a single output): the delta looks for new **forms**,
+    not decisions. The type accompanies the form for core
+    prioritization (D-8); gender, role and alias links remain out of
+    scope (never guessed, never decided here - invariant 2).
     """
 
     entities: list[DeltaEntity] = Field(default_factory=list)
 
 
 class StyleGuideContent(BaseModel):
-    """Guide de style (rôle `analyst`) : voix, temps, registre, conventions.
+    """Style guide (role `analyst`): voice, tense, register, conventions.
 
-    D-6 : `idioms_fixed_expressions` remplace l'ancien libellé zh-specific
-    `chengyu` (lecture tolérante des anciens guides) ; `address_and_names`
-    porte les noms et formes d'appel (tutoiement, honorifiques,
-    auto-désignations).
+    D-6: `idioms_fixed_expressions` replaces the old zh-specific label
+    `chengyu` (tolerant reading of old guides); `address_and_names`
+    carries names and address forms (tutoiement, honorifics,
+    self-designations).
     """
 
     voice: str
@@ -174,11 +174,11 @@ class StyleGuideContent(BaseModel):
     @field_validator("register_by_scene", mode="before")
     @classmethod
     def _coerce_register_by_scene(cls, value: object) -> object:
-        """Tolere un dictionnaire serialise en chaine JSON (sortie de modele).
+        """Tolerate a dictionary serialized as a JSON string (model output).
 
-        Le modele rend parfois ``{"dialogue": "..."}`` comme **chaine** au lieu
-        d'un objet ; la sortie reste exploitable et le guide est stocke sans
-        rejet. Une chaine non JSON reste refusee par le schema.
+        The model sometimes returns ``{"dialogue": "..."}`` as a **string** instead of
+        an object; the output remains usable and the guide is stored without
+        rejection. A non-JSON string is still rejected by the schema.
         """
         if isinstance(value, str):
             if not value.strip():
@@ -193,13 +193,13 @@ class StyleGuideContent(BaseModel):
 
 
 class ReviewVerdict(BaseModel):
-    """Verdict de la revue croisée (2e famille) sur une décision de terminologie.
+    """Verdict of the cross review (2nd family) on a terminology decision.
 
-    `confirm_keep` : confirmation **explicite** d'une conservation (`keep`) sur
-    un type commun (faction, technique, objet, titre, lieu descriptif) — sans
-    elle, le routage par risque saisit le conseil même si le relecteur est
-    d'accord (D-N6). Compatibilité : les réponses antérieures au champ valent
-    `False` par défaut (aucun effet sur les verdicts existants).
+    `confirm_keep`: **explicit** confirmation of a keep (`keep`) on
+    a common type (faction, technique, item, title, descriptive place) - without
+    it, risk-based routing seizes the council even if the reviewer
+    agrees (D-N6). Compatibility: responses prior to the field are worth
+    `False` by default (no effect on existing verdicts).
     """
 
     entity_id: str
@@ -217,13 +217,13 @@ NamingStrategy = Literal["keep", "translate", "transliterate", "hybrid"]
 
 
 class CouncilDecision(BaseModel):
-    """Décision du conseil (rôle `council`) sur un désaccord de la revue croisée.
+    """Council decision (role `council`) on a cross-review disagreement.
 
-    Même régime de traçabilité que le namer : le conseil déclare sa stratégie
-    (une valeur de `NamingStrategy`) et sa confiance (0..1), en plus de la forme
-    cible et de la justification. Une décision du conseil sans stratégie ni
-    confiance est invalide au schéma (invariant 2 : une décision n'existe que
-    si elle a été tranchée et tracée).
+    Same traceability regime as the namer: the council declares its strategy
+    (a value of `NamingStrategy`) and its confidence (0..1), in addition to the target
+    form and the justification. A council decision without strategy or
+    confidence is invalid at the schema (invariant 2: a decision exists only
+    if it has been decided and traced).
     """
 
     target_form: str = Field(min_length=1)
@@ -233,35 +233,35 @@ class CouncilDecision(BaseModel):
 
 
 class CouncilVerdict(CouncilDecision):
-    """Arbitrage du conseil pour **un** désaccord, dans un lot.
+    """Council arbitration for **one** disagreement, within a batch.
 
-    L'`entity_id` rattache la décision à son désaccord (jamais par l'ordre
-    d'apparition dans la réponse).
+    The `entity_id` ties the decision to its disagreement (never by the order
+    of appearance in the response).
     """
 
     entity_id: str
 
 
 class CouncilBatchDecision(BaseModel):
-    """Arbitrage du conseil sur un **lot** de désaccords (rôle `council`).
+    """Council arbitration on a **batch** of disagreements (role `council`).
 
-    Un appel par désaccord coûtait 84 % des tokens de sortie du projet (225
-    appels mesurés, ~1 900 tokens de sortie pour ~540 d'entrée) : le conseil
-    arbitre désormais plusieurs désaccords par appel. Une entrée par désaccord,
-    identifiée par `entity_id` — la décision est rattachée à son désaccord par
-    cet identifiant, jamais par l'ordre d'apparition.
+    One call per disagreement cost 84% of the project's output tokens (225
+    measured calls, ~1 900 output tokens for ~540 input): the council
+    now arbitrates several disagreements per call. One entry per disagreement,
+    identified by `entity_id` - the decision is tied to its disagreement by
+    this identifier, never by the order of appearance.
     """
 
     decisions: list[CouncilVerdict] = Field(default_factory=list)
 
 
 class TypeResolution(BaseModel):
-    """Résolution d'un conflit de type sur une même forme (rôle `analyst`).
+    """Resolution of a type conflict on the same form (role `analyst`).
 
-    `same_entity` : les surfaces en conflit désignent-elles la même entité ?
-    Un groupe compact à types conflictuels n'est fusionné que si `same_entity`
-    (validé par le LLM) — sinon il est scindé par type. Défaut `True` : un
-    verdict de type seul (ancien format) reste une fusion.
+    `same_entity`: do the conflicting surfaces designate the same entity?
+    A compact group with conflicting types is merged only if `same_entity`
+    (validated by the LLM) - otherwise it is split by type. Default `True`: a
+    type-only verdict (old format) remains a merge.
     """
 
     same_entity: bool = True
@@ -270,7 +270,7 @@ class TypeResolution(BaseModel):
 
 
 class AliasVerdict(BaseModel):
-    """Verdict unitaire d'une paire de variantes dans un lot (D-3)."""
+    """Unit verdict of a variant pair in a batch (D-3)."""
 
     short: str
     long: str
@@ -279,29 +279,29 @@ class AliasVerdict(BaseModel):
 
 
 class AliasBatchResolution(BaseModel):
-    """Lot de verdicts de fusion par contenance (D-3 : traitement par lots).
+    """Batch of containment merge verdicts (D-3: batch processing).
 
-    Un lot répond pour plusieurs paires d'un coup : la traîne des candidats
-    n'est plus coupée par un plafond silencieux (100) — le reliquat (paires
-    sans verdict, lots échoués) est compté et rendu visible (A-8).
+    A batch answers for several pairs at once: the tail of candidates
+    is no longer cut by a silent cap (100) - the remainder (pairs
+    without verdict, failed batches) is counted and made visible (A-8).
     """
 
     verdicts: list[AliasVerdict] = Field(default_factory=list)
 
 
 class EntitySplit(BaseModel):
-    """Validation de séparation d'homonymes (D-4) : `split` = deux entités."""
+    """Homonym split validation (D-4): `split` = two entities."""
 
     split: bool
     reason: str = ""
 
 
 class CondensedFact(BaseModel):
-    """Condensé d'un fold de faits (D-5) : remplace un lot de faits.
+    """Condensation of a fact fold (D-5): replaces a batch of facts.
 
-    `revealed_at_chapter` = le **plus grand** chapitre des faits condensés (jamais
-    antérieur : un condensé ne divulgue rien avant que ses sources soient
-    révélées — invariant 3).
+    `revealed_at_chapter` = the **largest** chapter of the condensed facts (never
+    earlier: a condensation reveals nothing before its sources are
+    revealed - invariant 3).
     """
 
     fact: str
@@ -311,18 +311,18 @@ class CondensedFact(BaseModel):
 
 
 class SupersedeLink(BaseModel):
-    """Contradiction résolue par le fold (D-5) : `replacement` remplace `superseded`."""
+    """Contradiction resolved by the fold (D-5): `replacement` replaces `superseded`."""
 
     superseded: str
     replacement: str
 
 
 class FactFold(BaseModel):
-    """Sortie du fold de faits par entité (D-5) : condensé + contradictions.
+    """Output of the per-entity fact fold (D-5): condensation + contradictions.
 
-    `superseded` : les faits **contradictoires** (`superseded`) sont remplacés par
-    le fait survivant (`replacement`) ; le survivant est conservé tel quel, daté
-    comme au départ.
+    `superseded`: the **contradictory** facts (`superseded`) are replaced by
+    the surviving fact (`replacement`); the survivor is kept as is, dated
+    as at the start.
     """
 
     condensed: list[CondensedFact] = Field(default_factory=list)
@@ -330,17 +330,17 @@ class FactFold(BaseModel):
 
 
 class SummaryFold(BaseModel):
-    """Réduction de résumés (rôle `analyst`) : chapitre → arc → œuvre."""
+    """Summary reduction (role `analyst`): chapter -> arc -> work."""
 
     summary: str
 
 
 class NamingDecision(BaseModel):
-    """Décision de nommage éditorial d'une entité (rôle `namer`, D-N2).
+    """Editorial naming decision of an entity (role `namer`, D-N2).
 
-    Le namer tranche les entités qu'aucune règle mécanique n'a décidées
-    (profils hors zh/ja). Stratégie explicite — jamais de repli « identité »
-    implicite (D-N1) : une entité absente de la réponse reste **non décidée**.
+    The namer decides the entities that no mechanical rule has decided
+    (profiles outside zh/ja). Explicit strategy - never an implicit "identity"
+    fallback (D-N1): an entity absent from the response remains **undecided**.
     """
 
     entity_id: str
@@ -352,6 +352,6 @@ class NamingDecision(BaseModel):
 
 
 class NamingBatch(BaseModel):
-    """Sortie du namer sur un lot d'entités sans décision mécanique (rôle `namer`)."""
+    """Output of the namer on a batch of entities without a mechanical decision (role `namer`)."""
 
     decisions: list[NamingDecision] = Field(default_factory=list)

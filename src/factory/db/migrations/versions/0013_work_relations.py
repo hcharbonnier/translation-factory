@@ -1,14 +1,14 @@
-"""Série littéraire : relations entre œuvres + provenance inter-œuvres (héritage).
+"""Literary series: relations between works + inter-work provenance (inheritance).
 
-- `work_relations` : une œuvre déclare sa relation à une œuvre existante
-  (`sequel` suite directe | `same_universe` même univers, pas une suite |
-  `prequel`) — socle pour traduire une série livre par livre en garantissant la
-  continuité du lexique et en réutilisant le résumé de l'œuvre précédente ;
-- `origin_work_id` / `origin_ref_id` sur les 7 familles de bible (entities,
+- `work_relations`: a work declares its relation to an existing work
+  (`sequel` direct sequel | `same_universe` same universe, not a sequel |
+  `prequel`) - foundation to translate a series book by book while guaranteeing
+  lexical continuity and reusing the previous work's summary;
+- `origin_work_id` / `origin_ref_id` on the 7 bible families (entities,
   aliases, term_decisions, character_facts, entity_relations, address_matrix,
-  style_guide) : provenance des lignes copiées depuis la bible d'une œuvre
-  antérieure (`auteur="inherited"`). Pas de FK (comme `supersedes_id`) : la
-  provenance survit à la purge de la source ; l'intégrité est portée par le
+  style_guide): provenance of rows copied from the bible of an earlier
+  work (`auteur="inherited"`). No FK (like `supersedes_id`): provenance
+  survives the purge of the source; integrity is carried by the
   code (append-only).
 
 Revision ID: 0013

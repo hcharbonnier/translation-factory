@@ -1,24 +1,24 @@
-"""Registre process-local des requetes LLM en vol (HUD du bandeau).
+"""Process-local registry of in-flight LLM requests (banner HUD).
 
-Portee assumee : le registre vit dans le processus qui l'importe. Le processus
-web ne voit donc que les appels qu'il emet lui-meme (executeur local). Les
-appels emis par un worker Temporal - autre processus - ne sont **pas** visibles
-ici : aucune telemetrie inter-processus n'est inventee. Ce registre n'est qu'un
-indicateur de charge ; les traces `llm_calls` restent la provenance.
+Assumed scope: the registry lives in the process that imports it. The web
+process therefore only sees the calls it emits itself (local executor). The
+calls emitted by a Temporal worker - another process - are **not** visible
+here: no inter-process telemetry is invented. This registry is only a load
+indicator; the `llm_calls` traces remain the provenance.
 
-Le contrat est defensif : `begin`, `set_request`, `set_call`, `end`, `get`,
-`snapshot` et `completed_snapshot` ne levent jamais, meme si un nettoyage
-concurrent echoue. Un appelant peut donc les utiliser autour du transport sans
-jamais alterer le chemin d'appel.
+The contract is defensive: `begin`, `set_request`, `set_call`, `end`, `get`,
+`snapshot` and `completed_snapshot` never raise, even if a concurrent
+cleanup fails. A caller can therefore use them around the transport without
+ever altering the call path.
 
-Chaque entree porte un identifiant stable et, quand `llm_debug_payloads` est
-actif, une copie assainie du corps de requete **reellement** emis. Les en-tetes
-et les cles d'authentification ne sont jamais conserves. Debug desactive : la
-requete n'est pas attachee (le compteur reste bon marche, aucun acces base).
+Each entry carries a stable identifier and, when `llm_debug_payloads` is
+active, a sanitized copy of the request body **actually** emitted. Headers
+and authentication keys are never kept. Debug disabled: the
+request is not attached (the counter stays cheap, no database access).
 
-Les entrees terminees restent un court instant dans un cache borne (20 entrees,
-60 s) pour qu'un clic ouvre encore le detail d'un appel qui vient de finir ;
-au-dela, l'API retombe sur la table persistee `llm_calls`.
+Finished entries stay briefly in a bounded cache (20 entries,
+60 s) so that a click still opens the detail of a call that just finished;
+beyond that, the API falls back to the persisted `llm_calls` table.
 """
 
 from __future__ import annotations
@@ -31,16 +31,16 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-#: Cache des appels termines : borne stricte (clic qui course la fin de l'appel).
+#: Cache of finished calls: strict bound (a click racing the end of the call).
 _COMPLETED_MAX = 20
 _COMPLETED_TTL_S = 60.0
 
-#: Phases d'un appel **en vol** (avant un statut terminal `ok`/`error`/`canceled`).
-#: `queued` = en attente du plafond de concurrence ; `rate_limited` = en attente du
-#: creneau de debit ; `running` = requete emise (ou sur le point de l'etre).
+#: Phases of an **in-flight** call (before a terminal `ok`/`error`/`canceled` status).
+#: `queued` = waiting for the concurrency cap; `rate_limited` = waiting for the
+#: rate slot; `running` = request emitted (or about to be).
 INFLIGHT_PHASES = frozenset({"queued", "rate_limited", "running"})
 
-#: Noms de champs porteurs de credentials : jamais recopies dans un instantane.
+#: Names of credential-carrying fields: never copied into a snapshot.
 _SECRET_KEYS = frozenset(
     {
         "authorization",
@@ -81,13 +81,13 @@ _COMPLETED: dict[str, _Entry] = {}
 
 
 def sanitize_payload(value: Any, *, depth: int = 0) -> Any:
-    """Copie profonde JSON-safe, sans champ d'authentification.
+    """JSON-safe deep copy, without any authentication field.
 
-    Le corps construit par la passerelle ne porte deja ni cle ni en-tete ; ce
-    filtre est une ceinture : un appelant fautif ne peut pas faire fuiter un
-    credential dans l'instantané du HUD. Public : l'API l'applique aussi aux
-    lignes persistees `llm_calls` (repli), qui peuvent provenir d'une version
-    anterieure ou d'un autre processus.
+    The body built by the gateway already carries neither key nor header; this
+    filter is a belt: a faulty caller cannot leak a
+    credential into the HUD snapshot. Public: the API also applies it to the
+    persisted `llm_calls` rows (fallback), which may come from an earlier
+    version or another process.
     """
     if depth > 20:
         return "[tronque]"
@@ -111,7 +111,7 @@ def _serialize(value: Any) -> str:
 
 
 def _prune_completed(now: float) -> None:
-    """Retire les entrees terminees trop vieilles ou au-dela de la borne."""
+    """Remove finished entries that are too old or beyond the bound."""
     stale = [
         key
         for key, entry in _COMPLETED.items()
@@ -134,10 +134,10 @@ def begin(
     *,
     debug_payloads: bool = False,
 ) -> str:
-    """Enregistre une requete en vol et renvoie son jeton (identifiant stable).
+    """Record an in-flight request and return its token (stable identifier).
 
-    Ne leve jamais : en cas d'echec interne, renvoie une chaine vide que `end`
-    ignore sans bruit.
+    Never raises: on internal failure, returns an empty string that `end`
+    ignores silently.
     """
     try:
         token = uuid.uuid4().hex
@@ -157,16 +157,16 @@ def begin(
         with _LOCK:
             _ENTRIES[token] = entry
         return token
-    except Exception:  # noqa: BLE001 - le HUD ne doit jamais casser un appel LLM
+    except Exception:  # noqa: BLE001 - the HUD must never break an LLM call
         return ""
 
 
 def set_request(token: str, payload: dict[str, Any]) -> None:
-    """Attache l'instantane assaini du corps **reellement** emis.
+    """Attach the sanitized snapshot of the body **actually** emitted.
 
-    Appele au point de transport commun, une fois par tentative reelle (repli de
-    transport inclus : la derniere requete emise gagne). Sans effet si le jeton
-    est inconnu, deja termine, ou si les payloads de debug sont desactives.
+    Called at the common transport point, once per real attempt (transport
+    fallback included: the last emitted request wins). No effect if the token
+    is unknown, already finished, or if debug payloads are disabled.
     """
     if not token:
         return
@@ -185,12 +185,12 @@ def set_request(token: str, payload: dict[str, Any]) -> None:
 
 
 def set_phase(token: str, phase: str) -> None:
-    """Met a jour la phase d'un appel en vol (`queued`, `rate_limited`, `running`).
+    """Update the phase of an in-flight call (`queued`, `rate_limited`, `running`).
 
-    Defensif comme le reste du registre : ne leve jamais, ignore un jeton
-    inconnu, une phase non reconnue ou une entree deja terminee (un statut
-    terminal pose par `set_call` n'est jamais ecrase). Les statuts terminaux
-    restent donc du ressort de `set_call` / `end`.
+    Defensive like the rest of the registry: never raises, ignores an unknown
+    token, an unrecognized phase or an already finished entry (a terminal status
+    set by `set_call` is never overwritten). Terminal statuses
+    therefore remain the responsibility of `set_call` / `end`.
     """
     if not token or not isinstance(phase, str) or phase not in INFLIGHT_PHASES:
         return
@@ -205,7 +205,7 @@ def set_phase(token: str, phase: str) -> None:
 
 
 def set_call(token: str, llm_call_id: int | None, status: str) -> None:
-    """Rattache l'identifiant `llm_calls` et le statut final a l'entree."""
+    """Attach the `llm_calls` identifier and the final status to the entry."""
     if not token:
         return
     try:
@@ -223,10 +223,10 @@ def set_call(token: str, llm_call_id: int | None, status: str) -> None:
 
 
 def end(token: str) -> None:
-    """Retire une requete du registre (idempotent, jamais d'exception).
+    """Remove a request from the registry (idempotent, never an exception).
 
-    L'entree rejoint le cache borne des appels termines : un clic qui suit la
-    fin peut encore ouvrir le detail sans requete base.
+    The entry joins the bounded cache of finished calls: a click that follows the
+    end can still open the detail without a database request.
     """
     if not token:
         return
@@ -249,10 +249,10 @@ def end(token: str) -> None:
 
 
 def get(call_id: str) -> dict[str, Any] | None:
-    """Instantane d'une entree (en vol ou recemment terminee), ou `None`.
+    """Snapshot of an entry (in-flight or recently finished), or `None`.
 
-    Aucun acces base : la requete n'est attachee que si le debug etait actif au
-    debut de l'appel.
+    No database access: the request is only attached if debug was active at
+    the start of the call.
     """
     if not call_id:
         return None
@@ -285,10 +285,10 @@ def get(call_id: str) -> dict[str, Any] | None:
 
 
 def snapshot() -> list[dict[str, Any]]:
-    """Copie triee (plus recente d'abord) des requetes en vol.
+    """Sorted copy (most recent first) of the in-flight requests.
 
-    `started_at` est une chaine ISO 8601 UTC et `elapsed_ms` un entier positif :
-    le resultat est directement serialisable par l'API, sans secret ni prompt.
+    `started_at` is a UTC ISO 8601 string and `elapsed_ms` a positive integer:
+    the result is directly serializable by the API, without secret or prompt.
     """
     try:
         now = time.monotonic()
@@ -317,12 +317,12 @@ def snapshot() -> list[dict[str, Any]]:
 
 
 def completed_snapshot() -> list[dict[str, Any]]:
-    """Copie triee (plus recente d'abord) des appels recemment termines.
+    """Sorted copy (most recent first) of the recently finished calls.
 
-    Meme forme que `snapshot`, mais le statut est terminal (`ok`, `error`,
-    `canceled`) et `elapsed_ms` est fige a la fin (`ended - started`). La liste
-    est bornee par le cache des termines (20 entrees, TTL 60 s) et ne porte ni
-    payload ni secret : uniquement les metadonnees de suivi.
+    Same shape as `snapshot`, but the status is terminal (`ok`, `error`,
+    `canceled`) and `elapsed_ms` is frozen at the end (`ended - started`). The list
+    is bounded by the finished cache (20 entries, 60 s TTL) and carries neither
+    payload nor secret: only the tracking metadata.
     """
     try:
         now = time.monotonic()
@@ -364,7 +364,7 @@ def completed_snapshot() -> list[dict[str, Any]]:
 
 
 def clear() -> None:
-    """Vide le registre (tests unitaires uniquement)."""
+    """Clear the registry (unit tests only)."""
     with _LOCK:
         _ENTRIES.clear()
         _COMPLETED.clear()

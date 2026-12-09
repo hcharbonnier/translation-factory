@@ -1,14 +1,14 @@
-"""Conteneur de dépendances du worker Temporal (M3).
+"""Dependency container of the Temporal worker (M3).
 
-Les activités Temporal sont sans état : elles obtiennent leurs dépendances
-(fabrique de sessions, configuration, passerelle LLM) via ce conteneur,
-initialisé une fois au démarrage du worker (`app.run_worker`) ou injecté par les
-tests (passerelle stub + base en mémoire). La passerelle est créée par run :
-elle reçoit la session de l'activité à chaque appel (journalisation `llm_calls`).
+Temporal activities are stateless: they obtain their dependencies
+(session factory, configuration, LLM gateway) through this container,
+initialized once at worker startup (`app.run_worker`) or injected by the
+tests (stub gateway + in-memory database). The gateway is created per run:
+it receives the activity session on each call (`llm_calls` logging).
 
-La **config de rôles** n'est pas portée par ce conteneur : elle est résolue en
-début d'activité (base, D-M1/D-M29) et portée par la passerelle
-(`gateway.models`) — jamais de copie périmée au redémarrage du worker (§12).
+The **role config** is not carried by this container: it is resolved at the
+start of the activity (DB, D-M1/D-M29) and carried by the gateway
+(`gateway.models`) -- never a stale copy on worker restart (section 12).
 """
 
 from __future__ import annotations

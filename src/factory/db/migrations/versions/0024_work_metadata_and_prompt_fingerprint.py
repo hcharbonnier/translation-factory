@@ -1,11 +1,11 @@
-"""Métadonnées d'œuvre traduites + empreinte de prompt sur les traductions (J4).
+"""Translated work metadata + prompt fingerprint on translations (J4).
 
-- `work_metadata` : étape « métadonnées » (E-4) — forme cible du titre et de
-  l'auteur pour l'export DC. Append-only, dernière ligne par champ fait foi.
-- `translations.prompt_fingerprint` : empreinte de contenu du prompt effectif
-  (invariant 6, plan §2.3) — l'écran de relecture signale « produit par une
-  version antérieure du prompt ». Nullable, sans backfill (les lignes
-  antérieures ont une provenance non tracée, jamais inventée).
+- `work_metadata`: "metadata" stage (E-4) - target form of the title and the
+  author for the DC export. Append-only, the last row per field prevails.
+- `translations.prompt_fingerprint`: content fingerprint of the effective prompt
+  (invariant 6, plan section 2.3) - the review screen signals "produced by an
+  earlier version of the prompt". Nullable, no backfill (the earlier
+  rows have an untracked provenance, never invented).
 
 Revision ID: 0024
 Revises: 0023

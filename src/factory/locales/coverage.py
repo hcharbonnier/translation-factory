@@ -1,25 +1,25 @@
-"""Couverture des bundles d'interface : cles presentes, manquantes, perimees.
+"""Coverage of UI bundles: present, missing, stale keys.
 
-Quand l'interface evolue, les bundles traduits par le modele peuvent devenir
-incomplets (cles ajoutees dans la source anglaise) ou perimes (la source a
-change depuis la derniere traduction). Ce module compare les cles du bundle
-source avec celles d'un bundle cible et expose :
+When the interface evolves, the model-translated bundles may become
+incomplete (keys added in the English source) or stale (the source has
+changed since the last translation). This module compares the keys of the source
+bundle with those of a target bundle and exposes:
 
-- le nombre de cles source, de cles traduites et de cles manquantes ;
-- un echantillon borne des cles manquantes (jamais de texte brut) ;
-- un signal `source_changed` fonde sur l'empreinte de contenu du bundle source
-  conservee dans le fichier d'etat (`source_digest`).
+- the number of source keys, translated keys and missing keys;
+- a bounded sample of the missing keys (never raw text);
+- a `source_changed` signal based on the content fingerprint of the source bundle
+  kept in the state file (`source_digest`).
 
-Le fichier d'etat ne stockait pas d'empreinte avant cette fonctionnalite : une
-langue existante sans `source_digest` est donc consideree comme non perimee
-(baseline inconnue), et la premiere traduction lancee apres cette evolution
-etablit la reference pour les comparaisons suivantes.
+The state file did not store a fingerprint before this feature: an existing
+language without `source_digest` is therefore considered not stale
+(unknown baseline), and the first translation launched after this evolution
+establishes the reference for the following comparisons.
 
-La traduction incrementale ne traduit que les cles manquantes quand la source
-n'a pas change (reprise d'une traduction interrompue). Si la source a change,
-les valeurs des cles existantes peuvent avoir change sans que l'on sache
-lesquelles : le bundle complet est alors re-traduit (cout assume, annonce a
-l'utilisateur), faute d'empreinte par cle.
+Incremental translation only translates the missing keys when the source
+has not changed (resume of an interrupted translation). If the source has changed,
+the values of the existing keys may have changed without knowing
+which ones: the whole bundle is then re-translated (cost assumed, announced to
+the user), for lack of a per-key fingerprint.
 """
 
 from __future__ import annotations
@@ -30,16 +30,16 @@ from typing import Any
 from factory.locales.bundle import Bundle
 from factory.locales.translate import bundle_digest
 
-#: Sections traduisibles d'un bundle, dans l'ordre d'affichage.
+#: Translatable sections of a bundle, in display order.
 SECTIONS: tuple[str, ...] = ("strings", "labels", "help")
 
-#: Nombre maximal de cles manquantes renvoyees en exemple.
+#: Maximum number of missing keys returned as a sample.
 SAMPLE_LIMIT = 5
 
 
 @dataclass(frozen=True)
 class Coverage:
-    """Couverture d'une langue cible par rapport au bundle source."""
+    """Coverage of a target language relative to the source bundle."""
 
     code: str
     label: str
@@ -52,7 +52,7 @@ class Coverage:
 
     @property
     def up_to_date(self) -> bool:
-        """La langue est complete et la source n'a pas change depuis la baseline."""
+        """The language is complete and the source has not changed since the baseline."""
         return self.missing == 0 and not self.source_changed
 
 
@@ -65,12 +65,12 @@ def _keys(bundle: Bundle, section: str) -> set[str]:
 
 
 def total_keys(bundle: Bundle) -> int:
-    """Nombre total de cles traduisibles d'un bundle."""
+    """Total number of translatable keys of a bundle."""
     return sum(len(_keys(bundle, section)) for section in SECTIONS)
 
 
 def missing_keys(source: Bundle, target: Bundle | None) -> dict[str, set[str]]:
-    """Cles presentes dans la source mais absentes de la cible, par section."""
+    """Keys present in the source but absent from the target, per section."""
     result: dict[str, set[str]] = {}
     for section in SECTIONS:
         source_keys = _keys(source, section)
@@ -80,12 +80,12 @@ def missing_keys(source: Bundle, target: Bundle | None) -> dict[str, set[str]]:
 
 
 def missing_count(missing: dict[str, set[str]]) -> int:
-    """Nombre total de cles manquantes."""
+    """Total number of missing keys."""
     return sum(len(keys) for keys in missing.values())
 
 
 def missing_sample(missing: dict[str, set[str]], limit: int = SAMPLE_LIMIT) -> list[str]:
-    """Echantillon borne de cles manquantes (`section:cle`, jamais de texte)."""
+    """Bounded sample of missing keys (`section:key`, never text)."""
     sample: list[str] = []
     for section in SECTIONS:
         for key in sorted(missing[section]):
@@ -104,7 +104,7 @@ def compute_coverage(
     origin: str,
     state: dict[str, Any] | None = None,
 ) -> Coverage:
-    """Couverture d'une langue ; `target=None` = langue non encore traduite."""
+    """Coverage of a language; `target=None` = language not yet translated."""
     total = total_keys(source)
     missing = missing_keys(source, target)
     count = missing_count(missing)
@@ -127,19 +127,19 @@ def compute_coverage(
 
 
 def incremental_source(source: Bundle, target: Bundle) -> tuple[Bundle, dict[str, set[str]]]:
-    """Sous-bundle source limite aux cles manquantes (traduction incrementale).
+    """Source sub-bundle limited to the missing keys (incremental translation).
 
-    Les sujets d'aide referencés par une chaine manquante sont inclus pour que
-    le modele dispose de leur contexte, meme s'ils existent deja dans la cible.
-    Seules les cles manquantes seront fusionnees apres traduction : les sujets
-    d'aide de contexte ne sont donc pas ecrases.
+    The help topics referenced by a missing string are included so that
+    the model has their context, even if they already exist in the target.
+    Only the missing keys will be merged after translation: the context help
+    topics are therefore not overwritten.
 
-    Le sous-bundle est deterministe pour une cible donnee : les cles
-    d'idempotence de `translate_bundle` (langue cible + empreinte du sous-bundle
-    + version de prompt + index de lot) restent donc stables d'une reprise a
-    l'autre. Elles different d'une traduction complete, qui utilise l'empreinte
-    du bundle source entier : un lot incremental ne rejoue pas le cache d'un lot
-    complet et inversement.
+    The sub-bundle is deterministic for a given target: the idempotency keys
+    of `translate_bundle` (target language + sub-bundle fingerprint
+    + prompt version + batch index) therefore remain stable from one resume to
+    the next. They differ from a full translation, which uses the fingerprint
+    of the whole source bundle: an incremental batch does not replay the cache of a full
+    batch and vice versa.
     """
     missing = missing_keys(source, target)
     help_keys = set(missing["help"])
@@ -175,9 +175,9 @@ def merge_missing(
     *,
     source: Bundle,
 ) -> Bundle:
-    """Fusionne dans la cible uniquement les cles qui etaient manquantes."""
+    """Merge into the target only the keys that were missing."""
     merged = target.model_copy(deep=True)
-    # Ordre de la source conserve : le bundle ecrit reste deterministe.
+    # Source order preserved: the written bundle remains deterministic.
     for key in source.strings:
         if key not in missing["strings"]:
             continue

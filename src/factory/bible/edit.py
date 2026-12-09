@@ -1,31 +1,31 @@
-"""Édition humaine de la bible (invariants 2/6/9).
+"""Human editing of the bible (invariants 2/6/9).
 
-- Append-only : chaque édition insère une nouvelle ligne (décision de terminologie
-  ou famille `alias` / `fact` / `address-rules` / `relations` / `style`) — jamais
-  d'écrasement. `auteur="human"` porte la provenance ;
-- Verrou optimiste : `expected_version` doit valoir la version courante de la
-  ligne/famille éditée, sinon `VersionConflict` (deux éditeurs simultanés) ;
-- Invalidation : `invalidate_stale` (M4) après la nouvelle version, ou aperçu
-  d'impact **sans écriture** (`impact_preview`) avant validation.
+- Append-only: every edit inserts a new line (terminology decision
+  or family `alias` / `fact` / `address-rules` / `relations` / `style`) - never
+  an overwrite. `auteur="human"` carries the provenance;
+- Optimistic lock: `expected_version` must equal the current version of the
+  edited line/family, otherwise `VersionConflict` (two simultaneous editors);
+- Invalidation: `invalidate_stale` (M4) after the new version, or impact
+  preview **without writing** (`impact_preview`) before validation.
 
-Régime par famille (W6, rapport de parité §4.3) :
+Regime per family (W6, parity report section 4.3):
 
-- **alias** : versionné par (entité, forme) ; édition = nouvelle ligne pour la
-  même forme (bornes de chapitres) ; une forme nouvelle s'ajoute, une forme
-  retirée borne sa validité (`to_chapter`). Les lignes `human` survivent à la
-  re-dérivation du pré-passe ;
-- **faits** : versionné par entité (compteur 1..n) ; édition = nouvelle ligne
-  qui **remplace** l'ancienne (`supersedes_id`) ;
-- **matrice d'appel** : versionnée par couple (plages disjointes) ; édition =
-  nouvelle ligne du couple (`version = max + 1`) qui prévaut sur la plage
-  chevauchante ;
-- **relations** : versionnée par (sujet, objet, libellé) ; l'édition révise les
-  preuves et la datation ; un libellé nouveau est une évolution (POST), jamais
-  une réécriture de l'historique ;
-- **genre** (C-5) : append-only par marqueur de personne `auteur="human"` (le
-  régime à date en dérive) ; la colonne de régime courant suit ; une
-  re-dérivation du pré-passe ne l'écrase jamais ;
-- **guide de style** : versionné par œuvre ; édition = nouvelle version.
+- **alias**: versioned per (entity, form); edit = new line for the
+  same form (chapter bounds); a new form is added, a removed form
+  bounds its validity (`to_chapter`). `human` lines survive the
+  pre-pass re-derivation;
+- **facts**: versioned per entity (counter 1..n); edit = new line
+  that **replaces** the old one (`supersedes_id`);
+- **address matrix**: versioned per pair (disjoint ranges); edit =
+  new line of the pair (`version = max + 1`) that prevails over the
+  overlapping range;
+- **relations**: versioned per (subject, object, label); the edit revises the
+  evidence and the dating; a new label is an evolution (POST), never
+  a rewrite of the history;
+- **gender** (C-5): append-only per person marker `auteur="human"` (the
+  dated regime derives from it); the current-regime column follows; a
+  pre-pass re-derivation never overwrites it;
+- **style guide**: versioned per work; edit = new version.
 """
 
 from __future__ import annotations
@@ -52,8 +52,8 @@ from factory.db.orm import TermDecision as TermDecisionRow
 from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible, TermDecision
 
-# La confiance déclarée (N5, migration 0020) fait partie du diff : une version
-# héritée/éditée ne la perd jamais de vue.
+# The declared confidence (N5, migration 0020) is part of the diff: an
+# inherited/edited version never loses sight of it.
 DIFF_FIELDS = (
     "target_form",
     "strategie",
@@ -65,7 +65,7 @@ DIFF_FIELDS = (
 
 
 class VersionConflict(Exception):
-    """Verrou optimiste : la version attendue n'est pas la version courante."""
+    """Optimistic lock: the expected version is not the current version."""
 
 
 class EntityNotFound(Exception):
@@ -73,16 +73,16 @@ class EntityNotFound(Exception):
 
 
 class RowNotFound(Exception):
-    """Ligne de famille introuvable (alias, fait, règle d'appel, relation)."""
+    """Family line not found (alias, fact, address rule, relation)."""
 
 
 class InvalidEdit(Exception):
-    """Édition refusée (champ immuable, famille incohérente)."""
+    """Edit refused (immutable field, inconsistent family)."""
 
 
 @dataclass(frozen=True)
 class Impact:
-    """Impact d'une décision sur les traductions finalisées (invariant 6)."""
+    """Impact of a decision on finalized translations (invariant 6)."""
 
     stale_chapters: list[int]
     chapter_count: int
@@ -123,7 +123,7 @@ async def decision_history(session: AsyncSession, entity_id: str) -> list[TermDe
 
 
 def decision_diff(old: TermDecisionRow | None, new: TermDecisionRow) -> dict[str, dict[str, Any]]:
-    """Diff ciblé (v_n → v_n+1) : champs modifiés avec leurs valeurs avant/après."""
+    """Targeted diff (v_n -> v_n+1): changed fields with their before/after values."""
     changes: dict[str, dict[str, Any]] = {}
     for field in DIFF_FIELDS:
         before = getattr(old, field) if old is not None else None
@@ -141,7 +141,7 @@ async def entity_or_404(session: AsyncSession, work_id: str, entity_id: str) -> 
 
 
 def _with_decision(bible: Bible, entity_id: str, decision: TermDecision) -> Bible:
-    """Bible en mémoire avec la décision de `entity_id` remplacée (aperçu d'impact)."""
+    """In-memory bible with the decision of `entity_id` replaced (impact preview)."""
     modified = bible.model_copy(deep=True)
     modified.decisions = [d for d in modified.decisions if d.entity_id != entity_id]
     modified.decisions.append(decision)
@@ -197,7 +197,7 @@ async def impact_preview(
     *,
     auteur: str = "human",
 ) -> Impact:
-    """Aperçu d'impact **sans écriture** : chapitres/segments qui passeraient `stale`."""
+    """Impact preview **without writing**: chapters/segments that would become `stale`."""
     current = await latest_decision(session, entity_id)
     version = (current.version if current is not None else 0) + 1
     draft = _draft_decision(entity_id, version, fields, auteur)
@@ -222,7 +222,7 @@ async def edit_decision(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[TermDecisionRow, Impact | None]:
-    """Nouvelle version de la décision (append-only) + invalidation optionnelle."""
+    """New version of the decision (append-only) + optional invalidation."""
     current = await latest_decision(session, entity_id)
     current_version = current.version if current is not None else 0
     if expected_version != current_version:
@@ -244,8 +244,8 @@ async def edit_decision(
 
     impact: Impact | None = None
     if invalidate:
-        # Bible rechargée après flush : la nouvelle version y est déjà portée
-        # (invariant 2/6) — l'invalidation se fait comme dans un build.
+        # Bible reloaded after flush: the new version is already carried there
+        # (invariant 2/6) - invalidation is done as in a build.
         updated = await _reload_bible(session, work_id, bible)
         stale = await invalidate_stale(
             session, work_id, updated, alias_index, translator_cfg, prompt_version
@@ -254,24 +254,24 @@ async def edit_decision(
     return row, impact
 
 
-# ------------------------------------------------------------ propositions (N6)
+# ------------------------------------------------------------ proposals (N6)
 #
-# Ratification en masse des propositions du namer (écran Bible). Le namer
-# propose et justifie (D-N3) : ses décisions courantes (`auteur="namer"`) sont
-# les propositions de l'œuvre. Les « appliquer » écrit une version v+1
-# `auteur="human"` **à l'identique** (forme, stratégie, justification,
-# bornes) — la confiance n'est pas copiée (NULL pour une édition humaine, N5).
-# Une décision ratifiée n'est jamais re-tranchée (D-N8) et ne peut plus être
-# corrigée par la revue : c'est le sens de l'action.
+# Mass ratification of the namer's proposals (Bible screen). The namer
+# proposes and justifies (D-N3): its current decisions (`auteur="namer"`) are
+# the work's proposals. "Applying" them writes a v+1 version
+# `auteur="human"` **identically** (form, strategy, justification,
+# bounds) - the confidence is not copied (NULL for a human edit, N5).
+# A ratified decision is never re-decided (D-N8) and can no longer be
+# corrected by the review: that is the meaning of the action.
 
 
 def proposal_snapshot(bible: Bible, entity_ids: list[str] | None = None) -> list[TermDecision]:
-    """Propositions namer **courantes** (D-N3), tri stable par ID d'entité.
+    """**Current** namer proposals (D-N3), stable sort by entity ID.
 
-    `entity_ids` restreint le périmètre (sinon : toutes les propositions de
-    l'œuvre) ; une entité absente de la bible ou dont la décision courante
-    n'est pas une proposition namer est ignorée — le périmètre réel est
-    exactement ce qui sera ratifiable, l'appelant l'affiche.
+    `entity_ids` restricts the scope (otherwise: all the work's
+    proposals); an entity absent from the bible or whose current decision
+    is not a namer proposal is ignored - the actual scope is
+    exactly what will be ratifiable, the caller displays it.
     """
     wanted = set(entity_ids) if entity_ids is not None else None
     out = [
@@ -292,12 +292,12 @@ async def proposals_preview(
     *,
     entity_ids: list[str] | None = None,
 ) -> tuple[int, Impact]:
-    """Aperçu de la ratification : périmètre + impact, **sans écriture**.
+    """Ratification preview: scope + impact, **without writing**.
 
-    La ratification ne change ni la forme ni le texte rendu — seule la
-    version de chaque décision avance (v+1, `auteur="human"`) : l'empreinte
-    change pour tout chapitre mentionnant une entité ratifiée, comme pour une
-    édition (invariant 6). Aucun bump global au-delà du max des v+1.
+    Ratification changes neither the form nor the rendered text - only the
+    version of each decision advances (v+1, `auteur="human"`): the fingerprint
+    changes for any chapter mentioning a ratified entity, as for an
+    edit (invariant 6). No global bump beyond the max of the v+1.
     """
     selection = proposal_snapshot(bible, entity_ids)
     empty = Impact(stale_chapters=[], chapter_count=0, segment_count=0)
@@ -332,18 +332,18 @@ async def apply_proposals(
     expected_versions: dict[str, int] | None = None,
     invalidate: bool = True,
 ) -> tuple[int, int, Impact | None]:
-    """Ratifie les propositions courantes : v+1 `auteur="human"` par entité.
+    """Ratify the current proposals: v+1 `auteur="human"` per entity.
 
-    Verrou optimiste **par entité**, ancré sur ce que l'utilisateur a
-    **prévisualisé** : `expected_versions` porte les versions renvoyées par
-    l'aperçu (`proposals_preview`) — une proposition absente de l'aperçu ou
-    dont la version a bougé depuis (édition concurrente, correction du
-    conseil, job de nommage en cours) est écartée (`skipped`), jamais un
-    échec global et jamais ratifiée à l'insu du relecteur. Sans
-    `expected_versions` (appel programmatique), le verrou retombe sur le
-    snapshot courant ; une carte **vide** (`{}`) ratifie rien — tout ce
-    qui existe sans avoir été prévisualisé est écarté. Retour
-    `(appliquées, écartées, impact)` ; l'invalidation suit le chemin partagé
+    Optimistic lock **per entity**, anchored on what the user has
+    **previewed**: `expected_versions` carries the versions returned by
+    the preview (`proposals_preview`) - a proposal absent from the preview or
+    whose version has moved since (concurrent edit, council correction,
+    running naming job) is discarded (`skipped`), never a global
+    failure and never ratified without the reviewer's knowledge. Without
+    `expected_versions` (programmatic call), the lock falls back on the
+    current snapshot; an **empty** map (`{}`) ratifies nothing - everything
+    that exists without having been previewed is discarded. Returns
+    `(applied, skipped, impact)`; invalidation follows the shared path
     `_apply_edit` (invariant 6).
     """
     selection = proposal_snapshot(bible, entity_ids)
@@ -351,7 +351,7 @@ async def apply_proposals(
     applied = 0
     skipped = 0
     if expected is not None:
-        # Prévisualisée mais plus proposition namer : écartée sans écriture.
+        # Previewed but no longer a namer proposal: discarded without writing.
         snapshotted = {d.entity_id for d in selection}
         skipped += sum(1 for eid in expected if eid not in snapshotted)
     for d in selection:
@@ -405,7 +405,7 @@ async def _apply_edit(
     *,
     invalidate: bool,
 ) -> Impact | None:
-    """Fin d'édition partagée : rechargement + invalidation (invariant 6)."""
+    """Shared end of edit: reload + invalidation (invariant 6)."""
     if not invalidate:
         return None
     updated = await _reload_bible(session, work_id, bible)
@@ -453,7 +453,7 @@ async def add_alias(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[AliasRow, Impact | None]:
-    """Ajoute une forme d'alias (append-only, `version = max + 1` pour la forme)."""
+    """Add an alias form (append-only, `version = max + 1` for the form)."""
     await entity_or_404(session, work_id, entity_id)
     alias_form = str(fields["alias_form"])
     version = await _latest_alias_version(session, entity_id, alias_form) + 1
@@ -494,12 +494,12 @@ async def edit_alias(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[AliasRow, Impact | None]:
-    """Édition d'un alias : nouvelle ligne pour la même forme (append-only).
+    """Edit of an alias: new line for the same form (append-only).
 
-    Verrou optimiste sur la **dernière version de la forme** : rééditer une ligne
-    obsolète (une version plus récente existe) est refusé (409). La forme est
-    immuable : une forme nouvelle s'ajoute (`add_alias`), une forme retirée borne
-    sa validité (`to_chapter`).
+    Optimistic lock on the **last version of the form**: re-editing a stale
+    line (a more recent version exists) is refused (409). The form is
+    immutable: a new form is added (`add_alias`), a removed form bounds
+    its validity (`to_chapter`).
     """
     current = await _alias_or_404(session, work_id, alias_id)
     latest = await _latest_alias_version(session, current.entity_id, current.alias_form)
@@ -553,14 +553,14 @@ async def edit_gender(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[PersonMarkerRow, Impact | None]:
-    """Édition humaine du genre (C-5) : **décision**, jamais re-tranchée.
+    """Human gender edit (C-5): **decision**, never re-decided.
 
-    Append-only : un marqueur de personne `auteur="human"` porte la décision —
-    le régime à date en dérive (`models.bible.gender_at_date`) — et la colonne
-    de régime courant de l'entité est alignée pour l'affichage. Une re-dérivation
-    du pré-passe ne l'écrase pas (garde des marqueurs humains,
-    `prepass.reduce.persist_entities`). `gender=None` (ou `unknown`) efface le
-    régime : non décidé, jamais deviné.
+    Append-only: a person marker `auteur="human"` carries the decision -
+    the dated regime derives from it (`models.bible.gender_at_date`) - and the
+    entity's current-regime column is aligned for display. A pre-pass
+    re-derivation does not overwrite it (guard of human markers,
+    `prepass.reduce.persist_entities`). `gender=None` (or `unknown`) erases the
+    regime: undecided, never guessed.
     """
     if gender not in (None, "unknown", "masculine", "feminine", "neuter", "plural"):
         raise InvalidEdit(f"genre inconnu : {gender}")
@@ -633,7 +633,7 @@ async def add_fact(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[CharacterFactRow, Impact | None]:
-    """Ajoute un fait (append-only, versionné par entité comme le pré-passe)."""
+    """Add a fact (append-only, versioned per entity like the pre-pass)."""
     await entity_or_404(session, work_id, entity_id)
     row = CharacterFactRow(
         entity_id=entity_id,
@@ -670,7 +670,7 @@ async def edit_fact(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[CharacterFactRow, Impact | None]:
-    """Édition d'un fait : nouvelle ligne qui **remplace** l'ancienne (append-only)."""
+    """Edit of a fact: new line that **replaces** the old one (append-only)."""
     current = await _fact_or_404(session, work_id, fact_id)
     if current.version != expected_version:
         raise VersionConflict(
@@ -753,7 +753,7 @@ async def add_address_rule(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[AddressRuleRow, Impact | None]:
-    """Ajoute une règle d'appel (couple `entity_a` → `entity_b`, append-only)."""
+    """Add an address rule (pair `entity_a` -> `entity_b`, append-only)."""
     entity_a = str(fields["entity_a"])
     entity_b = str(fields["entity_b"])
     await entity_or_404(session, work_id, entity_a)
@@ -796,10 +796,10 @@ async def edit_address_rule(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[AddressRuleRow, Impact | None]:
-    """Édition d'une plage d'appel : nouvelle ligne du couple (append-only).
+    """Edit of an address range: new line of the pair (append-only).
 
-    La nouvelle version prévaut sur la plage chevauchante (assemblage : une
-    seule règle par couple et par chapitre).
+    The new version prevails over the overlapping range (assembly: a
+    single rule per pair and per chapter).
     """
     current = await _address_or_404(session, work_id, rule_id)
     if current.version != expected_version:
@@ -884,10 +884,10 @@ async def add_relation(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[EntityRelationRow, Impact | None]:
-    """Ajoute une relation (append-only, versionnée par (sujet, objet, libellé)).
+    """Add a relation (append-only, versioned per (subject, object, label)).
 
-    Un libellé nouveau coexiste avec les libellés antérieurs (évolution datée),
-    jamais une réécriture de l'historique (invariant 9).
+    A new label coexists with earlier labels (dated evolution),
+    never a rewrite of the history (invariant 9).
     """
     subject_id = str(fields["subject_id"])
     object_id = str(fields["object_id"])
@@ -933,11 +933,11 @@ async def edit_relation(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[EntityRelationRow, Impact | None]:
-    """Révision d'une relation (preuves, datation) : nouvelle version du libellé.
+    """Revision of a relation (evidence, dating): new version of the label.
 
-    Le libellé est immuable sur une révision : un libellé nouveau est une
-    évolution (`add_relation`), datée — deux libellés successifs coexistent.
-    Verrou optimiste sur la **dernière version du libellé**.
+    The label is immutable on a revision: a new label is an
+    evolution (`add_relation`), dated - two successive labels coexist.
+    Optimistic lock on the **last version of the label**.
     """
     current = await _relation_or_404(session, work_id, relation_id)
     latest = await _latest_relation_version(
@@ -996,7 +996,7 @@ async def edit_style(
     invalidate: bool = True,
     auteur: str = "human",
 ) -> tuple[StyleGuideRow, Impact | None]:
-    """Nouvelle version du guide de style (append-only, versionnée par œuvre)."""
+    """New version of the style guide (append-only, versioned per work)."""
     current = (
         (
             await session.execute(

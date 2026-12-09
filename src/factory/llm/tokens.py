@@ -1,19 +1,19 @@
-"""Estimation de tokens par octets UTF-8 (modèle `plan_judge_batches`).
+"""Token estimation by UTF-8 bytes (model `plan_judge_batches`).
 
-Deux octets UTF-8 par token — couvre le CJK mieux qu'un ratio en caractères.
-Partagé par le découpage en sous-fenêtres de traduction (F-7) et le budget de
-préfixe stable (D-8) : une seule estimation, jamais deux implémentations qui
-divergeraient.
+Two UTF-8 bytes per token - covers CJK better than a character ratio.
+Shared by the translation sub-window splitting (F-7) and the stable-prefix
+budget (D-8): a single estimate, never two implementations that
+would diverge.
 """
 
 from __future__ import annotations
 
-#: Octets UTF-8 par token estimé.
+#: UTF-8 bytes per estimated token.
 UTF8_BYTES_PER_TOKEN = 2
 
 
 def estimate_tokens(text: str) -> int:
-    """Tokens estimés d'un texte (octets UTF-8 / 2, arrondi supérieur)."""
+    """Estimated tokens of a text (UTF-8 bytes / 2, rounded up)."""
     if not text:
         return 0
     size = len(text.encode("utf-8"))

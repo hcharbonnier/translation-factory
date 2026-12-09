@@ -1,4 +1,4 @@
-"""M1 : bible (entities, aliases, term_decisions, character_facts, address_matrix,
+"""M1: bible (entities, aliases, term_decisions, character_facts, address_matrix,
 style_guide, summaries)
 
 Revision ID: 0002

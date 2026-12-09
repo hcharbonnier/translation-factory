@@ -1,4 +1,4 @@
-"""Webui : application FastAPI (D-W1/D-W2) — authentification, rôles, audit."""
+"""Webui: FastAPI application (D-W1/D-W2) - authentication, roles, audit."""
 
 from __future__ import annotations
 
@@ -37,11 +37,11 @@ from factory.web.security import hash_password
 SEED_USERNAME = "admin"
 SEED_PASSWORD = "admin"
 
-# Corps de requête API : au-delà, refus 413 (§7 — validation des entrées côté
-# application ; le reverse proxy reste le second rideau).
+# API request body: beyond this, reject 413 (section 7 - input validation on the
+# application side; the reverse proxy remains the second curtain).
 MAX_API_BODY_BYTES = 64 * 1024
-# Uploads (import d'œuvre, calibration) : un roman tient dans 10–50 Mo, borne à
-# 64 Mo (§4.1 du rapport de parité).
+# Uploads (work ingest, calibration): a novel fits in 10-50 MB, bounded to
+# 64 MB (section 4.1 of the parity report).
 MAX_UPLOAD_BODY_BYTES = 64 * 1024 * 1024
 UPLOAD_PATHS = ("/api/works/ingest", "/api/calibrate")
 
@@ -49,8 +49,8 @@ UPLOAD_PATHS = ("/api/works/ingest", "/api/calibrate")
 def body_limit_for(path: str) -> int:
     return MAX_UPLOAD_BODY_BYTES if path.startswith(UPLOAD_PATHS) else MAX_API_BODY_BYTES
 
-# CSP pour la SPA (assets même origine uniquement) ; `style-src 'unsafe-inline'`
-# couvre les attributs `style` de React/Tailwind.
+# CSP for the SPA (same-origin assets only); `style-src 'unsafe-inline'`
+# covers React/Tailwind `style` attributes.
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
@@ -59,11 +59,11 @@ CONTENT_SECURITY_POLICY = (
 
 
 class SpaStaticFiles(StaticFiles):
-    """Assets du front (`webui/dist`) ; la page d'erreur 404 est `index.html`.
+    """Front-end assets (`webui/dist`); the 404 error page is `index.html`.
 
-    Toute URL GET/HEAD inconnue hors `/api/` rend `index.html` avec statut 404 :
-    le shell de la SPA charge le routeur client (deep links, refresh, liens
-    périmés). Les 404 de l'API restent JSON — contrat inchangé.
+    Any unknown GET/HEAD URL outside `/api/` returns `index.html` with status 404:
+    the SPA shell loads the client router (deep links, refresh, stale links).
+    API 404s stay JSON - contract unchanged.
     """
 
     async def get_response(self, path: str, scope: Scope) -> Response:
@@ -88,7 +88,7 @@ class SpaStaticFiles(StaticFiles):
 
 
 async def seed_admin(session_factory: async_sessionmaker[AsyncSession], password: str) -> None:
-    """Seed au premier démarrage : `admin`/`admin` (mot de passe à changer)."""
+    """Seed at first start: `admin`/`admin` (password to change)."""
     async with session_factory() as session:
         count = (await session.execute(select(func.count(UserRow.id)))).scalar_one()
         if count:
@@ -129,9 +129,9 @@ def create_app(
         recovered = await app.state.orchestrator.recover()
         if recovered:
             app.state.logger_jobs_recovered = recovered
-        # Évaluations de propositions interrompues par l'arrêt : les brouillons
-        # restés sans verdict ne sont plus promouvables — repliés ici (jamais de
-        # proposition orpheline promouvable).
+        # Evaluations of proposals interrupted by shutdown: drafts left without a
+        # verdict are no longer promotable - folded here (never an orphan
+        # promotable proposal).
         async with app.state.session_factory() as session:
             app.state.proposals_revoked = await persist.revoke_unevaluated_drafts(session)
             await session.commit()

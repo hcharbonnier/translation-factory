@@ -1,11 +1,11 @@
-"""W1 : tables de la webui — `users`, `sessions`, `jobs`, `audit_log` (D-W2/D-W3/D-W4).
+"""W1: webui tables - `users`, `sessions`, `jobs`, `audit_log` (D-W2/D-W3/D-W4).
 
-Authentification par sessions serveur révocables (jamais le jeton en clair),
-journal d'audit des modifications humaines (invariant 9) et exécutions d'étapes
-pilotables depuis l'UI (`jobs`). `must_change_password` porte l'avertissement de
-changement de mot de passe du seed `admin`/`admin`.
+Authentication with revocable server sessions (never the token in clear),
+audit log of human modifications (invariant 9) and step executions
+controllable from the UI (`jobs`). `must_change_password` carries the warning of
+password change for the `admin`/`admin` seed.
 
-Noté 0008 et non 0005 : les révisions 0005–0007 sont déjà prises.
+Numbered 0008 and not 0005: revisions 0005-0007 are already taken.
 
 Revision ID: 0008
 Revises: 0007

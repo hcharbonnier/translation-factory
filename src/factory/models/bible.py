@@ -1,10 +1,10 @@
-"""Bible : entités, alias, décisions de terminologie (versionnées, append-only).
+"""Bible: entities, aliases, terminology decisions (versioned, append-only).
 
-Le genre est un **régime daté** (C-2) : la matière première est la table
-append-only des marqueurs de personne (`PersonMarker`) ; `reduce_gender` (vote
-majoritaire pondéré par les preuves) et `gender_at_date` (régime valide au
-chapitre N) sont partagés par la pré-passe, le rendu du contexte et le QA
-d'accord — jamais deux implémentations qui divergeraient.
+Gender is a **dated regime** (C-2): the raw material is the append-only table
+of person markers (`PersonMarker`); `reduce_gender` (evidence-weighted majority
+vote) and `gender_at_date` (regime valid at chapter N) are shared by the
+pre-pass, context rendering and agreement QA - never two implementations that
+would diverge.
 """
 
 from __future__ import annotations
@@ -17,13 +17,13 @@ from pydantic import BaseModel, Field
 
 from factory.models.relations import RelationKind
 
-#: Plafond de faits rendus par fiche à date (D-5) — et déclencheur du fold de
-#: faits de la pré-passe. Valeur de départ pré-enregistrée, à calibrer.
+#: Cap on facts rendered per dated card (D-5) - and trigger for the pre-pass
+#: fact fold. Pre-registered starting value, to calibrate.
 FACT_CARD_LIMIT = 8
 
-#: Poids de type pour le critère composite du noyau de bible (D-8) :
-#: « chapitres distincts × poids du type », priorité `role == protagonist`.
-#: Valeurs de départ pré-enregistrées, à calibrer.
+#: Type weights for the composite bible-core criterion (D-8):
+#: "distinct chapters x type weight", priority `role == protagonist`.
+#: Pre-registered starting values, to calibrate.
 ENTITY_TYPE_WEIGHTS: dict[str, int] = {
     "character": 4,
     "faction": 3,
@@ -33,9 +33,9 @@ ENTITY_TYPE_WEIGHTS: dict[str, int] = {
     "title": 1,
 }
 
-#: Libellés de genre rendus (C-3 prompt, détails QA C-4) par étiquette
-#: canonique de l'extraction. `unknown` et l'absence de régime n'y figurent
-#: pas : ils ne rendent **aucune** information — jamais deviné.
+#: Gender labels rendered (C-3 prompt, QA details C-4) per canonical
+#: extraction label. `unknown` and the absence of a regime do not appear
+#: there: they render **no** information - never guessed.
 GENDER_LABELS: dict[str, str] = {
     "masculine": "masculin",
     "feminine": "féminin",
@@ -60,35 +60,34 @@ class Entity(BaseModel):
     canonical_form: str
     first_chapter: int | None = None
     revealed_at_chapter: int | None = None
-    # --- C-2 (D-Q1) : genre réduit (vote majoritaire pondéré par les preuves) ---
-    # `gender` = régime courant ; `gender_from_chapter` = chapitre d'entrée de ce
-    # régime (une transition explicite l'emporte à date). `None` = non décidé
-    # (jamais deviné, invariant 2).
+    # --- C-2 (D-Q1): reduced gender (evidence-weighted majority vote) ---
+    # `gender` = current regime; `gender_from_chapter` = entry chapter of this
+    # regime (an explicit transition wins at date). `None` = undecided
+    # (never guessed, invariant 2).
     gender: str | None = None
     gender_from_chapter: int | None = None
-    # --- D-8 : rôle narratif réduit (protagonist | antagonist | secondary |
-    # mention) — heuristique de priorité du noyau de bible, jamais une décision
-    # de terminologie.
+    # --- D-8: reduced narrative role (protagonist | antagonist | secondary |
+    # mention) - bible-core priority heuristic, never a terminology decision.
     role: str | None = None
-    # --- D-4 : homonymes et révélation d'identité ---
-    # `disambiguator` : discriminant d'homonyme (« le mendiant » vs « l'empereur »).
-    # `alias_of` : entité cible dont **cette** entité est un alias, lien daté
-    # `alias_of_from_chapter` (chapitre de révélation, jamais la première
-    # occurrence de la surface).
+    # --- D-4: homonyms and identity reveal ---
+    # `disambiguator`: homonym discriminator ("the beggar" vs "the emperor").
+    # `alias_of`: target entity of which **this** entity is an alias, dated link
+    # `alias_of_from_chapter` (reveal chapter, never the first
+    # occurrence of the surface form).
     disambiguator: str | None = None
     alias_of: str | None = None
     alias_of_from_chapter: int | None = None
-    # Héritage inter-œuvres (série) : ligne copiée depuis une œuvre antérieure
-    # (`auteur="inherited"`) — `origin_ref_id` = ID de la ligne source. Même
-    # régime sur toutes les familles de la bible.
+    # Cross-work inheritance (series): line copied from a previous work
+    # (`auteur="inherited"`) - `origin_ref_id` = ID of the source line. Same
+    # regime on all bible families.
     origin_work_id: str | None = None
     origin_ref_id: str | None = None
 
 
 class Alias(BaseModel):
-    # `id` = ligne physique (réf d'édition webui) ; `version`/`auteur` portent le
-    # régime versionné partagé (W6, invariants 2/6/9) : une édition = nouvelle
-    # ligne pour (entity_id, alias_form), append-only.
+    # `id` = physical line (webui edit ref); `version`/`auteur` carry the
+    # shared versioned regime (W6, invariants 2/6/9): an edit = new
+    # line for (entity_id, alias_form), append-only.
     id: int | None = None
     entity_id: str
     alias_form: str
@@ -96,13 +95,13 @@ class Alias(BaseModel):
     to_chapter: int | None = None
     frequency: int = 0
     version: int = 1
-    auteur: str = "prepass"  # prepass (dérivation) | human (webui) | inherited | delta (D-9)
+    auteur: str = "prepass"  # prepass (derivation) | human (webui) | inherited | delta (D-9)
     origin_work_id: str | None = None
     origin_ref_id: str | None = None
 
 
 class TermDecision(BaseModel):
-    """Décision de terminologie. Append-only : une nouvelle version = une nouvelle ligne."""
+    """Terminology decision. Append-only: a new version = a new line."""
 
     id: str
     entity_id: str
@@ -113,18 +112,18 @@ class TermDecision(BaseModel):
     valid_to_chapter: int | None = None
     version: int = 1
     auteur: str = "nomenclature"  # nomenclature | namer | council | human | inherited
-    # Confiance déclarée par le namer ou le conseil (colonne
-    # `term_decisions.confidence`, migration 0020, plan nommage N5) : `None`
-    # pour une décision mécanique ou une édition humaine. Une correction du
-    # conseil déclare sa confiance comme le namer.
+    # Confidence declared by the namer or the council (column
+    # `term_decisions.confidence`, migration 0020, naming plan N5): `None`
+    # for a mechanical decision or a human edit. A council
+    # correction declares its confidence like the namer.
     confidence: float | None = None
     origin_work_id: str | None = None
     origin_ref_id: str | None = None
 
 
 class CharacterFact(BaseModel):
-    # `id` = ligne physique (réf d'édition webui) ; `supersedes_id` marque le fait
-    # remplacé par une édition humaine (append-only, jamais d'écrasement).
+    # `id` = physical line (webui edit ref); `supersedes_id` marks the fact
+    # replaced by a human edit (append-only, never an overwrite).
     id: int | None = None
     entity_id: str
     fact: str
@@ -132,9 +131,9 @@ class CharacterFact(BaseModel):
     version: int = 1
     auteur: str = "prepass"  # prepass (extraction) | human (webui) | inherited
     supersedes_id: int | None = None
-    # D-5 : fold de faits — `supersedes_ids` remplace un **lot** de faits
-    # (condensé de la pré-passe) ; les facettes structurées `statut`/`camp`
-    # posent le statut et le camp de l'entité à la date du fait.
+    # D-5: fact fold - `supersedes_ids` replaces a **batch** of facts
+    # (pre-pass condensation); the structured facets `statut`/`camp`
+    # set the entity's status and camp at the fact's date.
     supersedes_ids: list[int] = Field(default_factory=list)
     statut: str | None = None
     camp: str | None = None
@@ -143,12 +142,12 @@ class CharacterFact(BaseModel):
 
 
 class PersonMarker(BaseModel):
-    """Marqueur de personne (C-2, append-only) : genre, auto-désignation, honorifique.
+    """Person marker (C-2, append-only): gender, self-designation, honorific.
 
-    Une ligne par observation datée : c'est la matière du vote de genre
-    (`kind="gender"`), de l'auto-désignation (`kind="self_ref"`, `register`) et
-    de l'honorifique (`kind="honorific"`, `peer_entity_id` = locuteur). Les
-    versions 1..n par observation rendent la ref de `context_hash` unique.
+    One line per dated observation: this is the material for the gender vote
+    (`kind="gender"`), the self-designation (`kind="self_ref"`, `register`) and
+    the honorific (`kind="honorific"`, `peer_entity_id` = speaker). The
+    versions 1..n per observation make the `context_hash` ref unique.
     """
 
     id: int | None = None
@@ -167,18 +166,18 @@ class PersonMarker(BaseModel):
 
 
 def reduce_gender(votes: list[tuple[int, str, int]]) -> tuple[str | None, int | None]:
-    """Réduction du genre (C-2) : vote majoritaire pondéré par les preuves.
+    """Gender reduction (C-2): evidence-weighted majority vote.
 
-    `votes` = (chapitre, valeur, poids) hors `unknown` — le poids double quand
-    une preuve source (`gender_evidence`) accompagne l'observation. Les votes
-    sont agrégés par chapitre (majorité pondérée ; égalité → `unknown`), puis
-    compressés en régimes contigus (report avant dans les trous) : une
-    **transition explicite** (un régime plus récent non-`unknown`) l'emporte à
-    date — le régime courant fait foi et son chapitre d'entrée est
-    `gender_from_chapter`. Rien n'est inventé : sans vote, `(None, None)`.
+    `votes` = (chapter, value, weight) excluding `unknown` - the weight doubles
+    when a source evidence (`gender_evidence`) accompanies the observation. Votes
+    are aggregated per chapter (weighted majority; tie -> `unknown`), then
+    compressed into contiguous regimes (carry forward into gaps): an
+    **explicit transition** (a more recent non-`unknown` regime) wins at
+    date - the current regime prevails and its entry chapter is
+    `gender_from_chapter`. Nothing is invented: without a vote, `(None, None)`.
 
-    Fonction pure partagée : le reduce de la pré-passe (régime courant) et le
-    rendu/QA à date (`gender_at_date` filtre les votes au chapitre demandé).
+    Shared pure function: the pre-pass reduce (current regime) and the
+    dated rendering/QA (`gender_at_date` filters votes at the requested chapter).
     """
     per_chapter: dict[int, dict[str, int]] = {}
     for chapter, value, weight in votes:
@@ -212,12 +211,12 @@ def reduce_gender(votes: list[tuple[int, str, int]]) -> tuple[str | None, int | 
 
 
 def _regime_at_date(in_date: list[PersonMarker]) -> str | None:
-    """Régime parmi les marqueurs **datés** d'une entité (C-2/C-3).
+    """Regime among the **dated** markers of an entity (C-2/C-3).
 
-    Une décision humaine (`auteur="human"`) l'emporte sans vote, y compris
-    quand elle efface le régime (`gender` NULL ou `unknown` → `unknown`,
-    jamais re-tranchée) ; sinon le vote de `reduce_gender` tranche. Rien n'est
-    inventé : sans observation, `None`.
+    A human decision (`auteur="human"`) wins without a vote, including
+    when it erases the regime (`gender` NULL or `unknown` -> `unknown`,
+    never re-decided); otherwise the `reduce_gender` vote decides. Nothing is
+    invented: without an observation, `None`.
     """
     human = [m for m in in_date if m.auteur == "human"]
     if human:
@@ -232,14 +231,14 @@ def _regime_at_date(in_date: list[PersonMarker]) -> str | None:
 def gender_at_date(
     markers: Sequence[PersonMarker], entity_id: str, chapter_index: int
 ) -> str | None:
-    """Régime de genre valide au chapitre `chapter_index` (C-3, invariant 3).
+    """Gender regime valid at chapter `chapter_index` (C-3, invariant 3).
 
-    Matière : les marqueurs de personne `kind="gender"` datés au plus tard du
-    chapitre demandé — jamais de fuite d'un régime ultérieur (anti-spoiler).
-    Un marqueur `auteur="human"` est une **décision** (jamais re-tranchée,
-    invariant 2) : le dernier en date l'emporte sans vote, y compris s'il
-    efface le régime (`gender` NULL → `unknown`). Sinon le régime résulte de
-    `reduce_gender` sur les votes restants. Rien n'est inventé : sans
+    Material: the `kind="gender"` person markers dated no later than the
+    requested chapter - never a leak of a later regime (anti-spoiler).
+    An `auteur="human"` marker is a **decision** (never re-decided,
+    invariant 2): the latest one wins without a vote, including if it
+    erases the regime (`gender` NULL -> `unknown`). Otherwise the regime results from
+    `reduce_gender` on the remaining votes. Nothing is invented: without an
     observation, `None`.
     """
     return _regime_at_date(
@@ -256,11 +255,11 @@ def gender_at_date(
 def genders_at_date(
     markers: Sequence[PersonMarker], chapter_index: int
 ) -> dict[str, str | None]:
-    """Régimes de genre par entité au chapitre demandé, en **un seul balayage**.
+    """Gender regimes per entity at the requested chapter, in **a single sweep**.
 
-    Même sémantique que `gender_at_date` (décision humaine puis vote, `None`
-    si rien n'est observé) pour les rendus en boucle (fiches, refs, QA) : le
-    balayage des marqueurs ne se refait pas par entité.
+    Same semantics as `gender_at_date` (human decision then vote, `None`
+    if nothing is observed) for looped rendering (cards, refs, QA): the
+    marker sweep is not redone per entity.
     """
     in_date: dict[str, list[PersonMarker]] = {}
     for m in markers:
@@ -270,12 +269,12 @@ def genders_at_date(
 
 
 class AddressRule(BaseModel):
-    """Matrice d'appel **dirigée** (P9) : forme employée par A vers B, par plage.
+    """**Directed** address matrix (P9): form used by A toward B, per range.
 
-    Distinction T-V (étiquettes canoniques `tu` = informel, `vous` = formel) ;
-    les marqueurs de surface viennent du profil de langue cible. `entity_a` est
-    le **locuteur**, `entity_b` l'interlocuteur (`A → B : vous`) ; `niveau`
-    affine le registre au-delà du T-V (`familier | neutre | respectueux |
+    T-V distinction (canonical labels `tu` = informal, `vous` = formal);
+    the surface markers come from the target language profile. `entity_a` is
+    the **speaker**, `entity_b` the addressee (`A -> B : vous`); `niveau`
+    refines the register beyond T-V (`familier | neutre | respectueux |
     honorifique`). Append-only.
     """
 
@@ -283,7 +282,7 @@ class AddressRule(BaseModel):
     entity_a: str
     entity_b: str
     form: str  # "tu" | "vous"
-    # P9 : niveau de registre de l'appel (`None` = non observé, ancienne ligne).
+    # P9: register level of the address (`None` = not observed, old line).
     niveau: str | None = None  # familier | neutre | respectueux | honorifique
     from_chapter: int | None = None
     to_chapter: int | None = None
@@ -294,10 +293,10 @@ class AddressRule(BaseModel):
 
 
 class RelationEvidence(BaseModel):
-    """Preuve d'une relation, datée (chapitre où elle est révélée, invariant 3).
+    """Evidence of a relation, dated (chapter where it is revealed, invariant 3).
 
-    Les citations sont filtrées à date par l'assemblage : un extrait du
-    chapitre 200 n'entre jamais dans le prompt d'un chapitre antérieur.
+    Quotes are filtered by date by the assembly: an excerpt from
+    chapter 200 never enters the prompt of an earlier chapter.
     """
 
     chapter: int
@@ -305,11 +304,11 @@ class RelationEvidence(BaseModel):
 
 
 class EntityRelation(BaseModel):
-    """Relation entre entités extraite par le pré-passe (append-only).
+    """Relation between entities extracted by the pre-pass (append-only).
 
-    Les formes extraites (`subject`/`object`) sont résolues en `entity_id` par la
-    carte canonique du reduce — jamais de texte brut dans les références
-    (invariant 1). Versionnée par couple (version 1..n) comme la matrice d'appel.
+    The extracted forms (`subject`/`object`) are resolved to `entity_id` by the
+    reduce's canonical map - never raw text in the references
+    (invariant 1). Versioned per pair (version 1..n) like the address matrix.
     """
 
     id: int | None = None
@@ -325,10 +324,10 @@ class EntityRelation(BaseModel):
 
 
 class SegmentRisk(BaseModel):
-    """Note de risque de traduction attachée à un segment (append-only).
+    """Translation risk note attached to a segment (append-only).
 
-    Signal de difficulté pour la fenêtre (escalade d'effort, C2.2) et repère
-    affiché au traducteur. Versionnée par segment (version 1..n).
+    Difficulty signal for the window (effort escalation, C2.2) and marker
+    shown to the translator. Versioned per segment (version 1..n).
     """
 
     segment_id: str
@@ -356,7 +355,7 @@ class Summary(BaseModel):
 
 
 class Bible(BaseModel):
-    """Vue agrégée de la bible pour l'assemblage de contexte."""
+    """Aggregated bible view for context assembly."""
 
     work_id: str
     version: int
@@ -370,9 +369,9 @@ class Bible(BaseModel):
     person_markers: list[PersonMarker] = Field(default_factory=list)
     style_guide: StyleGuide | None = None
     summaries: list[Summary] = Field(default_factory=list)
-    #: Série littéraire : résumé d'œuvre de la source de lecture (relation
-    #: `sequel`/`same_universe`), **lu à travers** par `load_bible` (jamais copié).
-    #: `ref_id` = ID de l'œuvre de référence ; `prior_kind` porte la nature de la
-    #: relation (le bloc de contexte change de libellé : continuité vs univers).
+    #: Literary series: work summary of the reading source (relation
+    #: `sequel`/`same_universe`), **read through** by `load_bible` (never copied).
+    #: `ref_id` = ID of the reference work; `prior_kind` carries the nature of the
+    #: relation (the context block changes label: continuity vs universe).
     prior_summary: Summary | None = None
     prior_kind: RelationKind | None = None

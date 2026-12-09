@@ -1,13 +1,13 @@
-"""M0' : généralisation multilingue — renommages + ``target_language``.
+"""M0': multilingual generalization - renames + ``target_language``.
 
-- ``works.language`` → ``works.source_language`` ; ajout de ``works.target_language``
-  (défaut ``fr``, backfill des œuvres existantes — l'historique du dépôt est zh→fr).
-- ``entities.canonical_zh`` → ``entities.canonical_form``
-- ``aliases.forme_zh`` → ``aliases.alias_form``
-- ``term_decisions.traduction_fr`` → ``term_decisions.target_form``
+- ``works.language`` -> ``works.source_language``; addition of ``works.target_language``
+  (default ``fr``, backfill of existing works - the repository history is zh->fr).
+- ``entities.canonical_zh`` -> ``entities.canonical_form``
+- ``aliases.forme_zh`` -> ``aliases.alias_form``
+- ``term_decisions.traduction_fr`` -> ``term_decisions.target_form``
 
-Renommage Alembic (``op.alter_column(..., new_column_name=...)``) : les données sont
-conservées. Réversible.
+Alembic rename (``op.alter_column(..., new_column_name=...)``): the data is
+preserved. Reversible.
 
 Revision ID: 0004
 Revises: 0003
@@ -24,17 +24,17 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # works : renommage language → source_language + ajout target_language (défaut fr).
+    # works: rename language -> source_language + add target_language (default fr).
     op.alter_column("works", "language", new_column_name="source_language")
     op.alter_column("works", "source_language", type_=sa.String(length=16), existing_type=sa.String(length=8))
     op.add_column(
         "works",
         sa.Column("target_language", sa.String(length=16), nullable=False, server_default="fr"),
     )
-    # Backfill : les œuvres déjà ingérées n'avaient pas de langue cible (historique zh→fr).
+    # Backfill: the already ingested works had no target language (history zh->fr).
     op.execute("UPDATE works SET target_language = 'fr' WHERE target_language IS NULL")
 
-    # entities / aliases / term_decisions : renommages (données conservées).
+    # entities / aliases / term_decisions: renames (data preserved).
     op.alter_column("entities", "canonical_zh", new_column_name="canonical_form")
     op.alter_column("aliases", "forme_zh", new_column_name="alias_form")
     op.alter_column("term_decisions", "traduction_fr", new_column_name="target_form")

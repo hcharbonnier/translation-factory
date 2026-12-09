@@ -1,4 +1,4 @@
-"""Modèles QA : contrôles déterministes, grille MQM du juge, routage."""
+"""QA models: deterministic checks, judge MQM grid, routing."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from pydantic.json_schema import SkipJsonSchema
 
 
 class QaCategory(StrEnum):
-    # Grille MQM (B-1) : les six axes du juge. Le **registre** (marques d'adresse,
-    # ton, voix) vit dans `style` — plus jamais dans `terminology` (constat A1).
+    # MQM grid (B-1): the six axes of the judge. The **register** (address marks,
+    # tone, voice) lives in `style` - never again in `terminology` (finding A1).
     ACCURACY = "accuracy"
     TERMINOLOGY = "terminology"
     FLUENCY = "fluency"
@@ -29,11 +29,11 @@ class QaSeverity(StrEnum):
 
 
 class CheckSeverity(StrEnum):
-    """Gradation des contrôles déterministes (lot B-6).
+    """Gradation of deterministic checks (batch B-6).
 
-    `blocking` : un échec déclenche la réparation ciblée.
-    `warning` : signal visible (verdict `flagged`), **jamais** de réparation —
-    un contrôle non calibré ne doit pas faire réécrire du texte.
+    `blocking`: a failure triggers targeted repair.
+    `warning`: visible signal (verdict `flagged`), **never** a repair -
+    an uncalibrated check must not cause text to be rewritten.
     """
 
     BLOCKING = "blocking"
@@ -45,37 +45,37 @@ class QaIssue(BaseModel):
     category: QaCategory
     severity: QaSeverity
     description: str
-    # Marque **structurelle** de défaut (hygiène de sortie du juge) : `True` par
-    # défaut pour rester compatible avec les charges antérieures qui ne portent
-    # pas le champ. Le juge ne doit émettre que des défauts (`is_defect: true`) ;
-    # une entrée `false` (« pas de défaut », point conforme) est retirée au
-    # parsing (`JudgeResult`, validateur ci-dessous) — jamais par correspondance
-    # de phrases naturelles dans une langue donnée.
+    # **Structural** defect mark (judge output hygiene): `True` by
+    # default to stay compatible with earlier payloads that do not carry
+    # the field. The judge must emit only defects (`is_defect: true`);
+    # a `false` entry ("no defect", compliant point) is removed at
+    # parsing (`JudgeResult`, validator below) - never by matching
+    # natural-language sentences in a given language.
     is_defect: bool = True
-    # Extrait fautif cité par le juge (lot B-1) — `None` si non fourni.
+    # Faulty excerpt quoted by the judge (batch B-1) - `None` if not provided.
     quote: str | None = None
-    # B-4 : plancher de conservation `critical` — un défaut signalé par une
-    # minorité de passes est conservé et marqué pour la passe de confirmation
-    # dédiée (jamais perdu, jamais réparé sans arbitrage). La confirmation
-    # tranche avant réparation : confirmé → conservé, la marque reste ;
-    # infirmé → repli sur `fallback_severity` ou écarté (voir ci-dessous).
-    # Champ interne hors schéma du juge : le modèle ne le remplit pas.
+    # B-4: `critical` retention floor - a defect reported by a
+    # minority of passes is kept and marked for the dedicated
+    # confirmation pass (never lost, never repaired without arbitration). The confirmation
+    # decides before repair: confirmed -> kept, the mark stays;
+    # disconfirmed -> fall back to `fallback_severity` or discarded (see below).
+    # Internal field outside the judge schema: the model does not fill it.
     needs_confirmation: SkipJsonSchema[bool] = False
-    # Repli de niveau (revue locale) : sévérité la plus haute soutenue par une
-    # **majorité** de passes, quand la sévérité retenue (max) ne l'est pas.
-    # Si la confirmation infirme l'escalade, le défaut **reste** à ce niveau —
-    # jamais de perte d'un défaut que la majorité a vu (« agrégation sans
-    # perte »). `None` = aucune majorité de niveau (survie par le plancher
-    # seul : l'infirmation écarte alors le défaut).
+    # Level fallback (local review): the highest severity supported by a
+    # **majority** of passes, when the retained severity (max) is not.
+    # If the confirmation disconfirms the escalation, the defect **stays** at this level -
+    # never a loss of a defect that the majority saw ("aggregation without
+    # loss"). `None` = no level majority (survival by the floor
+    # alone: the disconfirmation then discards the defect).
     fallback_severity: SkipJsonSchema[QaSeverity | None] = None
 
 
 class ConfirmationResult(BaseModel):
-    """Sortie structurée de la passe de confirmation (B-4).
+    """Structured output of the confirmation pass (B-4).
 
-    Verdict binaire sur un défaut précis signalé par une passe de juge :
-    `confirmed` si le défaut est vérifiable dans les textes, sinon `false`.
-    `quote` cite l'extrait qui prouve le verdict ; `rationale` explique.
+    Binary verdict on a specific defect reported by a judge pass:
+    `confirmed` if the defect is verifiable in the texts, otherwise `false`.
+    `quote` quotes the excerpt that proves the verdict; `rationale` explains.
     """
 
     confirmed: bool
@@ -91,13 +91,13 @@ class JudgeResult(BaseModel):
     @field_validator("issues", mode="before")
     @classmethod
     def _coerce_stringified_list(cls, value: object) -> object:
-        """Tolérance de **structure** (D-J15) : `issues` renvoyé sérialisé en
-        chaîne (habitude observée sur `qwen3.8-omni-flash`, pensée on ou off)
-        est re-parsé en liste. Coercition de structure uniquement — le contenu
-        des issues n'est jamais transformé (invariant 4 : sortie structurée,
-        pas de reconstruction de texte) ; une chaîne non exploitable (JSON
-        invalide ou trop imbriqué — `RecursionError`, hors contrat `ValueError`
-        de pydantic) reste une erreur de validation (→ retry du juge)."""
+        """**Structure** tolerance (D-J15): `issues` returned serialized as a
+        string (habit observed on `qwen3.8-omni-flash`, thinking on or off)
+        is re-parsed into a list. Structure coercion only - the content
+        of issues is never transformed (invariant 4: structured output,
+        no text reconstruction); an unusable string (invalid JSON
+        or too deeply nested - `RecursionError`, outside pydantic's `ValueError`
+        contract) remains a validation error (-> judge retry)."""
         if isinstance(value, str):
             try:
                 return json.loads(value)
@@ -107,13 +107,13 @@ class JudgeResult(BaseModel):
 
     @model_validator(mode="after")
     def _drop_non_defects(self) -> JudgeResult:
-        """Retire défensivement les entrées `is_defect=false` (hygiène du juge).
+        """Defensively removes `is_defect=false` entries (judge hygiene).
 
-        Le prompt impose de n'émettre que des défauts, mais un modèle peut
-        renvoyer un constat « conforme » explicite. La marque est
-        **structurelle** (booléen), jamais déduite d'une phrase comme « pas de
-        défaut » : la même règle vaut pour toutes les langues de sortie. Les
-        charges antérieures sans le champ restent valides (`True` par défaut).
+        The prompt requires emitting only defects, but a model may
+        return an explicit "compliant" statement. The mark is
+        **structural** (boolean), never deduced from a sentence like "no
+        defect": the same rule holds for all output languages. Earlier
+        payloads without the field remain valid (`True` by default).
         """
         if any(not issue.is_defect for issue in self.issues):
             return self.model_copy(
@@ -123,17 +123,17 @@ class JudgeResult(BaseModel):
 
 
 class RatioCalibration(BaseModel):
-    """Provenance de la borne de ratio effective (B-9, politique à trois niveaux).
+    """Provenance of the effective ratio bound (B-9, three-level policy).
 
-    - ``pair`` : bornes mesurées de la paire (``RATIO_BOUNDS``) ;
-    - ``online`` : bornes robustes dérivées de la médiane de la fenêtre courante,
-      seuil de ``RATIO_ONLINE_MIN_SAMPLES`` segments mesurés atteint ;
-    - ``default`` : bornes génériques de la famille de scripts du source,
-      paire **non calibrée** (signal consultatif, jamais bloquant).
+    - ``pair``: measured bounds of the pair (``RATIO_BOUNDS``);
+    - ``online``: robust bounds derived from the median of the current window,
+      threshold of ``RATIO_ONLINE_MIN_SAMPLES`` measured segments reached;
+    - ``default``: generic bounds of the source's script family,
+      **uncalibrated** pair (advisory signal, never blocking).
 
-    ``bounds`` : liste ``[lo, hi]`` pour ``online``/``default`` ; dictionnaire
-    ``type -> [lo, hi]`` pour ``pair`` (bornes par type de segment). Aucun
-    texte source n'est porté ici : uniquement des mesures et des versions.
+    ``bounds``: list ``[lo, hi]`` for ``online``/``default``; dictionary
+    ``type -> [lo, hi]`` for ``pair`` (bounds per segment type). No
+    source text is carried here: only measurements and versions.
     """
 
     state: Literal["pair", "online", "default"]
@@ -144,13 +144,13 @@ class RatioCalibration(BaseModel):
 
 
 class CheckEvidence(BaseModel):
-    """Preuve courte et localisée d'un échec déterministe (relecture).
+    """Short, localized evidence of a deterministic failure (review).
 
-    `segment_id` localise la preuve, `kind` distingue une forme cible manquante
-    (`missing`) d'une variante parasite (`stray`). `expected` porte la forme
-    décidée par la bible, `found` le jeton parasite réellement trouvé. Les textes
-    sont **courts** (forme cible ou jeton), jamais le segment entier ; les
-    charges historiques sans `evidence` restent valides.
+    `segment_id` localizes the evidence, `kind` distinguishes a missing target form
+    (`missing`) from a stray variant (`stray`). `expected` carries the form
+    decided by the bible, `found` the stray token actually found. The texts
+    are **short** (target form or token), never the whole segment; historical
+    payloads without `evidence` remain valid.
     """
 
     segment_id: str
@@ -163,16 +163,16 @@ class DeterministicCheck(BaseModel):
     name: str
     passed: bool
     details: str | None = None
-    # Segments suspects (IDs stables, invariant 1) — alimente la réparation ciblée.
+    # Suspicious segments (stable IDs, invariant 1) - feeds targeted repair.
     segment_ids: list[str] = Field(default_factory=list)
-    # Preuves par segment (relecture) : formes courtes uniquement, jamais le
-    # texte narratif. Vide pour les charges historiques.
+    # Per-segment evidence (review): short forms only, never the
+    # narrative text. Empty for historical payloads.
     evidence: list[CheckEvidence] = Field(default_factory=list)
-    # Gradation (lot B-6) : défaut `blocking` = comportement historique
-    # (tout échec déterministe réparé) ; les contrôles non calibrés passent
-    # en `warning` au fil du lot B.
+    # Gradation (batch B-6): default `blocking` = historical behavior
+    # (any deterministic failure repaired); uncalibrated checks move
+    # to `warning` through batch B.
     severity: CheckSeverity = CheckSeverity.BLOCKING
-    # B-9 : provenance de la borne de ratio (consultatif, jamais du texte brut).
+    # B-9: provenance of the ratio bound (advisory, never raw text).
     calibration: RatioCalibration | None = None
 
 

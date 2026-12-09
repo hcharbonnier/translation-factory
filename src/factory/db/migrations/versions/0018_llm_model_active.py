@@ -1,16 +1,16 @@
-"""`llm_models.active` — modèle ajouté à l'instance vs candidat de catalogue.
+"""`llm_models.active` - model added to the instance vs catalog candidate.
 
-Un relevé de catalogue (`POST …/models/refresh`) enregistre les modèles du
-fournisseur comme **candidats** (`active = FALSE`) : ils alimentent l'écran
-« Modèles » sans être proposés aux rôles. Seul un choix explicite de l'admin
-(saisie manuelle ou bouton « Ajouter ») passe un modèle en `active = TRUE`.
+A catalog scan (`POST .../models/refresh`) records the provider's models
+as **candidates** (`active = FALSE`): they feed the "Models" screen
+without being offered to the roles. Only an explicit admin choice
+(manual entry or "Add" button) sets a model to `active = TRUE`.
 
-Seules les saisies manuelles historiques (`source = 'manual'`) étaient des
-choix explicites : les lignes importées en masse par un refresh (`source =
-'provider'`) restent des candidats jusqu'à leur ajout.
+Only the historical manual entries (`source = 'manual'`) were
+explicit choices: the rows imported in bulk by a refresh (`source =
+'provider'`) remain candidates until their addition.
 
-Parité avec `orm.py` (`LlmModel.active`) qui porte la colonne en dev SQLite
-(`create_all`) ; cette migration la crée sur les bases PostgreSQL existantes.
+Parity with `orm.py` (`LlmModel.active`) which carries the column in SQLite dev
+(`create_all`); this migration creates it on the existing PostgreSQL databases.
 
 Revision ID: 0018
 Revises: 0017

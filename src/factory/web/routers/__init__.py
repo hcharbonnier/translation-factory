@@ -1,1 +1,1 @@
-"""Routeurs de la webui."""
+"""Webui routers."""

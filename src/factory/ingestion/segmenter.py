@@ -1,10 +1,10 @@
-"""Segmentation : construction de l'IR, IDs stables, typage, jetons inline.
+"""Segmentation: IR construction, stable IDs, typing, inline tokens.
 
-Un segment = une ligne non vide du chapitre nettoyé. Les IDs sont stables :
-``w{œuvre}.c{chapitre}.p{index}``. Le balisage inline (``<i>``, ``<b>``, ``<br/>``)
-est vérifié en équilibre à la sortie. Le typage (système / dialogue / poème) est
-piloté par le profil de langue (patterns système/poème par profil ; détection du
-dialogue par les guillemets du profil).
+A segment = a non-empty line of the cleaned chapter. The IDs are stable:
+``w{work}.c{chapter}.p{index}``. The inline markup (``<i>``, ``<b>``, ``<br/>``)
+is checked for balance at the output. Typing (system / dialogue / poem) is
+driven by the language profile (system/poem patterns per profile; dialogue
+detection by the profile's quotation marks).
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ from factory.models.ir import (
 
 _INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
 
-#: Paires de guillemets connues (ouvrante → fermante) : un dialogue est délimité
-#: par une **paire**, pas par la présence isolée d'un guillemet (w002, point 4).
+#: Known quote pairs (opener -> closer): a dialogue is delimited
+#: by a **pair**, not by the isolated presence of a quote (w002, point 4).
 _QUOTE_PAIRS: dict[str, str] = {
     "“": "”",
     "‘": "’",
@@ -36,14 +36,14 @@ _QUOTE_PAIRS: dict[str, str] = {
     "‹": "›",
 }
 
-#: Guillemets symétriques (même caractère à l'ouverture et à la fermeture).
+#: Symmetric quotes (same character at opening and closing).
 _SYMMETRIC_QUOTES: frozenset[str] = frozenset({'"'})
 
-#: Ponctuation qui clôt une incise d'attribution (« il dit : », « elle demanda, »).
+#: Punctuation that closes an attribution aside ("he said:", "she asked,").
 _ATTRIBUTION_ENDS: frozenset[str] = frozenset({":", "：", ",", "，", "—", "-"})
 
-#: Verbes d'énonciation fréquents : une incise courte qui en porte un est une
-#: attribution de dialogue, pas une citation noyée dans la narration.
+#: Frequent speech verbs: a short aside that carries one is a
+#: dialogue attribution, not a quote drowned in the narration.
 _DIALOGUE_VERBS: tuple[str, ...] = (
     "说",
     "道",
@@ -60,27 +60,27 @@ _DIALOGUE_VERBS: tuple[str, ...] = (
     "开口",
 )
 
-#: Longueur maximale de la partie non ponctuelle d'une incise d'attribution.
+#: Maximum length of the non-punctuation part of an attribution aside.
 _ATTRIBUTION_STEM_MAX = 20
 
-#: Fenêtre de fin d'incise où doit figurer le verbe d'énonciation (« il dit »,
-#: « elle demanda ») — un verbe noyé plus tôt est une narration citante.
+#: End-of-aside window where the speech verb must appear ("he said",
+#: "she asked") - a verb buried earlier is quoting narration.
 _ATTRIBUTION_VERB_WINDOW = 4
 
-#: Part minimale du texte couverte par des guillemets pour conclure au dialogue.
+#: Minimum share of the text covered by quotes to conclude dialogue.
 _DIALOGUE_MIN_SHARE = 0.5
 
-#: Ponctuation interne qui signe une prise de parole (une citation de terme nue,
-#: en tête de ligne, ne suffit pas — w002 point 4).
+#: Internal punctuation that marks a speech turn (a bare term quote,
+#: at line start, is not enough - w002 point 4).
 _DIALOGUE_MARKS: frozenset[str] = frozenset("。！？!?…,，.;；:：")
 
 
 class InlineTagError(ValueError):
-    """Balisage inline déséquilibré dans un segment."""
+    """Unbalanced inline markup in a segment."""
 
 
 def validate_inline_tags(text: str, segment_id_: str) -> list[str]:
-    """Vérifie l'équilibre du balisage inline ; retourne la liste des jetons."""
+    """Check the balance of inline markup; return the list of tokens."""
     tags = _INLINE_TAG_RE.findall(text)
     depth_i = 0
     depth_b = 0
@@ -101,11 +101,11 @@ def validate_inline_tags(text: str, segment_id_: str) -> list[str]:
 
 
 def _quoted_spans(text: str, quotes: tuple[str, ...]) -> list[tuple[int, int]]:
-    """Bornes `(ouverture, fermeture)` des paires de guillemets de `text`.
+    """`(opening, closing)` bounds of the quote pairs of `text`.
 
-    Les paires explicites (``“ ”``, ``「 」``…) sont appariées par une pile ; les
-    guillemets symétriques (``"``) alternent ouverture/fermeture. Un guillemet
-    isolé ne produit aucune paire : il n'est jamais un signal de dialogue.
+    Explicit pairs (curly quotes, corner brackets...) are matched with a stack; the
+    symmetric quotes (``"``) alternate opening/closing. An isolated quote
+    produces no pair: it is never a dialogue signal.
     """
     allowed = set(quotes)
     pairs = {
@@ -140,12 +140,12 @@ def _quoted_spans(text: str, quotes: tuple[str, ...]) -> list[tuple[int, int]]:
 
 
 def _is_attribution(prefix: str) -> bool:
-    """Incise d'attribution de dialogue (`Il dit :`, `她低声道，`).
+    """Dialogue attribution aside (e.g. "He said:").
 
-    Une narration qui **cite** un terme ou une phrase peut finir par deux-points ;
-    seule une incise courte dont le verbe d'énonciation est en fin de groupe
-    compte comme attribution. Un verbe noyé plus tôt (« il se rappelait ce que
-    son père disait : ») ne suffit pas.
+    A narration that **quotes** a term or a sentence may end with a colon;
+    only a short aside whose speech verb is at the end of the group
+    counts as attribution. A verb buried earlier ("he remembered what
+    his father said:") is not enough.
     """
     if not prefix:
         return False
@@ -157,18 +157,18 @@ def _is_attribution(prefix: str) -> bool:
 
 
 def _looks_like_dialogue(text: str, quotes: tuple[str, ...]) -> bool:
-    """Le segment est-il un dialogue ? Heuristique de paires, pas de présence.
+    """Is the segment a dialogue? Pair heuristic, not presence.
 
-    w002 (point 4) : la simple présence d'un guillemet classait en dialogue toute
-    narration citant un terme. Un dialogue exige soit une paire qui **ouvre** le
-    segment, soit une part citée majoritaire, soit une courte incise
-    d'attribution (verbe d'énonciation ou ponctuation) autour de la citation.
+    w002 (point 4): the mere presence of a quote classified as dialogue any
+    narration quoting a term. A dialogue requires either a pair that **opens** the
+    segment, or a majority quoted share, or a short attribution
+    aside (speech verb or punctuation) around the quote.
     """
     if not quotes or not any(quote in text for quote in quotes):
         return False
     spans = _quoted_spans(text, quotes)
     if not spans:
-        # Guillemet isolé en tête : continuation de dialogue, jamais une paire.
+        # Isolated quote at the head: dialogue continuation, never a pair.
         return bool(text) and text[0] in quotes
     opening_span = next(((start, end) for start, end in spans if start == 0), None)
     if opening_span is not None:
@@ -213,7 +213,7 @@ def classify_segment(text: str, language: str = "zh-s") -> SegmentType:
 
 
 def segment_chapter(work_id: str, chapter_index: int, text: str, language: str = "zh-s") -> Chapter:
-    """Segmente le texte nettoyé d'un chapitre en IR (typage selon le profil)."""
+    """Segment the cleaned text of a chapter into IR (typing per the profile)."""
     segments: list[Segment] = []
     for line in text.split("\n"):
         line = line.strip()
@@ -248,12 +248,12 @@ def attach_author_notes(chapter: Chapter, notes: Iterable[RemovedLine]) -> Chapt
 
 
 def attach_title_segment(work_id: str, chapter: Chapter) -> Segment | None:
-    """Segment `title` (E-4) : le titre du chapitre devient un segment traduisible.
+    """`title` segment (E-4): the chapter title becomes a translatable segment.
 
-    Index 0 (``p00000``) : les segments existants gardent leurs IDs — aucune
-    renumérotation (invariant 1). Le segment suit le pipeline normal (bible,
-    juge, hash) ; absence de titre → aucun segment. Créé à l'ingestion ; les
-    œuvres déjà ingérées passent par la commande de migration (`cli`).
+    Index 0 (``p00000``): the existing segments keep their IDs - no
+    renumbering (invariant 1). The segment follows the normal pipeline (bible,
+    judge, hash); no title -> no segment. Created at ingestion; already
+    ingested works go through the migration command (`cli`).
     """
     title = (chapter.title or "").strip()
     if not title:

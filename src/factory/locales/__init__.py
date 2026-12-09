@@ -1,4 +1,4 @@
-"""Internationalisation de l'interface : bundle JSON par langue + traduction LLM."""
+"""Interface internationalisation: JSON bundle per language + LLM translation."""
 
 from factory.locales.bundle import (
     SOURCE_LOCALE,

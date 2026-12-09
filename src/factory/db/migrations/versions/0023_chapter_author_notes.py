@@ -1,9 +1,9 @@
-"""Paratexte retiré à l'ingestion (E-5/E-5b) : trace avec cause.
+"""Paratext removed at ingestion (E-5/E-5b): trace with cause.
 
-`chapter_author_notes` : rien n'est supprimé sans trace — les notes d'auteur et
-le paratexte de traducteur/éditeur retirés à l'ingestion y sont conservés avec
-leur cause (`rule` = règle de profil, `repeated-header` = repli structurel).
-Revue humaine via le rapport d'ingestion.
+`chapter_author_notes`: nothing is deleted without a trace - the author notes and
+the translator/editor paratext removed at ingestion are kept there with
+their cause (`rule` = profile rule, `repeated-header` = structural fallback).
+Human review via the ingestion report.
 
 Revision ID: 0023
 Revises: 0022

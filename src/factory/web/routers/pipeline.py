@@ -1,9 +1,9 @@
-"""Webui : pilotage du pipeline — œuvres, jobs, pause/reprise/relance, SSE (D-W3).
+"""Webui: pipeline control - works, jobs, pause/resume/rerun, SSE (D-W3).
 
-W6.4 : options de stages passent par `params` (concurrency/chapters, force/
-only_chapters, glossary/output_dir), archivage d'œuvre (`DELETE /api/works/{id}`),
-suppression définitive d'une œuvre archivée (`DELETE /api/works/{id}/purge`, purge
-complète en base) et garde-fou budget sur les étapes consommatrices de LLM.
+W6.4: stage options go through `params` (concurrency/chapters, force/
+only_chapters, glossary/output_dir), work archiving (`DELETE /api/works/{id}`),
+permanent deletion of an archived work (`DELETE /api/works/{id}/purge`, full
+database purge) and budget guard on the LLM-consuming stages.
 """
 
 from __future__ import annotations
@@ -92,23 +92,23 @@ def _http_error(exc: JobError) -> HTTPException:
 
 
 async def _translation_stats(session: AsyncSession, work_id: str) -> TranslationStatsOut:
-    """Statistiques de traduction publiée (ablation, `docs/rapport.md` §6).
+    """Published translation statistics (ablation, `docs/rapport.md` section 6).
 
-    Périmètre : lignes **courantes** publiées (`accepted`/`flagged`, une par
-    segment — invariant 9). Le producteur est classé par spec : `second_chance`
-    pour les specs du rôle `second_chance_translator` réellement journalisées
-    dans `llm_calls` **sur les runs de l'œuvre** (`translate-`/`retranslate-`,
-    jamais l'historique global : un modèle de seconde chance utilisé ailleurs
-    ne requalifie pas les lignes du traducteur — les lignes portent la spec,
-    les appels le nom nu, comparaison sur la racine avant `|`), `human`, sinon
-    `translator` (les réparations portent la spec du traducteur : même rôle).
-    Les racines de spec doivent rester disjointes entre rôles : cette
-    disjointion n'est plus validée par le code (D-M9) — elle est la
-    responsabilité de l'admin (choix du modèle de seconde chance).
-    « Flaggés originaux » = lignes
-    traducteur encore flaggées + segments publiés par la seconde chance (elle
-    ne tourne que sur des fenêtres flaggées) ; « réparés » = dont la ligne
-    finale est acceptée.
+    Scope: **current** published rows (`accepted`/`flagged`, one per
+    segment - invariant 9). The producer is classified by spec: `second_chance`
+    for the specs of the `second_chance_translator` role actually logged
+    in `llm_calls` **on the work's runs** (`translate-`/`retranslate-`,
+    never the global history: a second chance model used elsewhere
+    does not requalify the translator rows - the rows carry the spec,
+    the calls the bare name, comparison on the root before `|`), `human`, otherwise
+    `translator` (repairs carry the translator spec: same role).
+    The spec roots must stay disjoint between roles: this
+    disjointion is no longer validated by the code (D-M9) - it is the
+    responsibility of the admin (choice of the second chance model).
+    "Flagged originals" = rows
+    translator still flagged + segments published by the second chance (it
+    only runs on flagged windows); "repaired" = whose final line
+    is accepted.
     """
     counts = (
         (
@@ -183,11 +183,11 @@ async def _work_state(session: AsyncSession, work: WorkRow) -> dict[str, Any]:
         )
         .all()
     )
-    # Coût par œuvre (BF-15) : périmètre unique des runs de production —
-    # pré-passe, traduction, coutures Temporal, re-traductions, relecture
-    # **et corrections de la boucle d'audit** (G-1, A-5)
+    # Cost per work (BF-15): single scope of the production runs -
+    # pre-pass, translation, Temporal seams, re-translations, review
+    # **and corrections of the audit loop** (G-1, A-5)
     # (`prepass-`/`translate-`/`seam-`/`retranslate-`/`review-`/`audit-`).
-    # Un appel appartient à un seul run : sommer ce périmètre ne double jamais rien.
+    # A call belongs to a single run: summing this scope never double counts anything.
     cost = (
         await session.execute(
             select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(
@@ -233,7 +233,7 @@ async def _relation_out(session: AsyncSession, relation: WorkRelation) -> WorkRe
 async def _relations_by_work(
     session: AsyncSession, work_ids: list[str]
 ) -> dict[str, list[WorkRelationOut]]:
-    """Relations de toutes les œuvres demandées en **deux** requêtes (pas de N+1)."""
+    """Relations of all requested works in **two** queries (no N+1)."""
     if not work_ids:
         return {}
     rows = (
@@ -278,7 +278,7 @@ async def _relations_out(session: AsyncSession, work_id: str) -> list[WorkRelati
 async def _translation_policy_out(
     session: AsyncSession, work: WorkRow
 ) -> TranslationPolicyOut:
-    """Politique effective (noms ``auto``, mesures ``original``, heures ``auto`` si NULL)."""
+    """Effective policy (names ``auto``, measurements ``original``, times ``auto`` if NULL)."""
     origin_title: str | None = None
     if work.translation_policy_origin:
         origin_work = await session.get(WorkRow, work.translation_policy_origin)
@@ -367,10 +367,10 @@ async def get_work(
 async def get_translation_policy(
     work_id: str, auth: Viewer, session: DbSession
 ) -> TranslationPolicyOut:
-    """Politique de traduction des noms (lecture pour tout compte authentifie).
+    """Translation policy of the names (read for any authenticated account).
 
-    ``NULL`` en base equivaut a ``auto`` sur les trois categories : une oeuvre
-    anterieure ne change pas de comportement sans choix explicite.
+    ``NULL`` in the database is equivalent to ``auto`` on the three categories: an earlier
+    work does not change behavior without an explicit choice.
     """
     del auth
     work = await session.get(WorkRow, work_id)
@@ -390,15 +390,15 @@ async def set_translation_policy(
     auth: EditorUser,
     session: DbSession,
 ) -> TranslationPolicyOut:
-    """Enregistre la politique de traduction (noms + mesures + heures), tracee.
+    """Record the translation policy (names + measurements + times), traced.
 
-    L'ecriture est locale : ``translation_policy_origin`` retombe a ``NULL``.
-    Les sections absentes du PUT conservent leur valeur stockee. Les noms
-    entrent dans le manifeste de pre-passe et dans la cle d'idempotence du
-    nommage : un changement rejoue les entites **encore non decidees** (les
-    decisions existantes ne sont jamais re-tranchees, invariant 2). Les mesures
-    et la convention horaire entrent dans le ``context_hash`` de traduction :
-    un changement invalide les fenetres concernees au prochain rejeu
+    The write is local: ``translation_policy_origin`` falls back to ``NULL``.
+    Sections absent from the PUT keep their stored value. The names
+    enter the pre-pass manifest and the naming idempotency key: a change
+    replays the entities **still undecided** (existing
+    decisions are never re-decided, invariant 2). The measurements
+    and the time convention enter the translation ``context_hash``:
+    a change invalidates the affected windows on the next replay
     (invariant 6).
     """
     work = await session.get(WorkRow, work_id)
@@ -410,9 +410,9 @@ async def set_translation_policy(
             detail="œuvre archivée : politique non modifiable",
         )
     before = normalize_policy(work.translation_policy)
-    # Fusion section par section : un client legacy qui n'envoie que les noms
-    # ne remet pas les mesures a `original` (et inversement). Les valeurs
-    # absentes conservent la politique effective.
+    # Section-by-section merge: a legacy client that sends only the names
+    # does not reset the measurements to `original` (and vice versa). The absent
+    # values keep the effective policy.
     effective = normalize_policy(work.translation_policy)
     for dimension in DIMENSIONS:
         value = getattr(payload, dimension.value)
@@ -427,9 +427,9 @@ async def set_translation_policy(
         effective["times"] = payload.times
     work.translation_policy = effective
     work.translation_policy_origin = None
-    # Action explicite de l'utilisateur : la politique est confirmee, meme si
-    # tous les choix sont les valeurs par defaut. Metadonnee hors du JSON et
-    # des empreintes (aucune invalidation), jamais heritee par un tome enfant.
+    # Explicit user action: the policy is confirmed, even if
+    # all the choices are the default values. Metadata outside the JSON and
+    # the fingerprints (no invalidation), never inherited by a child volume.
     work.translation_policy_confirmed_at = utcnow()
     audit.record(
         session,
@@ -449,12 +449,12 @@ async def set_translation_policy(
 
 @router.get("/works/{work_id}/config-drift", response_model=ConfigDriftOut)
 async def get_config_drift(work_id: str, auth: Viewer, session: DbSession) -> ConfigDriftOut:
-    """Corpus déprécié (D-M24) : traductions publiées avec un `spec` qui n'est plus
-    celui des rôles de traduction actuels.
+    """Deprecated corpus (D-M24): published translations with a `spec` that is no longer
+    that of the current translation roles.
 
-    Marquage **visuel et facultatif** : rien n'est effacé, rien n'est relancé —
-    l'utilisateur arbitre le rythme et le coût du re-traitement. Le même constat
-    alimente l'aperçu d'impact des rôles (§7.4).
+    **Visual and optional** marking: nothing is erased, nothing is rerun -
+    the user arbitrates the pace and cost of the reprocessing. The same finding
+    feeds the role impact preview (section 7.4).
     """
     del auth
     work = await session.get(WorkRow, work_id)
@@ -480,9 +480,9 @@ async def get_config_drift(work_id: str, auth: Viewer, session: DbSession) -> Co
     stale_specs: list[dict[str, Any]] = [
         {"spec": spec, "segments": count}
         for spec, count in published
-        # Une retouche humaine (`model="human"`) n'est jamais « dépréciée » :
-        # elle n'est produite par aucun rôle et ne peut être re-traitée (même
-        # périmètre que `_translation_stats`, racine de spec avant `|`).
+        # A human edit (`model="human"`) is never "deprecated":
+        # it is produced by no role and cannot be reprocessed (same
+        # scope as `_translation_stats`, spec root before `|`).
         if spec not in current_specs and not persist.is_human_model(spec)
     ]
     stale_segments = sum(int(entry["segments"]) for entry in stale_specs)
@@ -514,7 +514,7 @@ async def get_config_drift(work_id: str, auth: Viewer, session: DbSession) -> Co
 
 @router.get("/works/{work_id}/relations", response_model=list[WorkRelationOut])
 async def list_relations(work_id: str, auth: Viewer, session: DbSession) -> list[WorkRelationOut]:
-    """Relations de série déclarées par l'œuvre (suite / même univers / préquelle)."""
+    """Series relations declared by the work (sequel / same universe / prequel)."""
     del auth
     work = await session.get(WorkRow, work_id)
     if work is None:
@@ -535,11 +535,11 @@ async def create_relation(
     auth: EditorUser,
     session: DbSession,
 ) -> WorkRelationOut:
-    """Déclare une relation de série (idempotent) — validée D7 (cycle, langue cible).
+    """Declare a series relation (idempotent) - validated D7 (cycle, target language).
 
-    La relation change le contexte effectif (résumé lu à travers par
-    `load_bible`) : les empreintes sont recalculées et les chapitres périmés
-    marqués `stale` (invariant 6), même sans copie de lexique.
+    The relation changes the effective context (summary read through by
+    `load_bible`): the fingerprints are recomputed and the stale chapters
+    marked `stale` (invariant 6), even without lexicon copy.
     """
     work = await session.get(WorkRow, work_id)
     if work is None:
@@ -577,10 +577,10 @@ async def delete_relation(
     auth: EditorUser,
     session: DbSession,
 ) -> dict[str, bool]:
-    """Retire une relation de série (le lexique déjà hérité est conservé).
+    """Remove a series relation (the already inherited lexicon is kept).
 
-    Le résumé lu à travers disparaît du contexte : invalidation des chapitres
-    périmés, même si les lignes héritées restent en place.
+    The summary read through disappears from the context: invalidation of the stale
+    chapters, even if the inherited rows stay in place.
     """
     try:
         relation_kind = RelationKind(kind)
@@ -618,13 +618,13 @@ async def refresh_work_inheritance(
     auth: EditorUser,
     session: DbSession,
 ) -> InheritanceRefreshOut:
-    """Propage le lexique des œuvres de référence non encore hérité (D6).
+    """Propagate the lexicon of the reference works not yet inherited (D6).
 
-    Copie idempotente (une divergence locale `human` n'est jamais écrasée) puis
-    recalcul des empreintes et marquage `stale` des chapitres dont le contexte
-    hérité a changé (invariant 6) — **sans** condition sur les lignes copiées :
-    un changement du seul résumé du parent (lu à travers) entre dans le
-    `context_hash` et doit invalider.
+    Idempotent copy (a local `human` divergence is never overwritten) then
+    recomputation of the fingerprints and `stale` marking of the chapters whose inherited
+    context changed (invariant 6) - **without** condition on the copied rows:
+    a change of the parent summary alone (read through) enters the
+    `context_hash` and must invalidate.
     """
     work = await session.get(WorkRow, work_id)
     if work is None:
@@ -660,11 +660,11 @@ async def list_jobs(work_id: str, request: Request, auth: Viewer) -> list[JobOut
 async def job_conflicts(
     work_id: str, stage: str, request: Request, auth: Viewer
 ) -> list[JobConflictOut]:
-    """Jobs actifs qui verrouillent le lancement de `stage` (source de vérité).
+    """Active jobs that lock the launch of `stage` (source of truth).
 
-    L'interface construit ses dialogues « arrêter et lancer » depuis cette
-    liste — jamais depuis des constantes dupliquées côté client — et renvoie
-    les ids confirmés dans `stop_job_ids`.
+    The interface builds its "stop and launch" dialogs from this
+    list - never from constants duplicated on the client side - and returns
+    the confirmed ids in `stop_job_ids`.
     """
     del auth
     manager = _orchestrator(request)
@@ -715,9 +715,9 @@ async def create_job(
     manager = _orchestrator(request)
     try:
         if payload.stage == "pipeline":
-            # Le pipeline n'est plus un job monolithique : c'est un coordinateur
-            # de séquence qui crée les étapes comme des jobs ordinaires (une à
-            # la fois), toutes visibles et pilotables dans la liste.
+            # The pipeline is no longer a monolithic job: it is a sequence
+            # coordinator that creates the stages as ordinary jobs (one at
+            # a time), all visible and controllable in the list.
             job = await manager.start_sequence(
                 work_id,
                 params=payload.params,
@@ -848,10 +848,10 @@ async def archive_work(
     auth: EditorUser,
     session: DbSession,
 ) -> WorkArchiveOut:
-    """Archivage d'œuvre (W6.4) : marquage + copie du fichier source, pas de suppression.
+    """Work archiving (W6.4): marking + copy of the source file, no deletion.
 
-    Refusé si un job est actif. La provenance reste consultable (invariant 9) ;
-    les conséquences sont affichées avant confirmation côté UI.
+    Refused if a job is active. The provenance stays readable (invariant 9);
+    the consequences are displayed before confirmation in the UI.
     """
     work = await session.get(WorkRow, work_id)
     if work is None:
@@ -907,14 +907,14 @@ async def purge_work(
     auth: EditorUser,
     session: DbSession,
 ) -> WorkPurgeOut:
-    """Suppression définitive d'une œuvre **archivée** — purge complète en base.
+    """Permanent deletion of an **archived** work - full database purge.
 
-    Refusé (409) si l'œuvre n'est pas archivée : l'archivage reste l'étape
-    préalable (copie du fichier source conservée sous `artifacts/archive`, les
-    fichiers ne sont pas touchés). Supprime la hiérarchie de l'œuvre (IR,
-    traductions, QA, bible, résumés, style, jobs) ; conservés : `audit_log`
-    (append-only — la purge y est tracée) et `llm_calls`/`runs` (journal de
-    coût, `budgetstate` en dépend). Irréversible.
+    Refused (409) if the work is not archived: archiving remains the
+    prerequisite (copy of the source file kept under `artifacts/archive`, the
+    files are not touched). Deletes the work hierarchy (IR,
+    translations, QA, bible, summaries, style, jobs); kept: `audit_log`
+    (append-only - the purge is traced there) and `llm_calls`/`runs` (cost
+    log, `budgetstate` depends on it). Irreversible.
     """
     work = await session.get(WorkRow, work_id)
     if work is None:
@@ -967,14 +967,14 @@ async def purge_work(
 
 @router.get("/works/{work_id}/events")
 async def work_events(work_id: str, request: Request, auth: Viewer) -> StreamingResponse:
-    """SSE : progression des jobs de l'œuvre (D-W1, flux serveur → client)."""
+    """SSE: progress of the work's jobs (D-W1, server -> client stream)."""
     del auth
     manager = _orchestrator(request)
     queue = manager.bus.subscribe(work_id)
 
     async def generate() -> AsyncIterator[str]:
-        # Pas de `request.is_disconnected()` : inutilisable derrière ASGITransport,
-        # et Starlette annule déjà le générateur à la déconnexion du client.
+        # No `request.is_disconnected()`: unusable behind ASGITransport,
+        # and Starlette already cancels the generator when the client disconnects.
         try:
             yield "retry: 3000\n\n"
             while True:

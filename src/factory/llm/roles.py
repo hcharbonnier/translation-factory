@@ -1,39 +1,39 @@
-"""Modèle en mémoire des rôles LLM : rôle → modèle + raisonnement + plafonds.
+"""In-memory model of LLM roles: role -> model + reasoning + caps.
 
-La configuration effective vient de la base (`factory.llm.config_store`, D-M1) ;
-la webui en est le seul éditeur — il n'existe aucun fichier de configuration de
-modèles (D-M29). Les clés `fallback` n'existent plus (annexe 1a : le modèle de
-repli est supprimé — on veut la certitude du modèle utilisé).
+The effective configuration comes from the database (`factory.llm.config_store`, D-M1);
+the webui is its only editor - there is no model configuration file
+(D-M29). The `fallback` keys no longer exist (appendix 1a: the fallback
+model is removed - we want certainty about the model used).
 
-Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
-- `thinking: true|false` — pensée activée / coupée pour les appels du rôle ;
-- `reasoning_effort: low | mid | high | xhigh` — effort de raisonnement ; posé
-  sans `thinking`, il vaut `thinking: true` ; `thinking: false` +
-  `reasoning_effort` est refusé par la validation de configuration ;
-- `effort_ladder: [paliers…]` — échelle d'escalade des fenêtres difficiles
-  (`escalate_effort`) : liste strictement croissante d'au moins 2 paliers,
-  défaut `[low, mid, high, xhigh]` ; l'escalade vise l'avant-dernier palier
-  puis le dernier. La famille Qwen3 (chat templates low/medium/xhigh, « high »
-  parfois refusé) utilise `[low, mid, xhigh]` ;
-- `max_token: <entier > 0>` — plafond de tokens de sortie des appels du rôle
-  (champ `max_tokens` de la requête) ; absent : aucun plafond envoyé au backend ;
-- `output_mode: tool_call | json_schema | auto` — transport de la sortie
-  structurée : function calling (`tools` + `tool_choice`) ou réponse JSON
-  contrainte (`response_format: json_schema`), même schéma strict dans les deux
-  cas. `auto` tente `json_schema` et se replie sur `tool_call` si le backend
-  refuse le champ `response_format`. Défaut : `tool_call` (historique) — un
-  modèle qui ne sait pas émettre de *tool call* écrit l'appel en texte, **boucle
-  sans s'arrêter** et sature le contexte du backend (invariant 4 : la sortie
-  structurée doit être *fiable*, pas seulement contrainte).
+Reasoning management (hybrid models such as Qwen3), per role:
+- `thinking: true|false` - thinking enabled / cut for the role's calls;
+- `reasoning_effort: low | mid | high | xhigh` - reasoning effort; set
+  without `thinking`, it means `thinking: true`; `thinking: false` +
+  `reasoning_effort` is refused by the configuration validation;
+- `effort_ladder: [tiers...]` - escalation ladder of hard windows
+  (`escalate_effort`): strictly increasing list of at least 2 tiers,
+  default `[low, mid, high, xhigh]`; escalation targets the second-to-last tier
+  then the last. The Qwen3 family (chat templates low/medium/xhigh, "high"
+  sometimes refused) uses `[low, mid, xhigh]`;
+- `max_token: <integer > 0>` - output token cap of the role's calls
+  (`max_tokens` field of the request); absent: no cap sent to the backend;
+- `output_mode: tool_call | json_schema | auto` - transport of the structured
+  output: function calling (`tools` + `tool_choice`) or constrained JSON
+  response (`response_format: json_schema`), same strict schema in both
+  cases. `auto` tries `json_schema` and falls back to `tool_call` if the backend
+  refuses the `response_format` field. Default: `tool_call` (historical) - a
+  model that cannot emit a *tool call* writes the call in text, **loops
+  without stopping** and saturates the backend context (invariant 4: structured
+  output must be *reliable*, not merely constrained).
 
-Ces réglages sont portés par le **rôle** (décision opérateur, migration `0030`) :
-deux rôles partageant le même modèle peuvent penser différemment. Le profil
-publié du modèle (`reasoning_options`) reste la source des valeurs autorisées et
-borne le choix.
+These settings are carried by the **role** (operator decision, migration `0030`):
+two roles sharing the same model can think differently. The published
+profile of the model (`reasoning_options`) remains the source of allowed values and
+bounds the choice.
 
-**Invariant 5 (juge d'une autre famille) = responsabilité de l'admin (D-M9)** :
-plus aucune détection ni blocage dans le code (annexe 1b) ; le rappel
-méthodologique porte dans la carte-guide du rôle `judge` (annexe 2).
+**Invariant 5 (judge from another family) = admin responsibility (D-M9)**:
+no more detection or blocking in the code (appendix 1b); the methodological
+reminder lives in the guide card of the `judge` role (appendix 2).
 """
 
 from __future__ import annotations
@@ -41,41 +41,41 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-#: Rôle de la « seconde chance » : re-traduction guidée des segments flaggés avec
-#: un modèle dédié, plus fort, avant publication (décision de conception,
-#: `docs/rapport.md` §6). Court, sans collision avec `reviewer` (relecture de la
-#: nomenclature de pré-passe). Son `spec` entre dans les clés d'idempotence
-#: `second_chance_key` (`translation/repair.py`) et il est journalisé tel quel
-#: dans `llm_calls.role`.
+#: "Second chance" role: guided re-translation of flagged segments with
+#: a dedicated, stronger model, before publication (design decision,
+#: `docs/rapport.md` section 6). Short, no collision with `reviewer` (review of the
+#: pre-pass naming). Its `spec` enters the idempotency keys
+#: `second_chance_key` (`translation/repair.py`) and it is journaled as is
+#: in `llm_calls.role`.
 SECOND_CHANCE_ROLE = "second_chance_translator"
 
-#: Température par défaut des rôles de traduction (F-9, T11) : basse, pour une
-#: sortie stable et reproductible. Les autres rôles gardent la valeur historique
-#: d'appel (0,0) tant que l'admin n'a rien fixé. Une valeur explicite en base
-#: (`llm_roles.temperature`) prime ; `None` retombe sur ce défaut de rôle.
+#: Default temperature of the translation roles (F-9, T11): low, for a
+#: stable and reproducible output. The other roles keep the historical
+#: call value (0.0) as long as the admin has set nothing. An explicit value in the database
+#: (`llm_roles.temperature`) takes precedence; `None` falls back to this role default.
 DEFAULT_ROLE_TEMPERATURES: dict[str, float] = {
     "translator": 0.2,
     SECOND_CHANCE_ROLE: 0.2,
 }
 
-#: Transports de sortie structurée (invariant 4 : « sortie structurée en JSON schema »).
+#: Structured output transports (invariant 4: "structured output in JSON schema").
 #:
-#: - `tool_call` — function calling (`tools` + `tool_choice`) : la réponse revient dans
-#:   `tool_calls[*].function.arguments`. Exige que le modèle sache émettre un *tool call*.
-#: - `json_schema` — réponse JSON contrainte (`response_format: json_schema`) : le backend
-#:   contraint le décodeur au **même** schéma strict et rend le JSON dans `content`.
-#:   N'exige aucun *tool call* — un modèle qui écrit l'appel en texte et boucle sans
-#:   s'arrêter (mesuré sur le rôle `judge`) reste utilisable.
-#: - `auto` — `json_schema` d'abord, repli automatique sur `tool_call` si le backend
-#:   refuse le champ `response_format` (dégradation de livraison, pas de contrat).
+#: - `tool_call` - function calling (`tools` + `tool_choice`): the response comes back in
+#:   `tool_calls[*].function.arguments`. Requires the model to emit a *tool call*.
+#: - `json_schema` - constrained JSON response (`response_format: json_schema`): the backend
+#:   constrains the decoder to the **same** strict schema and returns the JSON in `content`.
+#:   Requires no *tool call* - a model that writes the call in text and loops without
+#:   stopping (measured on the `judge` role) remains usable.
+#: - `auto` - `json_schema` first, automatic fallback to `tool_call` if the backend
+#:   refuses the `response_format` field (delivery degradation, not contract).
 OUTPUT_MODES: tuple[str, ...] = ("tool_call", "json_schema", "auto")
 
-#: Transport par défaut : function calling (comportement historique).
+#: Default transport: function calling (historical behavior).
 DEFAULT_OUTPUT_MODE = "tool_call"
 
-# Échelle d'escalade par défaut (comportement historique de `escalate_effort`) :
-# une fenêtre difficile vise `high`, puis `xhigh`. Configurable par rôle via
-# `effort_ladder` (réglage du rôle) — voir `escalate_effort`.
+# Default escalation ladder (historical behavior of `escalate_effort`):
+# a hard window targets `high`, then `xhigh`. Configurable per role via
+# `effort_ladder` (role setting) - see `escalate_effort`.
 DEFAULT_EFFORT_LADDER: tuple[str, ...] = ("low", "mid", "high", "xhigh")
 
 
@@ -90,48 +90,48 @@ class RoleConfig:
     reasoning_effort: str | None = None
     reasoning_budget: int | None = None
     max_token: int | None = None
-    #: Température du rôle (F-9, T11). `None` = pas de réglage : l'appelant
-    #: garde la valeur historique (0,0), sauf défaut de rôle
-    #: (`DEFAULT_ROLE_TEMPERATURES`, résolu au chargement de la base). La
-    #: contrainte des modèles raisonnants (famille GPT-5+) est appliquée au
-    #: moment de la requête par `llm.client._request_temperature` : une
-    #: température ≠ 1 y est ramenée à 1 tant que la pensée est active.
+    #: Role temperature (F-9, T11). `None` = no setting: the caller
+    #: keeps the historical value (0.0), except for a role default
+    #: (`DEFAULT_ROLE_TEMPERATURES`, resolved when loading the database). The
+    #: constraint of reasoning models (GPT-5+ family) is applied at
+    #: request time by `llm.client._request_temperature`: a
+    #: temperature != 1 there is brought back to 1 while thinking is active.
     temperature: float | None = None
     effort_ladder: tuple[str, ...] = DEFAULT_EFFORT_LADDER
     output_mode: str = DEFAULT_OUTPUT_MODE
-    # Backend ayant servi la requête (`llm_backends.id`, id stable `bk_…`, D-M8) :
-    # présent, il préfixe le `spec` — deux backends servant le même nom de modèle
-    # sont deux requêtes différentes (invariant 6) ; `None` = appel sans backend
-    # rattaché (tests, chemins directs).
+    # Backend that served the request (`llm_backends.id`, stable id `bk_...`, D-M8):
+    # present, it prefixes the `spec` - two backends serving the same model name
+    # are two different requests (invariant 6); `None` = call without an attached
+    # backend (tests, direct paths).
     backend_id: str | None = None
 
     @property
     def spec(self) -> str:
-        """Identifiant effectif du rôle : modèle + réglages de comportement.
+        """Effective role identifier: model + behavior settings.
 
-        Pour les clés d'idempotence et la provenance (invariant 6) : changer
+        For idempotency keys and provenance (invariant 6): changing
         `thinking`/`reasoning_effort`/`reasoning_budget`/`max_token`/`output_mode`
-        change l'identifiant → les segments déjà traités par le rôle sont
-        invalidés et re-traités, comme dans un build. Sans réglage : identique
-        au `model` (rétro-compatibilité). `temperature` (F-9) n'entre dans le
-        spec que lorsqu'elle est **réglée** (`None` = comportement historique
-        de l'appel) : une valeur explicite change la requête, donc la clé.
+        changes the identifier -> segments already processed by the role are
+        invalidated and reprocessed, as in a build. Without a setting: identical
+        to the `model` (backward compatibility). `temperature` (F-9) enters the
+        spec only when it is **set** (`None` = historical call
+        behavior): an explicit value changes the request, hence the key.
 
-        Chaque composant ne figure que s'il change la requête : `thinking:on`
-        quand il est posé (ou qu'un `reasoning_effort`/`reasoning_budget`
-        l'implique), jamais pour un rôle qui n'envoie aucun levier de
-        raisonnement. `effort_ladder` est exclu : il pilote l'escalade des
-        fenêtres difficiles, pas la requête.
+        Each component appears only if it changes the request: `thinking:on`
+        when it is set (or a `reasoning_effort`/`reasoning_budget`
+        implies it), never for a role that sends no reasoning
+        lever. `effort_ladder` is excluded: it drives the escalation of
+        hard windows, not the request.
 
-        `output_mode` n'est mentionné que s'il diffère du défaut (`tool_call`) :
-        le transport de la sortie structurée fait partie du contrat de la
-        requête (même schéma, contrainte de décodage différente). Le repli
-        automatique `auto → tool_call`, lui, est une dégradation de livraison
-        (comme le timeout) : il n'entre pas dans le `spec`.
+        `output_mode` is mentioned only if it differs from the default (`tool_call`):
+        the structured output transport is part of the request
+        contract (same schema, different decoding constraint). The automatic
+        fallback `auto -> tool_call`, however, is a delivery degradation
+        (like the timeout): it does not enter the `spec`.
 
-        Avec un `backend_id` (D-M8), le premier composant est
-        `<backend_id>:<model>` : renommer un backend n'invalide rien (l'id est
-        stable), changer de backend invalide (requête différente).
+        With a `backend_id` (D-M8), the first component is
+        `<backend_id>:<model>`: renaming a backend invalidates nothing (the id is
+        stable), changing backend invalidates (different request).
         """
         head = f"{self.backend_id}:{self.model}" if self.backend_id else self.model
         parts = [head]
@@ -152,17 +152,17 @@ class RoleConfig:
 
 
 def positive_int(value: Any) -> int | None:
-    """Entier strictement positif ; `bool` est explicitement exclu."""
+    """Strictly positive integer; `bool` is explicitly excluded."""
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
 @dataclass(frozen=True)
 class ModelWindowLimits:
-    """Limites publiées d'un modèle, épinglées avec la configuration des rôles.
+    """Published limits of a model, pinned with the role configuration.
 
-    `context_window` est la valeur éditable par l'admin ; les autres métadonnées
-    viennent de la carte fournisseur/LiteLLM. Ce sont des plafonds techniques :
-    le fenêtrage leur applique ses propres marges et bornes qualité.
+    `context_window` is the value editable by the admin; the other metadata
+    comes from the provider/LiteLLM card. These are technical caps:
+    windowing applies its own margins and quality bounds to them.
     """
 
     context_window: int | None = None
@@ -177,41 +177,41 @@ class ModelWindowLimits:
         }
 
 
-#: Fraction du plafond de sortie effectif retenue comme budget de raisonnement
-#: par defaut (profil `budget_tokens`) quand l'utilisateur n'a pose aucune borne.
-#: 0.2 (20 %) laisse l'essentiel de la fenetre a la reponse et reste
-#: strictement sous le plafond ; voir `resolve_effective_reasoning`.
+#: Fraction of the effective output cap kept as the default reasoning budget
+#: (profile `budget_tokens`) when the user has set no bound.
+#: 0.2 (20 %) leaves most of the window to the response and stays
+#: strictly under the cap; see `resolve_effective_reasoning`.
 DEFAULT_REASONING_BUDGET_FRACTION = 0.2
 
-#: Statuts de la garde de raisonnement (invariant 4 : sortie fiable et bornee).
+#: Statuses of the reasoning guard (invariant 4: reliable and bounded output).
 #:
-#: - `compatible` : le provider expose une borne exploitable (budget dur ou
-#:   bascule on/off qui honore le kill-switch) ;
-#: - `indicative` : le provider n'expose qu'un effort, une borne **douce** :
-#:   le role reste utilisable, mais la garde le signale comme non dur ;
-#: - `incompatible` : aucune borne exploitable (profil inconnu, ou raisonnement
-#:   impose qui ignore `thinking: false`).
+#: - `compatible`: the provider exposes a usable bound (hard budget or
+#:   on/off switch that honors the kill-switch);
+#: - `indicative`: the provider exposes only an effort, a **soft** bound:
+#:   the role remains usable, but the guard reports it as not hard;
+#: - `incompatible`: no usable bound (unknown profile, or imposed reasoning
+#:   that ignores `thinking: false`).
 REASONING_COMPATIBLE = "compatible"
 REASONING_INDICATIVE = "indicative"
 REASONING_INCOMPATIBLE = "incompatible"
 
-#: Raisons stables (l'UI les traduit, le backend les utilise pour le message).
+#: Stable reasons (the UI translates them, the backend uses them for the message).
 REASONING_REASON_BUDGET = "budget_tokens"
 REASONING_REASON_EFFORT = "effort_indicative"
 REASONING_REASON_TOGGLE = "toggle"
 REASONING_REASON_MANDATORY = "reasoning_mandatory"
 REASONING_REASON_UNKNOWN = "unknown"
 
-#: Nature de la borne de raisonnement — vocabulaire unique partage backend/UI.
+#: Nature of the reasoning bound - single vocabulary shared by backend/UI.
 #:
-#: - `hard` : budget de tokens (borne **dure**, graduee) ;
-#: - `indicative` : effort seul (borne **douce**, non plafonnante) ;
-#: - `on_off` : bascule on/off fiable (kill-switch disponible, pas de borne
-#:   graduee : la pensee activee n'est **pas** plafonnee) ;
-#: - `none` : aucune borne exploitable (profil inconnu, raisonnement impose).
+#: - `hard`: token budget (a **hard**, graduated bound);
+#: - `indicative`: effort only (a **soft** bound, non-capping);
+#: - `on_off`: reliable on/off switch (kill-switch available, no graduated
+#:   bound: enabled thinking is **not** capped);
+#: - `none`: no usable bound (unknown profile, imposed reasoning).
 #:
-#: `hard_bound` reste expose pour la retro-compatibilite ; `can_bound_reasoning`
-#: est le seul drapeau « borne graduee » (vrai uniquement pour `hard`).
+#: `hard_bound` remains exposed for backward compatibility; `can_bound_reasoning`
+#: is the only "graduated bound" flag (true only for `hard`).
 BOUND_KIND_HARD = "hard"
 BOUND_KIND_INDICATIVE = "indicative"
 BOUND_KIND_ON_OFF = "on_off"
@@ -220,17 +220,17 @@ BOUND_KIND_NONE = "none"
 
 @dataclass(frozen=True)
 class ReasoningCompatibility:
-    """Classification d'un profil publie vis-a-vis de la borne du raisonnement.
+    """Classification of a published profile with respect to the reasoning bound.
 
-    Source unique de la regle, partagee par la validation de sauvegarde
-    (`config_store`) et l'exposition catalogue (webui) : un modele qui ne peut
-    pas borner son raisonnement doit etre visible comme tel, et un role qui
-    demanderait ce raisonnement doit etre refuse.
+    Single source of the rule, shared by the save validation
+    (`config_store`) and the catalogue exposure (webui): a model that cannot
+    bound its reasoning must be visible as such, and a role that
+    would request that reasoning must be refused.
 
-    `bound_kind` porte le vocabulaire commun (`hard`, `indicative`, `on_off`,
-    `none`) : un profil `toggle` est `on_off`, **jamais** « borne », meme si le
-    kill-switch le rend compatible. `can_bound_reasoning` n'est vrai que pour une
-    borne **graduee** (`hard`).
+    `bound_kind` carries the common vocabulary (`hard`, `indicative`, `on_off`,
+    `none`): a `toggle` profile is `on_off`, **never** "bounded", even if the
+    kill-switch makes it compatible. `can_bound_reasoning` is true only for a
+    **graduated** bound (`hard`).
     """
 
     status: str
@@ -261,11 +261,11 @@ class ReasoningCompatibility:
 
 
 def _reasoning_refuses_disable(reasoning_options: dict[str, Any]) -> bool:
-    """Le provider refuse-t-il explicitement la desactivation du raisonnement ?
+    """Does the provider explicitly refuse disabling reasoning?
 
-    Tout refus publie gagne : `mandatory` lu par verite (bool, 1, chaine non
-    vide), `can_disable: false` ou `disable: false`. Des champs contradictoires
-    ne peuvent donc jamais produire un faux compatible.
+    Any published refusal wins: `mandatory` read by truth (bool, 1, non-empty
+    string), `can_disable: false` or `disable: false`. Contradictory fields
+    therefore can never produce a false compatible.
     """
     return (
         bool(reasoning_options.get("mandatory"))
@@ -277,24 +277,24 @@ def _reasoning_refuses_disable(reasoning_options: dict[str, Any]) -> bool:
 def reasoning_compatibility(
     reasoning_options: dict[str, Any] | None,
 ) -> ReasoningCompatibility:
-    """Classe le profil publie d'un modele (budget / effort / toggle / inconnu).
+    """Classify a model's published profile (budget / effort / toggle / unknown).
 
-    Regles (documentees dans l'interface) :
+    Rules (documented in the interface):
 
-    - `budget_tokens` -> `compatible`, borne **dure** ;
-    - `effort` -> `indicative` : le niveau oriente le raisonnement sans le
-      plafonner (degradation assumee, signalee dans l'UI) ;
-    - `toggle` -> `compatible` si la desactivation est possible, sinon
-      `incompatible` (`mandatory: true`, `can_disable: false` ou
-      `disable: false` publies par le provider). Un `toggle` sans refus publie
-      est suppose desactivable (le provider ne publie que on/off) ; un refus
-      explicite gagne toujours, y compris face a un champ contradictoire ;
-    - profil absent ou inconnu -> `incompatible` (raison `unknown`).
+    - `budget_tokens` -> `compatible`, **hard** bound;
+    - `effort` -> `indicative`: the level steers reasoning without
+      capping it (assumed degradation, reported in the UI);
+    - `toggle` -> `compatible` if disabling is possible, otherwise
+      `incompatible` (`mandatory: true`, `can_disable: false` or
+      `disable: false` published by the provider). A `toggle` without a published refusal
+      is assumed disableable (the provider publishes only on/off); an explicit
+      refusal always wins, including against a contradictory field;
+    - absent or unknown profile -> `incompatible` (reason `unknown`).
 
-    `None`/`unknown` n'est **pas** un refus inconditionnel : la validation ne
-    bloque que si le role demande reellement du raisonnement (voir
-    `reasoning_guard_blocks`), ce qui preserve les affectations existantes qui
-    n'activent rien.
+    `None`/`unknown` is **not** an unconditional refusal: the validation only
+    blocks if the role actually requests reasoning (see
+    `reasoning_guard_blocks`), which preserves existing assignments that
+    enable nothing.
     """
     if not isinstance(reasoning_options, dict):
         return ReasoningCompatibility(
@@ -325,10 +325,10 @@ def reasoning_compatibility(
             bound_kind=BOUND_KIND_INDICATIVE,
         )
     if profile == "toggle":
-        # Tout risque publie gagne : `mandatory` est lu par verite (bool, 1,
-        # chaine non vide) et une desactivation explicitement refusee
-        # (`can_disable: false`, `disable: false`) suffit. Des champs
-        # contradictoires ne peuvent donc jamais produire un faux compatible.
+        # Any published risk wins: `mandatory` is read by truth (bool, 1,
+        # non-empty string) and an explicitly refused disabling
+        # (`can_disable: false`, `disable: false`) is enough. Contradictory
+        # fields therefore can never produce a false compatible.
         mandatory = _reasoning_refuses_disable(reasoning_options)
         if mandatory:
             return ReasoningCompatibility(
@@ -362,12 +362,12 @@ def reasoning_requested(
     reasoning_effort: str | None,
     reasoning_budget: int | None,
 ) -> bool:
-    """Le role demande-t-il explicitement du raisonnement ?
+    """Does the role explicitly request reasoning?
 
-    `thinking: true`, un effort ou un budget posent la demande. `thinking: None`
-    (heritage du provider) n'est pas une demande explicite : les affectations
-    existantes qui ne reglent rien restent valides. Un profil qui **impose** le
-    raisonnement est traite a part (il ne peut pas etre desactive).
+    `thinking: true`, an effort or a budget set the request. `thinking: None`
+    (provider inheritance) is not an explicit request: existing assignments
+    that set nothing remain valid. A profile that **imposes** reasoning
+    is handled separately (it cannot be disabled).
     """
     return thinking is True or reasoning_effort is not None or reasoning_budget is not None
 
@@ -379,10 +379,10 @@ def reasoning_guard_blocks(
     reasoning_effort: str | None,
     reasoning_budget: int | None,
 ) -> bool:
-    """La sauvegarde doit-elle etre refusee pour ce modele et ce choix ?
+    """Must the save be refused for this model and this choice?
 
-    Un raisonnement **impose** est toujours incompatible (le kill-switch est
-    ignore). Un profil inconnu ne bloque que si le role demande du raisonnement.
+    **Imposed** reasoning is always incompatible (the kill-switch is
+    ignored). An unknown profile blocks only if the role requests reasoning.
     """
     if compat.status != REASONING_INCOMPATIBLE:
         return False
@@ -396,28 +396,28 @@ def resolve_effective_reasoning(
     limits: ModelWindowLimits,
     reasoning_options: dict[str, Any] | None,
 ) -> RoleConfig:
-    """Resout le raisonnement effectif d'un role (leviers envoyes et `spec`).
+    """Resolve the effective reasoning of a role (sent levers and `spec`).
 
-    Un role qui active le raisonnement sans borne explicite doit envoyer une
-    valeur sure : sinon le planificateur reserve un budget que la requete
-    n'envoie pas (juge) ou n'en reserve aucun (traduction), et le `spec` ne
-    reflete pas ce qui part reellement. Regles, par profil publie :
+    A role that enables reasoning without an explicit bound must send a
+    safe value: otherwise the planner reserves a budget the request
+    does not send (judge) or reserves none (translation), and the `spec` does not
+    reflect what actually leaves. Rules, per published profile:
 
-    - `thinking: false` -> aucun levier (kill-switch operateur) ;
-    - `reasoning_budget` explicite -> conserve tel quel (jamais ecrase) ;
-    - profil `budget_tokens` sans budget -> defaut
-      `DEFAULT_REASONING_BUDGET_FRACTION * plafond effectif`, borne par
-      `[min, max]` publies et strictement sous le plafond effectif ;
-    - profil `effort` sans effort -> plus petit palier publie (un palier autre
-      que `none` est prefere) ;
-    - profil `toggle`/inconnu -> aucun defaut (on/off seulement).
+    - `thinking: false` -> no lever (operator kill-switch);
+    - explicit `reasoning_budget` -> kept as is (never overwritten);
+    - `budget_tokens` profile without budget -> default
+      `DEFAULT_REASONING_BUDGET_FRACTION * effective cap`, bounded by the
+      published `[min, max]` and strictly under the effective cap;
+    - `effort` profile without effort -> smallest published tier (a tier other
+      than `none` is preferred);
+    - `toggle`/unknown profile -> no default (on/off only).
 
-    Fonction pure : elle ne lit ni la base ni le reseau, et ne s'applique
-    qu'avant le calcul de `spec` (provenance et cle d'idempotence).
+    Pure function: it reads neither the database nor the network, and only applies
+    before the `spec` computation (provenance and idempotency key).
     """
     if role.thinking is False:
-        # Kill-switch operateur : aucun levier, meme si une config construite a
-        # la main porte une borne (la validation de sauvegarde l'interdit deja).
+        # Operator kill-switch: no lever, even if a hand-built config
+        # carries a bound (the save validation already forbids it).
         if role.reasoning_effort is None and role.reasoning_budget is None:
             return role
         return replace(role, reasoning_effort=None, reasoning_budget=None)
@@ -436,7 +436,7 @@ def resolve_effective_reasoning(
 
 
 def _option_int(options: dict[str, Any] | None, key: str) -> int | None:
-    """Entier publie d'une option de profil (`min`/`max`), `bool` exclu."""
+    """Published integer of a profile option (`min`/`max`), `bool` excluded."""
     value = options.get(key) if isinstance(options, dict) else None
     if isinstance(value, bool) or not isinstance(value, int):
         return None
@@ -446,13 +446,13 @@ def _option_int(options: dict[str, Any] | None, key: str) -> int | None:
 def _default_reasoning_budget(
     role: RoleConfig, limits: ModelWindowLimits, options: dict[str, Any] | None
 ) -> int | None:
-    """Budget de raisonnement par defaut (profil `budget_tokens`).
+    """Default reasoning budget (`budget_tokens` profile).
 
-    Plafond effectif = `min(max_output_tokens publie, max_token du role)` (le
-    plafond du role est ignore s'il est absent). Sans plafond connu, aucun
-    defaut n'est invente. Le resultat est borne par `[min, max]` publies puis
-    ramene strictement sous le plafond (headroom) ; un minimum publie >= au
-    plafond rend le defaut impossible et rend `None`.
+    Effective cap = `min(published max_output_tokens, role max_token)` (the
+    role cap is ignored if absent). Without a known cap, no
+    default is invented. The result is bounded by the published `[min, max]` then
+    brought strictly under the cap (headroom); a published minimum >= the
+    cap makes the default impossible and returns `None`.
     """
     caps = [
         value
@@ -475,12 +475,12 @@ def _default_reasoning_budget(
 
 
 def _default_reasoning_effort(options: dict[str, Any] | None) -> str | None:
-    """Plus petit palier publie (un palier autre que `none` prefere).
+    """Smallest published tier (a tier other than `none` preferred).
 
-    Le plus bas est choisi par rang (`_effort_rank`), pas par position dans la
-    liste : l'ordre publie n'est pas garanti ascendant. Un palier autre que
-    `none` est prefere des qu'il en existe un ; sans liste publiee, aucun
-    defaut.
+    The lowest is chosen by rank (`_effort_rank`), not by position in the
+    list: the published order is not guaranteed ascending. A tier other than
+    `none` is preferred as soon as one exists; without a published list, no
+    default.
     """
     values = options.get("values") if isinstance(options, dict) else None
     if not isinstance(values, list) or not values:
@@ -496,12 +496,12 @@ def _default_reasoning_effort(options: dict[str, Any] | None) -> str | None:
 class ModelsConfig:
     version: int
     roles: dict[str, RoleConfig]
-    # Surcharge dev/test active (D-M13) : tous les rôles visent le même modèle.
-    # `json_mode` est désactivé dans ce cas (le modèle de dev/test est un modèle
-    # de raisonnement) — `build_gateway` s'appuie sur ce drapeau, jamais sur un
-    # second point de lecture de la surcharge.
+    # Active dev/test override (D-M13): all roles target the same model.
+    # `json_mode` is disabled in this case (the dev/test model is a reasoning
+    # model) - `build_gateway` relies on this flag, never on a
+    # second read point of the override.
     dev_override: bool = False
-    #: Métadonnées résolues en même temps que les rôles, jamais relues à mi-appel.
+    #: Metadata resolved at the same time as the roles, never re-read mid-call.
     window_limits: dict[str, ModelWindowLimits] = field(default_factory=dict)
 
     def get(self, role: str) -> RoleConfig:
@@ -514,41 +514,41 @@ class ModelsConfig:
 
 
 def without_thinking(cfg: RoleConfig) -> RoleConfig:
-    """Config du rôle avec la **pensée coupée** — variante de repli d'un appel.
+    """Role config with **thinking cut** - fallback variant of a call.
 
-    Le remède d'une boucle de trace de raisonnement (invariant 4 : la sortie
-    structurée doit être *fiable*) : la même question, posée sans trace. Le
-    `spec` change (`thinking:off`) : le repli porte donc **sa propre clé
-    d'idempotence** (invariant 6) — c'est un *appel différent*, pas un rejeu.
+    The remedy for a reasoning-trace loop (invariant 4: structured output
+    must be *reliable*): the same question, asked without a trace. The
+    `spec` changes (`thinking:off`): the fallback therefore carries **its own
+    idempotency key** (invariant 6) - it is a *different call*, not a replay.
 
-    L'effort et le budget sont retirés avec la pensée : la combinaison
-    `thinking: false` + `reasoning_effort` est refusée par la validation de
-    configuration, elle ne peut pas être introduite par un repli.
+    Effort and budget are removed with thinking: the combination
+    `thinking: false` + `reasoning_effort` is refused by the configuration
+    validation, it cannot be introduced by a fallback.
     """
     return replace(cfg, thinking=False, reasoning_effort=None, reasoning_budget=None)
 
 
 def escalate_effort(role: RoleConfig, *, steps: int = 1) -> tuple[RoleConfig, str | None]:
-    """Escalade l'effort de raisonnement d'un rôle pour une fenêtre difficile (C2.2).
+    """Escalate a role's reasoning effort for a hard window (C2.2).
 
-    L'échelle est celle du rôle (`effort_ladder`, défaut
-    `low → mid → high → xhigh`) : une fenêtre difficile vise l'avant-dernier palier
-    du ladder, la suivante le dernier. Avec le défaut, cela reproduit exactement
-    l'échelle historique `None`/`low`/`mid` → `high`, `high` → `xhigh`. Un ladder
-    sans « high » (famille Qwen3 : chat templates low/medium/xhigh, où « high »
-    peut être refusé en 4xx) évite donc de cibler un palier que le backend
-    refuserait — ex. `[low, mid, xhigh]` donne `low → mid → xhigh`.
-    `thinking: false` explicite est un kill-switch opérateur : aucune escalade,
-    on ne réactive pas la pensée derrière son dos. Un profil sans échelle
-    (ladder vide : `toggle`/`budget_tokens`, D-M20) n'escalade pas non plus.
-    Retourne la config escaladée (`replace` : le spec change, invariant 6) et
-    l'effort à passer à l'appel via `gateway.complete(reasoning_effort=...)` ;
-    `(role, None)` s'il n'y a rien à faire.
+    The ladder is the role's (`effort_ladder`, default
+    `low -> mid -> high -> xhigh`): a hard window targets the second-to-last tier
+    of the ladder, the next one the last. With the default, this reproduces exactly
+    the historical ladder `None`/`low`/`mid` -> `high`, `high` -> `xhigh`. A ladder
+    without "high" (Qwen3 family: chat templates low/medium/xhigh, where "high"
+    may be refused with a 4xx) therefore avoids targeting a tier the backend
+    would refuse - e.g. `[low, mid, xhigh]` gives `low -> mid -> xhigh`.
+    Explicit `thinking: false` is an operator kill-switch: no escalation,
+    thinking is not re-enabled behind its back. A profile without a ladder
+    (empty ladder: `toggle`/`budget_tokens`, D-M20) does not escalate either.
+    Returns the escalated config (`replace`: the spec changes, invariant 6) and
+    the effort to pass to the call via `gateway.complete(reasoning_effort=...)`;
+    `(role, None)` if there is nothing to do.
 
-    `steps` (F-9) rend l'escalade **proportionnelle** : 1 cran = comportement
-    historique (avant-dernier palier puis dernier), 2 crans = viser directement
-    le sommet (une fenêtre dont les segments durs pèsent la moitié). Le sommet
-    reste un plafond : au-delà, la config est rendue inchangée.
+    `steps` (F-9) makes escalation **proportional**: 1 step = historical
+    behavior (second-to-last tier then last), 2 steps = target the top
+    directly (a window whose hard segments weigh half). The top
+    remains a cap: beyond it, the config is returned unchanged.
     """
     if role.thinking is False:
         return role, None
@@ -560,9 +560,9 @@ def escalate_effort(role: RoleConfig, *, steps: int = 1) -> tuple[RoleConfig, st
     return replace(role, reasoning_effort=target), target
 
 
-#: Rangs d'effort pour l'escalade quand le palier courant est hors échelle :
-#: ordre usuel des providers (le vocabulaire maison n'est plus une contrainte de
-#: validation — D-M21 — mais reste un rang de comparaison pour l'escalade).
+#: Effort ranks for escalation when the current tier is off the ladder:
+#: usual provider order (the homegrown vocabulary is no longer a validation
+#: constraint - D-M21 - but remains a comparison rank for escalation).
 _RANK_HINTS: dict[str, float] = {
     "minimal": -1.0,
     "none": -1.0,
@@ -574,7 +574,7 @@ _RANK_HINTS: dict[str, float] = {
     "x-high": 3.0,
     "max": 4.0,
 }
-#: Palier inconnu : rang intermédiaire (entre `mid` et `high`).
+#: Unknown tier: intermediate rank (between `mid` and `high`).
 _RANK_UNKNOWN = 1.5
 
 
@@ -583,12 +583,12 @@ def _effort_rank(value: str) -> float:
 
 
 def _escalation_target(current: str | None, ladder: tuple[str, ...], steps: int) -> str | None:
-    """Palier visé après `steps` crans d'escalade (F-9, `escalate_effort`).
+    """Target tier after `steps` escalation steps (F-9, `escalate_effort`).
 
-    Le premier cran vise l'avant-dernier palier (`ladder[-2]`, comportement
-    historique) ; les suivants montent d'un palier, jusqu'au sommet. `current`
-    hors échelle est situé par `_RANK_HINTS` (vocabulaire provider, D-M16).
-    `None` en retour = sommet atteint, rien à escalader.
+    The first step targets the second-to-last tier (`ladder[-2]`, historical
+    behavior); the following ones climb one tier, up to the top. `current`
+    off the ladder is located by `_RANK_HINTS` (provider vocabulary, D-M16).
+    `None` returned = top reached, nothing to escalate.
     """
     if len(ladder) < 2:
         return None
@@ -614,12 +614,12 @@ def _escalation_target(current: str | None, ladder: tuple[str, ...], steps: int)
 
 
 def ensure_effort_ladder_ordered(role: str, ladder: Any) -> None:
-    """Monotonie stricte de l'échelle selon l'ordre usuel des efforts (D-M21).
+    """Strict monotonicity of the ladder according to the usual effort order (D-M21).
 
-    Règle **unique** partagée par la validation de configuration
-    (`config_store._check_effort_ladder`) : une échelle acceptée par l'une est
-    valide pour l'escalade (`escalate_effort`). Les valeurs inconnues restent
-    acceptées (vocabulaire du provider qui prime) et sont comparées via
+    **Single** rule shared by the configuration validation
+    (`config_store._check_effort_ladder`): a ladder accepted by one is
+    valid for escalation (`escalate_effort`). Unknown values remain
+    accepted (provider vocabulary takes precedence) and are compared via
     `_effort_rank`.
     """
     ranks = [_effort_rank(item) for item in ladder]

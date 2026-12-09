@@ -1,8 +1,8 @@
-"""W6 : `users.theme` — préférence de thème webui (dark/light) par compte.
+"""W6: `users.theme` - webui theme preference (dark/light) per account.
 
-La préférence suit l'utilisateur (« session utilisateur ») ; `None` = suivre
-le navigateur (`localStorage` puis `prefers-color-scheme`). La webui la miroire
-dans `localStorage` pour l'appliquer avant login et sur les navigateurs neufs.
+The preference follows the user ("user session"); `None` = follow
+the browser (`localStorage` then `prefers-color-scheme`). The webui mirrors it
+in `localStorage` to apply it before login and on new browsers.
 
 Revision ID: 0012
 Revises: 0011
