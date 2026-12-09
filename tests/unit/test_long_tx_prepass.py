@@ -273,7 +273,7 @@ async def test_review_progress_is_written_after_commit(
 
     def handler(model: str, body: dict[str, Any]) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "translation council" in system:
             payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
             return json.dumps(
                 {
@@ -604,7 +604,7 @@ async def test_review_progress_failure_after_commit_keeps_corrections(
 
     def handler(model: str, body: dict[str, Any]) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "translation council" in system:
             payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
             return json.dumps(
                 {
