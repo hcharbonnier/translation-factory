@@ -1,230 +1,228 @@
-# Handover — campagne de tests de prompts (variants × thinking)
+# Handover - prompt test campaign (variants x thinking)
 
-> Document **autonome** pour un agent au contexte vierge : il ne couvre que cette
-> campagne. Ne pas confondre avec `docs/plan.md` (doctrine générale) — les seules
-> sections utiles ici sont listées en §2.
+> **Standalone** document for an agent with a fresh context: it covers only this
+> campaign. Do not confuse it with `docs/plan.md` (general doctrine) - the only
+> sections useful here are listed in section 2.
 
-## 1. Objectif
+## 1. Objective
 
-Comparer **6 configurations** de prompt de traduction sur `xiaomi/mimo-v2.6-pro`
-(rôle `translator`, le pivot du pipeline) :
+Compare **6 translation prompt configurations** on `xiaomi/mimo-v2.6-pro`
+(role `translator`, the pipeline pivot):
 
-| Config | Variante de prompt | Thinking |
+| Config | Prompt variant | Thinking |
 |---|---|---|
-| A-on | A (optimisation itérative par raisonnement) | activé |
-| A-off | A | désactivé |
-| B-on | B (rubrique guidée + auto-vérification) | activé |
-| B-off | B | désactivé |
-| C-on | C (combinaison A+B) | activé |
-| C-off | C | désactivé |
+| A-on | A (iterative optimization by reasoning) | enabled |
+| A-off | A | disabled |
+| B-on | B (guided rubric + self-verification) | enabled |
+| B-off | B | disabled |
+| C-on | C (combination A+B) | enabled |
+| C-off | C | disabled |
 
-Critère de victoire (pré-enregistré) : **baisse des défauts majeurs** (proxy,
-barre majeure) **sans augmentation du coût d'inférence** — le plafond de coût
-acceptable est fixé par l'opérateur (« X % » à demander avant le lancement si
-non encore donné). Le coût se mesure par le journal `llm_calls`
-(`input_tokens`, `output_tokens`, `reasoning_tokens`, `cost_usd`) — les tokens
-de raisonnement **sont facturés** : « sans augmenter le coût » se prouve, il ne
-se suppose pas.
+Winning criterion (pre-registered): **decrease in major defects** (proxy,
+major bar) **without increasing inference cost** - the acceptable cost ceiling is
+set by the operator ("X %" to be requested before launch if not yet given). Cost
+is measured from the `llm_calls` log
+(`input_tokens`, `output_tokens`, `reasoning_tokens`, `cost_usd`) - reasoning
+tokens **are billed**: "without increasing cost" is proven, not assumed.
 
-## 2. Lecture minimale avant de commencer
+## 2. Minimal reading before starting
 
-1. `AGENTS.md` — les 9 invariants (ils priment sur toute idée d'implémentation).
-2. `docs/plan.md` **§2.1** (valeurs décidées avant mesure, ThresholdSet) et
-   **§2.2** (gradation des contrôles) — la discipline de mesure.
-3. `docs/plan.md` **§4.5 (D-J7…D-J10, 30/10)** — la **barre majeure** (D-J8) :
-   la règle E.6 « tout minor → flagged » sature à 90 %+ de refus et ne mesure
-   rien ; l'axe de qualité est le **majeur** (`repair`).
-4. Ce document.
+1. `AGENTS.md` - the 9 invariants (they take precedence over any implementation idea).
+2. `docs/plan.md` **section 2.1** (values decided before measurement, ThresholdSet) and
+   **section 2.2** (gradation of checks) - the measurement discipline.
+3. `docs/plan.md` **section 4.5 (D-J7...D-J10, 30/10)** - the **major bar** (D-J8):
+   the E.6 rule "any minor -> flagged" saturates at 90 %+ refusals and measures
+   nothing; the quality axis is the **major** (`repair`).
+4. This document.
 
-## 3. État au départ
+## 3. Starting state
 
-- Branche `litellm`, HEAD `e9a860e` ; **arbre de travail** : `docs/handover-prompt-tests.md`
-  + correctifs d'affichage du coût (§6) — **non commités, aval opérateur requis
-  avant tout commit** (règle posée le 30/10 : aucun commit sans aval explicite).
-- Compteur faisant foi : **1403 tests verts (1 skip)**, ruff vert, mypy 153 fichiers,
-  i18n:check (917 chaînes) + build webui verts.
-- Base pilote : `pilot.db` (git-ignorée) — `wpilot` (20 chapitres, bible v88),
-  `wwitness` (3 chapitres, bible v6). Rôle translator = `xiaomi/mimo-v2.6-pro`.
-- Commandes dans PowerShell 5.1 : pas de `&&`, pas de heredoc ; `$env:PYTHONIOENCODING="utf-8"`
-  pour l'affichage ; **`$env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"` requis
-  à chaque commande**.
+- Branch `litellm`, HEAD `e9a860e`; **working tree**: `docs/handover-prompt-tests.md`
+  + cost display fixes (section 6) - **not committed, operator approval required
+  before any commit** (rule set on 30/10: no commit without explicit approval).
+- Count of record: **1403 green tests (1 skip)**, ruff green, mypy 153 files,
+  i18n:check (917 strings) + webui build green.
+- Pilot database: `pilot.db` (git-ignored) - `wpilot` (20 chapters, bible v88),
+  `wwitness` (3 chapters, bible v6). Translator role = `xiaomi/mimo-v2.6-pro`.
+- Commands in PowerShell 5.1: no `&&`, no heredoc; `$env:PYTHONIOENCODING="utf-8"`
+  for display; **`$env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"` required
+  on each command**.
 
-## 4. Les trois variants de prompt (textes de l'opérateur)
+## 4. The three prompt variants (operator texts)
 
-Les variants remplacent **la section stratégique** de `prompts/v5/translate.md`
-uniquement. Ils doivent tous conserver le jeton `__TRANSLATE_CONSTRAINTS__`
-(fragment partagé `translate-constraints.md`, aussi utilisé par `repair.md` —
-leçon F2 : la comparaison doit varier la stratégie, jamais les contraintes).
-La sortie reste le schéma structuré `TranslationOutput` (IDs de segments) :
-la réflexion itérative vit dans le **raisonnement** (caché), jamais dans la
-sortie. Adapter les mentions « fournis uniquement la traduction finale » en
-« fournis uniquement la sortie structurée finale ».
+The variants replace **the strategic section** of `prompts/v5/translate.md`
+only. They must all keep the `__TRANSLATE_CONSTRAINTS__` token
+(shared fragment `translate-constraints.md`, also used by `repair.md` -
+lesson F2: the comparison must vary the strategy, never the constraints).
+The output remains the structured `TranslationOutput` schema (segment IDs):
+iterative reflection lives in the **reasoning** (hidden), never in the
+output. Adapt the mentions "provide only the final translation" into
+"provide only the final structured output".
 
-### Variante A — TRADUCTION : OPTIMISATION ITÉRATIVE PAR RAISONNEMENT APPROFONDI
+### Variant A - TRANSLATION: ITERATIVE OPTIMIZATION BY DEEP REASONING
 
-> En tenant compte de l'intégralité du contexte fourni, produis la meilleure
-> traduction possible du texte source.
+> Taking into account the entirety of the provided context, produce the best
+> possible translation of the source text.
 >
-> Mobilise pleinement tes capacités de compréhension, de raisonnement et de
-> génération pour rechercher une traduction de qualité littéraire exceptionnelle.
+> Fully mobilize your comprehension, reasoning and generation abilities to seek
+> an exceptional literary-quality translation.
 >
-> Évalue ta traduction selon les cinq critères suivants :
-> 1. Fidélité au texte source.
-> 2. Naturel et fluidité dans la langue cible.
-> 3. Respect du style littéraire de l'auteur.
-> 4. Précision sémantique et conservation des nuances.
-> 5. Équilibre entre fidélité, naturel et élégance.
+> Evaluate your translation according to the following five criteria:
+> 1. Fidelity to the source text.
+> 2. Naturalness and fluency in the target language.
+> 3. Respect for the author's literary style.
+> 4. Semantic precision and preservation of nuances.
+> 5. Balance between fidelity, naturalness and elegance.
 >
-> Après avoir produit une première traduction, engage un processus approfondi
-> d'auto-évaluation et d'amélioration itérative.
+> After producing a first translation, engage in an in-depth process
+> of self-evaluation and iterative improvement.
 >
-> Examine les possibilités de reformulation, compare les alternatives
-> linguistiques pertinentes, identifie les faiblesses éventuelles et explore
-> différentes manières d'améliorer le résultat.
+> Examine reformulation possibilities, compare relevant linguistic
+> alternatives, identify possible weaknesses and explore different
+> ways to improve the result.
 >
-> **Répète ce processus une fois** (une passe de révision bornée — le coût doit
-> rester comparable entre configs).
+> **Repeat this process once** (a bounded revision pass - the cost must
+> remain comparable between configs).
 >
-> Ne te contente pas de corriger les erreurs manifestes : recherche également
-> les possibilités d'amélioration stylistique, idiomatique et sémantique, même
-> lorsque la première traduction est déjà satisfaisante.
+> Do not settle for correcting obvious errors: also seek out
+> possibilities for stylistic, idiomatic and semantic improvement, even
+> when the first translation is already satisfactory.
 >
-> La fidélité au texte source demeure une exigence fondamentale : aucune
-> amélioration stylistique ne doit entraîner de modification injustifiée du sens
-> original, **ni ajout, ni retranchement de contenu**.
+> Fidelity to the source text remains a fundamental requirement: no
+> stylistic improvement must lead to an unjustified change of the original
+> meaning, **nor any addition, nor removal of content**.
 >
-> Effectue un dernier contrôle approfondi avant de fournir le résultat.
+> Perform a final in-depth check before providing the result.
 >
-> **FORMAT DE SORTIE :** fournis uniquement la sortie structurée finale, sans
-> exposer tes réflexions, tes évaluations intermédiaires ni tes versions.
+> **OUTPUT FORMAT:** provide only the final structured output, without
+> exposing your reflections, your intermediate evaluations or your versions.
 
-*(Deux écarts assumés par rapport au texte d'origine : révision bornée à une
-passe — « jusqu'au maximum » rend le coût non borné et non comparable ; et
-l'interdiction explicite d'ajout, qui répond au profil de défauts observé :
-le proxy a documenté des ajouts de contenu induits par l'embellissement.)*
+*(Two deviations assumed from the original text: revision bounded to one
+pass - "up to the maximum" makes the cost unbounded and non-comparable; and
+the explicit prohibition of addition, which responds to the observed defect
+profile: the proxy documented content additions induced by embellishment.)*
 
-### Variante B — Rubric-Guided Generation with Self-Verification
+### Variant B - Rubric-Guided Generation with Self-Verification
 
-> Produis la traduction en respectant les critères indépendants suivants, puis
-> vérifie chacun d'eux dans ton raisonnement avant de rendre le résultat :
-> 1. **Fidélité sémantique** : conserver exactement le sens du texte original.
-> 2. **Exhaustivité** : ne perdre aucune information, nuance ou négation.
-> 3. **Précision terminologique** : employer les termes de la bible et les
->    noms propres conformes aux décisions fournies.
-> 4. **Fluidité** : produire un texte naturel dans la langue cible.
-> 5. **Cohérence** : maintenir les mêmes choix de vocabulaire, de registre et
->    de temporalité d'un segment à l'autre.
+> Produce the translation while respecting the following independent criteria, then
+> verify each of them in your reasoning before delivering the result:
+> 1. **Semantic fidelity**: preserve exactly the meaning of the original text.
+> 2. **Completeness**: lose no information, nuance or negation.
+> 3. **Terminological precision**: use the terms of the bible and the
+>    proper names in accordance with the provided decisions.
+> 4. **Fluency**: produce natural text in the target language.
+> 5. **Consistency**: maintain the same vocabulary, register and
+>    temporality choices from one segment to another.
 >
-> Pour chaque critère, effectue une vérification concrète sur ta traduction,
-> corrige les défauts détectés, puis produis la sortie structurée finale.
+> For each criterion, perform a concrete check on your translation,
+> correct the detected defects, then produce the final structured output.
 
-*(Le JSON « par critère » d'origine est écarté de la sortie : il gonflerait les
-tokens de sortie et casserait le schéma `TranslationOutput`. La décomposition
-agit dans le raisonnement — c'est là que le budget de vérification doit être
-dépensé.)*
+*(The original "per-criterion" JSON is discarded from the output: it would inflate
+the output tokens and break the `TranslationOutput` schema. The decomposition
+acts in the reasoning - that is where the verification budget must be
+spent.)*
 
-### Variante C — combinaison A + B
+### Variant C - combination A + B
 
-> En tenant compte de l'intégralité du contexte fourni, produis la meilleure
-> traduction possible du texte source, en recherchant une qualité littéraire
-> exceptionnelle.
+> Taking into account the entirety of the provided context, produce the best
+> possible translation of the source text, seeking an exceptional
+> literary quality.
 >
-> Dans ton raisonnement : (1) produis une première traduction ; (2) vérifie-la
-> critère par critère — fidélité sémantique, exhaustivité (aucune information,
-> nuance ou négation perdue), précision terminologique (décisions de bible),
-> fluidité, cohérence (vocabulaire, registre, temporalité) ; (3) compare les
-> reformulations pertinentes et corrige les faiblesses détectées ; (4) une passe
-> de révision finale bornée.
+> In your reasoning: (1) produce a first translation; (2) verify it
+> criterion by criterion - semantic fidelity, completeness (no information,
+> nuance or negation lost), terminological precision (bible decisions),
+> fluency, consistency (vocabulary, register, temporality); (3) compare the
+> relevant reformulations and correct the detected weaknesses; (4) a final
+> bounded revision pass.
 >
-> La fidélité au texte source est absolue : aucune amélioration n'ajoute ni ne
-> retranche de contenu, ni ne modifie le sens original.
+> Fidelity to the source text is absolute: no improvement adds or
+> removes content, nor changes the original meaning.
 >
-> **FORMAT DE SORTIE :** fournis uniquement la sortie structurée finale.
+> **OUTPUT FORMAT:** provide only the final structured output.
 
-*(Rédaction proposée — l'opérateur peut la retoucher avant lancement ; dans ce
-cas, re-hacher les fichiers de variant et le rapport porte leurs empreintes.)*
+*(Proposed drafting - the operator may adjust it before launch; in that
+case, re-hash the variant files and the report carries their fingerprints.)*
 
-## 5. Protocole (pré-enregistré avant tout lancement)
+## 5. Protocol (pre-registered before any launch)
 
-1. **Matériaux** : les fichiers de variant sont matérialisés hors de
-   `prompts/v5/` (jamais toucher aux prompts de production en campagne — toute
-   édition re-clé les appels, invariant 6). Emplacement suggéré :
-   `prompts/lab/variant-a.md`, `variant-b.md`, `variant-c.md` (chaque fichier
-   porte `__TRANSLATE_CONSTRAINTS__`).
-2. **Étape 1 — fumée** : 1-2 chapitres aux mauvais résultats pour un signal
-   préliminaire. Proposition (vérifier dans `artifacts/annotations/major/`) :
-   `wwitness --chapters 1` (25 segments du jeu annoté, 8 majeurs publiés) et
-   `wpilot --chapters 2` (7 segments du jeu). 6 configs × 2 fenêtres ≈ rapide.
-   **Biais assumé** : sélectionner les chapitres faibles est un biais — utilisable
-   pour la fumée, jamais pour la décision.
-3. **Étape 2 — protocole apparié** (si la fumée montre du signal) : mêmes
-   segments que le jeu annoté (`artifacts/annotations/zh-fr.*.jsonl`), barre
-   **majeure**. Discipline : régler sur `dev`, vérifier sur `test` **une seule
-   fois** ; un variant qui gagne sur dev et perd sur test est écarté — jamais
-   ré-essayé sous d'autres formes (surapprentissage : le jeu ne fait que
-   100 segments).
-4. **Sortie attendue** : un tableau 6 lignes —
-   `config | majeurs (repair) | refus E.6 | tokens in/out/raisonnement | coût USD (≥6 décimales)` ;
-   comparaison appariée par segment (améliorations/dégradations) comme le fait
-   déjà `translator-ab`.
-5. **Coût** : le stockage est en **pleine précision** (`Float` = double IEEE754 ;
-   `sdk_cost` et la journalisation n'arrondissent pas — pas de migration
-   requise). Les **affichages** sont à 6 décimales (correctif de ce handover :
-   `pilot_report.py` `ROUND(…, 6)`/`:.6f`, webui `toFixed(6)` sur tous les
-   champs de coût). Le rapport de campagne doit afficher **≥ 5 décimales** —
-   6 retenues partout.
+1. **Materials**: the variant files are materialized outside
+   `prompts/v5/` (never touch production prompts during a campaign - any
+   edit re-keys the calls, invariant 6). Suggested location:
+   `prompts/lab/variant-a.md`, `variant-b.md`, `variant-c.md` (each file
+   carries `__TRANSLATE_CONSTRAINTS__`).
+2. **Step 1 - smoke**: 1-2 chapters with poor results for a preliminary signal.
+   Proposal (verify in `artifacts/annotations/major/`):
+   `wwitness --chapters 1` (25 segments of the annotated set, 8 published majors) and
+   `wpilot --chapters 2` (7 segments of the set). 6 configs x 2 windows ~ fast.
+   **Bias assumed**: selecting weak chapters is a bias - usable
+   for the smoke, never for the decision.
+3. **Step 2 - paired protocol** (if the smoke shows a signal): same
+   segments as the annotated set (`artifacts/annotations/zh-fr.*.jsonl`), **major**
+   bar. Discipline: tune on `dev`, verify on `test` **only once**; a variant that
+   wins on dev and loses on test is discarded - never re-tried in other forms
+   (overfitting: the set is only 100 segments).
+4. **Expected output**: a 6-row table -
+   `config | majors (repair) | E.6 refusals | tokens in/out/reasoning | USD cost (>= 6 decimals)`;
+   paired comparison by segment (improvements/degradations) as
+   `translator-ab` already does.
+5. **Cost**: storage is in **full precision** (`Float` = IEEE754 double;
+   `sdk_cost` and logging do not round - no migration
+   required). **Displays** are at 6 decimals (fix of this handover:
+   `pilot_report.py` `ROUND(..., 6)`/`:.6f`, webui `toFixed(6)` on all
+   cost fields). The campaign report must display **>= 5 decimals** -
+   6 retained everywhere.
 
-## 6. Instrumentation à construire (petite)
+## 6. Instrumentation to build (small)
 
-Le banc existant couvre 90 % du besoin : `evaluation/translator_ab.py` +
-CLI `translator-ab` traduit les segments du jeu avec un candidat (le candidat
-**est** le rôle `translator` du gateway — D-M17, le routage est par rôle),
-les fait étiqueter par le proxy (`fill_candidates_proxy`, clé = empreinte du
-texte candidat, rejeu gratuit) et compare par segment. Extensions requises :
+The existing bench covers 90 % of the need: `evaluation/translator_ab.py` +
+CLI `translator-ab` translates the segments of the set with a candidate (the candidate
+**is** the `translator` role of the gateway - D-M17, routing is by role),
+has them labeled by the proxy (`fill_candidates_proxy`, key = fingerprint of the
+candidate text, free replay) and compares by segment. Required extensions:
 
-1. `--prompt <fichier>` : charger le variant (avec expansion du jeton
-   `__TRANSLATE_CONSTRAINTS__`, cf. `translator.expand_constraints`) au lieu de
+1. `--prompt <file>`: load the variant (with expansion of the
+   `__TRANSLATE_CONSTRAINTS__` token, cf. `translator.expand_constraints`) instead of
    `prompts/{version}/translate.md`.
-2. `--thinking / --no-thinking` : bascule le `thinking` du `RoleConfig` candidat
-   (le spec change → les clés d'idempotence sont distinctes par config ✓).
-3. `--label <tag>` : `run_id = ab-<tag>` pour **attribuer le coût par config**
-   (les appels se mélangent sinon) ; le rapport agrège
-   `input_tokens/output_tokens/reasoning_tokens/cost_usd` depuis `llm_calls`
-   par `run_id`.
-4. Champs de coût du rapport : floats pleine précision, affichage ≥ 6 décimales.
+2. `--thinking / --no-thinking`: toggles the `thinking` of the candidate
+   `RoleConfig` (the spec changes -> the idempotency keys are distinct per config, confirmed).
+3. `--label <tag>`: `run_id = ab-<tag>` to **attribute cost per config**
+   (otherwise calls mix together); the report aggregates
+   `input_tokens/output_tokens/reasoning_tokens/cost_usd` from `llm_calls`
+   by `run_id`.
+4. Report cost fields: full-precision floats, display >= 6 decimals.
 
-Étiquetage : `fill_candidates_proxy` (grille E.6) suffit — les **majeurs** se
-lisent dans la classe `repair` (la barre majeure = `repair` vs `accepted`) ;
-pas besoin de `--rule major` pour cette campagne.
+Labeling: `fill_candidates_proxy` (E.6 grid) is enough - the **majors** are
+read in the `repair` class (the major bar = `repair` vs `accepted`);
+no need for `--rule major` for this campaign.
 
-## 7. Pièges connus (vécus le 30/10)
+## 7. Known pitfalls (experienced on 30/10)
 
-- **Re-clé** : la version ET l'empreinte de contenu du prompt entrent dans les
-  clés ; un `thinking` basculé aussi. Les appels des 6 configs sont donc
-  isolés naturellement — mais **aucune édition de `prompts/v5/`** en cours de
-  campagne.
-- **Routage par rôle** (D-M17) : `translate_window` appelle
-  `gateway.complete(role="translator")` — le candidat doit être le rôle du
-  gateway, jamais un swap silencieux (déjà câblé dans `translator-ab`).
-- **Sortie structurée** : ne jamais demander du texte libre en sortie ; les
-  modèles renvoient parfois les IDs entre crochets (`[id]`) — toléré par
-  `normalize_segment_id` (commit `e9a860e`, aussi dans `repair_window`).
-  Variante observée `[id|type]` (non tolérée) : absorbée par le retry
-  d'alignement, à surveiller.
-- **SQLite** : un writer non committé bloque les autres (« database is
-  locked ») — `translator_ab` commit entre traduction et étiquetage ;
-  ne pas lancer deux écritures concurrentes sur `pilot.db`.
-- **Runs longs** : en arrière-plan, jamais de timeout court (gemini ~3 min/
-  fenêtre, mimo ~10-660 s) ; `llm_timeout_s=1800` par appel ; les appels
-  interrompus journalisent `canceled` et se rejouent.
-- **Proxy** : les étiquettes sont **machine** (`anthropic/claude-sonnet-5.5`,
-  décision E.6 mécanique dans `human_decision`) ; les appels déjà faits
-  rejouent du cache (clé = segment + ligne publiée + modèle + empreinte) —
-  re-labelliser un même texte est gratuit.
-- **Ne pas juger sur le refus E.6 brut** : il sature (90 %+) ; l'axe est le
-  majeur (`repair`). Le tableau comparatif doit séparer les deux.
+- **Re-key**: both the version AND the content fingerprint of the prompt enter the
+  keys; a toggled `thinking` too. The calls of the 6 configs are therefore
+  naturally isolated - but **no edition of `prompts/v5/`** during the
+  campaign.
+- **Routing by role** (D-M17): `translate_window` calls
+  `gateway.complete(role="translator")` - the candidate must be the gateway
+  role, never a silent swap (already wired in `translator-ab`).
+- **Structured output**: never request free text as output; the
+  models sometimes return the IDs in brackets (`[id]`) - tolerated by
+  `normalize_segment_id` (commit `e9a860e`, also in `repair_window`).
+  Observed variant `[id|type]` (not tolerated): absorbed by the alignment
+  retry, to be watched.
+- **SQLite**: an uncommitted writer blocks the others ("database is
+  locked") - `translator_ab` commits between translation and labeling;
+  do not launch two concurrent writes on `pilot.db`.
+- **Long runs**: in the background, never a short timeout (gemini ~3 min/
+  window, mimo ~10-660 s); `llm_timeout_s=1800` per call; interrupted calls
+  log `canceled` and are replayed.
+- **Proxy**: the labels are **machine** (`anthropic/claude-sonnet-5.5`,
+  mechanical E.6 decision in `human_decision`); already-made calls
+  replay from cache (key = segment + published line + model + fingerprint) -
+  relabeling the same text is free.
+- **Do not judge on the raw E.6 refusal**: it saturates (90 %+); the axis is the
+  major (`repair`). The comparative table must separate the two.
 
-## 8. Commandes
+## 8. Commands
 
 ```powershell
 uv sync
@@ -244,11 +242,11 @@ uv run translate-factory translator-ab wwitness xiaomi/mimo-v2.6-pro `
 #   WHERE run_id = 'ab-A-on' GROUP BY role;
 ```
 
-## 9. En une phrase
+## 9. In one sentence
 
-Campagne de 6 configs de prompt (A/B/C × thinking on/off) sur
-`xiaomi/mimo-v2.6-pro`, mesurées à la barre majeure par le banc apparié existant
-(extensions `--prompt/--thinking/--label` + coût par `run_id` à 6 décimales),
-fumée sur 2 chapitres faibles puis protocole dev/test — victoire = moins de
-majeurs sans coût en hausse, tout est rejouable au cache, aucun commit sans aval
-opérateur.
+Campaign of 6 prompt configs (A/B/C x thinking on/off) on
+`xiaomi/mimo-v2.6-pro`, measured on the major bar by the existing paired bench
+(extensions `--prompt/--thinking/--label` + cost per `run_id` at 6 decimals),
+smoke on 2 weak chapters then dev/test protocol - victory = fewer
+majors without increased cost, everything is replayable from cache, no commit without
+operator approval.
