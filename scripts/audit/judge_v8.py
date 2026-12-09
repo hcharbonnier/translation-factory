@@ -95,8 +95,11 @@ DEFAULT_PROTOCOL = Path("docs/preregistration-judge-confidence-v8.md")
 DEFAULT_REPAIR_PROTOCOL = Path("docs/preregistration-judge-v8.1-payload-repair.md")
 
 REPAIR_UNIT = "judge-v8.1-repair"
-SOURCE_WINDOW_HEADER = "== FENÊTRE SOURCE (à traduire) =="
-CANDIDATE_WINDOW_HEADER = "== TRADUCTION CANDIDATE =="
+SOURCE_WINDOW_HEADER = "== SOURCE WINDOW (to translate) =="
+CANDIDATE_WINDOW_HEADER = "== CANDIDATE TRANSLATION =="
+SOURCE_WINDOW_HEADERS = (SOURCE_WINDOW_HEADER, "== FENÊTRE SOURCE (à traduire) ==")
+CANDIDATE_WINDOW_HEADERS = (CANDIDATE_WINDOW_HEADER, "== TRADUCTION CANDIDATE ==")
+CASES_HEADERS = ("== CASES TO EVALUATE ==", "== CAS À ÉVALUER ==")
 SOURCE_ID_RE = re.compile(r"^\[(S\d+)(?:\|[^\]]*)?\]")
 
 #: Protocol section 4.5, plus the frozen v7 prompt (section 3) and the frozen
@@ -777,7 +780,8 @@ def transform_pass_messages(
     if pass_index >= len(seeds):
         raise JudgeV8Error("pass beyond distinct seeds")
     base_seed = seeds[0]
-    marker = "(passe 1/1)"
+    legacy_marker = "(passe 1/1)"
+    english_marker = "(pass 1/1)"
     out: list[dict[str, str]] = []
     changed = False
     for message in messages:
@@ -786,10 +790,16 @@ def transform_pass_messages(
             content = item["content"]
             if content.count(base_seed) != 1:
                 raise JudgeV8Error("pass seed absent or ambiguous")
-            if content.count(marker) != 1:
+            if content.count(legacy_marker) == 1:
+                marker = legacy_marker
+                replacement = f"(passe {pass_index + 1}/{passes})"
+            elif content.count(english_marker) == 1:
+                marker = english_marker
+                replacement = f"(pass {pass_index + 1}/{passes})"
+            else:
                 raise JudgeV8Error("pass marker absent or ambiguous")
             content = content.replace(base_seed, str(seeds[pass_index]), 1)
-            content = content.replace(marker, f"(passe {pass_index + 1}/{passes})", 1)
+            content = content.replace(marker, replacement, 1)
             item["content"] = content
             changed = True
         out.append(item)
@@ -2052,12 +2062,13 @@ def projected_call_cost(payload: Mapping[str, Any]) -> float:
 
 
 _PROTOCOL_CAP_LINE_RE = re.compile(
-    r"^\s*[-*]?\s*plafond(?P<label>[^\n:]*):\s*\*\*\s*(?:environ\s*)?"
+    r"^\s*[-*]?\s*(?P<label>[^\n:]*):\s*\*\*\s*(?:environ\s*|about\s*)?"
     r"(?P<amount>[0-9]+(?:[.,][0-9]+)?)\s*USD\s*\*\*",
     re.IGNORECASE | re.MULTILINE,
 )
 _PROTOCOL_STOP_RE = re.compile(
-    r"arr[e\u00ea]t\s+[a\u00e0]\s+\*\*\s*(?P<percent>[0-9]+(?:[.,][0-9]+)?)\s*%"
+    r"(?:arr[e\u00ea]t\s+[a\u00e0]|stop\s+at)\s+\*\*\s*"
+    r"(?P<percent>[0-9]+(?:[.,][0-9]+)?)\s*%"
     r"(?:\s*=\s*(?P<amount>[0-9]+(?:[.,][0-9]+)?)\s*USD)?",
     re.IGNORECASE,
 )
@@ -2113,11 +2124,13 @@ def parse_protocol_budget(path: Path | None) -> Budget | None:
 
     The preregistration is the source of truth for the cap: the harness must
     never enforce a budget that the protocol did not freeze. The parser
-    recognises the v8 ("Plafond de la phase juge : **25 USD**") and v8.1
-    ("Plafond dur : **5 USD**. Arret a **80 % = 4 USD**") wordings, tolerates
-    accented or unaccented "arret a", and refuses ambiguous judge caps. If a
-    document contains both the v8 phase cap and a tighter v8.1 hard cap, the
-    tighter cap wins.
+    recognises both the legacy French wordings (v8
+    "Plafond de la phase juge : **25 USD**", v8.1
+    "Plafond dur : **5 USD**. Arret a **80 % = 4 USD**") and their English
+    translations ("Judge phase cap: **25 USD**", "Hard cap: **5 USD**.
+    Stop at **80 % = 4 USD**"), tolerates accented or unaccented "arret a",
+    and refuses ambiguous judge caps. If a document contains both the v8 phase
+    cap and a tighter v8.1 hard cap, the tighter cap wins.
     """
     if path is None or not path.exists():
         return None
@@ -2127,14 +2140,18 @@ def parse_protocol_budget(path: Path | None) -> Budget | None:
     other_caps: list[float] = []
     for match in _PROTOCOL_CAP_LINE_RE.finditer(text):
         label = _fold_label(match.group("label"))
+        if "plafond" not in label and not re.search(r"\bcap\b", label):
+            continue
         amount = float(match.group("amount").replace(",", "."))
-        if "second" in label or "annotateur" in label:
+        if "second" in label or "annotateur" in label or "annotator" in label:
             continue
-        if "total" in label and "juge" not in label and "phase" not in label:
+        if "total" in label and not any(
+            word in label for word in ("juge", "judge", "phase")
+        ):
             continue
-        if "juge" in label or "phase" in label:
+        if "juge" in label or "judge" in label or "phase" in label:
             judge_caps.append(amount)
-        elif "dur" in label:
+        elif "dur" in label or "hard" in label:
             hard_caps.append(amount)
         else:
             other_caps.append(amount)
@@ -2680,8 +2697,9 @@ def _split_content(content: str, left_ids: list[str], right_ids: list[str]) -> t
     ``[id|type]`` source lines and ``[id]`` candidate lines. Panel payloads
     evaluate a single segment, so they are never split.
     """
-    if "== CAS À ÉVALUER ==" in content:
-        marker = "== CAS À ÉVALUER =="
+    cases_marker = next((marker for marker in CASES_HEADERS if marker in content), None)
+    if cases_marker is not None:
+        marker = cases_marker
         head, body = content.split(marker, 1)
         lines = body.split("\n")
         first = next(
@@ -2719,9 +2737,11 @@ def _split_content(content: str, left_ids: list[str], right_ids: list[str]) -> t
 
         return rebuild(left_ids), rebuild(right_ids)
 
-    if "== FENÊTRE SOURCE" in content and "== TRADUCTION CANDIDATE ==" in content:
-        source_marker = "== FENÊTRE SOURCE"
-        candidate_marker = "== TRADUCTION CANDIDATE =="
+    source_marker = next((marker for marker in SOURCE_WINDOW_HEADERS if marker in content), None)
+    candidate_marker = next(
+        (marker for marker in CANDIDATE_WINDOW_HEADERS if marker in content), None
+    )
+    if source_marker is not None and candidate_marker is not None:
         before, rest = content.split(source_marker, 1)
         source_body, after_source = rest.split(candidate_marker, 1)
         source_lines = source_body.split("\n")
@@ -3495,10 +3515,12 @@ def window_ids(content: str) -> tuple[list[str], list[str]]:
     """Return (source ids, candidate ids) rendered in a v7/v8 payload window."""
     lines = content.split("\n")
     source_index = next(
-        (index for index, line in enumerate(lines) if SOURCE_WINDOW_HEADER in line), None
+        (index for index, line in enumerate(lines) if any(h in line for h in SOURCE_WINDOW_HEADERS)),
+        None,
     )
     candidate_index = next(
-        (index for index, line in enumerate(lines) if CANDIDATE_WINDOW_HEADER in line), None
+        (index for index, line in enumerate(lines) if any(h in line for h in CANDIDATE_WINDOW_HEADERS)),
+        None,
     )
     if source_index is None or candidate_index is None or candidate_index <= source_index:
         raise JudgeV8Error("payload window headers not found")
@@ -3534,10 +3556,12 @@ def insert_missing_source_lines(
         return content
     lines = content.split("\n")
     source_index = next(
-        (index for index, line in enumerate(lines) if SOURCE_WINDOW_HEADER in line), None
+        (index for index, line in enumerate(lines) if any(h in line for h in SOURCE_WINDOW_HEADERS)),
+        None,
     )
     candidate_index = next(
-        (index for index, line in enumerate(lines) if CANDIDATE_WINDOW_HEADER in line), None
+        (index for index, line in enumerate(lines) if any(h in line for h in CANDIDATE_WINDOW_HEADERS)),
+        None,
     )
     if source_index is None or candidate_index is None or candidate_index <= source_index:
         raise JudgeV8Error("payload window headers not found")
