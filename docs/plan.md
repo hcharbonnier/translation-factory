@@ -1003,7 +1003,6 @@ never translated (E-4 [x]).
   `summary.md`, `cases.csv`, `inputs.json`); script
   `scripts/audit/opus_reference_metrics.py`; tests
   `tests/unit/test_opus_reference_metrics.py`.
-
 - **D-J24 amendment (extension to N = 100, 04/12/2026)**: the initial recalculation
   on 60 cases gave judge major kappa **0,302** / ECE **0,281**; the Opus gold
   extended to **100 cases** gives judge kappa **0,115** [CI -0,078, 0,424] / ECE
