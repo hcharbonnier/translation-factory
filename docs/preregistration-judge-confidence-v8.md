@@ -164,7 +164,7 @@ output field per segment. The experimental output is:
 
 ```
 {
-  "issues": [ ... identique a v7 ... ],
+  "issues": [ ... identical to v7 ... ],
   "confidence": 0.0,
   "segment_acceptance": [
     {"segment_id": "S0001", "accept_probability": 0.0}
@@ -555,9 +555,9 @@ The guard is evaluated separately on the **3/3 analysis population** of the test
 that of the challenge. The three conditions are:
 
 ```
-kappa majeur >= 0,30
-ET ECE acceptance <= 0,10
-ET BSS > 0
+major kappa >= 0,30
+AND ECE acceptance <= 0,10
+AND BSS > 0
 ```
 
 The reference interval rule of the BSS is defined here; sections 1.4

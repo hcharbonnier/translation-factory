@@ -150,7 +150,7 @@ Feasible, with three reinforcements from the review of 24/10:
 | **D-M13** | Dev/test mode (override with a single model for all roles) is **kept but becomes an admin setting** (`app_settings.dev_override_model`), with a "dev/test mode" banner | do not break the dev/test loop; the override leaves `.env` (D-M23) |
 | **D-M14** | The admin space has **three cascading screens**: Backends -> Models -> Roles; each screen depends only on the previous one | the "Roles" page only chooses among already validated objects |
 | **D-M15** | A **guide card per role** describes the expected qualities (structured output reliability, reasoning, long context, cost) and the typical thinking; it is information, not a filter (appendix 2) | the admin chooses knowingly; **proposed** content (appendix 2, SOTA recommendations), revisable by the operator |
-| **D-M16** | A model's thinking profile takes the `reasoning_options` form (`{"type":"effort","values":[…]}`, `{"type":"toggle"}`, `{"type":"budget_tokens"}`) ; `RoleConfig` gains `reasoning_budget: int\|None` | covers effort / toggle / budget without homegrown vocabulary; accepted values = those the provider publishes |
+| **D-M16** | A model's thinking profile takes the `reasoning_options` form (`{"type":"effort","values":[...]}`, `{"type":"toggle"}`, `{"type":"budget_tokens"}`) ; `RoleConfig` gains `reasoning_budget: int\|None` | covers effort / toggle / budget without homegrown vocabulary; accepted values = those the provider publishes |
 | **D-M17** | **The fallback model (`fallback`) is removed** (appendix 1): we want certainty about the model used; a failure remains a failure | retries (native to the SDK) but **never** a model switch; provenance always says exactly which model produced what |
 | **D-M18** | **No model version pinning**: a new version = a different model (new provider id) = different `spec` = correct invalidation | no version mechanism to manage; the existing semantics suffice |
 | **D-M19** | Backend renaming **allowed** (the stable id carries the `spec`); deleting a model = **allowed with a warning**, the assignments of the roles concerned are **removed with it** (revision of 26/10: `unassigned_roles` response, log - the role becomes "to assign" again); deleting a backend = refused (409) **as long as added models are registered on it** (catalog candidates leave with it, listing cache) and orphan assignments leave too; the configuration history is **viewable, without restore** | no restore: the database is the current truth, the history serves auditing; never a phantom assignment pointing to nothing |
@@ -174,21 +174,21 @@ Feasible, with three reinforcements from the review of 24/10:
 
 ```python
 class LlmBackend(Base):
-    """Un backend LLM (provider + adresse + secret)."""
+    """An LLM backend (provider + address + secret)."""
 
     __tablename__ = "llm_backends"
 
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)   # "bk_" + 12 hex — id stable, dans le `spec`
-    name: Mapped[str] = mapped_column(String(120), unique=True)     # affiché, renommable (D-M19)
-    provider: Mapped[str] = mapped_column(String(64))               # clé registre LiteLLM (ex. "openrouter", "openai", "ollama")
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)   # "bk_" + 12 hex - stable id, in the `spec`
+    name: Mapped[str] = mapped_column(String(120), unique=True)     # displayed, renameable (D-M19)
+    provider: Mapped[str] = mapped_column(String(64))               # LiteLLM registry key (e.g. "openrouter", "openai", "ollama")
     base_url: Mapped[str] = mapped_column(String(512))
     protocol: Mapped[str] = mapped_column(String(32))               # openai_chat | openai_responses
     api_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
-    key_hint: Mapped[str | None] = mapped_column(String(8), nullable=True)      # "…abcd"
+    key_hint: Mapped[str | None] = mapped_column(String(8), nullable=True)      # "...abcd"
     key_cipher_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    extra_headers: Mapped[dict[str, Any] | None] = mapped_column(JsonType)   # clé/valeur, saisies par l'admin (cas spécifiques, modèles locaux — D-M21)
+    extra_headers: Mapped[dict[str, Any] | None] = mapped_column(JsonType)   # key/value, entered by the admin (specific cases, local models - D-M21)
     timeout_s: Mapped[float] = mapped_column(Float, default=600.0)
-    max_concurrency: Mapped[int] = mapped_column(Integer, default=0)  # 0 = illimité
+    max_concurrency: Mapped[int] = mapped_column(Integer, default=0)  # 0 = unlimited
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -196,22 +196,22 @@ class LlmBackend(Base):
 
 
 class LlmModel(Base):
-    """Modèle enregistré sur un backend (choisi et configuré par l'admin)."""
+    """Model registered on a backend (chosen and configured by the admin)."""
 
     __tablename__ = "llm_models"
     __table_args__ = (UniqueConstraint("backend_id", "model_name", name="uq_llm_models_backend_model"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     backend_id: Mapped[str] = mapped_column(ForeignKey("llm_backends.id", ondelete="CASCADE"), index=True)
-    model_name: Mapped[str] = mapped_column(String(256))     # id fournisseur (litellm "model")
+    model_name: Mapped[str] = mapped_column(String(256))     # provider id (litellm "model")
     source: Mapped[str] = mapped_column(String(16))          # provider | manual | catalog
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # Pas de colonne de prix (D-M22) : coût = carte du SDK (`model_cost`),
-    # affiché en info ; hors carte / local = 0 $.
+    # No price column (D-M22): cost = SDK map (`model_cost`),
+    # shown as info; off-map / local = $0.
     supports_structured_output: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    # Profil de thinking (D-M16), forme `reasoning_options` :
+    # Thinking profile (D-M16), `reasoning_options` form:
     reasoning_options: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
-    # Choix de l'admin (D-M7) — le mode de thinking actif pour ce modèle :
+    # Admin's choice (D-M7) - the active thinking mode for this model:
     thinking: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
     reasoning_budget: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -220,7 +220,7 @@ class LlmModel(Base):
 
 
 class LlmRole(Base):
-    """Affectation d'un modèle à un rôle."""
+    """Assignment of a model to a role."""
 
     __tablename__ = "llm_roles"
 
@@ -228,30 +228,30 @@ class LlmRole(Base):
     backend_id: Mapped[str] = mapped_column(ForeignKey("llm_backends.id"), index=True)
     model: Mapped[str] = mapped_column(String(256))
     max_token: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    effort_ladder: Mapped[list[str] | None] = mapped_column(JsonType)   # escalade (§7)
+    effort_ladder: Mapped[list[str] | None] = mapped_column(JsonType)   # escalation (section 7)
     output_mode: Mapped[str] = mapped_column(String(16), default="tool_call")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class AppSetting(Base):
-    """Settings d'application (ex-`.env`, D-M23)."""
+    """Application settings (former `.env`, D-M23)."""
 
     __tablename__ = "app_settings"
 
-    key: Mapped[str] = mapped_column(String(64), primary_key=True)   # ex. "budget_usd", "judge_passes"
-    value: Mapped[Any] = mapped_column(JsonType)                     # typé selon `SETTING_SCHEMAS` (§6.3, D-M26)
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)   # e.g. "budget_usd", "judge_passes"
+    value: Mapped[Any] = mapped_column(JsonType)                     # typed according to `SETTING_SCHEMAS` (section 6.3, D-M26)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class LlmConfigVersion(Base):
-    """Journal de configuration : audit + épinglage de run (D-M12). Pas de restore (D-M19)."""
+    """Configuration log: audit + run pinning (D-M12). No restore (D-M19)."""
 
     __tablename__ = "llm_config_versions"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     version: Mapped[int] = mapped_column(Integer, unique=True, index=True)
-    snapshot: Mapped[dict[str, Any]] = mapped_column(JsonType)   # config effective (sans secret)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JsonType)   # effective config (without secret)
     changed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -277,7 +277,7 @@ request. The role nonetheless remains the resolution key (`role -> model`).
 New module `src/factory/llm/config_store.py`:
 
 ```python
-async def load_models_config(session) -> ModelsConfig          # rôles depuis la base
+async def load_models_config(session) -> ModelsConfig          # roles from the database
 async def save_role(session, role, payload, user_id) -> ModelsConfig
 async def effective_models(session) -> ModelsConfig
 ```
