@@ -2405,7 +2405,7 @@ no longer carry open work (remaining items appear here and in the CHECKLIST).
 | Document | Scope |
 |---|---|
 | `docs/architecture.md` | architecture and decisions D1-D14 (sections 8.2/8.3 updated 27/10: MQM score, per-segment verdict, confirmation, generics) |
-| `docs/implementation-plan.md` | repository structure (partially obsolete: `models.yaml`, `httpx` gateway) |
+| `docs/implementation-plan.md` | repository structure (updated on 09/12/2026; LLM configuration in database) |
 | `docs/plan-migration-litellm.md` | LLM layer: decisions D-M1...D-M30, appendix 2 (guide cards) - **authoritative** for the LLM layer |
 | `docs/plan-ingestion-txt.md` | multilingual TXT ingestion |
 | `docs/plan-webui.md`, `docs/rapport-ui.md` | control web UI; `rapport-ui` is authoritative for the screen structure |
@@ -2707,8 +2707,8 @@ serves from cache and is not re-billed).*
 **E.1 Environment** (do not reuse `factory.db`: schema prior to LiteLLM, without `llm_*` tables;
 the old local configuration `models.yaml.local` is no longer read by anything). **Done on 27/10**:
 ```
-$env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"     # base de pilote (ignorée par git)
-uv run python scripts/pilot_setup.py       # backend OpenRouter (clé du .env chiffrée), modèles, rôles, réglages
+$env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"     # pilot database (git-ignored)
+uv run python scripts/pilot_setup.py       # OpenRouter backend (encrypted .env key), models, roles, settings
 ```
 `pilot_setup.py` (idempotent, without generation call) refuses any database whose URL does not contain
 `pilot`, registers the models with their published metadata, assigns the 10 roles, sets the settings
@@ -2791,7 +2791,7 @@ bible to the first N. **For B and C, always pre-pass the whole work** before a p
 ```
 uv run translate-factory prepass wpilot-en --concurrency 4
 uv run translate-factory bench wpilot-en --sample-size 5 --probe-size 0
-uv run translate-factory ingest "artifacts/export/<epub français de wpilot>" --work-id wpilot-fr --source-lang fr --target-lang en
+uv run translate-factory ingest "artifacts/export/<french epub of wpilot>" --work-id wpilot-fr --source-lang fr --target-lang en
 uv run translate-factory prepass wpilot-fr --concurrency 4
 uv run translate-factory bench wpilot-fr --sample-size 3 --probe-size 0
 ```
