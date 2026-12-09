@@ -433,7 +433,7 @@ def build_style_messages(
             + (f" ({sample.next_name})" if sample.next_name else ""),
             _excerpt_block(sample.next),
             "",
-            f"Compare ces extraits traduits en {profile.name} et rends ton verdict.",
+            f"Compare these excerpts translated into {profile.name} and give your verdict.",
         ]
     )
     return [

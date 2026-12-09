@@ -726,17 +726,17 @@ def _form_extracted_context(
         for rel in extraction.relations:
             if rel.subject in surfaces or rel.object in surfaces:
                 lines.append(
-                    f"relation ch.{chapter_index} : {rel.subject} — {rel.relation} → "
+                    f"relation ch.{chapter_index}: {rel.subject} -- {rel.relation} -> "
                     f"{rel.object} ({rel.evidence})"
                 )
         for fact in extraction.facts:
             if fact.entity in surfaces:
                 suffix = ""
                 if fact.statut:
-                    suffix += f" [statut : {fact.statut}]"
+                    suffix += f" [status: {fact.statut}]"
                 if fact.camp:
-                    suffix += f" [camp : {fact.camp}]"
-                lines.append(f"fait ch.{chapter_index} : {fact.fact}{suffix}")
+                    suffix += f" [camp: {fact.camp}]"
+                lines.append(f"fact ch.{chapter_index}: {fact.fact}{suffix}")
         if len(lines) >= limit:
             break
     return lines[:limit]
@@ -762,8 +762,8 @@ def _alias_messages(
         chapters = sorted({m.chapter for m in group})
         surfaces = sorted({m.form for m in group})
         return (
-            f"formes {surfaces}, types {types}, "
-            f"{len(chapters)} chapitre(s) {chapters[:12]}"
+            f"forms {surfaces}, types {types}, "
+            f"{len(chapters)} chapter(s) {chapters[:12]}"
         )
 
     def side_context(key: str) -> str:
@@ -771,18 +771,18 @@ def _alias_messages(
         excerpts: list[str] = []
         for surface in surfaces[:2]:
             excerpts.extend(_form_excerpts(work, surface, cache=excerpt_cache))
-        rendered = " | ".join(excerpts) if excerpts else "(aucun)"
-        lines = [f"extraits : {rendered}"]
+        rendered = " | ".join(excerpts) if excerpts else "(none)"
+        lines = [f"excerpts: {rendered}"]
         extracted = _form_extracted_context(extractions, set(surfaces))
         if extracted:
-            lines.append("contexte extrait : " + " ; ".join(extracted))
+            lines.append("extracted context: " + " ; ".join(extracted))
         return "\n".join(lines)
 
     pairs_text = "\n\n".join(
-        f"Paire {index + 1} —\n"
-        f"Forme courte : {describe(short)}\n{side_context(short)}\n"
-        f"Forme longue : {describe(long)}\n{side_context(long)}\n"
-        f"→ même entité ?"
+        f"Pair {index + 1} --\n"
+        f"Short form: {describe(short)}\n{side_context(short)}\n"
+        f"Long form: {describe(long)}\n{side_context(long)}\n"
+        f"-> same entity?"
         for index, (short, long) in enumerate(batch)
     )
     verdicts_text = "\n".join(
@@ -793,13 +793,13 @@ def _alias_messages(
         {
             "role": "system",
             "content": (
-                "Tu résous des variantes de noms d'entités dans une œuvre narrative, "
-                "quelle que soit la langue. Deux formes extraites peuvent désigner la "
-                "même entité (surnom, forme abrégée, variante) ou deux entités "
-                "distinctes (homonymes). Pour chaque paire, décide si les deux formes "
-                "désignent la même entité, en t'appuyant sur les extraits et le "
-                "contexte fournis. Réponds avec un verdict pour **chaque** paire, "
-                "identifiée par ses formes exactes (short/long) :"
+                "You resolve entity name variants in a narrative work, "
+                "whatever the language. Two extracted forms may designate the "
+                "same entity (nickname, abbreviated form, variant) or two "
+                "distinct entities (homonyms). For each pair, decide whether the two forms "
+                "designate the same entity, relying on the provided excerpts and "
+                "context. Answer with a verdict for **each** pair, "
+                "identified by its exact forms (short/long):"
                 f"\n{verdicts_text}"
             ),
         },
@@ -1126,19 +1126,19 @@ async def _validate_split(
     context = _form_extracted_context(extractions, set(surfaces))
     content = (
         f"Form: {surfaces}. Observed disambiguators: {disambiguators}.\n"
-        f"Extraits : {' | '.join(excerpts) if excerpts else '(aucun)'}\n"
-        f"Contexte extrait : {' ; '.join(context) if context else '(aucun)'}\n"
-        "Ces désambiguïsants désignent-ils deux entités distinctes (homonymes) ? "
-        "Réponds split=true pour deux entités distinctes, split=false pour une seule."
+        f"Excerpts: {' | '.join(excerpts) if excerpts else '(none)'}\n"
+        f"Extracted context: {' ; '.join(context) if context else '(none)'}\n"
+        "Do these disambiguators designate two distinct entities (homonyms)? "
+        "Answer split=true for two distinct entities, split=false for a single one."
     )
     messages = [
         {
             "role": "system",
             "content": (
-                "Tu résous une ambiguïté d'entité dans une œuvre narrative : une même "
-                "surface forme avec plusieurs désambiguïsants (« le mendiant » / "
-                "« l'empereur ») peut désigner un homonyme (deux entités) ou une seule "
-                "entité décrite de deux façons."
+                "You resolve an entity ambiguity in a narrative work: the same "
+                "surface form with several disambiguators (\"the beggar\" / "
+                "\"the emperor\") may designate a homonym (two entities) or a single "
+                "entity described in two ways."
             ),
         },
         {"role": "user", "content": content},
@@ -1236,18 +1236,18 @@ async def _validate_type(
         {
             "role": "system",
             "content": (
-                "Tu résous une entité ambiguë d'une œuvre narrative. Une même surface "
-                "(variantes orthographiques) apparaît avec plusieurs types. Décide "
-                "d'abord s'il s'agit de la même entité ; si oui, choisis le type le "
-                "plus probable."
+                "You resolve an ambiguous entity of a narrative work. The same surface "
+                "(spelling variants) appears with several types. First decide "
+                "whether it is the same entity; if so, choose the most "
+                "probable type."
             ),
         },
         {
             "role": "user",
             "content": (
-                f"Formes : {surfaces}. Types observés : {types}.\n"
-                f"Extraits : {' | '.join(excerpts) if excerpts else '(aucun)'}\n"
-                f"Contexte extrait : {' ; '.join(context) if context else '(aucun)'}"
+                f"Forms: {surfaces}. Observed types: {types}.\n"
+                f"Excerpts: {' | '.join(excerpts) if excerpts else '(none)'}\n"
+                f"Extracted context: {' ; '.join(context) if context else '(none)'}"
             ),
         },
     ]
@@ -1727,22 +1727,22 @@ def _fact_fold_messages(
         {
             "role": "system",
             "content": (
-                "Tu entretiens une fiche de personnage d'une œuvre narrative : une "
-                "liste de faits datés. Tu condenses les faits anciens en un nombre "
-                "borné de faits fidèles (same language as the facts), et tu repères "
-                "les contradictions : quand deux faits se contredisent, seul le vrai "
-                "survit (`replacement`), l'autre est remplacé (`superseded`)."
+                "You maintain a character sheet of a narrative work: a "
+                "list of dated facts. You condense the old facts into a bounded "
+                "number of faithful facts (same language as the facts), and you identify "
+                "contradictions: when two facts contradict each other, only the true one "
+                "survives (`replacement`), the other is replaced (`superseded`)."
             ),
         },
         {
             "role": "user",
             "content": (
-                f"Faits (chapitre) :\n{listed}\n\n"
-                f"Condense en au plus {fact_limit} faits (`condensed`), couvrant "
-                "l'information de la liste ; pour chaque condensé, "
-                "`revealed_at_chapter` = le plus grand chapitre des faits qu'il "
-                "condense. Liste `superseded` : les contradictions (le texte de "
-                "`replacement` doit être un fait de la liste ou de `condensed`)."
+                f"Facts (chapter):\n{listed}\n\n"
+                f"Condense into at most {fact_limit} facts (`condensed`), covering "
+                "the information of the list; for each condensed fact, "
+                "`revealed_at_chapter` = the highest chapter of the facts it "
+                "condenses. List `superseded`: the contradictions (the text of "
+                "`replacement` must be a fact of the list or of `condensed`)."
             ),
         },
     ]

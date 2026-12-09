@@ -714,10 +714,10 @@ async def sweep_chapter(
     plan = CallPlan(role="extractor", messages=messages, key=key)
     repair_messages = [dict(message) for message in messages]
     repair_messages[-1]["content"] += (
-        "\n\nTa réponse précédente était inutilisable (JSON absent ou mal formé). "
-        "Réponds UNIQUEMENT avec le JSON du schéma demandé, sans commentaire. "
-        "Les champs d'énumération prennent leurs valeurs exactement comme elles "
-        "figurent dans le schéma (en anglais) — ne les traduis jamais."
+        "\n\nYour previous answer was unusable (missing or malformed JSON). "
+        "Answer ONLY with the JSON of the requested schema, without commentary. "
+        "Enumeration fields take their values exactly as they "
+        "appear in the schema (in English) -- never translate them."
     )
     repair = CallPlan(
         role="extractor",

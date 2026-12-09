@@ -153,8 +153,8 @@ def _defect_instructions(
         if finding.kind == "term_variant" and finding.target_form:
             source = finding.source_form or finding.entity_id or "?"
             description = (
-                f"terme imposé « {source} » → « {finding.target_form} » "
-                f"(forme cible exacte obligatoire ; {description})"
+                f"imposed term \"{source}\" -> \"{finding.target_form}\" "
+                f"(exact target form mandatory; {description})"
             )
         by_segment.setdefault(finding.segment_id, []).append(
             QaIssue(

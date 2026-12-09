@@ -108,19 +108,19 @@ def _series_context_block(series: SeriesContext | None) -> str:
     text = truncate_head(series.text.strip(), PRIOR_SUMMARY_CHARS)[0]
     if series.kind is RelationKind.SEQUEL:
         title = "PREVIOUS WORK SUMMARY"
-        nature = "l'oeuvre precedente de la serie (suite directe)"
+        nature = "the previous work of the series (direct sequel)"
     else:
         title = "SAME-UNIVERSE CONTEXT"
-        nature = "une autre oeuvre du meme univers (pas une suite)"
+        nature = "another work of the same universe (not a sequel)"
     return "\n".join(
         [
             f"## Series context - {title}",
             "",
-            f"Le resume ci-dessous decrit {nature}. Il est fourni en lecture seule "
-            "pour reconnaitre les entites, les formes de noms et les relations deja "
-            "etablies. N'extrais que ce que CE chapitre revele, a sa date : ne "
-            "recopie aucun fait, aucune relation ni aucun resume de ce bloc dans "
-            "la sortie, et n'invente rien a partir de lui.",
+            f"The summary below describes {nature}. It is provided read-only "
+            "to recognize entities, name forms and relations already established. "
+            "Extract only what THIS chapter reveals, as of its date: do not copy "
+            "any fact, relation or summary from this block into the output, and "
+            "do not invent anything from it.",
             "",
             text,
             "",
@@ -192,40 +192,40 @@ def format_extract_prompt(
     labels = politeness.labels if politeness is not None else ()
     if labels:
         t_v = (
-            "Distinction T-V (informel/formel) : étiquettes canoniques "
-            + ", ".join(f"« {lab} »" for lab in labels)
-            + " — renseigner `address_forms` avec ces étiquettes ; si la langue "
-            "source n'a aucune distinction T-V, renvoyer une liste vide."
+            "T-V distinction (informal/formal): canonical labels "
+            + ", ".join(f"`{lab}`" for lab in labels)
+            + ". Fill `address_forms` with these labels; if the source "
+            "language has no T-V distinction, return an empty list."
         )
     else:
         t_v = (
-            "Distinction T-V : le profil cible n'en a pas ; ne renseigner "
-            "`address_forms` que si la langue source oppose informel/formel "
-            "(étiquettes canoniques `tu` = informel, `vous` = formel), sinon "
-            "liste vide."
+            "T-V distinction: the target profile has none; fill "
+            "`address_forms` only if the source language opposes informal/formal "
+            "(canonical labels `tu` = informal, `vous` = formal), otherwise an "
+            "empty list."
         )
     if src_profile.gendered_source:
         gendered_source = (
-            "La langue source marque le genre (pronom écrit, désinence) : relever "
-            "`gender` avec `gender_evidence` = fragment source exact qui le prouve. "
-            "Sans preuve dans le chapitre : `unknown` — ne jamais deviner."
+            "The source language marks gender (written pronoun, ending): record "
+            "`gender` with `gender_evidence` = the exact source fragment that proves it. "
+            "Without proof in the chapter: `unknown` -- never guess."
         )
     else:
         gendered_source = (
-            "La langue source ne marque pas le genre de façon fiable : ne renseigner "
-            "`gender` que sur une preuve textuelle explicite (`gender_evidence`), "
-            "sinon `unknown` — ne jamais deviner."
+            "The source language does not mark gender reliably: fill "
+            "`gender` only on explicit textual proof (`gender_evidence`), "
+            "otherwise `unknown` -- never guess."
         )
     if tgt_profile.has_grammatical_gender:
         gendered_target = (
-            "La cible accorde le genre (déterminants, participes) : le genre des "
-            "personnages est une donnée de traduction critique — extraire chaque "
-            "observation avec sa preuve."
+            "The target agrees gender (determiners, participles): the gender of "
+            "characters is critical translation data -- extract each "
+            "observation with its evidence."
         )
     else:
         gendered_target = (
-            "La cible n'accorde pas le genre grammatical ; les pronoms restent à "
-            "choisir — extraire le genre observé avec sa preuve, sans inventer."
+            "The target does not agree grammatical gender; pronouns remain to "
+            "be chosen -- extract the observed gender with its evidence, without inventing."
         )
     block = _series_context_block(series_context)
     formatted = (
@@ -417,10 +417,10 @@ async def map_chapter(
     # section 6: bounded retry, 2 attempts): different call, own key.
     repair_messages = [dict(message) for message in messages]
     repair_messages[-1]["content"] += (
-        "\n\nTa réponse précédente était inutilisable (JSON absent ou mal formé). "
-        "Réponds UNIQUEMENT avec le JSON du schéma demandé, sans commentaire. "
-        "Les champs d'énumération prennent leurs valeurs exactement comme elles "
-        "figurent dans le schéma (en anglais) — ne les traduis jamais."
+        "\n\nYour previous answer was unusable (missing or malformed JSON). "
+        "Answer ONLY with the JSON of the requested schema, without commentary. "
+        "Enumeration fields take their values exactly as they "
+        "appear in the schema (in English) -- never translate them."
     )
     repair = CallPlan(
         role="extractor",

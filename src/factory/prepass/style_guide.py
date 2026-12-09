@@ -30,15 +30,15 @@ def build_system_prompt(source_language: str = "zh-s", target_language: str = "f
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     return (
-        f"Tu rédiges le style guide d'un pipeline de traduction d'une œuvre en {src} vers "
-        f"{tgt}. À partir des registres, des résumés et des extraits source fournis, définis : "
-        "la voix narrative, le temps de narration, le registre par type de scène (dialogue, "
-        "narration, poème, message système), les expressions idiomatiques et figées "
-        "(`idioms_fixed_expressions`), la poésie, les onomatopées, les messages système, "
-        "et les noms et formes d'appel (`address_and_names` : tutoiement, honorifiques, "
-        "auto-désignations). Output language: les libellés du guide (voix, registres, "
-        f"conventions) sont rédigés en {tgt}. "
-        "Réponds UNIQUEMENT en JSON conforme au schéma."
+        f"You write the style guide of a translation pipeline for a work from {src} to "
+        f"{tgt}. From the provided registers, summaries and source excerpts, define: "
+        "the narrative voice, the narrative tense, the register by scene type (dialogue, "
+        "narration, poem, system message), idioms and fixed expressions "
+        "(`idioms_fixed_expressions`), poetry, onomatopoeia, system messages, "
+        "and names and address forms (`address_and_names`: familiar address, honorifics, "
+        "self-designations). Output language: the guide labels (voice, registers, "
+        f"conventions) are written in {tgt}. "
+        "Answer ONLY in JSON conforming to the schema."
     )
 
 
@@ -149,23 +149,23 @@ def build_style_messages(
 ) -> list[dict[str, str]]:
     dist = _register_distribution(extractions)
     samples = [
-        f"Chapter {idx} (registre {extractions[idx].register_info.dominant}): {extractions[idx].summary}"
+        f"Chapter {idx} (register {extractions[idx].register_info.dominant}): {extractions[idx].summary}"
         for idx in sample_chapters(extractions)
     ]
     excerpts = source_excerpts(work, extractions)
     user = (
-        f"Œuvre : {work.title}\n"
-        f"Distribution des registres : {dist}\n"
-        f"Extraits :\n" + "\n".join(samples)
+        f"Work: {work.title}\n"
+        f"Register distribution: {dist}\n"
+        f"Excerpts:\n" + "\n".join(samples)
     )
     if excerpts:
-        user += "\nExtraits source (segment_id) :\n" + "\n".join(excerpts)
+        user += "\nSource excerpts (segment_id):\n" + "\n".join(excerpts)
     if inherited_content:
         # Literary series: the reference work's guide is the **base** --
         # it is enriched and adapted to this volume, not rewritten.
         user = (
-            "Guide de style hérité de l'œuvre précédente de la série "
-            "(à conserver tel quel sauf adaptation à ce tome) :\n"
+            "Style guide inherited from the previous work of the series "
+            "(keep as-is unless adapting to this volume):\n"
             + json.dumps(inherited_content, ensure_ascii=False, sort_keys=True)
             + "\n\n"
             + user

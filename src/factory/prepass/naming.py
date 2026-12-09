@@ -699,9 +699,9 @@ async def name_entities(
         # (invariant 6, folding pattern).
         repair_messages = [dict(message) for message in plan.messages]
         repair_messages[-1]["content"] += (
-            "\n\nTa réponse précédente était inutilisable (trop longue ou tronquée). "
-            "Réponds brièvement et directement avec le JSON du schéma demandé, "
-            "sans commentaire ni détour."
+            "\n\nYour previous answer was unusable (too long or truncated). "
+            "Answer briefly and directly with the JSON of the requested schema, "
+            "without commentary or detour."
         )
         repair = CallPlan(
             role=role,
@@ -887,9 +887,9 @@ async def rename_entities(
         # (invariant 6, folding pattern).
         repair_messages = [dict(message) for message in plan.messages]
         repair_messages[-1]["content"] += (
-            "\n\nTa réponse précédente était inutilisable (trop longue ou tronquée). "
-            "Réponds brièvement et directement avec le JSON du schéma demandé, "
-            "sans commentaire ni détour."
+            "\n\nYour previous answer was unusable (too long or truncated). "
+            "Answer briefly and directly with the JSON of the requested schema, "
+            "without commentary or detour."
         )
         repair = CallPlan(
             role=role,

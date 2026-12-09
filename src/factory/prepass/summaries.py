@@ -488,40 +488,40 @@ def build_chapter_summary_repair_messages(
     defects: list[str] = []
     if issues.missing_last_segment:
         defects.append(
-            "Le résumé précédent omettait le dernier segment du chapitre. "
-            f"Le dernier segment est : « {last_text} ». Il doit être couvert "
-            "explicitement."
+            "The previous summary omitted the last segment of the chapter. "
+            f"The last segment is: \"{last_text}\". It must be covered "
+            "explicitly."
         )
     if issues.invented:
-        shown = " », « ".join(issues.invented[:10])
-        more = "" if len(issues.invented) <= 10 else f" (+{len(issues.invented) - 10} autres)"
+        shown = "\", \"".join(issues.invented[:10])
+        more = "" if len(issues.invented) <= 10 else f" (+{len(issues.invented) - 10} more)"
         defects.append(
-            "Le résumé précédent employait des labels absents du chapitre : "
-            f"« {shown} »{more}. N'emploie que des formes littéralement présentes "
-            "dans le texte."
+            "The previous summary used labels absent from the chapter: "
+            f"\"{shown}\"{more}. Use only forms literally present "
+            "in the text."
         )
     system = (
-        f"Tu rédiges le résumé d'un chapitre d'une œuvre en {src} (traduction prévue "
-        f"vers {tgt}). Réécris le résumé du chapitre en 5 à 10 lignes, factuel, sans "
-        "interprétation stylistique. Le résumé couvre le chapitre ENTIER, dernier "
-        "segment inclus : une relance, une révélation ou un événement de la dernière "
-        "ligne n'est jamais omis. N'emploie aucun nom propre absent du texte du "
-        "chapitre : reprends les formes exactes. "
-        f"Rédige le résumé dans la langue source ({src}) ; ne le traduis pas. "
-        "Réponds UNIQUEMENT en JSON conforme au schéma."
+        f"You write the summary of a chapter of a work in {src} (translation planned "
+        f"into {tgt}). Rewrite the chapter summary in 5 to 10 lines, factual, without "
+        "stylistic interpretation. The summary covers the WHOLE chapter, last "
+        "segment included: a relaunch, a revelation or an event on the last "
+        "line is never omitted. Use no proper name absent from the chapter "
+        "text: reuse the exact forms. "
+        f"Write the summary in the source language ({src}); do not translate it. "
+        "Answer ONLY in JSON conforming to the schema."
     )
     user = "\n".join(
         [
             f"Chapter {chapter.index}:",
             chapter_text,
             "",
-            "Résumé précédent à corriger :",
+            "Previous summary to fix:",
             previous_summary,
             "",
-            "Défauts à corriger :",
+            "Defects to fix:",
             *defects,
             "",
-            f"Dernier segment à couvrir impérativement : {last_text}",
+            f"Last segment that must be covered: {last_text}",
         ]
     )
     return [
@@ -714,15 +714,15 @@ def build_fold_messages(
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     system = (
-        f"Tu rédiges un résumé de synthèse pour un pipeline de traduction d'une œuvre "
-        f"en {src} vers {tgt}. À partir des résumés fournis ({label}), produis un résumé "
-        "condensé qui conserve les faits marquants, l'évolution des personnages et l'état "
-        "du récit à la fin de la partie couverte. Couvre toute la portion fournie, "
-        "y compris le dernier événement : une relance ou une révélation finale n'est "
-        "jamais omise. N'invente rien et n'emploie aucun nom propre absent des résumés "
-        "fournis : reprends les formes exactes. Condense : ne réécris "
-        "pas les événements un par un, ne reprends pas les détails secondaires. "
-        f"Le résumé ne doit pas dépasser {budget_chars} caractères. "
+        f"You write a synthesis summary for a translation pipeline of a work "
+        f"in {src} into {tgt}. From the provided summaries ({label}), produce a condensed "
+        "summary that preserves the key facts, the evolution of the characters and the state "
+        "of the narrative at the end of the covered part. Cover the whole provided portion, "
+        "including the last event: a relaunch or a final revelation is "
+        "never omitted. Invent nothing and use no proper name absent from the provided "
+        "summaries: reuse the exact forms. Condense: do not rewrite "
+        "the events one by one, do not repeat secondary details. "
+        f"The summary must not exceed {budget_chars} characters. "
         "Answer in the same language as the provided summaries, ONLY in JSON "
         "conforming to the schema."
     )
@@ -808,12 +808,12 @@ async def store_summary(
 
 def _anchor_correction(labels: list[str]) -> str:
     """Repair correction: proper names absent from the provided summaries."""
-    shown = " », « ".join(labels[:10])
-    more = "" if len(labels) <= 10 else f" (+{len(labels) - 10} autres)"
+    shown = "\", \"".join(labels[:10])
+    more = "" if len(labels) <= 10 else f" (+{len(labels) - 10} more)"
     return (
-        "Ta réponse précédente contenait des noms propres absents des résumés "
-        f"fournis : « {shown} »{more}. N'emploie aucun nom propre qui ne figure "
-        "pas littéralement dans les résumés fournis ; reprends les formes exactes."
+        "Your previous answer contained proper names absent from the provided "
+        f"summaries: \"{shown}\"{more}. Use no proper name that does not appear "
+        "literally in the provided summaries; reuse the exact forms."
     )
 
 
@@ -874,9 +874,9 @@ async def _fold_call(
             work.target_language,
             budget_chars=MAX_SUMMARY_CHARS // 2,
             correction=(
-                "Ta réponse précédente était inutilisable (tronquée ou trop longue) : "
-                f"produis un résumé de moins de {MAX_SUMMARY_CHARS} caractères, en gardant "
-                "l'essentiel."
+                "Your previous answer was unusable (truncated or too long): "
+                f"produce a summary of fewer than {MAX_SUMMARY_CHARS} characters, keeping "
+                "the essentials."
             ),
         ),
         key=idempotency_key(key, "repair"),
@@ -1160,7 +1160,7 @@ async def build_arc_summaries(
 
     async def _one(item: tuple[Arc, list[tuple[str, int, str]]]) -> tuple[int, int, int, int]:
         arc, entries = item
-        label = f"l'arc {arc.name or arc.index}, chapitres {arc.chapter_start}-{arc.chapter_end}"
+        label = f"the arc {arc.name or arc.index}, chapters {arc.chapter_start}-{arc.chapter_end}"
         async with unit_session(session_factory, session) as s:
             summary, degraded, dropped, unanchored = await _fold(
                 gateway,
@@ -1208,10 +1208,10 @@ async def build_work_summary(
 ) -> FoldOutcome:
     """Work summary: reduction of the arc summaries (or chapter summaries without arc)."""
     entries = await _latest_summaries(session, work.id, "arc")
-    label = "l'œuvre entière, par arcs"
+    label = "the whole work, by arcs"
     if not entries:
         entries = await _latest_summaries(session, work.id, "chapter")
-        label = "l'œuvre entière, par chapitres"
+        label = "the whole work, by chapters"
     if not entries:
         return FoldOutcome(units=0)
     summary, degraded, dropped, unanchored = await _fold(

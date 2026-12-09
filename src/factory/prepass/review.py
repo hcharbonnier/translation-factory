@@ -125,27 +125,27 @@ def _judge_system_prompt(
     hepburn_note = ""
     if profile.nomenclature == "hepburn":
         hepburn_note = (
-            " Les formes cibles sont des romanisations Hepburn automatiques : vérifie en "
-            "particulier la lecture des noms propres (lectures arbitraires fréquentes en "
-            "japonais) et corrige celles qui sont manifestement erronées."
+            " The target forms are automatic Hepburn romanizations: check in "
+            "particular the reading of proper names (arbitrary readings are frequent in "
+            "Japanese) and correct those that are manifestly wrong."
         )
     return (
-        f"Tu es un relecteur indépendant (famille de modèles différente du traducteur) d'une "
-        f"bible de terminologie pour une œuvre en {src} traduite en {tgt}. Relis chaque "
-        f"décision ; indique si tu es d'accord, sinon propose une forme cible meilleure et "
-        "justifie. Critères, pour toute paire de langues : "
-        "(a) une conservation (stratégie « keep ») sur un nom commun — faction, technique, "
-        "objet, titre, lieu descriptif — est un signal d'alerte : interroge-la ; si elle est "
-        "néanmoins justifiée (nom propre sans équivalent, usage établi dans la langue "
-        "cible), confirme-la explicitement avec confirm_keep=true ; "
-        "(b) vérifie la cohérence entre entités composées partageant une racine : leurs "
-        "formes cibles doivent rester compatibles ; "
-        "(c) signale les collisions (plusieurs entités avec la même forme cible) ; "
-        "(d) vérifie la cohérence de la forme courte quand elle existe ; "
-        "(e) quand une forme mécanique (romanisation automatique du profil source) est "
-        "fournie, vérifie-la. "
-        f"Output language: les justifications et raisons sont rédigées en {tgt}."
-        f"{hepburn_note} Réponds UNIQUEMENT en JSON conforme au schéma."
+        f"You are an independent reviewer (model family different from the translator) of a "
+        f"terminology bible for a work in {src} translated into {tgt}. Review each "
+        f"decision; state whether you agree, otherwise propose a better target form and "
+        "justify it. Criteria, for any language pair: "
+        "(a) a keeping (strategy `keep`) on a common noun -- faction, technique, "
+        "object, title, descriptive place -- is a warning signal: question it; if it is "
+        "nevertheless justified (proper name with no equivalent, established usage in the "
+        "target language), confirm it explicitly with confirm_keep=true; "
+        "(b) check the consistency between composite entities sharing a root: their "
+        "target forms must remain compatible; "
+        "(c) report collisions (several entities with the same target form); "
+        "(d) check the consistency of the short form when it exists; "
+        "(e) when a mechanical form (automatic romanization of the source profile) is "
+        "provided, check it. "
+        f"Output language: the justifications and reasons are written in {tgt}."
+        f"{hepburn_note} Answer ONLY in JSON conforming to the schema."
         f"\n\n{policy_block(translation_policy)}"
     )
 
@@ -159,20 +159,20 @@ def _council_batch_system_prompt(
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     return (
-        f"Tu es un conseil de traduction. Plusieurs points de la bible demandent une décision "
-        f"définitive : désaccords du relecteur, conservations (« keep ») non confirmées, "
-        f"confiances déclarées basses, collisions de forme cible, incohérences d'entités "
-        f"composées (œuvre en {src}, cible {tgt}). "
-        f"Tranche **chaque** point de manière définitive et justifie ; dans une collision, "
-        f"propose des formes cibles distinctes par entité, sauf identité délibérée — et alors "
-        f"justifiée ; dans une incohérence d'entités composées, propose une forme cible qui "
-        f"rétablit la cohérence : la composante doit se retrouver dans le composé. "
-        f"Pour chaque point, déclare aussi `strategie` (une valeur parmi keep, translate, "
-        f"transliterate, hybrid) et `confidence` (nombre entre 0 et 1) : aucune décision "
-        f"du conseil n'est admise sans ces deux champs. "
-        f"Output language: les justifications sont rédigées en {tgt}. Réponds "
-        "UNIQUEMENT en JSON conforme au schéma : une décision par point, avec le même "
-        "`entity_id` que celui du point."
+        f"You are a translation council. Several bible points require a definitive decision: "
+        f"reviewer disagreements, unconfirmed keepings (strategy `keep`), "
+        f"low declared confidence, target form collisions, composite entity "
+        f"inconsistencies (work in {src}, target {tgt}). "
+        f"Settle **every** point definitively and justify it; in a collision, "
+        f"propose distinct target forms per entity, unless the identity is deliberate -- and then "
+        f"justified; in a composite entity inconsistency, propose a target form that "
+        f"restores consistency: the component must be found in the compound. "
+        f"For each point, also declare `strategie` (a value among keep, translate, "
+        f"transliterate, hybrid) and `confidence` (number between 0 and 1): no council "
+        f"decision is admitted without these two fields. "
+        f"Output language: the justifications are written in {tgt}. Answer "
+        "ONLY in JSON conforming to the schema: one decision per point, with the same "
+        "`entity_id` as the point."
         f"\n\n{policy_block(translation_policy)}"
     )
 
@@ -213,11 +213,11 @@ def _policy_reasons(
     strategy = bare_strategy(decision.strategie)
     if value is PolicyValue.KEEP:
         if strategy != "keep" or decision.target_form != decision.entity.canonical_form:
-            return ["politique de noms : conservation exigée"]
+            return ["name policy: keeping required"]
     elif value is PolicyValue.TRANSLATE and strategy not in {"translate", "hybrid"}:
-        return ["politique de noms : traduction exigée"]
+        return ["name policy: translation required"]
     elif value is PolicyValue.MEANINGFUL and strategy in {"keep", "transliterate", "hybrid"}:
-        return ["politique de noms : sens du nom à arbitrer"]
+        return ["name policy: meaning of the name to arbitrate"]
     return []
 
 
@@ -250,21 +250,21 @@ def _council_reasons(
     """
     reasons: list[str] = []
     if (not verdict.agree) and verdict.proposed_target_form:
-        reasons.append("désaccord du relecteur")
+        reasons.append("reviewer disagreement")
     if (
         bare_strategy(decision.strategie) == "keep"
         and decision.entity.type in RISKY_KEEP_TYPES
         and not verdict.confirm_keep
     ):
-        reasons.append("conservation non confirmée (keep)")
+        reasons.append("unconfirmed keeping (keep)")
     if decision.confidence is not None and decision.confidence < threshold:
         reasons.append(
-            f"confiance déclarée basse ({decision.confidence:.2f} < {threshold:.2f})"
+            f"low declared confidence ({decision.confidence:.2f} < {threshold:.2f})"
         )
     if in_collision:
-        reasons.append("collision de forme cible")
+        reasons.append("target form collision")
     if in_composite:
-        reasons.append("incohérence d'entité composée")
+        reasons.append("composite entity inconsistency")
     if policy is not None:
         reasons.extend(_policy_reasons(decision, policy))
     return reasons
@@ -698,7 +698,7 @@ async def review_decisions(
             # disagreement is arbitrated -- without decision context, no other
             # reason is evaluable.
             if (not verdict.agree) and verdict.proposed_target_form:
-                routed.append(Arbitration(verdict, None, ["désaccord du relecteur"]))
+                routed.append(Arbitration(verdict, None, ["reviewer disagreement"]))
             continue
         if needs_council(
             verdict,
@@ -848,7 +848,7 @@ async def _review(
             if issue.entity_long in chunk_eids or issue.entity_short in chunk_eids
         ]
         sections = [
-            "Collisions détectées : "
+            "Detected collisions: "
             + json.dumps(
                 [{"forme_cible": c.target_form, "entites": c.entity_ids} for c in collisions],
                 ensure_ascii=False,
@@ -856,13 +856,13 @@ async def _review(
         ]
         if chunk_issues:
             sections.append(
-                "Incohérences d'entités composées détectées : "
+                "Detected composite entity inconsistencies: "
                 + json.dumps(composition.issues_payload(chunk_issues), ensure_ascii=False)
             )
         user = (
             "\n".join(sections)
             + "\n"
-            + f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
+            + f"Decisions to review:\n{json.dumps(payload, ensure_ascii=False)}"
         )
         key = idempotency_key(
             "review-judge",
@@ -945,7 +945,7 @@ async def _council_batch(
                 "composite_with": item.composite_with,
             }
         )
-    user = f"Points à trancher :\n{json.dumps(payload, ensure_ascii=False)}"
+    user = f"Points to settle:\n{json.dumps(payload, ensure_ascii=False)}"
     digest = hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
@@ -1009,7 +1009,7 @@ async def _review_single(
         if issue.entity_long == eid or issue.entity_short == eid
     ]
     sections = [
-        "Collisions détectées : "
+        "Detected collisions: "
         + json.dumps(
             [{"forme_cible": c.target_form, "entites": c.entity_ids} for c in collisions],
             ensure_ascii=False,
@@ -1017,13 +1017,13 @@ async def _review_single(
     ]
     if chunk_issues:
         sections.append(
-            "Incohérences d'entités composées détectées : "
+            "Detected composite entity inconsistencies: "
             + json.dumps(composition.issues_payload(chunk_issues), ensure_ascii=False)
         )
     user = (
         "\n".join(sections)
         + "\n"
-        + f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
+        + f"Decisions to review:\n{json.dumps(payload, ensure_ascii=False)}"
     )
     key = idempotency_key(
         "review-judge",
