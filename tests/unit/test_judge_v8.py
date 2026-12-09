@@ -511,6 +511,31 @@ def test_protocol_budget_is_parsed_from_v81_and_v8(tmp_path: Path) -> None:
     assert budget.judge_cap_usd == 7.0
 
 
+def test_protocol_budget_parses_english_translation(tmp_path: Path) -> None:
+    v81 = tmp_path / "v81.md"
+    v81.write_text(
+        "- Hard cap: **5 USD**. Stop at **80 % = 4 USD**; beyond, stop.\n",
+        encoding="utf-8",
+    )
+    budget = jv8.parse_protocol_budget(v81)
+    assert budget is not None
+    assert budget.judge_cap_usd == 5.0
+    assert budget.stop_fraction == pytest.approx(0.8)
+    assert budget.stop_at_usd == pytest.approx(4.0)
+    assert budget.source == "protocol"
+
+    v8 = tmp_path / "v8.md"
+    v8.write_text(
+        "- Judge phase cap: **25 USD**. Second annotator cap:\n"
+        "  **5 USD**. Total hard cap: **30 USD**.\n",
+        encoding="utf-8",
+    )
+    budget = jv8.parse_protocol_budget(v8)
+    assert budget is not None
+    assert budget.judge_cap_usd == 25.0
+    assert budget.stop_fraction == pytest.approx(0.8)
+
+
 def test_protocol_budget_rejects_ambiguous_or_inconsistent_entries(tmp_path: Path) -> None:
     ambiguous = tmp_path / "ambiguous.md"
     ambiguous.write_text(
@@ -778,6 +803,36 @@ def test_split_enriched_payload() -> None:
                     "\n== CANDIDATE TRANSLATION ==\n"
                     "[p1] one.\n[p2] two.\n"
                     "\nSEED0 (pass 1/3)\n\nOutput language : français.\n"
+                ),
+            },
+        ],
+    }
+    split = jv8.split_payload(payload)
+    assert split is not None
+    left, right = split
+    assert left["prompt_segment_ids"] == ["p1"]
+    assert "[p1|narration]" in left["messages"][1]["content"]
+    assert "[p2|narration]" not in left["messages"][1]["content"]
+    assert "[p1] one." in left["messages"][1]["content"]
+    assert "[p2] two." not in left["messages"][1]["content"]
+    assert "(pass 1/3)" in right["messages"][1]["content"]
+
+
+def test_split_enriched_payload_english_headers() -> None:
+    payload = {
+        "audit_id": "e.v8p1of3",
+        "prompt_segment_ids": ["p1", "p2"],
+        "id_map": {"p1": "p1", "p2": "p2"},
+        "messages": [
+            {"role": "system", "content": "sys"},
+            {
+                "role": "user",
+                "content": (
+                    "== SOURCE WINDOW (to translate) ==\n"
+                    "[p1|narration] un.\n[p2|narration] deux.\n"
+                    "\n== CANDIDATE TRANSLATION ==\n"
+                    "[p1] one.\n[p2] two.\n"
+                    "\nSEED0 (pass 1/3)\n\nOutput language: English.\n"
                 ),
             },
         ],

@@ -2062,12 +2062,13 @@ def projected_call_cost(payload: Mapping[str, Any]) -> float:
 
 
 _PROTOCOL_CAP_LINE_RE = re.compile(
-    r"^\s*[-*]?\s*plafond(?P<label>[^\n:]*):\s*\*\*\s*(?:environ\s*)?"
+    r"^\s*[-*]?\s*(?P<label>[^\n:]*):\s*\*\*\s*(?:environ\s*|about\s*)?"
     r"(?P<amount>[0-9]+(?:[.,][0-9]+)?)\s*USD\s*\*\*",
     re.IGNORECASE | re.MULTILINE,
 )
 _PROTOCOL_STOP_RE = re.compile(
-    r"arr[e\u00ea]t\s+[a\u00e0]\s+\*\*\s*(?P<percent>[0-9]+(?:[.,][0-9]+)?)\s*%"
+    r"(?:arr[e\u00ea]t\s+[a\u00e0]|stop\s+at)\s+\*\*\s*"
+    r"(?P<percent>[0-9]+(?:[.,][0-9]+)?)\s*%"
     r"(?:\s*=\s*(?P<amount>[0-9]+(?:[.,][0-9]+)?)\s*USD)?",
     re.IGNORECASE,
 )
@@ -2123,11 +2124,13 @@ def parse_protocol_budget(path: Path | None) -> Budget | None:
 
     The preregistration is the source of truth for the cap: the harness must
     never enforce a budget that the protocol did not freeze. The parser
-    recognises the v8 ("Plafond de la phase juge : **25 USD**") and v8.1
-    ("Plafond dur : **5 USD**. Arret a **80 % = 4 USD**") wordings, tolerates
-    accented or unaccented "arret a", and refuses ambiguous judge caps. If a
-    document contains both the v8 phase cap and a tighter v8.1 hard cap, the
-    tighter cap wins.
+    recognises both the legacy French wordings (v8
+    "Plafond de la phase juge : **25 USD**", v8.1
+    "Plafond dur : **5 USD**. Arret a **80 % = 4 USD**") and their English
+    translations ("Judge phase cap: **25 USD**", "Hard cap: **5 USD**.
+    Stop at **80 % = 4 USD**"), tolerates accented or unaccented "arret a",
+    and refuses ambiguous judge caps. If a document contains both the v8 phase
+    cap and a tighter v8.1 hard cap, the tighter cap wins.
     """
     if path is None or not path.exists():
         return None
@@ -2137,14 +2140,18 @@ def parse_protocol_budget(path: Path | None) -> Budget | None:
     other_caps: list[float] = []
     for match in _PROTOCOL_CAP_LINE_RE.finditer(text):
         label = _fold_label(match.group("label"))
+        if "plafond" not in label and not re.search(r"\bcap\b", label):
+            continue
         amount = float(match.group("amount").replace(",", "."))
-        if "second" in label or "annotateur" in label:
+        if "second" in label or "annotateur" in label or "annotator" in label:
             continue
-        if "total" in label and "juge" not in label and "phase" not in label:
+        if "total" in label and not any(
+            word in label for word in ("juge", "judge", "phase")
+        ):
             continue
-        if "juge" in label or "phase" in label:
+        if "juge" in label or "judge" in label or "phase" in label:
             judge_caps.append(amount)
-        elif "dur" in label:
+        elif "dur" in label or "hard" in label:
             hard_caps.append(amount)
         else:
             other_caps.append(amount)
