@@ -1,8 +1,8 @@
-"""M5'' : `address_matrix.auteur` — provenance de la règle d'appel.
+"""M5'': `address_matrix.auteur` - provenance of the address rule.
 
-La matrice d'appel est désormais remplie par le pré-passe (`prepass`) puis
-éditable par la webui (`human`) ; la provenance est obligatoire (invariant 9,
-append-only). Défaut `prepass` pour les lignes existantes.
+The address matrix is now filled by the pre-pass (`prepass`) then
+editable through the webui (`human`); provenance is mandatory (invariant 9,
+append-only). Default `prepass` for existing rows.
 
 Revision ID: 0005
 Revises: 0004

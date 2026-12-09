@@ -1,11 +1,11 @@
-"""Provenance des appels LLM : unite de travail et passe de juge.
+"""Provenance of the LLM calls: unit of work and judge pass.
 
-Colonnes **nullables**, sans backfill : les appels existants restent lisibles
-avec une provenance inconnue. Elles permettent d'attribuer latence et qualite
-d'un appel a son job, son chapitre, sa fenetre et, pour le juge, a sa passe et
-son lot. Aucune ne porte de texte brut ni de secret.
+**Nullable** columns, no backfill: the existing calls stay readable
+with an unknown provenance. They allow attributing latency and quality
+of a call to its job, its chapter, its window and, for the judge, to its pass and
+its batch. None carries raw text or a secret.
 
-Migration additive et reversible ; SQLite (mode dev) comme PostgreSQL.
+Additive and reversible migration; SQLite (dev mode) as PostgreSQL.
 
 Revision ID: 0033
 Revises: 0032

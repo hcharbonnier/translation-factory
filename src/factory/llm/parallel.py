@@ -1,20 +1,20 @@
-"""Fan-out borné des unités LLM indépendantes (parallélisme de phase).
+"""Bounded fan-out of independent LLM units (phase parallelism).
 
-Les unités indépendantes d'une phase (lots de relecture, passes du juge,
-validations de variantes, pliages d'arcs…) sont émises en parallèle, au plus
-`limit` à la fois. `limit <= 0` vaut **illimité** : aucun sémaphore n'est posé,
-toutes les unités démarrent ensemble. Chaque unité ouvre sa propre session DB
-(`AsyncSession` n'est pas partageable entre coroutines) ; le plafond global de
-requêtes en vol vers le backend reste celui de la passerelle
-(`FACTORY_LLM_MAX_CONCURRENCY`, file FIFO), et le débit celui de
-`llm_rate_limit_per_second`. Mémoire et charge à surveiller : "illimité"
-ne borne que par le nombre réel d'items d'une phase.
+The independent units of a phase (review batches, judge passes,
+variant validations, arc folding...) are emitted in parallel, at most
+`limit` at a time. `limit <= 0` means **unlimited**: no semaphore is set,
+all units start together. Each unit opens its own DB session
+(`AsyncSession` is not shareable between coroutines); the global cap of
+in-flight requests to the backend remains that of the gateway
+(`FACTORY_LLM_MAX_CONCURRENCY`, FIFO queue), and the rate that of
+`llm_rate_limit_per_second`. Memory and load to watch: "unlimited"
+is only bounded by the real number of items in a phase.
 
-Sans `session_factory` (tests unitaires), les unités s'exécutent en séquentiel
-sur la session partagée (`unit_limit` force à 1, même si `requested` vaut 0) :
-seul l'ordonnancement change, les clés d'idempotence et les contenus sont
-identiques (invariant 6). Les résultats sont toujours rendus dans l'ordre des
-unités — jamais à l'arrivée.
+Without `session_factory` (unit tests), the units run sequentially
+on the shared session (`unit_limit` forces to 1, even if `requested` is 0):
+only the scheduling changes; idempotency keys and contents are
+identical (invariant 6). Results are always returned in the order of the
+units - never in arrival order.
 """
 
 from __future__ import annotations
@@ -28,29 +28,29 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.orchestration.errors import JobCanceled
 
-#: Parallélisme de phase par défaut (config : `Settings.llm_phase_concurrency`).
+#: Default phase parallelism (config: `Settings.llm_phase_concurrency`).
 DEFAULT_PHASE_CONCURRENCY = 4
 
 
 def unit_limit(
     session_factory: async_sessionmaker[AsyncSession] | None, requested: int
 ) -> int:
-    """Borne de fan-out : 1 sans `session_factory`, sinon `requested` tel quel.
+    """Fan-out bound: 1 without `session_factory`, otherwise `requested` as is.
 
-    Sans fabrique, la session partagée n'est pas concurrente : 0 devient 1
-    (séquentiel), jamais un `Semaphore(0)` qui bloquerait. Avec une fabrique,
-    0 traverse et `fan_out` l'interprète comme illimité.
+    Without a factory, the shared session is not concurrent: 0 becomes 1
+    (sequential), never a `Semaphore(0)` that would block. With a factory,
+    0 passes through and `fan_out` interprets it as unlimited.
     """
     return requested if session_factory is not None else 1
 
 
 def optional_semaphore(limit: int) -> AbstractAsyncContextManager[None]:
-    """Sémaphore de phase optionnel : `limit <= 0` = illimité (aucune borne).
+    """Optional phase semaphore: `limit <= 0` = unlimited (no bound).
 
-    Remplace tout `asyncio.Semaphore(concurrency)` alimenté par une concurrence
-    de phase : `Semaphore(0)` bloque indéfiniment. Ici, 0 et les valeurs
-    négatives rendent un contexte neutre ; la charge réelle reste bornée par la
-    passerelle (`llm_max_concurrency`), le débit et le nombre d'items.
+    Replaces any `asyncio.Semaphore(concurrency)` fed by a phase
+    concurrency: `Semaphore(0)` blocks indefinitely. Here, 0 and negative
+    values yield a neutral context; the real load remains bounded by the
+    gateway (`llm_max_concurrency`), the rate and the number of items.
     """
     if limit <= 0:
         return nullcontext()
@@ -61,7 +61,7 @@ def optional_semaphore(limit: int) -> AbstractAsyncContextManager[None]:
 async def unit_session(
     session_factory: async_sessionmaker[AsyncSession] | None, shared: AsyncSession
 ) -> AsyncIterator[AsyncSession]:
-    """Session DB d'une unité concurrente ; la session partagée en séquentiel."""
+    """DB session of a concurrent unit; the shared session when sequential."""
     if session_factory is None:
         yield shared
     else:
@@ -72,15 +72,15 @@ async def unit_session(
 async def fan_out[T, R](
     items: Sequence[T], worker: Callable[[T], Awaitable[R]], *, limit: int
 ) -> list[R]:
-    """Exécute `worker` sur chaque item (au plus `limit` en parallèle), dans l'ordre.
+    """Run `worker` on each item (at most `limit` in parallel), in order.
 
-    `limit <= 0` = illimité : toutes les unités sont lancées d'un coup, sans
-    sémaphore. Toutes les unités sont tentées : un échec n'interrompt pas ses
-    voisines, leurs appels et leurs commits sont conservés (invariants 6 et 9) —
-    même doctrine que le map de la pré-passe (`map_work`). Une annulation
-    (`CancelledError`, `JobCanceled`) est propagée de préférence ; sinon la
-    première erreur dans l'ordre des items est levée une fois toutes les unités
-    terminées.
+    `limit <= 0` = unlimited: all units are launched at once, without a
+    semaphore. All units are attempted: a failure does not interrupt its
+    neighbours; their calls and commits are kept (invariants 6 and 9) -
+    same doctrine as the pre-pass map (`map_work`). A cancellation
+    (`CancelledError`, `JobCanceled`) is propagated in preference; otherwise the
+    first error in the order of items is raised once all units
+    have finished.
     """
     if not items:
         return []

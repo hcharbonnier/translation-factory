@@ -1,31 +1,30 @@
-"""Resolution des reglages effectifs avant de dimensionner le pool (D-M23).
+"""Resolution of the effective settings before sizing the pool (D-M23).
 
-`make_engine` dimensionne son pool depuis `llm_phase_concurrency` et
-`arc_concurrency`. Ces valeurs vivent dans `app_settings` (la base prime sur
-`.env`, D-M23), mais la base ne peut etre lue qu'une fois un moteur cree. Ce
-module ferme la boucle : un moteur d'amorcage (pool par defaut, sans log de
-demarrage) prepare le schema de facon idempotente (`app_settings` existe),
-lit `effective_settings`, puis est toujours libere. Le moteur reel des services
-longs (`web`, worker Temporal, jobs CLI) est ensuite cree depuis les reglages
-resolus, donc le pool reflete la configuration administrative et non le seul
-`.env`.
+`make_engine` sizes its pool from `llm_phase_concurrency` and
+`arc_concurrency`. These values live in `app_settings` (the database takes
+precedence over `.env`, D-M23), but the database can only be read once an
+engine is created. This module closes the loop: a bootstrap engine (default
+pool, no startup log) prepares the schema idempotently (`app_settings` exists),
+reads `effective_settings`, then is always released. The real engine of the
+long-lived services (`web`, Temporal worker, CLI jobs) is then created from the
+resolved settings, so the pool reflects the administrative configuration and
+not `.env` alone.
 
-Le schema est prepare par `prepare_schema` : `create_all` en dev SQLite, Alembic
-en PostgreSQL (idempotent). `_run_job` migre donc aussi le schema PostgreSQL au
-demarrage, la ou l'ancien chemin appelait seulement `ensure_schema` (sans effet
-hors SQLite) - le comportement rejoint celui de `web` et du worker.
+The schema is prepared by `prepare_schema`: `create_all` in SQLite dev, Alembic
+in PostgreSQL (idempotent). `_run_job` therefore also migrates the PostgreSQL
+schema at startup, where the old path only called `ensure_schema` (no effect
+outside SQLite) - the behavior now matches that of `web` and the worker.
 
-Les commandes CLI ponctuelles (rejudge, A/B, repair-eval, etc.) ne creent ni
-`JobManager` ni moteur long : elles passent leur `Settings` d'environnement aux
-pipelines, donc leur concurrence et leur pool restent coherents et elles sont
-hors de ce chemin.
+The one-off CLI commands (rejudge, A/B, repair-eval, etc.) create neither a
+`JobManager` nor a long-lived engine: they pass their environment `Settings` to
+the pipelines, so their concurrency and their pool stay consistent and they are
+outside this path.
 
-Suppose une base persistante (fichier SQLite ou PostgreSQL) : un moteur
-`:memory:` perdrait son schema entre l'amorcage et le moteur reel. Le pool est
-dimensionne une seule fois au demarrage ; une hausse ulterieure de
-`llm_phase_concurrency` en base prend effet pour la concurrence mais pas pour la
-taille du pool avant redemarrage (les sessions excedentaires patientent jusqu'a
-`pool_timeout`).
+Assumes a persistent database (SQLite file or PostgreSQL): an `:memory:` engine
+would lose its schema between bootstrap and the real engine. The pool is sized
+once at startup; a later increase of `llm_phase_concurrency` in the database
+takes effect for concurrency but not for the pool size before a restart (excess
+sessions wait up to `pool_timeout`).
 """
 
 from __future__ import annotations
@@ -39,19 +38,18 @@ from factory.llm.config_store import effective_settings
 
 
 async def resolve_effective_settings(settings: Settings | None = None) -> Settings:
-    """Renvoie les reglages effectifs (base avant `.env`), schema prepare.
+    """Return the effective settings (database before `.env`), schema prepared.
 
-    Un moteur d'amorcage dedie prepare le schema (idempotent : `create_all` en
-    dev SQLite, Alembic en PostgreSQL), lit `effective_settings`, puis est
-    toujours libere - aucune connexion ne reste ouverte. Aucune ecriture hors
-    preparation de schema, aucun changement de reglage. Sur une base neuve sans
-    ligne `app_settings`, les valeurs de `settings` (donc `.env`) sont rendues
-    telles quelles.
+    A dedicated bootstrap engine prepares the schema (idempotent: `create_all`
+    in SQLite dev, Alembic in PostgreSQL), reads `effective_settings`, then is
+    always released - no connection stays open. No write outside schema
+    preparation, no setting change. On a new database without an `app_settings`
+    row, the values of `settings` (thus `.env`) are returned as is.
     """
     base = settings if settings is not None else get_settings()
-    # Pool par defaut : l'amorcage ne sert qu'a preparer le schema et lire
-    # quelques lignes ; le log de demarrage est reserve au moteur reel, qui
-    # seul reflete le dimensionnement effectif.
+    # Default pool: bootstrap only serves to prepare the schema and read
+    # a few rows; the startup log is reserved for the real engine, which
+    # alone reflects the effective sizing.
     bootstrap = make_engine(base, log_pool_config=False)
     try:
         await prepare_schema(bootstrap, base)

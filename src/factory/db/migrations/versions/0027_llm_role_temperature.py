@@ -1,10 +1,10 @@
-"""Rôles LLM : température par rôle (F-9, T11).
+"""LLM roles: temperature per role (F-9, T11).
 
-- `llm_roles.temperature` : température d'échantillonnage du rôle, nullable.
-  `NULL` = défaut du rôle (`roles.DEFAULT_ROLE_TEMPERATURES` : traducteur et
-  seconde chance à 0,2, autres rôles au comportement historique 0,0). Aucun
-  backfill : une ligne antérieure n'a pas de réglage explicite, jamais une
-  valeur inventée ; le défaut est résolu au chargement.
+- `llm_roles.temperature`: sampling temperature of the role, nullable.
+  `NULL` = role default (`roles.DEFAULT_ROLE_TEMPERATURES`: translator and
+  second chance at 0.2, other roles at the historical behavior 0.0). No
+  backfill: an earlier row has no explicit setting, never an
+  invented value; the default is resolved on load.
 
 Revision ID: 0027
 Revises: 0026

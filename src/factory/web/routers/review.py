@@ -1,4 +1,4 @@
-"""Webui : relecture des traductions, audit de cohérence, export (W4, écrans §4 5–7)."""
+"""Webui: translation review, consistency audit, export (W4, screens section 4 5-7)."""
 
 from __future__ import annotations
 
@@ -80,8 +80,8 @@ Viewer = Annotated[AuthContext, Depends(get_auth)]
 EditorUser = Annotated[AuthContext, Depends(require_role(Role.EDITOR))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
-#: Statuts ouverts/finaux : ensemble unique défini par la persistance
-#: (`persist.OPEN_STATUSES`) — jamais réécrit ici (invariant 9).
+#: Open/final statuses: single set defined by persistence
+#: (`persist.OPEN_STATUSES`) - never rewritten here (invariant 9).
 FINAL_STATUSES = persist.FINAL_STATUSES
 OPEN_STATUSES = persist.OPEN_STATUSES
 
@@ -102,11 +102,11 @@ def _guard_error(exc: JobError) -> HTTPException:
 async def _ensure_launch_allowed(
     manager: JobManager, session: AsyncSession, work_id: str, stage: str
 ) -> None:
-    """Garde d'exécution des écritures hors job (BF-06) : mêmes règles que `start()`.
+    """Execution guard of out-of-job writes (BF-06): same rules as `start()`.
 
-    Re-traduction depuis la relecture, export direct : archivage, budget et jobs
-    actifs s'appliquent **quel que soit le bouton** utilisé dans l'UI — aucun
-    contournement des gardes de l'orchestrateur.
+    Re-translation from review, direct export: archiving, budget and active jobs
+    apply **whatever the button** used in the UI - no bypass
+    of the orchestrator guards.
     """
     try:
         await manager.ensure_launch_allowed(session, work_id, stage)
@@ -115,12 +115,12 @@ async def _ensure_launch_allowed(
 
 
 async def _lock_review_write(manager: JobManager, session: AsyncSession, work_id: str) -> None:
-    """Sérialise une écriture de relecture avec les jobs et les autres éditions.
+    """Serialize a review write with the jobs and the other edits.
 
-    Le même verrou de ligne que `create_job` est acquis avant les gardes et la
-    lecture de la traduction courante. Il reste détenu jusqu'au commit : une
-    édition concurrente ne peut plus valider un `expected_translation_id`
-    périmé entre le contrôle et la supersession (BF-06/BF-12).
+    The same row lock as `create_job` is acquired before the guards and the
+    read of the current translation. It stays held until commit: a concurrent
+    edit can no longer validate a stale `expected_translation_id`
+    between the check and the supersession (BF-06/BF-12).
     """
     await session.execute(
         update(Work)
@@ -133,10 +133,10 @@ async def _lock_review_write(manager: JobManager, session: AsyncSession, work_id
 async def _run_translation_job(
     manager: JobManager, work_id: str, params: dict[str, object], triggered_by: str
 ) -> JobOut:
-    """Exécute une re-traduction **dans un vrai job** et attend son résultat.
+    """Run a re-translation **in a real job** and wait for its result.
 
-    Le verrou, l'archivage, le budget, les checkpoints et la récupération sont
-    ainsi identiques à ceux du pipeline pendant toute l'opération (BF-06).
+    The lock, archiving, budget, checkpoints and recovery are
+    thus identical to those of the pipeline during the whole operation (BF-06).
     """
     try:
         job = await manager.start(work_id, "translate", params=params, triggered_by=triggered_by)
@@ -165,20 +165,20 @@ def _translation_out(row: Translation, prompt_fingerprints: set[str] | None = No
 
 
 def _current_translation(rows: Sequence[Translation]) -> Translation | None:
-    """Traduction courante : la proposition en attente (brouillon) si elle existe,
-    sinon la plus haute tentative finale, sinon la dernière ligne `stale`.
+    """Current translation: the pending proposal (draft) if it exists,
+    otherwise the highest final attempt, otherwise the last `stale` row.
 
-    Le brouillon est repêché où qu'il soit dans l'ordre : une finale insérée en
-    parallèle (re-traduction, tentative plus haute) ne peut pas le rendre
-    invisible et le laisser orphelin (invariant 9).
+    The draft is picked up wherever it is in the order: a final inserted in
+    parallel (re-translation, higher attempt) cannot make it
+    invisible and leave it orphaned (invariant 9).
 
-    Une ligne `superseded` (tentative dépassée, proposition écartée) n'est
-    **jamais** courante : elle reste dans l'historique, mais ne porte ni le
-    statut affiché ni les raisons de flag du segment. Une ligne `stale` reste
-    affichable (texte invalidé à re-traduire, statut visible), sans flag
-    courant : `build_flag_reasons("stale", …)` est vide. Sans ligne affichable,
-    il n'y a pas de traduction courante — plutôt qu'un ancien flag présenté
-    comme actuel.
+    A `superseded` row (outdated attempt, discarded proposal) is
+    **never** current: it stays in the history, but carries neither the
+    displayed status nor the flag reasons of the segment. A `stale` row stays
+    displayable (invalidated text to re-translate, visible status), without current
+    flag: `build_flag_reasons("stale", ...)` is empty. Without a displayable row,
+    there is no current translation - rather than an old flag presented
+    as current.
     """
     if not rows:
         return None
@@ -193,11 +193,11 @@ def _current_translation(rows: Sequence[Translation]) -> Translation | None:
 
 
 def _baseline_translation(rows: Sequence[Translation]) -> Translation | None:
-    """Traduction **remplacée** par une proposition : la ligne finale ouverte,
-    sinon la plus haute tentative non-brouillon (l'historique supplanté).
+    """Translation **replaced** by a proposal: the open final row,
+    otherwise the highest non-draft attempt (the superseded history).
 
-    Les brouillons sont exclus : la proposition courante ne peut pas être sa
-    propre référence de comparaison.
+    Drafts are excluded: the current proposal cannot be its
+    own comparison reference.
     """
     candidates = [r for r in rows if r.status != "draft"]
     finals = [r for r in candidates if r.status in FINAL_STATUSES]
@@ -205,24 +205,24 @@ def _baseline_translation(rows: Sequence[Translation]) -> Translation | None:
 
 
 async def _qa_rows_for_translation(session: AsyncSession, row: Translation) -> list[QaResult]:
-    """QA de la ligne ou de la fenêtre — déléguée à `persist.qa_rows_for_translation` (BF-10)."""
+    """QA of the row or of the window - delegated to `persist.qa_rows_for_translation` (BF-10)."""
     return await persist.qa_rows_for_translation(session, row)
 
 
 async def _qa_outs(
     session: AsyncSession, row: Translation, *, segment_id: str | None = None
 ) -> list[QaOut]:
-    """Résultats QA de la ligne courante, partagés par sa publication.
+    """QA results of the current row, shared by its publication.
 
-    `segment_id` (B-3) restreint les issues du juge de l'enveloppe à celles
-    localisées sur ce segment — « ses propres issues », **en plus** de la QA
-    partagée (contrôles déterministes, score, verdict de fenêtre) qui reste
-    entière.
+    `segment_id` (B-3) restricts the judge issues of the envelope to those
+    localized on this segment - "its own issues", **in addition** to the shared
+    QA (deterministic checks, score, window verdict) which stays
+    whole.
 
-    Une charge juge historique à `confidence <= 0.0` sans issue (passe vide
-    persistée avant la règle d'indisponibilité) est normalisée en
-    `unavailable="empty"` : l'interface et les raisons de flag la lisent comme
-    une évaluation absente, jamais comme un verdict propre avec un score 0.
+    A historical judge payload with `confidence <= 0.0` without issue (empty pass
+    persisted before the unavailability rule) is normalized into
+    `unavailable="empty"`: the interface and the flag reasons read it as
+    a missing evaluation, never as a clean verdict with a score 0.
     """
     outs = [
         _normalize_judge_unavailable(QaOut.model_validate(q))
@@ -234,7 +234,7 @@ async def _qa_outs(
 
 
 def _normalize_judge_unavailable(out: QaOut) -> QaOut:
-    """Marque une passe juge vide historique comme indisponible (`empty`)."""
+    """Mark a historical empty judge pass as unavailable (`empty`)."""
     if out.kind != "judge" or not isinstance(out.checks, dict):
         return out
     if out.checks.get("unavailable"):
@@ -263,7 +263,7 @@ def _normalize_judge_unavailable(out: QaOut) -> QaOut:
 
 
 def _segment_issues(out: QaOut, segment_id: str) -> QaOut:
-    """Issues du juge d'une QA, restreintes à un segment (B-3, filtrage `segment_id`)."""
+    """Judge issues of a QA, restricted to a segment (B-3, `segment_id` filtering)."""
     if out.kind != "judge" or not isinstance(out.checks, dict):
         return out
     issues = out.checks.get("issues")
@@ -282,15 +282,15 @@ def _segment_issues(out: QaOut, segment_id: str) -> QaOut:
 async def _original_qa_out(
     session: AsyncSession, rows: Sequence[Translation], current: Translation
 ) -> list[QaOut]:
-    """QA de la ligne **remplacée** par la proposition courante (comparaison).
+    """QA of the row **replaced** by the current proposal (comparison).
 
-    Vide hors proposition en attente : la comparaison des scores n'existe que
-    pour un brouillon, contre la ligne qu'il remplacera à la promotion. Les deux
-    côtés sont des évaluations **par segment** (B-3) : un score écrit sous un
-    **autre protocole** (`score_version` ≠
-    `qa/routing.SEGMENT_SCORE_VERSION`) est masqué (`score=None`) : jamais de
-    comparaison entre deux versions de score — la valeur reste en base,
-    `score_version` l'explique aux lecteurs de provenance.
+    Empty outside a pending proposal: the score comparison only exists
+    for a draft, against the row it will replace on promotion. Both
+    sides are **per-segment** evaluations (B-3): a score written under another
+    **protocol** (`score_version` !=
+    `qa/routing.SEGMENT_SCORE_VERSION`) is masked (`score=None`): never a
+    comparison between two score versions - the value stays in the database,
+    `score_version` explains it to provenance readers.
     """
     if current.status != "draft":
         return []
@@ -306,13 +306,13 @@ async def _original_qa_out(
 
 
 async def _judge_qa_state(session: AsyncSession, row: Translation) -> str:
-    """État de l'évaluation juge : `clean`, `unavailable` ou `absent`.
+    """Judge evaluation state: `clean`, `unavailable` or `absent`.
 
-    Un juge **indisponible** (marque bornée `unavailable` dans la charge QA,
-    y compris la passe vide historique normalisée en `empty`) est distinct d'un
-    verdict propre : il compte comme évaluation effectuée (le brouillon reste
-    promouvable) mais l'interface doit l'afficher comme tel — jamais comme un
-    score `1.0` ou une absence d'issue.
+    An **unavailable** judge (bounded `unavailable` mark in the QA payload,
+    including the historical empty pass normalized to `empty`) is distinct from a
+    clean verdict: it counts as an evaluation performed (the draft stays
+    promotable) but the interface must display it as such - never as a
+    score `1.0` or a lack of issue.
     """
     for out in await _qa_outs(session, row):
         if out.kind != "judge":
@@ -325,7 +325,7 @@ async def _judge_qa_state(session: AsyncSession, row: Translation) -> str:
 
 
 async def _has_judge_qa(session: AsyncSession, row: Translation) -> bool:
-    """La publication courante a-t-elle été évaluée par le juge (verdict ou indisponibilité) ?"""
+    """Has the current publication been evaluated by the judge (verdict or unavailability)?"""
     return await _judge_qa_state(session, row) != "absent"
 
 
@@ -354,11 +354,11 @@ async def list_segments(
     auth: Viewer,
     session: DbSession,
 ) -> list[SegmentOut]:
-    """Vue bilingue : source + dernière traduction + historique + résultats QA.
+    """Bilingual view: source + latest translation + history + QA results.
 
-    J4 (plan §2.3) : chaque ligne porte `prompt_outdated` — « produit par une
-    version antérieure du prompt » quand son empreinte de contenu sort des
-    empreintes effectives courantes (traduction/réparation)."""
+    J4 (plan section 2.3): each row carries `prompt_outdated` - "produced by an
+    earlier version of the prompt" when its content fingerprint is outside the
+    current effective fingerprints (translation/repair)."""
     del auth
     chapter_id = f"{work_id}.c{chapter_index:04d}"
     segments = (
@@ -421,10 +421,10 @@ async def list_segments(
 async def _current_prompt_fingerprints(
     request: Request, session: AsyncSession, work_id: str
 ) -> set[str] | None:
-    """Empreintes des prompts effectifs courants de l'œuvre (J4).
+    """Fingerprints of the current effective prompts of the work (J4).
 
-    `None` = indéterminé (œuvre ou prompt introuvable) : aucun drapeau n'est
-    posé — jamais d'invention de provenance."""
+    `None` = undetermined (work or prompt not found): no flag is
+    set - never invent provenance."""
     settings = await effective_settings(session, _manager(request).settings)
     work = (
         await session.execute(select(Work).where(Work.id == work_id))
@@ -463,7 +463,7 @@ async def list_author_notes(
     auth: Viewer,
     session: DbSession,
 ) -> list[AuthorNoteOut]:
-    """Notes d'auteur du chapitre (E-5) : paratexte retiré à l'ingestion, trace."""
+    """Author notes of the chapter (E-5): paratext removed at ingestion, trace."""
     del auth
     rows = (
         (
@@ -494,7 +494,7 @@ async def edit_author_note(
     auth: EditorUser,
     session: DbSession,
 ) -> AuthorNoteOut:
-    """Édition humaine du texte d'une note d'auteur (la cause reste immuable)."""
+    """Human edit of the text of an author note (the cause stays immutable)."""
     row = await _author_note_or_404(session, note_id)
     row.text = payload.text
     chapter = (
@@ -523,7 +523,7 @@ async def delete_author_note(
     auth: EditorUser,
     session: DbSession,
 ) -> dict[str, bool]:
-    """Retrait d'une note d'auteur (décision humaine tracée — E-5)."""
+    """Removal of an author note (traced human decision - E-5)."""
     row = await _author_note_or_404(session, note_id)
     audit_log.record(
         session,
@@ -548,10 +548,10 @@ async def chapter_proposals(
     auth: Viewer,
     session: DbSession,
 ) -> list[ProposalStatusOut]:
-    """Sonde légère : propositions (brouillons) du chapitre et leur évaluation.
+    """Lightweight probe: proposals (drafts) of the chapter and their evaluation.
 
-    La relecture interroge ceci pour attendre le verdict du juge au lieu de
-    recharger la vue bilingue entière (segments + historique + QA) en boucle.
+    The review queries this to wait for the judge verdict instead of
+    reloading the entire bilingual view (segments + history + QA) in a loop.
     """
     del auth
     chapter_id = f"{work_id}.c{chapter_index:04d}"
@@ -584,10 +584,10 @@ async def chapter_proposals(
 
 
 async def _bible_or_empty(session: AsyncSession, work_id: str) -> tuple[Bible, AliasIndex]:
-    """Bible courante de l'œuvre (vide si la pré-passe n'a pas encore tournée).
+    """Current bible of the work (empty if the pre-pass has not run yet).
 
-    Chargement allégé (entités, alias, décisions) : le matching d'expressions n'a
-    pas besoin des résumés, faits et règles d'appel de `load_bible`.
+    Lightweight loading (entities, aliases, decisions): expression matching does
+    not need the summaries, facts and address rules of `load_bible`.
     """
     bible = await persist.load_bible_terms(session, work_id)
     if bible is None:
@@ -611,7 +611,7 @@ def _expression_out(bible: Bible, entity_id: str, form: str, occurrences: int) -
 
 
 def _expressions_out(bible: Bible, index: AliasIndex, text: str) -> list[ExpressionOut]:
-    """Expressions détectées dans `text` (matching exact, invariant 3), par première apparition."""
+    """Expressions detected in `text` (exact matching, invariant 3), by first appearance."""
     grouped: dict[tuple[str, str], int] = {}
     order: list[tuple[str, str]] = []
     for match in index.detect(text):
@@ -627,7 +627,7 @@ def _expressions_out(bible: Bible, index: AliasIndex, text: str) -> list[Express
 
 
 def _resolve_expression(bible: Bible, text: str) -> ExpressionOut | None:
-    """Résout une expression texte vers l'entité de la bible (alias exact ou forme canonique)."""
+    """Resolve a text expression to the bible entity (exact alias or canonical form)."""
     alias = next((a for a in bible.aliases if a.alias_form == text), None)
     if alias is not None:
         return _expression_out(bible, alias.entity_id, alias.alias_form, 1)
@@ -647,7 +647,7 @@ async def segment_expressions(
     auth: Viewer,
     session: DbSession,
 ) -> list[ExpressionOut]:
-    """Expressions du segment source + décision de terminologie courante (relecture)."""
+    """Expressions of the source segment + current terminology decision (review)."""
     seg, chapter = await _segment_or_404(session, segment_id)
     if chapter.work_id != work_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="segment introuvable")
@@ -668,15 +668,15 @@ async def _usage_page(
     limit: int,
     offset: int,
 ) -> tuple[list[ExpressionUsageOut], int]:
-    """Page d'occurrences (ordre stable chapitre/segment) et total exact.
+    """Page of occurrences (stable chapter/segment order) and exact total.
 
-    Le préfiltre SQL reste large (sous-chaîne) ; c'est `keep` qui tranche avec le
-    matching exact des expressions — jamais la casse approximative du `LIKE` ni
-    une occurrence attribuée à une autre entité. Le filtre s'applique **avant**
-    la fenêtre `offset`/`limit` et avant le comptage : le total n'annonce que
-    des occurrences réelles et une page ne peut pas revenir trouée tant qu'il en
-    reste. Balayage par lots pour borner la mémoire ; le tri par fenêtre ne
-    porte que sur les segments de l'œuvre.
+    The SQL prefilter stays broad (substring); it is `keep` that decides with the
+    exact matching of the expressions - never the approximate case of the `LIKE` nor
+    an occurrence attributed to another entity. The filter applies **before**
+    the `offset`/`limit` window and before counting: the total only announces
+    real occurrences and a page cannot come back with holes while any
+    remain. Batch scanning to bound memory; the window sort only
+    bears on the segments of the work.
     """
     work_segments = (
         select(Segment.id).join(Chapter, Segment.chapter_id == Chapter.id).where(Chapter.work_id == work_id)
@@ -762,16 +762,16 @@ async def expression_usages(
     limit: int = 50,
     offset: int = 0,
 ) -> ExpressionUsagesOut:
-    """Contexte d'utilisation d'une expression dans l'œuvre (relecture W9).
+    """Usage context of an expression in the work (review W9).
 
-    - `entity_id` : segments où un alias de l'entité apparaît (index
-      `segment_terms`, repli sur le texte source si l'index est vide) ;
-    - `q` : segments dont la source contient l'expression (texte libre).
+    - `entity_id`: segments where an alias of the entity appears (index
+      `segment_terms`, fallback on the source text if the index is empty);
+    - `q`: segments whose source contains the expression (free text).
 
-    Résultats plafonnés (`limit`, `offset`) dans un ordre stable (chapitre,
-    segment). Le matching reste celui de `segment_expressions` (alias
-    Aho-Corasick) : la liste des usages et la liste des expressions d'un segment
-    ne peuvent pas diverger.
+    Results capped (`limit`, `offset`) in a stable order (chapter,
+    segment). The matching remains that of `segment_expressions` (alias
+    Aho-Corasick): the list of usages and the list of expressions of a segment
+    cannot diverge.
     """
     del auth
     if not entity_id and not (q and q.strip()):
@@ -802,9 +802,9 @@ async def expression_usages(
                 session, work_id, criterion, keep=None, limit=limit, offset=offset
             )
         else:
-            # Index `segment_terms` vide (chapitre non traduit, édition d'alias) :
-            # repli déterministe sur le texte source — préfiltre borné aux formes
-            # les plus fréquentes, puis attribution exacte par l'automate.
+            # `segment_terms` index empty (untranslated chapter, alias edit):
+            # deterministic fallback on the source text - prefilter bounded to the most
+            # frequent forms, then exact attribution by the automaton.
             forms = [
                 form
                 for form, _ in sorted(
@@ -869,17 +869,17 @@ async def _evaluate_baseline_if_needed(
     segment_id: str,
     exclude_id: int,
 ) -> None:
-    """Évalue — best effort — le texte original remplacé par une proposition.
+    """Evaluate - best effort - the original text replaced by a proposal.
 
-    Même protocole que la proposition (`evaluate_candidate` : déterministe +
-    juge, même grille) : les deux scores sont comparables en relecture
-    (`SegmentOut.original_qa`) — et seulement à **même `score_version`**
-    (migration `0021`), la comparaison masquant les autres protocoles.
-    Évaluation sautée quand la ligne remplacée a
-    déjà un verdict du juge (jamais de double évaluation). Une panne ici
-    n'empêche jamais l'évaluation de la proposition et ne révoque rien ;
-    l'**annulation**, elle, remonte à l'appelant : `_evaluate_proposal` révoque
-    alors le brouillon et ne lance aucun appel LLM derrière l'annulation.
+    Same protocol as the proposal (`evaluate_candidate`: deterministic +
+    judge, same grid): the two scores are comparable in review
+    (`SegmentOut.original_qa`) - and only at **same `score_version`**
+    (migration `0021`), the comparison masking the other protocols.
+    Evaluation skipped when the replaced row already has
+    a judge verdict (never double evaluation). A failure here
+    never prevents the evaluation of the proposal and revokes nothing;
+    **cancellation**, however, propagates to the caller: `_evaluate_proposal` then
+    revokes the draft and starts no LLM call behind the cancellation.
     """
     try:
         async with session_factory() as lookup:
@@ -933,20 +933,20 @@ async def _evaluate_proposal(
     texte: str,
     translation_id: int,
 ) -> None:
-    """Évalue une proposition hors requête HTTP (déterministe + juge).
+    """Evaluate a proposal outside the HTTP request (deterministic + judge).
 
-    Les verdicts atterrissent dans `qa_results` sur le brouillon ; toute panne
-    **ou annulation** (arrêt du service pendant l'évaluation) révoque celui-ci
-    (jamais de proposition orpheline promouvable) et reste journalisée côté
-    serveur. Si l'annulation empêche la révocation, `revoke_unevaluated_drafts`
-    (au démarrage) replie les brouillons restés sans verdict.
+    The verdicts land in `qa_results` on the draft; any failure
+    **or cancellation** (service stop during evaluation) revokes it
+    (never an orphan promotable proposal) and stays logged on the
+    server. If the cancellation prevents the revocation, `revoke_unevaluated_drafts`
+    (at startup) folds the drafts left without a verdict.
 
-    Le texte original remplacé est évalué **d'abord** (même protocole) : quand
-    le verdict de la proposition apparaît — la sonde `proposals` déclenche un
-    rechargement — la comparaison des scores est déjà en base. Son évaluation
-    n'avale que ses propres fautes (`Exception`) : une annulation pendant cette
-    phase remonte au présent bloc et déclenche la même révocation — jamais
-    d'appel LLM derrière une annulation.
+    The original replaced text is evaluated **first** (same protocol): when
+    the verdict of the proposal appears - the `proposals` probe triggers a
+    reload - the score comparison is already in the database. Its evaluation
+    only swallows its own faults (`Exception`): a cancellation during this
+    phase propagates to the present block and triggers the same revocation - never
+    an LLM call behind a cancellation.
     """
     try:
         await _evaluate_baseline_if_needed(
@@ -988,8 +988,8 @@ async def _evaluate_proposal(
                 )
                 await revoke_session.commit()
         except BaseException:
-            # Révocation annulée elle aussi (arrêt en cours) : le balayage de
-            # démarrage (`revoke_unevaluated_drafts`) s'en charge.
+            # Revocation also cancelled (shutdown in progress): the startup
+            # sweep (`revoke_unevaluated_drafts`) takes care of it.
             logger.exception("révocation de la proposition %s impossible", translation_id)
 
 
@@ -1006,15 +1006,15 @@ async def edit_segment(
     session: DbSession,
     background_tasks: BackgroundTasks,
 ) -> SegmentOut:
-    """Édition humaine (`attempt = max + 1`, `model="human"`) ou marquage de la traduction courante.
+    """Human edit (`attempt = max + 1`, `model="human"`) or marking of the current translation.
 
-    Relecture en deux temps (W9) : `texte` + `evaluate=true` crée une
-    **proposition** (`status="draft"`) soumise au juge (déterministe + MQM,
-    famille différente du traducteur), puis `status="accepted"|"flagged"`
-    **promeut** la proposition — l'ancienne finale est remplacée. La promotion
-    exige un verdict ; `status="rejected"` écarte la proposition. L'évaluation
-    tourne hors requête : la réponse n'attend jamais les appels LLM. Sans
-    `evaluate`, l'édition reste directe (acceptée d'emblée).
+    Two-step review (W9): `texte` + `evaluate=true` creates a
+    **proposal** (`status="draft"`) submitted to the judge (deterministic + MQM,
+    different family from the translator), then `status="accepted"|"flagged"`
+    **promotes** the proposal - the old final is replaced. Promotion
+    requires a verdict; `status="rejected"` discards the proposal. The evaluation
+    runs outside the request: the response never waits for the LLM calls. Without
+    `evaluate`, the edit stays direct (accepted from the start).
     """
     if payload.evaluate and payload.texte is None:
         raise HTTPException(
@@ -1037,8 +1037,8 @@ async def edit_segment(
             detail="ni `texte` ni `status` fourni",
         )
     _seg, chapter = await _segment_or_404(session, segment_id)
-    # Verrou de travail pris **avant** la lecture de la ligne courante : le
-    # contrôle d'identifiant et la supersession sont dans la même section critique.
+    # Work lock taken **before** reading the current row: the
+    # identifier check and the supersession are in the same critical section.
     await _lock_review_write(_manager(request), session, chapter.work_id)
     rows = (
         (
@@ -1051,9 +1051,9 @@ async def edit_segment(
         .scalars()
         .all()
     )
-    # Verrou optimiste (BF-12) : l'identifiant affiché par l'utilisateur doit
-    # être celui de la ligne courante — un conflit est levé **avant** toute
-    # supersession, jamais d'écrasement silencieux d'une version plus récente.
+    # Optimistic lock (BF-12): the identifier displayed by the user must
+    # be that of the current row - a conflict is raised **before** any
+    # supersession, never a silent overwrite of a newer version.
     displayed = _current_translation(rows)
     if payload.expected_translation_id is not None and (
         displayed is None or displayed.id != payload.expected_translation_id
@@ -1069,8 +1069,8 @@ async def edit_segment(
         texte = payload.texte
         previous = rows[0] if rows else None
         if payload.evaluate:
-            # Pré-passe requise (le juge a besoin de la terminologie) : sonde
-            # légère sur les entités — jamais un chargement complet de bible.
+            # Pre-pass required (the judge needs the terminology): lightweight
+            # probe on the entities - never a full bible load.
             entity_count = (
                 await session.execute(
                     select(func.count()).select_from(Entity).where(Entity.work_id == chapter.work_id)
@@ -1081,9 +1081,9 @@ async def edit_segment(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"bible introuvable pour l'œuvre {chapter.work_id} (pré-passe requis)",
                 )
-        # Une proposition ne remplace rien : seule une proposition précédente est
-        # supplantée (la finale reste courante jusqu'à la promotion). Une édition
-        # directe remplace au contraire chaque ligne ouverte (invariant 9).
+        # A proposal replaces nothing: only a previous proposal is
+        # superseded (the final stays current until promotion). A direct
+        # edit, on the contrary, replaces each open row (invariant 9).
         if payload.evaluate:
             await session.execute(
                 update(Translation)
@@ -1119,9 +1119,9 @@ async def edit_segment(
         session.add(draft)
         await session.flush()
         if payload.evaluate:
-            # Le brouillon est committé avec la requête ; le juge tourne ensuite
-            # hors requête (passes en sessions parallèles, coût journalisé) et
-            # écrit ses verdicts sur cette même ligne.
+            # The draft is committed with the request; the judge then runs
+            # outside the request (passes in parallel sessions, logged cost) and
+            # writes its verdicts on this same row.
             manager = _manager(request)
             settings = await effective_settings(session, manager.settings)
             gateway = await manager.gateway(f"review-{chapter.work_id}")
@@ -1157,9 +1157,9 @@ async def edit_segment(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="proposition non évaluée : verdict du juge absent",
                 )
-            # Remplacement atomique : finales et autres brouillons insérés en
-            # parallèle ne survivent pas à la promotion (une seule ligne
-            # courante, invariant 9).
+            # Atomic replacement: finals and other drafts inserted in
+            # parallel do not survive the promotion (a single current
+            # row, invariant 9).
             await session.execute(
                 update(Translation)
                 .where(
@@ -1181,13 +1181,13 @@ async def edit_segment(
             detail={"status": payload.status, "reason": payload.reason},
         )
     await session.flush()
-    # La relecture fait partie de l'état réel du chapitre : un chapitre `flagged`
-    # repasse `translated` dès que ses segments flaggués sont acceptés (W9).
+    # The review is part of the real state of the chapter: a `flagged` chapter
+    # goes back to `translated` as soon as its flagged segments are accepted (W9).
     await translation_pipeline.sync_chapter_status(session, chapter.work_id, chapter.index)
     await session.commit()
     out = await segment_view(session, segment_id)
-    # Transaction de lecture libérée avant la tâche de fond : son écriture ne
-    # doit jamais attendre un verrou détenu par la session de la requête.
+    # Read transaction released before the background task: its write must
+    # never wait for a lock held by the request session.
     await session.commit()
     return out
 
@@ -1204,14 +1204,14 @@ async def ai_proposal(
     auth: EditorUser,
     session: DbSession,
 ) -> AiProposalOut:
-    """Proposition IA d'un segment : texte alternatif **jamais persiste**.
+    """AI proposal of a segment: alternative text **never persisted**.
 
-    Le contexte est celui de la production (bible, resumes, continuite, scene),
-    le prompt est celui du role traducteur ; seul le modele choisi (instance
-    active, backend valide) est substitue, en memoire, pour cet appel. Aucune
-    ligne `translations`, aucun brouillon, aucun statut de segment, aucun juge :
-    l'utilisateur edite puis clique sur le bouton Propose existant pour
-    persister une proposition evaluee (relecture en deux temps, invariant 9).
+    The context is that of production (bible, summaries, continuity, scene),
+    the prompt is that of the translator role; only the chosen model (active
+    instance, valid backend) is substituted, in memory, for this call. No
+    `translations` row, no draft, no segment status, no judge:
+    the user edits then clicks the existing Propose button to
+    persist an evaluated proposal (two-step review, invariant 9).
     """
     _segment, chapter = await _segment_or_404(session, segment_id)
     model_row = await session.get(LlmModel, payload.model)
@@ -1234,10 +1234,10 @@ async def ai_proposal(
     thinking, effort, budget, fallback, note, allow_escalation = _proposal_reasoning(
         model_row.reasoning_options, base_cfg
     )
-    # Override en memoire uniquement : la configuration stockee du role
-    # traducteur n'est jamais modifiee (D-M1/D-M12). L'echelle d'escalade est
-    # retiree quand le profil choisi ne porte pas `reasoning_effort` : jamais de
-    # levier incompatible, meme via l'escalade de fenetre (C2.2).
+    # Override in memory only: the stored configuration of the translator
+    # role is never modified (D-M1/D-M12). The escalation ladder is
+    # removed when the chosen profile does not carry `reasoning_effort`: never an
+    # incompatible lever, even via window escalation (C2.2).
     translator_cfg = replace(
         base_cfg,
         model=model_row.model_name,
@@ -1260,8 +1260,8 @@ async def ai_proposal(
     chapter_ir = next(c for c in work.chapters if c.index == chapter.index)
     segment_ir = next(s for s in chapter_ir.segments if s.id == segment_id)
     settings = await effective_settings(session, manager.settings)
-    # Frontiere d'ecriture : aucune transaction ouverte pendant le ou les
-    # appels LLM (le helper commite aussi avant l'analyse de scene).
+    # Write boundary: no transaction open during the LLM
+    # call(s) (the helper also commits before the scene analysis).
     await session.commit()
     gateway = await manager.gateway(
         f"review-ai-proposal-{segment_id}-{uuid.uuid4().hex[:12]}"
@@ -1368,11 +1368,11 @@ async def retranslate_segment(
     auth: EditorUser,
     session: DbSession,
 ) -> SegmentOut:
-    """Re-traduction ciblée d'un segment : nouveau job de traduction borné."""
+    """Targeted re-translation of a segment: new bounded translation job."""
     seg, chapter = await _segment_or_404(session, segment_id)
     manager = _manager(request)
-    # Libère la transaction de lecture avant l'exécution du job dans ses propres
-    # sessions ; la vue relue ensuite voit exactement les lignes commitées.
+    # Release the read transaction before executing the job in its own
+    # sessions; the view re-read afterwards sees exactly the committed rows.
     await session.commit()
     job = await _run_translation_job(
         manager,
@@ -1409,7 +1409,7 @@ async def retranslate_chapter(
     auth: EditorUser,
     session: DbSession,
 ) -> list[SegmentOut] | JobOut:
-    """Re-traduction d'un chapitre : `force` = nouvelles tentatives, sinon seulement le `stale`."""
+    """Re-translation of a chapter: `force` = new attempts, otherwise only the `stale` ones."""
     manager = _manager(request)
     work = await persist.load_work(session, work_id)
     if work is None:
@@ -1487,12 +1487,12 @@ async def get_audit_history(
     session: DbSession,
     limit: int = 500,
 ) -> list[AuditFindingRecordOut]:
-    """Rondes d'audit persistées (G-1), les plus récentes d'abord.
+    """Persisted audit rounds (G-1), most recent first.
 
-    La vue d'audit en direct (`/audit`) recalcule l'état courant **sans**
-    appel LLM ; cette route lit la trace append-only des rondes
-    audit → re-traduction ciblée → ré-audit, avec leur gravité (G-4) et leur
-    statut (`open`, `reported`, `repaired`, `remaining`). Aucune écriture.
+    The live audit view (`/audit`) recomputes the current state **without**
+    LLM call; this route reads the append-only trace of the rounds
+    audit -> targeted re-translation -> re-audit, with their severity (G-4) and their
+    status (`open`, `reported`, `repaired`, `remaining`). No write.
     """
     del auth
     if await session.get(Work, work_id) is None:
@@ -1524,29 +1524,29 @@ async def invalidate_work(
     auth: EditorUser,
     session: DbSession,
 ) -> InvalidateOut:
-    """Marque `stale` les traductions dont le `context_hash` a change (invariant 6).
+    """Mark `stale` the translations whose `context_hash` changed (invariant 6).
 
-    Le balayage (relecture des fenetres et recalcul des hash) est **lecture
-    seule** et peut etre long : il tourne avant le verrou d'ecriture, puis la
-    transaction de lecture est close. La section critique courte acquiert le
-    verrou de ligne `works` (meme verrou que la creation de jobs), revalide les
-    gardes, puis marque les chapitres par lots commites (`mark_stale`). Une
-    interruption laisse un prefixe `stale` : la reprise est idempotente, les
-    lignes deja `stale` ne sont plus finales et les autres restent a marquer.
+    The scan (re-reading the windows and recomputing the hash) is **read
+    only** and can be long: it runs before the write lock, then the
+    read transaction is closed. The short critical section acquires the
+    `works` row lock (same lock as job creation), revalidates the
+    guards, then marks the chapters in committed batches (`mark_stale`). An
+    interruption leaves a `stale` prefix: the resume is idempotent, the
+    already `stale` rows are no longer final and the others remain to be marked.
     """
     manager = _manager(request)
     bible, index, translator_cfg, prompt_version = await bible_inputs(
         session, work_id, await effective_settings(session, manager.settings)
     )
-    # Scan lecture seule : ne pas tenir le verrou d'ecriture SQLite pendant le
-    # replay des hash. Commit pour clore le snapshot avant d'ecrire (evite une
-    # mise a niveau de transaction perimee si un autre ecrivain a commite).
+    # Read-only scan: do not hold the SQLite write lock during the
+    # hash replay. Commit to close the snapshot before writing (avoids a
+    # stale transaction upgrade if another writer committed).
     stale = await invalidation.find_stale_chapters(
         session, work_id, bible, index, translator_cfg, prompt_version
     )
     await session.commit()
-    # Section critique d'ecriture courte : verrou `works` (re-acquis par lot
-    # dans `mark_stale`), gardes revalidees sous le verrou, puis marquage.
+    # Short write critical section: `works` lock (re-acquired per batch
+    # in `mark_stale`), guards revalidated under the lock, then marking.
     await _lock_review_write(manager, session, work_id)
     count = 0
     if stale:
@@ -1629,7 +1629,7 @@ async def glossary_export(
     auth: Viewer,
     session: DbSession,
 ) -> dict[str, Any]:
-    """Export (S12.2) : glossaire herite, lecture seule, sans impact sur les hashes."""
+    """Export (S12.2): inherited glossary, read-only, no impact on the hashes."""
     del auth
     try:
         export = await build_glossary(session, work_id)
@@ -1641,7 +1641,7 @@ async def glossary_export(
 
 
 def encode_artifact_id(path: str | Path, artifacts_dir: str | Path) -> str:
-    """Identifiant d'artefact : chemin relatif au dépôt d'artefacts, encodé (pas de lecture arbitraire)."""
+    """Artifact identifier: path relative to the artifact store, encoded (no arbitrary read)."""
     return artifact_id(path, artifacts_dir)
 
 
@@ -1659,7 +1659,7 @@ async def download_artifact(
         rel = Path(base64.urlsafe_b64decode(artifact_id.encode("ascii")).decode("utf-8"))
         target = (artifacts_dir / rel).resolve()
         target.relative_to(artifacts_dir)
-    except Exception as exc:  # noqa: BLE001 — identifiant invalide ou chemin hors dépôt
+    except Exception as exc:  # noqa: BLE001 - invalid identifier or path outside the store
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="artefact introuvable"
         ) from exc

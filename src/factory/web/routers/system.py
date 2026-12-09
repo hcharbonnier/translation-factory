@@ -1,12 +1,12 @@
-"""Webui : système (W6.5) — santé des services et pilotage du budget.
+"""Webui: system (W6.5) - service health and budget control.
 
-- `GET /api/system/health` : DB, serveur Temporal et backends LLM (conf en base)
-  dont les états sont **réels** : `SELECT 1` pour la base, sonde bornée pour
-  Temporal, sonde HTTP concurrente de chaque backend pour le LLM ;
-- `GET /api/budget` + `POST /api/budget/{pause,resume,stop}` : plafond, consommé,
-  statut auto (90 % / 100 %) et commandes de l'opérateur (rôle éditeur+, journal
-  d'audit) — voir `factory/web/budgetstate.py` ; `POST /api/budget/reset` purge
-  l'historique `llm_calls` (le consomme repart a zero, le plafond reste).
+- `GET /api/system/health`: DB, Temporal server and LLM backends (conf in the database)
+  whose states are **real**: `SELECT 1` for the database, bounded probe for
+  Temporal, concurrent HTTP probe of each backend for the LLM;
+- `GET /api/budget` + `POST /api/budget/{pause,resume,stop}`: cap, consumed,
+  auto status (90 % / 100 %) and operator commands (editor+ role, audit
+  log) - see `factory/web/budgetstate.py`; `POST /api/budget/reset` purges
+  the `llm_calls` history (the consumed restarts at zero, the cap stays).
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
 
 
 def _short_detail(exc: BaseException) -> str:
-    """Message court sans secret : URL et mots de passe masqués."""
+    """Short message without secret: URL and passwords masked."""
     message = " ".join(str(exc).split())
     message = re.sub(r"\w[\w+.-]*://\S+", "<url>", message)
     message = re.sub(r"(?i)password=\S+", "password=***", message)
@@ -49,7 +49,7 @@ def _short_detail(exc: BaseException) -> str:
 
 
 async def _temporal_health(temporal: object | None) -> ServiceHealthOut:
-    """Sonde le serveur Temporal configuré (ou signale son absence)."""
+    """Probe the configured Temporal server (or signal its absence)."""
     if temporal is None:
         return ServiceHealthOut(
             name="temporal",
@@ -76,12 +76,12 @@ async def _temporal_health(temporal: object | None) -> ServiceHealthOut:
             )
         latency = f" en {result.latency_ms} ms" if result.latency_ms is not None else ""
         return ServiceHealthOut(name="temporal", ok=True, status="ok", detail=f"joignable{latency}")
-    except Exception as exc:  # noqa: BLE001 - la santé doit dire l'échec
+    except Exception as exc:  # noqa: BLE001 - health must report the failure
         return ServiceHealthOut(name="temporal", ok=False, status="down", detail=_short_detail(exc))
 
 
 async def _llm_health(session: AsyncSession) -> ServiceHealthOut:
-    """Sonde en parallèle l'API de chaque backend configuré (jamais un modèle)."""
+    """Probe in parallel the API of each configured backend (never a model)."""
     backends = await llm_config.list_backends(session)
     version = await llm_config.current_config_version(session)
     if not backends:
@@ -125,7 +125,7 @@ async def system_health(request: Request, auth: Viewer, session: DbSession) -> H
     try:
         await session.execute(text("SELECT 1"))
         services.append(ServiceHealthOut(name="db", ok=True, status="ok"))
-    except Exception as exc:  # noqa: BLE001 — la santé doit dire l'erreur, pas la cacher
+    except Exception as exc:  # noqa: BLE001 - health must report the error, not hide it
         services.append(
             ServiceHealthOut(name="db", ok=False, status="down", detail=_short_detail(exc))
         )
@@ -163,12 +163,12 @@ async def reset_budget(
     auth: EditorUser,
     session: DbSession,
 ) -> BudgetOut:
-    """Supprime tout l'historique des appels LLM : le consomme repart a zero.
+    """Delete the whole history of LLM calls: the consumed restarts at zero.
 
-    Suppression par lots commites (verrou d'ecriture SQLite relache entre deux
-    lots) ; la lecture de budget qui suit voit un etat commite et coherent. Un
-    appel LLM insere concurremment apres le debut du reset (id superieur) n'est
-    pas poursuivi et reste compte.
+    Deletion in committed batches (SQLite write lock released between two
+    batches); the budget read that follows sees a committed and coherent state. An
+    LLM call inserted concurrently after the start of the reset (higher id) is
+    not pursued and stays counted.
     """
     deleted = await persist.delete_llm_calls(session)
     audit.record(
@@ -195,7 +195,7 @@ async def set_budget_state(
     auth: EditorUser,
     session: DbSession,
 ) -> BudgetOut:
-    """Commande opérateur : `pause` / `resume` / `stop` (journalisée, append-only)."""
+    """Operator command: `pause` / `resume` / `stop` (logged, append-only)."""
     if action not in ("pause", "resume", "stop"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

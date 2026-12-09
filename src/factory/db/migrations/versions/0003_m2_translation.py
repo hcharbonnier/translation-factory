@@ -1,4 +1,4 @@
-"""M2 : traduction, QA et journalisation (segment_terms, translations, qa_results,
+"""M2: translation, QA and logging (segment_terms, translations, qa_results,
 llm_calls, runs)
 
 Revision ID: 0003

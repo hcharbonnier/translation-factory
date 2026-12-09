@@ -1,4 +1,4 @@
-"""Webui : dépendances FastAPI (session DB, authentification, rôles, CSRF)."""
+"""Webui: FastAPI dependencies (DB session, authentication, roles, CSRF)."""
 
 from __future__ import annotations
 
@@ -42,8 +42,8 @@ async def get_auth(
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="non authentifié")
-    # Expiration comparée en SQL (jamais en Python) : SQLite renvoie des datetimes
-    # naïfs, PostgreSQL des aware — la comparaison doit rester côté base.
+    # Expiration compared in SQL (never in Python): SQLite returns naive
+    # datetimes, PostgreSQL aware ones - the comparison must stay on the DB side.
     row = (
         await session.execute(
             select(UserSessionRow).where(
@@ -63,7 +63,7 @@ async def get_auth(
 
 
 def require_role(minimum: Role) -> Callable[..., Awaitable[AuthContext]]:
-    """Garde de rôle : le rang du compte doit être >= `minimum` (§5 du plan)."""
+    """Role guard: the account rank must be >= `minimum` (section 5 of the plan)."""
 
     async def guard(auth: Annotated[AuthContext, Depends(get_auth)]) -> AuthContext:
         if ROLE_RANK[Role(auth.user.role)] < ROLE_RANK[minimum]:
@@ -77,10 +77,10 @@ async def require_csrf(
     request: Request,
     auth: Annotated[AuthContext, Depends(get_auth)],
 ) -> None:
-    """CSRF double-submit lié à la session (D-W2) sur toute mutation.
+    """Double-submit CSRF tied to the session (D-W2) on every mutation.
 
-    Le header `X-CSRF-Token` doit valoir le jeton du cookie `factory_csrf` et
-    correspondre à l'empreinte stockée dans la session.
+    The `X-CSRF-Token` header must equal the token of the `factory_csrf` cookie and
+    match the fingerprint stored in the session.
     """
     header = request.headers.get(CSRF_HEADER)
     cookie = request.cookies.get(CSRF_COOKIE)
@@ -102,7 +102,7 @@ def set_session_cookies(
         secure=secure,
         path="/",
     )
-    # Cookie lisible par le front (double-submit) : indispensable au header CSRF.
+    # Cookie readable by the front end (double-submit): required for the CSRF header.
     response.set_cookie(
         CSRF_COOKIE,
         csrf,

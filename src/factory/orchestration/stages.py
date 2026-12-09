@@ -1,9 +1,9 @@
-"""Étapes du pipeline exécutables par la couche d'orchestration (D-W3).
+"""Pipeline stages executable by the orchestration layer (D-W3).
 
-Chaque étape reçoit un `StageContext` : session DB, paramètres, `checkpoint`
-(pause coopérative entre unités — jamais en plein milieu d'une unité) et
-`progress` (événements SSE). Les pipelines existants sont réutilisés tels quels :
-la CLI et la webui passent par ces mêmes fonctions.
+Each stage receives a `StageContext`: DB session, parameters, `checkpoint`
+(cooperative pause between units -- never in the middle of a unit) and
+`progress` (SSE events). The existing pipelines are reused as-is:
+the CLI and the webui go through these same functions.
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ from factory.orchestration.progress import counter, progress_event
 
 Checkpoint = Callable[[], Awaitable[None]]
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
-#: Fabrique de passerelle par run : asynchrone (la config de rôles vient de la
-#: base — D-M1) ; la passerelle construite porte la config résolue (`models`).
+#: Gateway factory per run: asynchronous (the role config comes from the
+#: DB -- D-M1); the built gateway carries the resolved config (`models`).
 GatewayFactory = Callable[[str], Awaitable[LlmGateway]]
 
 
@@ -52,20 +52,20 @@ async def _report(
     overall: dict[str, Any] | None = None,
     task: dict[str, Any] | None = None,
 ) -> None:
-    """Progression grossière (etapes courtes), legacy + compteurs structures."""
+    """Coarse progress (short stages), legacy + structured counters."""
     await ctx.progress(
         progress_event(phase, current, total, message, overall=overall, task=task)
     )
 
 
 def _checkpointed_progress(ctx: StageContext) -> ProgressFn:
-    """Progression bornée de points de pause/arrêt coopératifs (BF-07).
+    """Progress bounded by cooperative pause/stop points (BF-07).
 
-    Chaque palier de progression est la frontière d'une unité de travail : le
-    checkpoint est consulté **avant** de poursuivre — une pause demandée
-    suspend l'étape à la frontière prévue (jamais en plein milieu d'une unité),
-    un arrêt demandé est pris en compte au même point. Pour les étapes qui
-    n'appellent pas `ctx.checkpoint` directement : ingestion, audit, export,
+    Each progress step is the boundary of a work unit: the
+    checkpoint is consulted **before** continuing -- a requested pause
+    suspends the stage at the planned boundary (never in the middle of a unit),
+    a requested stop is taken into account at the same point. For stages that
+    do not call `ctx.checkpoint` directly: ingestion, audit, export,
     bench.
     """
 
@@ -86,21 +86,21 @@ class StageContext:
     checkpoint: Checkpoint = _noop_checkpoint
     progress: ProgressFn = _noop_progress
     job_id: int | None = None
-    # Registre d'étapes du gestionnaire : le pipeline complet enchaîne **ces**
-    # exécutables (pas le registre global) — les tests injectent leurs fakes.
+    # Manager stage registry: the full pipeline chains **these**
+    # executables (not the global registry) -- tests inject their fakes.
     runners: dict[str, StageRunner] | None = None
     model_guard: ModelDriftGuard | None = None
 
 
 @dataclass
 class StageSummary:
-    """Résumé d'exécution d'une étape (persisté dans `jobs.result`)."""
+    """Execution summary of a stage (persisted in `jobs.result`)."""
 
     data: dict[str, Any] = field(default_factory=dict)
 
 
 def _sampled_work(work: Any, chapters: int) -> Any:
-    """Restreint l'IR aux N premiers chapitres (pilote, `--chapters` de la CLI)."""
+    """Restrict the IR to the first N chapters (pilot, `--chapters` of the CLI)."""
     from factory.models.ir import Work
 
     if chapters <= 0 or chapters >= len(work.chapters):
@@ -120,7 +120,7 @@ def _sampled_work(work: Any, chapters: int) -> Any:
 
 
 def _filter_chapters(work: Any, wanted: set[int]) -> Any:
-    """Restreint l'IR aux chapitres d'index donnés (re-traduction ciblée)."""
+    """Restrict the IR to the chapters with the given indices (targeted re-translation)."""
     from factory.models.ir import Work
 
     kept = [c for c in work.chapters if c.index in wanted]
@@ -138,11 +138,11 @@ def _filter_chapters(work: Any, wanted: set[int]) -> Any:
 
 
 def _chapter_selection(work: Any, raw: Any) -> Any:
-    """Échantillonnage `chapters` (pilote) : N premiers chapitres ou index explicites.
+    """`chapters` sampling (pilot): first N chapters or explicit indices.
 
-    Deux formes acceptées, jamais silencieusement ignorées : un entier (`20` =
-    les 20 premiers chapitres, `--chapters` de la CLI) ou une liste d'index
-    (`[1, 2, 5]`, champ « chapitres » de la webui).
+    Two accepted forms, never silently ignored: an integer (`20` =
+    the first 20 chapters, `--chapters` of the CLI) or a list of indices
+    (`[1, 2, 5]`, "chapters" field of the webui).
     """
     if not raw:
         return work
@@ -154,12 +154,12 @@ def _chapter_selection(work: Any, raw: Any) -> Any:
 def _required_prepass_coverage(
     chapter_indexes: set[int], translate_options: dict[str, Any]
 ) -> set[int]:
-    """Chapitres dont la pré-passe doit avoir couvert le texte (BF-03).
+    """Chapters whose text the pre-pass must have covered (BF-03).
 
-    La bible sert la traduction du run : sa couverture doit suffire au périmètre
-    demandé (`only_chapters` / `chapters` de la traduction, sinon l'œuvre
-    entière). Une pré-passe échantillonnée qui ne couvre pas ce périmètre n'est
-    jamais « déjà faite ».
+    The bible serves the run translation: its coverage must suffice for the requested
+    scope (`only_chapters` / `chapters` of the translation, otherwise the whole
+    work). A sampled pre-pass that does not cover this scope is
+    never "already done".
     """
     only = translate_options.get("only_chapters")
     if only:
@@ -173,19 +173,19 @@ def _required_prepass_coverage(
 
 
 async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
-    """Ingestion d'un fichier source (params : `path`, `work_id`, `source_lang`,
+    """Ingestion of a source file (params: `path`, `work_id`, `source_lang`,
     `target_lang`, `chapter_regex`, `relation`, `related_work_id`).
 
-    `path` facultatif : défaut sur le fichier source déjà enregistré de l'œuvre
-    (`works.source_file` — cas webui après un import par upload) ; avec un
-    `path` explicite (nouvel import), les langues viennent des paramètres ou de
-    l'auto-détection, sinon de l'œuvre. La re-ingestion
-    **remplace** l'IR (chapitres/segments recréés, traductions et QA des
-    segments supprimées). La progression est diffusée par `ingest_file`
-    (`parsing` → `building` → `saving` → `done`).
-    `relation` / `related_work_id` (série littéraire) : déclaration
-    `sequel`/`same_universe`/`prequel` vers l'œuvre de référence, validée puis
-    enregistrée dans `work_relations` (D1/D7).
+    `path` optional: defaults to the work's already registered source file
+    (`works.source_file` -- webui case after an upload import); with an
+    explicit `path` (new import), the languages come from the parameters or from
+    auto-detection, otherwise from the work. Re-ingestion
+    **replaces** the IR (chapters/segments recreated, translations and QA of the
+    segments deleted). Progress is broadcast by `ingest_file`
+    (`parsing` -> `building` -> `saving` -> `done`).
+    `relation` / `related_work_id` (literary series): declaration
+    `sequel`/`same_universe`/`prequel` toward the reference work, validated then
+    recorded in `work_relations` (D1/D7).
     """
     from factory.db.orm import Work as WorkRow
     from factory.ingestion import pipeline as ingest_pipeline
@@ -203,12 +203,12 @@ async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
         if not Path(path).is_file():
             raise ValueError(f"fichier source introuvable : {path}")
         if ctx.params.get("path"):
-            # Nouvel import : langues explicites, ou auto-détection (jamais la
-            # valeur provisoire de la fiche créée à la réception).
+            # New import: explicit languages, or auto-detection (never the
+            # provisional value of the record created on receipt).
             source_lang = ctx.params.get("source_lang") or None
             target_lang = ctx.params.get("target_lang") or None
         else:
-            # Re-ingestion : les langues enregistrées de l'œuvre font foi.
+            # Re-ingestion: the work's recorded languages are authoritative.
             source_lang = work_row.source_language if work_row else None
             target_lang = work_row.target_language if work_row else None
         relation_raw = ctx.params.get("relation") or None
@@ -225,9 +225,9 @@ async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
             related_work_id=(ctx.params.get("related_work_id") or None),
         )
         await session.commit()
-    # Le rapport complet (provenance : encodage, repli, règle fournie) est porté
-    # par `jobs.result` : l'endpoint GET reconstruit un rapport depuis l'IR et
-    # perd ces champs (voir `report.IngestionReport`).
+    # The full report (provenance: encoding, fallback, supplied rule) is carried
+    # by `jobs.result`: the GET endpoint rebuilds a report from the IR and
+    # loses these fields (see `report.IngestionReport`).
     report_payload: dict[str, Any] = dict(asdict(report))
     report_payload.update(fatal=report.fatal, summary=report.summary(), title=work.title)
     return {
@@ -240,11 +240,11 @@ async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
-    """Pré-passe corpus (params : `concurrency`, `chapters` pour le pilote,
-    `no_inherit` pour ignorer l'héritage de série).
+    """Corpus pre-pass (params: `concurrency`, `chapters` for the pilot,
+    `no_inherit` to ignore series inheritance).
 
-    Série littéraire : sauf `no_inherit`, le lexique de l'œuvre de référence
-    déclarée (`work_relations`) est hérité avant extraction (idempotent)."""
+    Literary series: unless `no_inherit`, the lexicon of the declared reference
+    work (`work_relations`) is inherited before extraction (idempotent)."""
     from factory.prepass import pipeline as prepass_pipeline
 
     settings = ctx.settings
@@ -279,7 +279,7 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
         "composite_issue_count": result.composite_issue_count,
         "degraded_folds": result.degraded_folds,
         "summary_chars_dropped": result.summary_chars_dropped,
-        # Dégradations visibles (A-8, D-Q9) : rien ne se dégrade en silence.
+        # Visible degradations (A-8, D-Q9): nothing degrades silently.
         "variant_pairs_dropped": result.variant_pairs_dropped,
         "unfound_forms": len(result.unfound_forms),
         "unfound_form_sample": result.unfound_forms[:10],
@@ -288,14 +288,14 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_rename_stage(ctx: StageContext) -> dict[str, Any]:
-    """Re-nommage des décisions « identité » historiques (plan nommage N7).
+    """Re-naming of historical "identity" decisions (naming plan N7).
 
-    params : `invalidate` (défaut `true`) — marquer `stale` les chapitres
-    dépendants après le re-tranchage ; `scope` (défaut `identity`) — `undecided`
-    nomme les entités sans décision courante (N6, action en masse de l'écran
-    Bible). Sélection idempotente : une entité déjà re-tranchée (`namer`,
-    `council`, `human`, `inherited`) est sautée ; le prompt `namer` absent de
-    la version courante dégrade sans écrire (visible dans `degradations`)."""
+    params: `invalidate` (default `true`) -- mark dependent chapters `stale`
+    after re-deciding; `scope` (default `identity`) -- `undecided`
+    names the entities without a current decision (N6, bulk action of the Bible
+    screen). Idempotent selection: an entity already re-decided (`namer`,
+    `council`, `human`, `inherited`) is skipped; the `namer` prompt absent from
+    the current version degrades without writing (visible in `degradations`)."""
     from factory.bible import rename as rename_mod
 
     scope = str(ctx.params.get("scope", "identity"))
@@ -326,15 +326,15 @@ async def run_rename_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
-    """Traduction (params : `only_chapters`, `segment_ids`, `force`, `delta_sweep`).
+    """Translation (params: `only_chapters`, `segment_ids`, `force`, `delta_sweep`).
 
-    Sans `force` : l'idempotence saute les chapitres finalisés — seuls les
-    segments `stale` ou manquants sont traités. Avec `force` : re-traduction
-    ciblée (nouvelles `attempt`) des segments des chapitres sélectionnés.
-    `delta_sweep` (défaut `true`) coupe la découverte delta (D-9) — opt-out
-    explicite du balayage `extractor` par chapitre (coût du backfill initial),
-    annoncé dans le bilan (`delta_sweep_skipped`).
-    Le mode durable (Temporal) est piloté par le pont du gestionnaire de jobs.
+    Without `force`: idempotency skips finalized chapters -- only `stale` or
+    missing segments are processed. With `force`: targeted re-translation
+    (new `attempt`) of the segments of the selected chapters.
+    `delta_sweep` (default `true`) cuts delta discovery (D-9) -- explicit
+    opt-out of the per-chapter `extractor` sweep (cost of the initial backfill),
+    announced in the report (`delta_sweep_skipped`).
+    Durable mode (Temporal) is driven by the job manager bridge.
     """
     from factory.translation import pipeline as translation_pipeline
 
@@ -343,9 +343,9 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         work = await persist.load_work(session, ctx.work_id)
         if work is None:
             raise ValueError(f"œuvre introuvable : {ctx.work_id}")
-        # Date du delta (D-9) calculée sur l'œuvre complète, même quand la
-        # traduction est bornée (`chapters` / `only_chapters`) : les alias
-        # écrits sont permanents et ne doivent pas être datés de la fenêtre.
+        # Delta date (D-9) computed on the full work, even when the
+        # translation is bounded (`chapters` / `only_chapters`): the written
+        # aliases are permanent and must not be dated from the window.
         full_work = work
         work = _chapter_selection(work, ctx.params.get("chapters"))
         only = ctx.params.get("only_chapters")
@@ -356,11 +356,11 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         models = gateway.models
 
         async def _metadata_step() -> None:
-            """Étape « métadonnées » (E-4) : titre/auteur cible pour l'export DC.
+            """Metadata step (E-4): target title/author for DC export.
 
-            Idempotente (clé sur hash des sources + empreinte du prompt) : un
-            re-run sans changement ne rappelle pas le modèle. Erreurs LLM
-            propagées — le job les rejoue, la traduction déjà committée tient.
+            Idempotent (key on source hash + prompt fingerprint): a
+            re-run without change does not call the model again. LLM errors
+            propagated -- the job replays them, the already committed translation holds.
             """
             from factory.translation import metadata as metadata_step
 
@@ -408,11 +408,11 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
                 "second_chance_cost_usd": 0.0,
                 "missing": summary["missing"],
             }
-        # Coût de la seconde chance du **présent** job : delta sur le run partagé
-        # `translate-{work_id}` — les appels des jobs précédents du même travail
-        # ne doivent pas gonfler le coût au détriment des compteurs par job
-        # (`second_chance_used` / `second_chance_attempts`), sinon les trois
-        # champs d'ablation se contredisent sur une reprise ou un re-run.
+        # Cost of the second chance of the **current** job: delta on the shared run
+        # `translate-{work_id}` -- the calls of previous jobs of the same work
+        # must not inflate the cost at the expense of the per-job counters
+        # (`second_chance_used` / `second_chance_attempts`), otherwise the three
+        # ablation fields contradict each other on a resume or a re-run.
         _sc_calls_before, sc_cost_before = await role_usage(
             session, run_id=f"translate-{ctx.work_id}", role=SECOND_CHANCE_ROLE
         )
@@ -445,25 +445,25 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         "second_chance_used": result.total_second_chance,
         "second_chance_attempts": result.total_second_chance_attempts,
         "second_chance_cost_usd": sc_cost_usd,
-        # Dégradations visibles (A-8, D-Q9) : couture sautée (œuvre à arc
-        # unique) et langues servies par le profil de repli `other`.
+        # Visible degradations (A-8, D-Q9): seam skipped (single-arc work)
+        # and languages served by the `other` fallback profile.
         "seam_skipped": result.seam_skipped,
         "profile_fallbacks": result.profile_fallbacks,
-        # D-9 : bilan de la découverte delta (jamais silencieux).
+        # D-9: delta discovery report (never silent).
         "delta_new_entities": len(result.delta_new_entities),
         "delta_sweep_failures": len(result.delta_sweep_failures),
         "delta_sweep_skipped": result.delta_sweep_skipped,
         "delta_invalidated_chapters": result.delta_invalidated_chapters,
-        # Re-traduction delta (une passe bornee) : chapitres effectivement
-        # re-traduits et segments couverts. Les totaux accepted/flagged portent
-        # les lignes finales, pas le cumul des deux passes.
+        # Delta re-translation (one bounded pass): chapters actually
+        # re-translated and segments covered. The accepted/flagged totals carry
+        # the final lines, not the cumulative of the two passes.
         "delta_retranslated_chapters": result.delta_retranslated_chapters,
         "delta_retranslation_segments": result.delta_retranslation_segments,
     }
 
 
 def _export_params_key(params: dict[str, Any]) -> str:
-    """Clé des options d'export qui engagent la sortie (glossaire, notes, répertoire)."""
+    """Key of the export options that commit the output (glossary, notes, directory)."""
     glossary = bool(params.get("glossary", True))
     notes = bool(params.get("notes", False))
     output = str(params.get("output_dir") or "")
@@ -471,26 +471,26 @@ def _export_params_key(params: dict[str, Any]) -> str:
 
 
 def _naive_utc(value: datetime | None) -> datetime | None:
-    """Comparaison d'horodatages stockés (SQLite naïfs, PostgreSQL UTC)."""
+    """Comparison of stored timestamps (SQLite naive, PostgreSQL UTC)."""
     if value is None:
         return None
     return value.replace(tzinfo=None) if value.tzinfo is not None else value
 
 
-# Traductions finales : ce que l'audit et l'export considèrent comme « traduit ».
+# Final translations: what the audit and export consider "translated".
 FINAL_TRANSLATION_STATUSES = ("accepted", "flagged")
 
 
 async def _work_inputs_stamp(
     session: AsyncSession, work_id: str, *, params_key: str = ""
 ) -> str:
-    """Empreinte des entrées de l'audit et de l'export (« déjà fait » vs « à refaire »).
+    """Fingerprint of the audit and export inputs ("already done" vs "to redo").
 
-    Invariant 9 : les tables de données sont **append-only** — compter les
-    lignes (plus `works.ingested_at`, qui change à chaque remplacement d'IR)
-    distingue exactement « aucune entrée changée » de « entrées modifiées ».
-    `params_key` embarque les options qui engagent la sortie : une exportation
-    demandée avec d'autres options n'est jamais « déjà faite ».
+    Invariant 9: data tables are **append-only** -- counting the
+    rows (plus `works.ingested_at`, which changes on each IR replacement)
+    distinguishes exactly "no input changed" from "inputs modified".
+    `params_key` embeds the options that commit the output: an export
+    requested with other options is never "already done".
     """
     from sqlalchemy import func, select
 
@@ -548,10 +548,10 @@ async def _work_inputs_stamp(
 
 
 async def _last_inputs_stamp(session: AsyncSession, work_id: str, stage: str) -> str | None:
-    """Dernière empreinte enregistrée par une exécution réussie de `stage`.
+    """Last fingerprint recorded by a successful execution of `stage`.
 
-    Lue dans `jobs.result` (résumé du runner, exécution seule ou dans un
-    pipeline) : c'est la trace de « ce qui a déjà été fait ».
+    Read from `jobs.result` (runner summary, standalone execution or within a
+    pipeline): it is the trace of "what has already been done".
     """
     from sqlalchemy import select
 
@@ -584,18 +584,18 @@ async def _last_inputs_stamp(session: AsyncSession, work_id: str, stage: str) ->
 async def _prepass_frozen_after(
     session: AsyncSession, work_id: str, ingested_at: datetime | None, required_chapters: set[int]
 ) -> bool:
-    """La pré-passe est-elle déjà gelée avec une couverture suffisante (BF-03) ?
+    """Is the pre-pass already frozen with sufficient coverage (BF-03)?
 
-    Le gel (`_freeze`) ne se produit qu'en fin de pré-passe réussie : une
-    pré-passe interrompue n'a pas de manifeste et sera reprise, pas refaite.
-    Un manifeste antérieur au remplacement d'IR (`works.ingested_at`) ne couvre
-    plus le texte courant : la pré-passe redevient à faire.
+    Freezing (`_freeze`) only happens at the end of a successful pre-pass: an
+    interrupted pre-pass has no manifest and will be resumed, not redone.
+    A manifest earlier than the IR replacement (`works.ingested_at`) no longer
+    covers the current text: the pre-pass becomes due again.
 
-    La couverture du manifeste (`runs.coverage`, index de chapitres
-    échantillonnés) doit inclure `required_chapters` (le périmètre traduit par
-    le run demandé) : une pré-passe pilote sur un sous-ensemble n'est jamais
-    « déjà faite » pour un run qui traduit davantage — et un manifeste sans
-    couverture (antérieur au champ) non plus, son étendue est inconnue.
+    The manifest coverage (`runs.coverage`, indices of sampled
+    chapters) must include `required_chapters` (the scope translated by
+    the requested run): a pilot pre-pass over a subset is never
+    "already done" for a run that translates more -- and a manifest without
+    coverage (earlier than the field) either, its extent is unknown.
     """
     from sqlalchemy import or_, select
 
@@ -631,16 +631,16 @@ async def _prepass_frozen_after(
 async def _translation_pending(
     session: AsyncSession, work_id: str, *, second_chance_model: str | None = None
 ) -> bool:
-    """Reste-t-il du travail de traduction ? (même sélection que `run_translation`).
+    """Is there translation work left? (same selection as `run_translation`).
 
-    Oui s'il existe un chapitre `ingested`/`stale` ou un segment sans traduction
-    finale (`accepted`/`flagged`) — sinon l'étape tournerait pour rien : ses
-    clés d'idempotence sauteraient tout.
+    Yes if there is an `ingested`/`stale` chapter or a segment without a final
+    translation (`accepted`/`flagged`) -- otherwise the stage would run for nothing: its
+    idempotency keys would skip everything.
 
-    `second_chance_model` (gate de seconde chance ouvert) : une fenêtre finalisée
-    `flagged` sans aucune ligne du modèle dédié reste **due** (la phase différée
-    d'un run interrompu n'a pas eu lieu) — sans ce signal, l'étape serait sautée
-    et la tentative perdue (invariant 9 : une tentative par fenêtre, jamais deux).
+    `second_chance_model` (second-chance gate open): a finalized `flagged`
+    window without any line from the dedicated model remains **due** (the deferred phase
+    of an interrupted run did not happen) -- without this signal, the stage would be skipped
+    and the attempt lost (invariant 9: one attempt per window, never two).
     """
     from sqlalchemy import and_, exists, func, not_, select
 
@@ -672,9 +672,9 @@ async def _translation_pending(
     if int(missing) > 0:
         return True
     if second_chance_model:
-        # Chapitre dont toutes les lignes courantes sont `flagged`, sans ligne du
-        # modèle de seconde chance : la fenêtre reste due. Une édition ou un
-        # brouillon humain (ligne ouverte non flaggée) la retire de la file.
+        # Chapter whose current lines are all `flagged`, without a line from the
+        # second-chance model: the window remains due. An edit or a
+        # human draft (open unflagged line) removes it from the queue.
         has_flagged = (
             select(Translation.id)
             .join(Segment, Segment.id == Translation.segment_id)
@@ -715,15 +715,15 @@ async def _translation_has_stale_window(
     models: ModelsConfig,
     settings: Settings,
 ) -> bool:
-    """Un chapitre finalise a-t-il un `context_hash` perime (couture a recoudre) ?
+    """Does a finalized chapter have a stale `context_hash` (seam to re-sew)?
 
-    La file `stale` couvre l'invalidation bible ; une couture dont l'amont a
-    change pendant une reprise n'est pas marquee `stale` et pourtant son texte
-    n'est plus servi par le contexte courant. Meme regle que le point fixe
-    CLI/Temporal (`_is_finalized`) : on rejoue les fenetres, et l'etape ne peut
-    etre sautee que si aucun hash ne diverge. La pre-passe absente laisse le
-    sort a l'etape de traduction (elle echouera explicitement), pas a un saut
-    silencieux.
+    The `stale` queue covers bible invalidation; a seam whose upstream
+    changed during a resume is not marked `stale` and yet its text
+    is no longer served by the current context. Same rule as the CLI/Temporal
+    fixpoint (`_is_finalized`): windows are replayed, and the stage can
+    only be skipped if no hash diverges. A missing pre-pass leaves the
+    outcome to the translation stage (it will fail explicitly), not to a silent
+    skip.
     """
     from factory.audit.invalidation import find_stale_chapters
     from factory.context.alias_index import AliasIndex
@@ -733,8 +733,8 @@ async def _translation_has_stale_window(
         return False
     translator_cfg = models.roles.get("translator")
     if translator_cfg is None:
-        # Aucun modele configure : impossible de rejouer les fenetres (et la
-        # traduction echouera explicitement). Ne masque pas un saut silencieux.
+        # No configured model: windows cannot be replayed (and the
+        # translation will fail explicitly). Does not mask a silent skip.
         return False
     alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
     stale = await find_stale_chapters(
@@ -749,19 +749,19 @@ async def _translation_has_stale_window(
 
 
 async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
-    """Audit de cohérence par œuvre + boucle fermée (M4, G-1).
+    """Per-work consistency audit + closed loop (M4, G-1).
 
-    L'audit déterministe rapporte ; les écarts `blocking` qui portent un
-    segment sont invalidés **ciblé**, re-traduits puis re-audités (borné par
-    `audit_max_rounds`, arrêt si les écarts ne baissent plus). Les rondes sont
-    persistées dans `audit_findings`. Avant l'audit, les entités découvertes par
-    le delta pendant la traduction et encore non décidées sont tranchées par le
-    namer (routage automatique, invariant 2 ; échec explicite si le namer les
-    laisse non décidées). Progression fine (W6) : un palier par chapitre pour
-    les contrôles, phase `tu/vous`, puis une phase par ronde de correction. Un
-    écart `blocking` encore présent en fin de boucle lève `AuditIncomplete` : le
-    job échoue explicitement au lieu d'être marqué `done` avec un audit non
-    concluant (constat w002).
+    The deterministic audit reports; `blocking` discrepancies that carry a
+    segment are **targeted**-invalidated, re-translated then re-audited (bounded by
+    `audit_max_rounds`, stop if discrepancies no longer decrease). Rounds are
+    persisted in `audit_findings`. Before the audit, the entities discovered by
+    delta during translation and still undecided are decided by the
+    namer (automatic routing, invariant 2; explicit failure if the namer leaves them
+    undecided). Fine progress (W6): one step per chapter for
+    the checks, `tu/vous` phase, then one phase per correction round. A
+    `blocking` discrepancy still present at the end of the loop raises `AuditIncomplete`: the
+    job fails explicitly instead of being marked `done` with an inconclusive audit
+    (finding w002).
     """
     from factory.audit import closed_loop
     from factory.bible import rename as rename_mod
@@ -778,8 +778,8 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         async def _gateway() -> Any:
             return await ctx.gateway_factory(f"audit-{ctx.work_id}")
 
-        # Jauge globale de l'audit : les controles se rejouent apres chaque ronde
-        # de correction ; le compteur ne doit jamais reculer ni changer d'etape.
+        # Global audit gauge: the checks are replayed after each correction
+        # round; the counter must never go back nor change stage.
         audit_overall = {"current": 0, "total": 0}
 
         async def _audit_progress(event: dict[str, Any]) -> None:
@@ -803,10 +803,10 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
                 )
             await ctx.progress(payload)
 
-        # Routage automatique delta -> namer (invariants 2/6) : les entités
-        # découvertes pendant la traduction sont tranchées **avant** l'audit.
-        # Zéro entité = zéro appel (aucune passerelle construite) ; un re-jeu ne
-        # re-tranche rien ; un namer muet lève une erreur explicite.
+        # Delta -> namer automatic routing (invariants 2/6): entities
+        # discovered during translation are decided **before** the audit.
+        # Zero entity = zero call (no gateway built); a replay
+        # re-decides nothing; a silent namer raises an explicit error.
         if await delta_undecided_entity_ids(session, ctx.work_id):
             naming_gateway = await _gateway()
             naming = await rename_mod.name_delta_entities(
@@ -834,19 +834,19 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
             job_id=ctx.job_id,
         )
         await session.commit()
-    # Un job d'audit ne peut pas être `done` avec des écarts `blocking` non
-    # résolus (constat w002) : la boucle bornée a fait ce qu'elle pouvait
-    # (invalidation ciblée, re-traduction, ré-audit) ; l'état final est un échec
-    # explicite, jamais un `done` trompeur. Les warnings restent rapportés.
+    # An audit job cannot be `done` with unresolved `blocking`
+    # discrepancies (finding w002): the bounded loop did what it could
+    # (targeted invalidation, re-translation, re-audit); the final state is an explicit
+    # failure, never a misleading `done`. Warnings remain reported.
     if result.unresolved_findings:
         raise AuditIncomplete(
             f"audit incomplet : {result.unresolved_findings} écart(s) blocking "
             f"non résolu(s), {len(result.unresolved)} segment(s) ciblé(s), "
             f"{result.rounds} ronde(s), arrêt « {result.stop_reason} »"
         )
-    # Empreinte des entrées **après** la boucle : la correction change les
-    # traductions, donc l'état sur lequel l'audit s'est conclu. Une exécution
-    # suivante sur ce même état saute l'étape (`_work_inputs_stamp`).
+    # Inputs fingerprint **after** the loop: the correction changes the
+    # translations, hence the state on which the audit concluded. A following
+    # execution on this same state skips the stage (`_work_inputs_stamp`).
     async with ctx.session_factory() as session:
         inputs = await _work_inputs_stamp(session, ctx.work_id)
     await _report(
@@ -876,7 +876,7 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         "repaired_segments": len(result.repaired_segments),
         "unresolved": len(result.unresolved),
         "remaining_blocking": result.unresolved_findings,
-        # Routage delta -> namer exécuté avant l'audit (zéro = aucun appel).
+        # Delta -> namer routing executed before the audit (zero = no call).
         "delta_named_entities": naming.renamed,
         "delta_naming_remaining": naming.not_renamed,
         "inputs": inputs,
@@ -884,11 +884,11 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
-    """Export EPUB + JSONL bilingue (params : `glossary`, `notes`, `output_dir`).
+    """EPUB + bilingual JSONL export (params: `glossary`, `notes`, `output_dir`).
 
-    `output_dir` est relatif au dépôt d'artefacts (jamais de chemin arbitraire) ;
-    par défaut `artifacts/export`. `notes` (E-5) ajoute l'annexe « Notes »
-    (paratexte retiré à l'ingestion, non traduit).
+    `output_dir` is relative to the artifact repository (never an arbitrary path);
+    default `artifacts/export`. `notes` (E-5) adds the "Notes" appendix
+    (paratext removed at ingestion, not translated).
     """
     from factory.export import epub as epub_mod
 
@@ -908,8 +908,8 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
     glossary = bool(ctx.params.get("glossary", True))
     notes = bool(ctx.params.get("notes", False))
     async with ctx.session_factory() as session:
-        # Trace de validité (« déjà fait et toujours valide ») : les options
-        # qui engagent la sortie font partie de l'empreinte.
+        # Validity trace ("already done and still valid"): the options
+        # that commit the output are part of the fingerprint.
         inputs = await _work_inputs_stamp(
             session, ctx.work_id, params_key=_export_params_key(ctx.params)
         )
@@ -936,10 +936,10 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_bench_stage(ctx: StageContext) -> dict[str, Any]:
-    """Banc d'essai (W6, params : `sample_size`, `is_witness`, `probe_size`).
+    """Bench (W6, params: `sample_size`, `is_witness`, `probe_size`).
 
-    Échantillon stratifié + sondes de contamination + extrapolation — même
-    pipeline que `translate-factory bench`, pilotable comme job (pause/reprise).
+    Stratified sample + contamination probes + extrapolation -- same
+    pipeline as `translate-factory bench`, controllable as a job (pause/resume).
     """
     from factory.evaluation import bench as bench_mod
 
@@ -971,22 +971,22 @@ async def run_bench_stage(ctx: StageContext) -> dict[str, Any]:
 
 StageRunner = Callable[[StageContext], Awaitable[dict[str, Any]]]
 
-# Ordre de production du pipeline complet (`stage.pipeline`) : `bench` en est
-# hors chaîne (évaluation, pas production). `ingest` n'est enchaîné que si
-# l'œuvre n'a encore aucun chapitre (voir `pipeline_plan`).
+# Production order of the full pipeline (`stage.pipeline`): `bench` is
+# outside the chain (evaluation, not production). `ingest` is only chained if
+# the work has no chapter yet (see `pipeline_plan`).
 PIPELINE_STAGES: tuple[str, ...] = ("ingest", "prepass", "translate", "audit", "export")
 
 
 @dataclass
 class PipelinePlan:
-    """Plan d'enchaînement du pipeline complet.
+    """Chain plan of the full pipeline.
 
-    Le plan décrit **quelles étapes sont candidates** (l'ingestion seulement
-    pour une œuvre vide), les options de chaque étape, et le périmètre de
-    couverture exigé de la pré-passe. Les sauts (« déjà fait et valide ») ne
-    sont **pas** figés ici : ils se recalculent à chaque étape à partir de
-    l'état courant de la base (`pipeline_stage_skip_reason`), car une étape
-    exécutée change les entrées des suivantes (traduction → audit/export).
+    The plan describes **which stages are candidates** (ingestion only
+    for an empty work), the options of each stage, and the coverage scope
+    required from the pre-pass. Skips ("already done and valid") are **not**
+    frozen here: they are recomputed at each stage from the current
+    database state (`pipeline_stage_skip_reason`), because an executed stage
+    changes the inputs of the next ones (translation -> audit/export).
     """
 
     work_id: str
@@ -1000,7 +1000,7 @@ class PipelinePlan:
     skipped: list[str]
 
     def stage_params(self, stage: str) -> dict[str, Any]:
-        """Paramètres transmis à l'étape seule (forme imbriquée du pipeline)."""
+        """Parameters passed to the standalone stage (nested form of the pipeline)."""
         if stage == "translate":
             return dict(self.translate_options)
         return dict(self.options.get(stage, {}))
@@ -1011,13 +1011,13 @@ async def pipeline_plan(
     work_id: str,
     params: dict[str, Any] | None,
 ) -> PipelinePlan:
-    """Calcule le plan d'enchaînement depuis l'état de la base (aucun saut figé).
+    """Compute the chain plan from the database state (no frozen skip).
 
-    `force` (relance) est propagé à `translate` et neutralise tous les sauts
-    (hors `ingest`) : le plan porte ce drapeau, l'évaluation des sauts
-    (`pipeline_stage_skip_reason`) le respecte. Le mode durable de `translate`
-    (`temporal`) est **accepté** : en séquence, l'étape est un job ordinaire et
-    le coordinateur attend son état final (voir `JobManager.start_sequence`).
+    `force` (relaunch) is propagated to `translate` and neutralizes all skips
+    (except `ingest`): the plan carries this flag, the skip evaluation
+    (`pipeline_stage_skip_reason`) respects it. The durable mode of `translate`
+    (`temporal`) is **accepted**: in sequence, the stage is an ordinary job and
+    the coordinator waits for its final state (see `JobManager.start_sequence`).
     """
     raw = dict(params or {})
     options: dict[str, dict[str, Any]] = {
@@ -1046,9 +1046,9 @@ async def pipeline_plan(
             await session.execute(select(WorkRow.ingested_at).where(WorkRow.id == work_id))
         ).scalar_one_or_none()
     chapter_count = len(chapter_indexes)
-    # Couverture exigée de la pré-passe (BF-03) : le périmètre que ce run
-    # traduit réellement — une bible échantillonnée qui ne le couvre pas n'est
-    # jamais « déjà faite ».
+    # Coverage required from the pre-pass (BF-03): the scope that this run
+    # actually translates -- a sampled bible that does not cover it is
+    # never "already done".
     required_prepass = _required_prepass_coverage(chapter_indexes, translate_options)
     stages = [stage for stage in PIPELINE_STAGES if stage != "ingest" or chapter_count == 0]
     skipped = ["ingest"] if chapter_count > 0 else []
@@ -1072,13 +1072,13 @@ async def pipeline_stage_skip_reason(
     *,
     settings: Settings,
 ) -> str | None:
-    """Raison du saut si l'étape est déjà faite et toujours valide, sinon `None`.
+    """Skip reason if the stage is already done and still valid, otherwise `None`.
 
-    Source unique des sauts, partagée par l'exécution en processus
-    (`run_pipeline_stage`, compatibilité) et la séquence de jobs ordinaires
-    (`JobManager.start_sequence`). La lecture est faite **au moment de
-    l'étape** : les entrées d'`audit`/`export` incluent les traductions que
-    l'étape précédente vient d'écrire.
+    Single source of skips, shared by in-process execution
+    (`run_pipeline_stage`, compatibility) and the sequence of ordinary jobs
+    (`JobManager.start_sequence`). The read is done **at the stage time**:
+    the `audit`/`export` inputs include the translations that
+    the previous stage has just written.
     """
     if plan.force_all:
         return None
@@ -1102,9 +1102,9 @@ async def pipeline_stage_skip_reason(
                 second_chance_model=sc_cfg.spec if sc_cfg else None,
             )
             if not pending:
-                # Reprise : une couture dont l'amont a change n'est pas `stale`
-                # en base ; le plan de reprise doit quand meme la rejouer
-                # (jamais de texte perime servi comme « a jour »).
+                # Resume: a seam whose upstream changed is not `stale`
+                # in the DB; the resume plan must still replay it
+                # (never stale text served as "up to date").
                 pending = await _translation_has_stale_window(
                     session, plan.work_id, models=models, settings=settings
                 )
@@ -1121,37 +1121,37 @@ async def pipeline_stage_skip_reason(
 
 
 async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
-    """Pipeline complet en processus : enchaîne les étapes, **s'arrête à la première erreur**.
+    """Full in-process pipeline: chains the stages, **stops at the first error**.
 
-    Compatibilité : la webui passe désormais par la séquence de jobs ordinaires
-    (`JobManager.start_sequence`) ; ce runner reste l'exécutable de l'étape
-    `pipeline` pour les appels directs (CLI, tests) et partage exactement la
-    même logique de plan/saut (`pipeline_plan` / `pipeline_stage_skip_reason`).
+    Compatibility: the webui now goes through the sequence of ordinary jobs
+    (`JobManager.start_sequence`); this runner remains the executable of the `pipeline`
+    stage for direct calls (CLI, tests) and shares exactly the
+    same plan/skip logic (`pipeline_plan` / `pipeline_stage_skip_reason`).
 
-    **Jamais de reprise à zéro** : une étape déjà faite et toujours valide est
-    *sautée* (mentionnée dans `skipped` du bilan) — seul ce qui reste s'exécute.
-    - `ingest` : sautée dès que l'œuvre a des chapitres (la re-ingestion
-      **remplace** l'IR et détruit les traductions, jamais automatique) ;
-    - `prepass` : sautée si la bible est déjà gelée pour l'IR courante
-      (manifeste `prepass-<œuvre>`, `_prepass_frozen_after`) ;
-    - `translate` : sautée s'il ne reste rien à traduire (`_translation_pending`,
-      même sélection que `run_translation`) — une traduction finale n'est
-      jamais refaite, seul un segment `stale` ou manquant est retouché ;
-    - `audit` / `export` : sautées si leurs entrées n'ont pas changé depuis leur
-      dernière exécution réussie (`_work_inputs_stamp` / `_last_inputs_stamp`).
+    **Never a restart from scratch**: a stage already done and still valid is
+    *skipped* (mentioned in `skipped` of the report) -- only what remains runs.
+    - `ingest`: skipped as soon as the work has chapters (re-ingestion
+      **replaces** the IR and destroys translations, never automatic);
+    - `prepass`: skipped if the bible is already frozen for the current IR
+      (`prepass-<work>` manifest, `_prepass_frozen_after`);
+    - `translate`: skipped if nothing remains to translate (`_translation_pending`,
+      same selection as `run_translation`) -- a final translation is
+      never redone, only a `stale` or missing segment is touched up;
+    - `audit` / `export`: skipped if their inputs have not changed since their
+      last successful execution (`_work_inputs_stamp` / `_last_inputs_stamp`).
 
-    params :
-    - `<étape>` : dict de paramètres transmis à cette étape seule
-      (`{"translate": {"force": true}, "export": {"glossary": false}}`) ;
-    - `force` (relance) : propagé à `translate` **et** neutralise tous les
-      sauts — la chaîne ré-exécute alors chaque étape (hors `ingest`) ;
-    - `translate.force` / `translate.only_chapters` : imposent l'exécution de
-      `translate` même sans travail en attente.
+    params:
+    - `<stage>`: dict of parameters passed to this stage alone
+      (`{"translate": {"force": true}, "export": {"glossary": false}}`);
+    - `force` (relaunch): propagated to `translate` **and** neutralizes all
+      skips -- the chain then re-executes each stage (except `ingest`);
+    - `translate.force` / `translate.only_chapters`: force the execution of
+      `translate` even without pending work.
 
-    Le mode durable (`translate` → `temporal`) ne s'applique pas à un
-    enchaînement **en processus** : il faut lancer l'étape `translate` seule
-    (ou la séquence de jobs, qui accepte `temporal`) — refus explicite, jamais
-    de repli silencieux.
+    Durable mode (`translate` -> `temporal`) does not apply to an **in-process**
+    chain: the `translate` stage must be launched alone
+    (or the job sequence, which accepts `temporal`) -- explicit refusal, never
+    a silent fallback.
     """
     runners = ctx.runners if ctx.runners is not None else REGISTRY
     raw_translate = (ctx.params or {}).get("translate")
@@ -1186,7 +1186,7 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
             results[stage] = await runners[stage](sub_ctx)
         except (JobCanceled, asyncio.CancelledError):
             raise
-        except Exception as exc:  # noqa: BLE001 — l'échec d'une étape interrompt la chaîne
+        except Exception as exc:  # noqa: BLE001 -- a stage failure interrupts the chain
             message = str(exc) or exc.__class__.__name__
             raise RuntimeError(f"pipeline interrompu à l'étape `{stage}` : {message}") from exc
         executed.append(stage)

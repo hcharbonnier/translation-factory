@@ -1,4 +1,4 @@
-"""M0 : IR (works, arcs, chapters, segments)
+"""M0: IR (works, arcs, chapters, segments)
 
 Revision ID: 0001
 Revises:

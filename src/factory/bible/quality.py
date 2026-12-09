@@ -1,25 +1,25 @@
-"""Audit de qualité des données de bible (lecture seule, avertissements).
+"""Bible data quality audit (read-only, warnings).
 
-Quatre familles de défauts expliquent l'essentiel des faux positifs de QA :
+Four defect families explain most of the QA false positives:
 
-1. **plage d'alias vs occurrences** — une surface datée n'apparaît jamais dans
-   sa plage, ou seulement en dehors ;
-2. **validité de décision vs première occurrence** — la décision courante
-   n'entre en vigueur qu'après la première apparition de l'entité ;
-3. **script de la forme cible** — la forme cible emprunte des lettres d'un
-   script que le profil de langue cible n'attend pas ;
-4. **alias imbriqué** — un alias n'existe que comme sous-chaîne d'un mot plus
-   long (``Han`` dans ``Hannah``), jamais comme mot autonome.
+1. **alias range vs occurrences** - a dated surface never appears in
+   its range, or only outside it;
+2. **decision validity vs first occurrence** - the current decision
+   only takes effect after the entity's first appearance;
+3. **target form script** - the target form borrows letters from a
+   script that the target language profile does not expect;
+4. **nested alias** - an alias exists only as a substring of a longer
+   word (``Han`` in ``Hannah``), never as a standalone word.
 
-Aucune correction n'est faite : l'audit **signale**. Les règles linguistiques
-(scripts attendus, frontières de mots) viennent exclusivement du
-`LanguageProfile` ; un profil inconnu ou sans attente déclarée rend le contrôle
-inerte au lieu d'inventer une règle.
+No correction is made: the audit **signals**. The linguistic rules
+(expected scripts, word boundaries) come exclusively from the
+`LanguageProfile`; an unknown profile or one without a declared expectation makes the check
+inert instead of inventing a rule.
 
-Bornes : formes préfiltrées (`QUALITY_SCAN_FORMS`), segments lus
-(`QUALITY_SEGMENT_SCAN_CAP`), chapitres échantillonnés
-(`QUALITY_SAMPLE_CHAPTERS`), issues rendues (`QUALITY_MAX_ISSUES`). Aucun texte
-source n'est renvoyé par l'API ; `truncated` signale toute borne atteinte.
+Bounds: prefiltered forms (`QUALITY_SCAN_FORMS`), segments read
+(`QUALITY_SEGMENT_SCAN_CAP`), sampled chapters
+(`QUALITY_SAMPLE_CHAPTERS`), issues returned (`QUALITY_MAX_ISSUES`). No source
+text is returned by the API; `truncated` signals any bound reached.
 """
 
 from __future__ import annotations
@@ -45,21 +45,21 @@ from factory.languages import (
 )
 from factory.models.bible import Bible
 
-#: Nombre maximal de formes distinctes préfiltrées en SQL (borne aussi le
-#: nombre de paramètres liés ; au-delà, `truncated` est vrai).
+#: Maximum number of distinct forms prefiltered in SQL (also bounds the
+#: number of bound parameters; beyond that, `truncated` is true).
 QUALITY_SCAN_FORMS = 200
 
-#: Plafond de segments lus (une ligne source à la fois, jamais le corpus entier
-#: en mémoire : lecture par lots).
+#: Cap of segments read (one source line at a time, never the whole corpus
+#: in memory: batch reading).
 QUALITY_SEGMENT_SCAN_CAP = 20000
 
-#: Taille d'un lot de lecture SQL.
+#: Size of an SQL reading batch.
 QUALITY_SCAN_BATCH = 200
 
-#: Nombre maximal d'issues rendues (les counts portent sur la liste rendue).
+#: Maximum number of issues returned (the counts are on the returned list).
 QUALITY_MAX_ISSUES = 100
 
-#: Nombre maximal de chapitres cités dans un échantillon.
+#: Maximum number of chapters cited in a sample.
 QUALITY_SAMPLE_CHAPTERS = 5
 
 SEVERITY_WARNING = "warning"
@@ -71,8 +71,8 @@ CODE_TARGET_FORM_FOREIGN_SCRIPT = "target_form_foreign_script"
 CODE_ALIAS_NESTED_IN_LONGER_WORD = "alias_nested_in_longer_word"
 CODE_TARGET_FORM_EMPTY = "target_form_empty"
 
-#: Ordre de restitution : les défauts qui expliquent un faux positif passent
-#: avant le bruit des alias simplement inutilisés.
+#: Return order: the defects that explain a false positive come
+#: before the noise of simply unused aliases.
 _ISSUE_PRIORITY: dict[str, int] = {
     CODE_DECISION_STARTS_AFTER_FIRST_USE: 0,
     CODE_OCCURRENCE_OUTSIDE_ALIAS_RANGE: 1,
@@ -85,7 +85,7 @@ _ISSUE_PRIORITY: dict[str, int] = {
 
 @dataclass(frozen=True)
 class QualityIssue:
-    """Un défaut de donnée de bible, borné et lisible (aucun texte source)."""
+    """A bible data defect, bounded and readable (no source text)."""
 
     code: str
     severity: str
@@ -102,7 +102,7 @@ class QualityIssue:
 
 @dataclass(frozen=True)
 class QualityReport:
-    """Rapport borné : issues rendues, compteurs et signal de troncature."""
+    """Bounded report: issues returned, counters and truncation signal."""
 
     work_id: str
     issues: list[QualityIssue]
@@ -113,7 +113,7 @@ class QualityReport:
 
 @dataclass(frozen=True)
 class _FormSpec:
-    """Une surface recherchée pour une entité (canonique ou alias)."""
+    """A surface searched for an entity (canonical or alias)."""
 
     form: str
     from_chapter: int | None
@@ -125,7 +125,7 @@ def _is_letter(char: str) -> bool:
 
 
 def _expected_script_pattern(expected_scripts: Iterable[str]) -> re.Pattern[str] | None:
-    """Motif des lettres admises par les scripts déclarés (None = inerte)."""
+    """Pattern of the letters allowed by the declared scripts (None = inert)."""
     classes = [
         SCRIPT_CHAR_CLASSES[name]
         for name in expected_scripts
@@ -137,15 +137,15 @@ def _expected_script_pattern(expected_scripts: Iterable[str]) -> re.Pattern[str]
 
 
 def foreign_script_chars(target_form: str, expected_scripts: Iterable[str]) -> list[str]:
-    """Lettres de la forme cible hors des scripts attendus (ordre stable).
+    """Letters of the target form outside the expected scripts (stable order).
 
-    Les chiffres, espaces, ponctuations et symboles ne sont jamais des
-    « lettres » : ils ne déclenchent pas le contrôle. Un profil sans script
-    déclaré rend une liste vide (aucune attente inventée).
+    Digits, spaces, punctuation and symbols are never
+    "letters": they do not trigger the check. A profile without a declared
+    script returns an empty list (no invented expectation).
 
-    Limite assumée : le contrôle porte sur le **script**, pas sur la langue. Une
-    forme latine anglaise dans une œuvre française reste latine, donc n'est pas
-    signalée ; l'audit ne prétend pas détecter un emprunt lexical.
+    Assumed limitation: the check is on the **script**, not on the language. An
+    English Latin form in a French work remains Latin, so is not
+    signaled; the audit does not claim to detect a lexical borrowing.
     """
     pattern = _expected_script_pattern(expected_scripts)
     if pattern is None:
@@ -178,11 +178,11 @@ def _within_range(chapter: int, from_chapter: int | None, to_chapter: int | None
 
 
 def _bare_strategy(strategie: str | None) -> str:
-    """Stratégie nue d'une décision persistée (`namer : keep` → `keep`).
+    """Bare strategy of a persisted decision (`namer : keep` -> `keep`).
 
-    Les corrections du conseil portent le préfixe `council : ` : elles sont
-    reconnues comme les décisions du namer (une conservation reste un `keep`
-    quel que soit l'auteur qui l'a tranchée).
+    The council corrections carry the prefix `council : `: they are
+    recognized like the namer's decisions (a keep remains a `keep`
+    whatever author decided it).
     """
     value = (strategie or "").strip().lower()
     for prefix in ("namer : ", "council : "):
@@ -194,12 +194,12 @@ def _bare_strategy(strategie: str | None) -> str:
 def _is_identity_like(
     target_form: str, strategie: str | None, canonical_form: str
 ) -> bool:
-    """Forme cible volontairement identique à la source (`keep`).
+    """Target form deliberately identical to the source (`keep`).
 
-    Une conservation est un choix tracé (invariant 2), pas un défaut de script :
-    elle ne doit jamais être signalée comme forme cible étrangère. On reconnaît
-    la stratégie `keep` (préfixe `namer : ` compris) et l'égalité stricte avec
-    la forme canonique.
+    A keep is a traced choice (invariant 2), not a script defect:
+    it must never be signaled as a foreign target form. The `keep`
+    strategy is recognized (prefix `namer : ` included) and strict equality with
+    the canonical form.
     """
     if target_form.strip() == canonical_form.strip():
         return True
@@ -207,11 +207,11 @@ def _is_identity_like(
 
 
 def _entity_forms(bible: Bible) -> dict[str, dict[str, _FormSpec]]:
-    """Formes par entité : canonique d'abord, puis alias (la plage d'alias gagne).
+    """Forms per entity: canonical first, then aliases (the alias range wins).
 
-    Une forme canonique sans ligne d'alias reste valable sur toute l'œuvre. Si
-    une ligne d'alias porte la même surface que la canonique, sa plage
-    s'applique (même convention que `bible.occurrences`).
+    A canonical form without an alias line remains valid over the whole work. If
+    an alias line carries the same surface as the canonical one, its range
+    applies (same convention as `bible.occurrences`).
     """
     forms: dict[str, dict[str, _FormSpec]] = {}
     for entity in bible.entities:
@@ -248,18 +248,18 @@ async def _scan_segments(
     Counter[str],
     bool,
 ]:
-    """Balayage borné des segments : occurrences acceptées et brutes.
+    """Bounded sweep of the segments: accepted and raw occurrences.
 
-    Retourne `(accepted, raw, nested, truncated)` :
+    Return `(accepted, raw, nested, truncated)`:
 
-    - ``accepted[(entity_id, form)][chapter]`` : occurrences acceptées par
-      l'automate d'alias (frontières de mots comprises) ;
-    - ``raw[form][chapter]`` : occurrences brutes (sous-chaîne), y compris
-      imbriquées — matière du contrôle d'alias imbriqué ;
-    - ``nested[form]`` : occurrences brutes refusées par la règle de frontière.
+    - ``accepted[(entity_id, form)][chapter]``: occurrences accepted by
+      the alias automaton (word boundaries included);
+    - ``raw[form][chapter]``: raw occurrences (substring), including
+      nested ones - material for the nested alias check;
+    - ``nested[form]``: raw occurrences refused by the boundary rule.
 
-    Le préfiltre SQL est borné ; l'automate confirme. Sans forme à chercher,
-    aucun segment n'est lu.
+    The SQL prefilter is bounded; the automaton confirms. Without a form to
+    search, no segment is read.
     """
     accepted: dict[tuple[str, str], Counter[int]] = {}
     raw: dict[str, Counter[int]] = {}
@@ -371,9 +371,9 @@ def _build_issues(
             alias.alias_form for alias in bible.aliases if alias.entity_id == entity.id
         }
 
-        # Un balayage tronqué ne couvre pas tout le corpus : toute conclusion
-        # d'absence (« jamais dans la plage », « seulement en dehors », « toujours
-        # imbriqué ») serait un faux positif. On les tait et `truncated` le dit.
+        # A truncated sweep does not cover the whole corpus: any
+        # absence conclusion ("never in range", "only outside", "always
+        # nested") would be a false positive. They are silenced and `truncated` says so.
         for form, spec in (
             sorted(entity_forms.items()) if absence_reliable else ()
         ):
@@ -436,9 +436,9 @@ def _build_issues(
                 for chapter, count in counts.items()
                 if _within_range(chapter, spec.from_chapter, spec.to_chapter)
             }
-            # Une surface partagée par plusieurs entités ne permet pas
-            # d'attribuer une occurrence hors plage à une déclaration précise :
-            # on s'abstient plutôt que de signaler la mauvaise entité.
+            # A surface shared by several entities does not allow
+            # attributing an out-of-range occurrence to a precise declaration:
+            # we abstain rather than signal the wrong entity.
             if not shared and not inside:
                 issues.append(
                     QualityIssue(
@@ -551,7 +551,7 @@ async def audit_bible_quality(
     target_language: str | None,
     bible: Bible,
 ) -> QualityReport:
-    """Audit borné et en lecture seule de la qualité des données de bible."""
+    """Bounded, read-only audit of the quality of bible data."""
     forms_by_entity = _entity_forms(bible)
     owners = _owners_by_form(forms_by_entity)
     all_forms = sorted({form for forms in forms_by_entity.values() for form in forms})

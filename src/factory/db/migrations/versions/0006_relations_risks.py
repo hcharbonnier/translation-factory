@@ -1,11 +1,11 @@
-"""M6 : `entity_relations` et `segment_risks` (C2.2, consommation B3).
+"""M6: `entity_relations` and `segment_risks` (C2.2, B3 consumption).
 
-Les relations entre entités et les notes de risque du pré-passe étaient
-extraites puis jetées : elles sont maintenant persistées, versionnées et
-append-only (invariant 9). `entity_relations` référence les entités résolues
-(subject/object) ; `segment_risks` référence les segments par ID stable
-(invariant 1). Les deux alimentent la bible (`persist.load_bible`), le bloc
-`REPÈRES DE TRADUCTION` du contexte et les refs du `context_hash` (invariant 6).
+Relations between entities and pre-pass risk notes were
+extracted then discarded: they are now persisted, versioned and
+append-only (invariant 9). `entity_relations` references the resolved entities
+(subject/object); `segment_risks` references the segments by stable ID
+(invariant 1). Both feed the bible (`persist.load_bible`), the
+`REPÈRES DE TRADUCTION` block of the context and the refs of the `context_hash` (invariant 6).
 
 Revision ID: 0006
 Revises: 0005

@@ -1,1 +1,1 @@
-"""Couche base de données : engine, ORM, migrations, persistance."""
+"""Database layer: engine, ORM, migrations, persistence."""

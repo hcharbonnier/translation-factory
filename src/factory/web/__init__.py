@@ -1,1 +1,1 @@
-"""Webui : API FastAPI de pilotage et de retouche (plan d'implémentation W1+)."""
+"""Webui: FastAPI API for control and editing (implementation plan W1+)."""

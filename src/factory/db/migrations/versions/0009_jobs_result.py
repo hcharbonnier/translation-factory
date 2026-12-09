@@ -1,8 +1,8 @@
-"""W2 : `jobs.result` — résumé d'exécution d'une étape (traçabilité, invariant 9).
+"""W2: `jobs.result` - execution summary of a step (traceability, invariant 9).
 
-Le plan (§3) ne prévoyait pas de colonne de résultat sur `jobs` ; elle évite de
-perdre le résumé d'une étape (ex. « bible v2 gelée : 8 entités ») une fois les
-événements SSE éphémères dissipés.
+The plan (section 3) did not provide a result column on `jobs`; it avoids
+losing the summary of a step (e.g. "bible v2 frozen: 8 entities") once the
+ephemeral SSE events have dissipated.
 
 Revision ID: 0009
 Revises: 0008

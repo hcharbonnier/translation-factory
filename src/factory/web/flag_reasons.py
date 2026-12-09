@@ -1,11 +1,11 @@
-"""Raisons lisibles d'une traduction `flagged` (relecture).
+"""Readable reasons for a `flagged` translation (review).
 
-Le helper est **pur** : il ne lit que le statut courant et les lignes QA deja
-chargees. Il ne change ni le routage ni les verdicts, et n'expose jamais de
-prompt, de secret ni le texte source/cible complet : seuls des noms de
-controles, des categories MQM, des valeurs de seuil et de **courts extraits**
-de relecture sont repris (forme de bible attendue, jeton parasite, citation du
-juge). Les preuves par segment sont bornees et repliees (Unicode conserve).
+The helper is **pure**: it only reads the current status and the already loaded
+QA rows. It changes neither routing nor verdicts, and never exposes a
+prompt, a secret or the full source/target text: only control
+names, MQM categories, threshold values and **short review snippets**
+are included (expected bible form, stray token, judge quote).
+Per-segment evidence is bounded and folded (Unicode preserved).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from factory.db.qa_payload import decode_qa_payload
 from factory.qa import routing
 from factory.web.schemas import FlagReasonOut, QaOut
 
-#: Borne raisonnable de raisons affichees (les plus graves d'abord).
+#: Reasonable bound of displayed reasons (most severe first).
 MAX_FLAG_REASONS = 20
 
 _SOURCE_RANK: dict[str, int] = {
@@ -42,7 +42,7 @@ _KNOWN_SEVERITIES = frozenset(_SEVERITY_RANK)
 
 
 def _safe_detail(value: object, *, limit: int = 120) -> str:
-    """Texte court, ASCII et sans saut de ligne (jamais de texte narratif)."""
+    """Short, ASCII text without line breaks (never narrative text)."""
     if not isinstance(value, str):
         return ""
     text = " ".join(value.split())
@@ -51,12 +51,12 @@ def _safe_detail(value: object, *, limit: int = 120) -> str:
 
 
 def _safe_text(value: object, limit: int = 200) -> str:
-    """Extrait court d'evidence : Unicode conserve, espaces/controles replies.
+    """Short evidence snippet: Unicode preserved, spaces/controls folded.
 
-    Reserve aux champs `expected`/`quote` (forme de bible, jeton parasite,
-    citation du juge) : les accents et les scripts non latins restent lisibles,
-    les caracteres de controle et les sauts de ligne deviennent des espaces,
-    puis la longueur est bornee. Aucun texte narratif complet n'est expose.
+    Reserved for the `expected`/`quote` fields (bible form, stray token,
+    judge quote): accents and non-Latin scripts stay readable,
+    control characters and line breaks become spaces,
+    then the length is bounded. No full narrative text is exposed.
     """
     if not isinstance(value, str):
         return ""
@@ -77,7 +77,7 @@ def _safe_segment_id(value: object) -> str | None:
 
 
 def _iter_checks(payload: object) -> Iterable[dict[str, Any]]:
-    """Dicts de controles deterministes, en tolerant les formes historiques."""
+    """Dicts of deterministic checks, tolerating historical shapes."""
     if isinstance(payload, dict):
         if "passed" in payload:
             yield payload
@@ -98,7 +98,7 @@ def _judge_payload(payload: object) -> dict[str, Any] | None:
 
 
 def _iter_evidence(value: object) -> Iterable[dict[str, Any]]:
-    """Elements d'evidence structures, en tolerant les formes historiques."""
+    """Structured evidence items, tolerating historical shapes."""
     if isinstance(value, dict):
         yield value
         return
@@ -109,21 +109,21 @@ def _iter_evidence(value: object) -> Iterable[dict[str, Any]]:
 
 
 def _is_non_defect(issue: dict[str, Any]) -> bool:
-    """Entrée explicitement marquée non-défaut (`is_defect: false`).
+    """Entry explicitly marked as non-defect (`is_defect: false`).
 
-    L'hygiène du juge est **structurelle** : la marque booléenne est filtrée au
-    parsing du verdict et ignorée à la lecture des charges historiques — jamais
-    une correspondance de phrases (« pas de défaut ») dépendante de la langue.
+    The judge hygiene is **structural**: the boolean mark is filtered at
+    verdict parsing and ignored when reading historical payloads - never a
+    sentence match ("no defect") dependent on the language.
     """
     return issue.get("is_defect") is False
 
 
 def _flag_level(reasons: list[FlagReasonOut]) -> str:
-    """Niveau du flag : `blocking` seulement si un contrôle déterministe bloquant a échoué.
+    """Flag level: `blocking` only if a blocking deterministic check failed.
 
-    Le juge est consultatif (D-J30) : ses `critical`/`major` ne rendent jamais un
-    flag bloquant. Seul un échec `blocking` déterministe autorise une réparation
-    ciblée — c'est ce niveau que la relecture doit montrer.
+    The judge is advisory (D-J30): its `critical`/`major` never make a
+    flag blocking. Only a deterministic `blocking` failure authorizes a targeted
+    repair - this is the level the review must show.
     """
     if any(r.source == "deterministic" and r.severity == "blocking" for r in reasons):
         return "blocking"
@@ -136,15 +136,15 @@ def derive_flag_severity(
     *,
     segment_id: str | None = None,
 ) -> str | None:
-    """`blocking` / `warning` d'un statut `flagged`, ou `None` hors flag.
+    """`blocking` / `warning` of a `flagged` status, or `None` outside a flag.
 
-    Lecture pure : seuls les contrôles déterministes **bloquants** en échec
-    produisent `blocking` ; tout le reste (contrôles `warning`, issues du juge,
-    confiance basse, compte de mineurs, juge indisponible) est `warning`. Le
-    statut binaire `translations.status` reste inchangé (compatibilité) : la
-    distinction est derivée pour la relecture, jamais persistée. `segment_id`
-    restreint les preuves déterministes au segment affiché, pour que le niveau
-    corresponde aux raisons de cette ligne.
+    Pure read: only failing **blocking** deterministic checks
+    produce `blocking`; everything else (warning checks, judge issues,
+    low confidence, minor count, judge unavailable) is `warning`. The binary
+    status `translations.status` stays unchanged (compatibility): the
+    distinction is derived for review, never persisted. `segment_id`
+    restricts deterministic evidence to the displayed segment, so that the level
+    matches the reasons of that line.
     """
     if status != "flagged":
         return None
@@ -199,16 +199,16 @@ def build_flag_reasons(
     minor_issue_threshold: int = routing.MINOR_ISSUE_THRESHOLD,
     segment_id: str | None = None,
 ) -> list[FlagReasonOut]:
-    """Raisons deterministes d'un statut `flagged`, dans un ordre stable.
+    """Deterministic reasons of a `flagged` status, in a stable order.
 
-    Retourne une liste vide pour tout statut autre que `flagged` (accepted,
-    draft, stale, superseded...). Les lignes QA malformees sont ignorees :
-    l'appelant n'a jamais a craindre un 500 sur une charge historique.
+    Returns an empty list for any status other than `flagged` (accepted,
+    draft, stale, superseded...). Malformed QA rows are ignored:
+    the caller never has to fear a 500 on a historical payload.
 
-    `segment_id` localise les **preuves** deterministes du controle de noms : la
-    ligne n'affiche que ses propres preuves. Une charge historique sans preuve
-    garde la raison generique (`deterministic_check_failed`), car sa
-    localisation est alors inconnue.
+    `segment_id` localizes the deterministic **evidence** of the name check: the
+    line only displays its own evidence. A historical payload without evidence
+    keeps the generic reason (`deterministic_check_failed`), since its
+    localization is then unknown.
     """
     if status != "flagged":
         return []
@@ -271,7 +271,7 @@ def build_flag_reasons(
             continue
         unavailable = judge.get("unavailable")
         if isinstance(unavailable, str) and unavailable:
-            # Juge indisponible : marque explicite, distincte d'un verdict propre.
+            # Judge unavailable: explicit mark, distinct from a clean verdict.
             reasons.append(
                 FlagReasonOut(
                     source="judge",
@@ -298,9 +298,9 @@ def build_flag_reasons(
             and float(confidence) <= 0.0
             and not issue_items
         ):
-            # Passe vide historique (confiance 0.0, aucune issue) : échec de
-            # génération, pas un verdict propre — même lecture qu'une
-            # indisponibilité explicite, sans score fabriqué.
+            # Historical empty pass (confidence 0.0, no issue): generation
+            # failure, not a clean verdict - same reading as an explicit
+            # unavailability, without a fabricated score.
             reasons.append(
                 FlagReasonOut(
                     source="judge",
@@ -361,8 +361,8 @@ def build_flag_reasons(
         if verdict in {"repair", "flagged"}:
             verdicts.append(verdict)
 
-    # Le verdict n'est une raison que s'il n'existe aucun defaut plus precis
-    # (controle en echec, issue, confiance ou compte de mineurs).
+    # The verdict is a reason only if no more precise defect exists
+    # (failing check, issue, confidence or minor count).
     if not reasons:
         for verdict in verdicts:
             reasons.append(

@@ -1,23 +1,23 @@
-"""Registre de profils de langue : la généralisation multilingue passe par ici.
+"""Language profile registry: multilingual generalization goes through here.
 
-Un ``LanguageProfile`` regroupe, pour un code BCP-47 donné, les règles linguistiques
-dont dépend le pipeline : normalisation, découpage en chapitres, nettoyage,
-segmentation, frontières d'arc, nomenclature, typographie, contrôle de résiduel et
-vouvoiement. Les modules d'ingestion / QA / export consultent le profil au lieu de
-constantes durcies (invariants 1 et 7 préservés : déterminisme et idempotence).
+A ``LanguageProfile`` groups, for a given BCP-47 code, the linguistic rules
+the pipeline depends on: normalization, chapter splitting, cleaning,
+segmentation, arc boundaries, naming, typography, residual check and
+T-V address. The ingestion / QA / export modules consult the profile instead of
+hardened constants (invariants 1 and 7 preserved: determinism and idempotence).
 
-Les profils ``zh-s`` / ``zh-t`` reproduisent exactement le comportement historique
-zh→fr ; le profil ``fr`` reste la référence figée (non-régression octet pour
-octet). Le jeu prioritaire multilingue (``en``, ``es``, ``de``, ``it``, ``pt``,
-``ru``, ``ja``, ``ko``, ``zh-t``, ``ar``, ``hi``) porte des profils déterministes
-complets (script, sens d'écriture, chapitrage, typographie, pourcentage,
-groupement des nombres). Chaque profil déclare un ``status`` explicite
-(``implemented`` ou ``identity``) et sa raison ; ``other`` est l'identité
-déclarée, jamais un silence.
+The ``zh-s`` / ``zh-t`` profiles reproduce exactly the historical zh->fr
+behavior; the ``fr`` profile remains the frozen reference (byte-for-byte
+non-regression). The priority multilingual set (``en``, ``es``, ``de``, ``it``, ``pt``,
+``ru``, ``ja``, ``ko``, ``zh-t``, ``ar``, ``hi``) carries complete deterministic
+profiles (script, writing direction, chaptering, typography, percentage,
+number grouping). Each profile declares an explicit ``status``
+(``implemented`` or ``identity``) and its reason; ``other`` is the declared
+identity, never a silence.
 
-Aucune dépendance lourde n'est importée ici (``opencc`` / ``pypinyin`` sont chargés
-à la demande par les modules qui en ont besoin), de sorte qu'un environnement sans
-ces dépendances puisse traiter d'autres paires de langues.
+No heavy dependency is imported here (``opencc`` / ``pypinyin`` are loaded
+on demand by the modules that need them), so that an environment without
+these dependencies can handle other language pairs.
 """
 
 from __future__ import annotations
@@ -28,10 +28,10 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 # ---------------------------------------------------------------------------
-# Règles de base (chinois) : conservées telles quelles (non-régression zh→fr).
+# Base rules (Chinese): kept as is (zh->fr non-regression).
 # ---------------------------------------------------------------------------
 
-# Ponctuation CJK pleine largeur → équivalents demi-large (QA et typographie en aval).
+# Full-width CJK punctuation -> half-width equivalents (QA and downstream typography).
 _PUNCT_TABLE: dict[int, str] = {
     ord(k): v
     for k, v in {
@@ -64,27 +64,27 @@ _CN_DIGITS: dict[str, int] = {
 }
 _CN_UNITS: dict[str, int] = {"十": 10, "百": 100, "千": 1000}
 
-# Titres de chapitre chinois : 第N章/节/回 (numéros arabes — y compris pleine
-# largeur ０-９ — ou chinois). Groupe 1 = numéro, groupe 2 = titre optionnel.
-# - `卷` (volume) n'est PAS une unité de chapitre : les en-têtes de volume
-#   relèvent de la couche `volume_rules` (frontière d'arc, jamais de numéro) ;
-# - `回` est refusé devant `合` (回合 = manche/round, pas un chapitre) ;
-# - séparateur optionnel entre numéro et titre (« 第1章-归来 », « 第3章：归来 »).
+# Chinese chapter titles: 第N章/节/回 (Arabic numbers -- including full-width
+# ０-９ -- or Chinese). Group 1 = number, group 2 = optional title.
+# - `卷` (volume) is NOT a chapter unit: volume headers
+#   belong to the `volume_rules` layer (arc boundary, never a number);
+# - `回` is refused before `合` (回合 = round, not a chapter);
+# - optional separator between number and title ("第1章-归来", "第3章：归来").
 _ZH_CHAPTER_RE = re.compile(
     r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*"
     r"(?:[章节]|回(?!合))\s*[.:：、—–\-]*\s*(.*?)\s*$"
 )
 
-# Titres de chapitre japonais : 第N話/章/回 (numéros arabes ou kanji, web-novels
-# type Syosetu/Kakuyomu). Même convention de groupes que le pattern chinois.
+# Japanese chapter titles: 第N話/章/回 (Arabic or kanji numbers, web-novels
+# like Syosetu/Kakuyomu). Same group convention as the Chinese pattern.
 _JA_CHAPTER_RE = re.compile(
     r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*"
     r"(?:[話章]|回(?!合))\s*[.:：、—–\-]*\s*(.*?)\s*$"
 )
 
-# En-têtes de volume (couche `volume_rules`) : frontière d'arc, jamais un chapitre
-# numéroté. Les notes type « 第四卷预告： » matchent aussi — sans conséquence : le
-# marqueur en attente est remplacé par le suivant avant le prochain chapitre.
+# Volume headers (`volume_rules` layer): arc boundary, never a numbered
+# chapter. Notes like "第四卷预告：" also match -- without consequence: the
+# pending marker is replaced by the next one before the next chapter.
 _ZH_VOLUME_RULE_RE = re.compile(
     r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*卷\s*(.*?)\s*$"
 )
@@ -92,7 +92,7 @@ _JA_VOLUME_RULE_RE = re.compile(
     r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*巻\s*(.*?)\s*$"
 )
 
-# Nettoyage : pubs / filigranes / notes d'auteur de web-novels chinois.
+# Cleaning: ads / watermarks / author notes of Chinese web-novels.
 _ZH_AD_LINE_RE = re.compile(
     r"^(月票|推荐票|求票|求订阅|求收藏|求打赏|求鲜花|求月票|求推荐|本章完|加入书签|投推荐票"
     r"|更新最快|手机站|手机版|最新章节|天才一秒记住|请记住本站"
@@ -106,12 +106,12 @@ _ZH_WATERMARK_RE = re.compile(
 )
 _ZH_AUTHOR_NOTE_RE = re.compile(r"^(作者说|作者的话|作者有话说|作者的话|后记|本章说|本章说|编后记)[:：]?\s*")
 
-# Paratexte de traducteur/éditeur (E-5b) : crédits ancrés en début de ligne,
-# ligne courte (garde de longueur dans `ingestion/cleaner.py`). Deux formes :
-# le nom de rôle exige les deux-points (« Editor: … » — jamais « The editor
-# looked up. »), les formes « …ed by » n'en ont pas (« Translated by … »).
-# Chaque profil porte SES mots-clés : jamais un mot-clé d'une langue dans le
-# chemin par défaut de `other` (le repli structurel y fait le travail).
+# Translator/editor paratext (E-5b): credits anchored at line start,
+# short line (length guard in `ingestion/cleaner.py`). Two forms:
+# the role name requires the colon ("Editor: ..." -- never "The editor
+# looked up."), the "...ed by" forms do not ("Translated by ...").
+# Each profile carries ITS keywords: never a language keyword in the
+# default path of `other` (the structural fallback does the work there).
 _EN_CREDIT_RE = re.compile(
     r"^(?:translat(?:ed|ion|or|ors)|edit(?:ed|or|ors)|proofread(?:er|ers|ing)?|"
     r"typeset(?:ter|by)?|tlc|qc)\s*(?:by)?\s*[:：]|^(?:translated|edited|proofread|"
@@ -125,11 +125,11 @@ _FR_CREDIT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Notes d'auteur/traducteur par profil source (E-5) : ancrées en début de ligne
-# comme le marqueur chinois, et terminées par deux-points ou fin de ligne —
-# jamais « Author's note was harsh. » (phrase du récit). Le bloc est consommé
-# jusqu'à la ligne vide suivante (`ingestion/cleaner.py`, régime `author_note`).
-# Pas de mot-clé dans `other` (n'élargir aucun profil sans mesure).
+# Author/translator notes per source profile (E-5): anchored at line start
+# like the Chinese marker, and ended by a colon or end of line --
+# never "Author's note was harsh." (a narrative sentence). The block is consumed
+# up to the next empty line (`ingestion/cleaner.py`, `author_note` regime).
+# No keyword in `other` (widen no profile without measurement).
 _EN_AUTHOR_NOTE_RE = re.compile(
     r"^(?:(?:author|editor|translator)s?[’']?s?\s+notes?|a note from the author"
     r"|notes? from the (?:author|translator))\s*(?:[:：]\s*|$)",
@@ -141,51 +141,51 @@ _FR_AUTHOR_NOTE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Segmentation : patterns système / poésie (typage de segment).
-# w002 (point 4) : les messages système web-novel vont au-delà de `系统`/`叮` —
-# crochets pleine largeur, « 任务 », « 恭喜 », gains de récompense. Les motifs
-# restent ancrés sur des formules de jeu, jamais sur des mots narratifs isolés.
+# Segmentation: system / poetry patterns (segment typing).
+# w002 (point 4): web-novel system messages go beyond `系统`/`叮` --
+# full-width brackets, "任务", "恭喜", reward gains. The patterns
+# stay anchored on game formulas, never on isolated narrative words.
 _ZH_SYSTEM_RE = re.compile(
     r"系统|【.*?】|叮[！!，,：:]|任务(?:完成|失败|发布|提示)|恭喜宿主"
 )
 _ZH_POEM_HINT_RE = re.compile(r"吟|诗|词牌|歌行|赋")
 
-# Script résiduel chinois (QA : caractères du script source restés dans la cible).
+# Chinese residual script (QA: source-script characters left in the target).
 _ZH_RESIDUAL_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
 
-# Script résiduel japonais : kanji + kana (hiragana ゠-ゟ, katakana ぀-ヿ).
+# Japanese residual script: kanji + kana (hiragana ゠-ゟ, katakana ぀-ヿ).
 _JA_RESIDUAL_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿぀-ヿ]")
 
-# Kana (hiragana + katakana) : discriminant japonais vs chinois — un texte japonais
-# contient toujours des kana, un texte chinois jamais.
+# Kana (hiragana + katakana): Japanese vs Chinese discriminator -- a Japanese text
+# always contains kana, a Chinese text never does.
 _KANA_RE = re.compile(r"[぀-ヿ]")
 
-# Script résiduel pour les sources non-latinisées hors du chinois (profil « other » :
-# cyrillique, arabe, hébreu, dévanagari, kana, …) : caractères non-latins restés dans
-# la langue cible. Permet au QA de détecter un résiduel de script pour ces sources.
+# Residual script for non-Latinized sources outside Chinese ("other" profile:
+# Cyrillic, Arabic, Hebrew, Devanagari, kana, ...): non-Latin characters left in
+# the target language. Lets QA detect a script residual for these sources.
 _NONLATIN_RESIDUAL_RE = re.compile(
-    "[\u0400-\u04ff"  # cyrillique
-    "\u0530-\u058f"  # arménien
-    "\u0590-\u05ff"  # hébreu
-    "\u0600-\u06ff"  # arabe
-    "\u0900-\u097f"  # dévanagari
-    "\u0e00-\u0e7f"  # thaï
+    "[\u0400-\u04ff"  # Cyrillic
+    "\u0530-\u058f"  # Armenian
+    "\u0590-\u05ff"  # Hebrew
+    "\u0600-\u06ff"  # Arabic
+    "\u0900-\u097f"  # Devanagari
+    "\u0e00-\u0e7f"  # Thai
     "\u3040-\u30ff"  # kana
     "\u3400-\u4dbf"
     "\u4e00-\u9fff"  # CJK
     "\uf900-\ufaff]"
 )
 
-# Vouvoiement français (QA + prompt) : marqueurs par forme.
-# Les possessifs « ton/ta/tes » sont écartés du marqueur automatique : sans
-# attribution grammaticale, ils produisent trop de faux positifs (« un ton »).
+# French T-V address (QA + prompt): markers per form.
+# The possessives "ton/ta/tes" are excluded from the automatic marker: without
+# grammatical attribution, they produce too many false positives ("un ton").
 _FR_TU_RE = re.compile(r"\b(?:tu|te|toi|t'\w+)\b", re.IGNORECASE)
 _FR_VOUS_RE = re.compile(r"\b(vous|votre|vos|vôtre)\b", re.IGNORECASE)
-# C-4 : marqueurs d'accord de genre français — pronoms sujets et participes au
-# verbe être (« est tombé » / « est tombée »). Heuristique volontairement
-# étroite : le contrôle d'accord ne signale qu'une contradiction franche, les
-# déterminants et adjectifs (accord avec le nom, pas avec la personne) sont
-# exclus du signal. À calibrer sur le banc contrastif V-15.
+# C-4: French gender agreement markers -- subject pronouns and participles with
+# the verb to be ("est tombé" / "est tombée"). Deliberately narrow
+# heuristic: the agreement check flags only a clear contradiction; determiners
+# and adjectives (agreement with the noun, not the person) are
+# excluded from the signal. To calibrate on the V-15 contrastive bench.
 _FR_GENDER_MARKERS: dict[str, re.Pattern[str]] = {
     "masculine": re.compile(
         r"\b(?:il|ils)\b"
@@ -204,17 +204,17 @@ _FR_GENDER_PRONOUNS: dict[str, tuple[str, ...]] = {
     "plural": ("ils", "elles", "les"),
     "neuter": (),
 }
-#: Pronoms **sujets** français, par genre : seuls ceux-là attribuent un accord au
-#: sujet de la phrase. « le/la/lui » (objets) sont volontairement exclus — ils
-#: n'attribuent pas le participe au sujet et produiraient des faux positifs.
+#: French **subject** pronouns, by gender: only these attribute agreement to the
+#: subject of the sentence. "le/la/lui" (objects) are deliberately excluded -- they
+#: do not attribute the participle to the subject and would produce false positives.
 _FR_GENDER_SUBJECT_PRONOUNS: dict[str, tuple[str, ...]] = {
     "masculine": ("il", "ils"),
     "feminine": ("elle", "elles"),
 }
-#: Groupe nominal « déterminant + nom » : détecte un **autre** référent auquel un
-#: marqueur d'accord peut se rattacher (« La salle était éclairée »). Le contrôle
-#: n'exclut que ce qu'il peut attribuer à un nom distinct de l'entité ; sans
-#: candidat, il reste conservateur (attribue à l'entité du segment).
+#: Noun phrase "determiner + noun": detects **another** referent to which an
+#: agreement marker can attach ("La salle était éclairée"). The check
+#: excludes only what it can attribute to a noun distinct from the entity; without a
+#: candidate, it stays conservative (attributes to the segment entity).
 _FR_GENDER_NOUN_PHRASE_RE = re.compile(
     r"\b(?:"
     r"(?:le|la|les|un|une|des|du|de la|ce|cet|cette|ces|"
@@ -223,8 +223,8 @@ _FR_GENDER_NOUN_PHRASE_RE = re.compile(
     r")[A-Za-zÀ-ÖØ-öø-ÿ'’\-]+\b",
     re.IGNORECASE,
 )
-#: Tournures impersonnelles où « il » ne désigne aucune personne : jamais un
-#: marqueur de genre attribué à l'entité du segment.
+#: Impersonal constructions where "il" designates no person: never a
+#: gender marker attributed to the segment entity.
 _FR_GENDER_EXCLUSIONS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bil\s+était\s+une\s+fois\b", re.IGNORECASE),
     re.compile(r"\bil\s+y\s+a\b", re.IGNORECASE),
@@ -236,21 +236,21 @@ _FR_GENDER_EXCLUSIONS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
 )
-#: Introducteurs non sujet du français : une entité qui les suit est un complément
-#: (agent, possesseur), jamais le sujet auquel un pronom sujet se rattache
-#: (« après modification par Li Yao, elle ... » : « elle » ne reprend pas Li Yao).
+#: French non-subject introducers: an entity that follows them is a complement
+#: (agent, possessor), never the subject to which a subject pronoun attaches
+#: ("après modification par Li Yao, elle ...": "elle" does not refer back to Li Yao).
 _FR_NON_SUBJECT_INTRODUCERS: tuple[str, ...] = (
     "de", "du", "des", "d'", "par", "pour", "à", "au", "aux", "avec",
     "chez", "selon", "malgré", "sans", "vers", "envers", "contre",
 )
-#: Réécritures de radical au pluriel du français, par composant d'une forme
-#: composée (« cristal-cerveau » -> « cristaux-cerveaux »).
+#: French plural stem rewrites, per component of a compound
+#: form ("cristal-cerveau" -> "cristaux-cerveaux").
 _FR_TERM_PLURAL_ALTERNATIONS: tuple[tuple[str, str], ...] = (
     ("al", "aux"),
     ("eau", "eaux"),
 )
-#: Contractions d'article définie admises en tête d'un terme cible (« le Vieux »
-#: reconnu dans « du Vieux » / « au Vieux », « les Anciens » dans « des Anciens »).
+#: Definite article contractions allowed at the head of a target term ("le Vieux"
+#: recognized in "du Vieux" / "au Vieux", "les Anciens" in "des Anciens").
 _FR_ARTICLE_CONTRACTIONS: tuple[tuple[str, str], ...] = (
     ("le", "du"),
     ("le", "au"),
@@ -260,9 +260,9 @@ _FR_ARTICLE_CONTRACTIONS: tuple[tuple[str, str], ...] = (
     ("la", "à la"),
 )
 
-#: Mots-outils / noms de classe non distinctifs pour le contrôle `names` : un
-#: nom composé « Secte Qingyun » reste vérifié sur « Qingyun », pas sur le nom
-#: commun. Un profil sans liste garde le repli générique (jetons longs).
+#: Function words / non-distinctive class nouns for the `names` check: a
+#: compound name "Secte Qingyun" is still checked on "Qingyun", not on the
+#: common noun. A profile without a list keeps the generic fallback (long tokens).
 _FR_NAME_STOPWORDS: frozenset[str] = frozenset(
     {
         "de",
@@ -349,13 +349,13 @@ _EN_NAME_STOPWORDS: frozenset[str] = frozenset(
     }
 )
 
-#: Marqueurs d'approximation/idiome **sources** : un numéral qui les jouxte ne
-#: porte pas une quantité exacte (十几 ≈ « une dizaine », 三百多 ≈ « plus de
-#: trois cents », 约三百 ≈ « environ trois cents », 九十年代 ≈ « les années 90 »).
-#: Les ordinaux (第…) ne sont **pas** ignorés : la cible les rend par des mots
-#: ordinaux déclarés dans son lexique (`_FR_NUMBER_WORDS`), ce qui évite le faux
-#: positif « la vingtième année » sans perdre les numéros de chapitre.
-#: Data du profil `zh` ; jamais une liste dans le contrôle générique.
+#: **Source** approximation/idiom markers: a numeral next to them does not
+#: carry an exact quantity (十几 ~ "about ten", 三百多 ~ "more than
+#: three hundred", 约三百 ~ "about three hundred", 九十年代 ~ "the 90s").
+#: Ordinals (第...) are **not** ignored: the target renders them with ordinal
+#: words declared in its lexicon (`_FR_NUMBER_WORDS`), which avoids the false
+#: positive "la vingtième année" without losing chapter numbers.
+#: Data of the `zh` profile; never a list in the generic check.
 _ZH_NUMBER_SKIPPABLE_MARKERS: tuple[str, ...] = (
     "几",
     "余",
@@ -373,55 +373,55 @@ _ZH_NUMBER_SKIPPABLE_MARKERS: tuple[str, ...] = (
     "年代",
     "世纪",
     "世紀",
-    # Idiomes approximatifs (w005) : `万儿八千` / `千儿八百` (et traditionnels
-    # `萬兒八千` / `千兒八百`) signifient « huit ou dix mille » / « quelques
-    # centaines », pas une valeur exacte. Sans ces marqueurs, `八千` était lu
-    # comme 8000 exact et une traduction légitime par ellipse (« huit ou dix
-    # mille ») était signalée « 8000 absent ». Liste fermée et datée : seules
-    # les formes en `儿`/`兒` porteuses d'approximation sont neutralisées.
+    # Approximate idioms (w005): `万儿八千` / `千儿八百` (and traditional
+    # `萬兒八千` / `千兒八百`) mean "eight or ten thousand" / "a few
+    # hundred", not an exact value. Without these markers, `八千` was read
+    # as exactly 8000 and a legitimate elliptical translation ("eight or ten
+    # thousand") was flagged "8000 absent". Closed and dated list: only
+    # the `儿`/`兒` forms carrying approximation are neutralized.
     "万儿",
     "萬兒",
     "千儿",
     "千兒",
 )
-#: Unités de mesure chinoises convertibles : facteur vers l'unité canonique
-#: (ici le kilomètre pour 里). Le contrôle accepte la valeur **brute** ou la
-#: valeur **convertie** — une traduction « 1 500 km » satisfait « 三千里 ».
+#: Convertible Chinese units of measure: factor to the canonical unit
+#: (here the kilometer for 里). The check accepts the **raw** value or the
+#: **converted** value -- a "1 500 km" translation satisfies "三千里".
 _ZH_NUMBER_UNIT_FACTORS: dict[str, float] = {
     "里": 0.5,
 }
 
-#: Suffixes qui, collés à un nombre, en font un **identifiant** (millésime,
-#: modèle, version) et non une quantité : « 11款 » est un modèle de l'année, pas
-#: onze unités. Liste **fermée et datée** (07/12/2026, constat w003), portée par
-#: les profils sources chinois ; le contrôle QA reste générique et lit la donnée
-#: du profil. Compromis assumé : une quantité réelle suivie de l'un de ces
-#: suffixes (« 11款 » = onze variétés) n'est plus exigée en cible (contrôle
-#: `warning` seulement).
+#: Suffixes that, glued to a number, make it an **identifier** (year model,
+#: model, version) and not a quantity: "11款" is a model of the year, not
+#: eleven units. **Closed and dated** list (07/12/2026, finding w003), carried by
+#: the Chinese source profiles; the QA check stays generic and reads the profile
+#: data. Accepted compromise: a real quantity followed by one of these
+#: suffixes ("11款" = eleven varieties) is no longer required in the target (`warning`
+#: check only).
 _ZH_NUMBER_IDENTIFIER_SUFFIXES: frozenset[str] = frozenset({"款"})
 
-#: Grammaire des numéraux **idéographiques** (scripts han/kana) : données de
-#: script portées par les profils `zh-s`, `zh-t` et `ja`, jamais par le contrôle
-#: générique. Seuls les nombres **structurés** (portant une unité 十/百/千/万)
-#: sont lus : un chiffre han nu (一, 三, 五…) est grammatical en prose
-#: (« 一个人 », « 第一 ») et ne porte pas de signal exploitable.
+#: Grammar of **ideographic** numerals (han/kana scripts): script data
+#: carried by the `zh-s`, `zh-t` and `ja` profiles, never by the generic
+#: check. Only **structured** numbers (carrying a 十/百/千/万 unit)
+#: are read: a bare han digit (一, 三, 五...) is grammatical in prose
+#: ("一个人", "第一") and carries no exploitable signal.
 _IDEOGRAPHIC_NUMERAL_DIGITS: frozenset[str] = frozenset("零〇一二三四五六七八九两")
 _IDEOGRAPHIC_NUMERAL_UNITS: frozenset[str] = frozenset("十百千万")
-#: Composés figés où le numéral est lexicalisé (adverbe, idiomatique — jamais
-#: une quantité) : « 十分 » (très), « 千万 » (impératif), « 万千 » (myriade —
-#: 感慨万千), « 万岁 » (vive). La liste reste fermée et datée.
+#: Fixed compounds where the numeral is lexicalized (adverb, idiomatic -- never
+#: a quantity): "十分" (very), "千万" (imperative), "万千" (myriad --
+#: 感慨万千), "万岁" (long live). The list stays closed and dated.
 _IDEOGRAPHIC_NUMERAL_STOPLIST: frozenset[str] = frozenset(
     {"十分", "千万", "万分", "万一", "百般", "千金", "万千", "万岁", "千岁"}
 )
 
-#: Suffixes nominaux CJK qui, colles a un alias, forment un **autre mot** :
-#: « 小黑 » (surnom) n'est pas une mention autonome dans « 小黑点 ». Liste
-#: **fermee et datee** (07/12/2026, constat w002), portee par les profils
-#: **source** qui l'utilisent ; le controle QA reste generique et lit la donnee
-#: du profil. Compromis assume : un alias suivi d'un de ces caracteres comme
-#: **continuation grammaticale autonome** (« 李耀事件 ») devient un faux negatif
-#: (controle `warning` seulement) ; en contrepartie, les composes nominaux
-#: (« 小黑点 », « 垃圾处理场 ») ne sont plus lus comme des mentions du nom.
+#: CJK nominal suffixes that, glued to an alias, form **another word**:
+#: "小黑" (nickname) is not a standalone mention in "小黑点". **Closed and
+#: dated** list (07/12/2026, finding w002), carried by the **source** profiles
+#: that use it; the QA check stays generic and reads the profile
+#: data. Accepted compromise: an alias followed by one of these characters as
+#: **standalone grammatical continuation** ("李耀事件") becomes a false negative
+#: (`warning` check only); in exchange, nominal compounds
+#: ("小黑点", "垃圾处理场") are no longer read as mentions of the name.
 _CJK_ALIAS_COMPOUND_SUFFIXES: frozenset[str] = frozenset(
     {
         "点", "子", "儿", "们", "者",
@@ -430,11 +430,11 @@ _CJK_ALIAS_COMPOUND_SUFFIXES: frozenset[str] = frozenset(
     }
 )
 
-#: Bornes de ratio calibrées du couple de référence `zh→fr` (J2-bis, 30/10),
-#: portées par le profil **cible** `fr` (section QA), plus par le code générique.
-#: Les entrées `poem`/`author_note` sont **conservées pour l'historique du
-#: registre** mais ne sont pas appliquées : `QaRatioRules.uncalibrated_types` les
-#: neutralise (échantillon insuffisant, jamais une borne inventée).
+#: Calibrated ratio bounds of the reference pair `zh->fr` (J2-bis, 30/10),
+#: carried by the **target** profile `fr` (QA section), not by the generic code.
+#: The `poem`/`author_note` entries are **kept for registry history**
+#: but are not applied: `QaRatioRules.uncalibrated_types` neutralizes them
+#: (insufficient sample, never an invented bound).
 _ZH_FR_RATIO_BOUNDS: dict[str, tuple[float, float]] = {
     "dialogue": (0.9, 6.2),
     "narration": (1.58, 6.53),
@@ -443,8 +443,8 @@ _ZH_FR_RATIO_BOUNDS: dict[str, tuple[float, float]] = {
     "author_note": (0.0, 10.0),
 }
 
-# Pseudonymes de substitution (sondes de contamination) : listes stables par
-# langue, indexées par ordre d'entité trié (déterminisme, invariant 1).
+# Substitution pseudonyms (contamination probes): stable lists per
+# language, indexed by sorted entity order (determinism, invariant 1).
 _ZH_PSEUDONYMS: tuple[str, ...] = (
     "安澄", "白栩", "岑朔", "杜蘅", "樊笙", "顾岚", "杭煜", "纪棠",
     "孔衍", "黎笙", "穆洄", "宁珂", "裴昀", "戚澜", "商羽", "谈夙",
@@ -466,13 +466,13 @@ _EN_PSEUDONYMS: tuple[str, ...] = (
     "Nicaise", "Ombeline", "Perceval", "Rosalind", "Seraphin", "Theodose",
     "Ursula", "Valerian", "Ysabeau", "Zachary",
 )
-# Repli neutre (profils sans liste) : jetons ASCII stricts.
+# Neutral fallback (profiles without a list): strict ASCII tokens.
 _GENERIC_PSEUDONYMS: tuple[str, ...] = tuple(f"N{i:02d}" for i in range(1, 23))
 
-# Titres de chapitre latins (profils fr/en) : mot-clé (sensible à la casse pour
-# le mot, insensible via groupe inline), numéro arabe — y compris pleine
-# largeur — ou romain MAJUSCULE (borné par \b pour éviter « Chapter MIXED »),
-# titre optionnel. Décorations (#, *, …) et séparateurs tolérés.
+# Latin chapter titles (fr/en profiles): keyword (case-sensitive for
+# the word, case-insensitive via an inline group), Arabic number -- including full
+# width -- or UPPERCASE Roman (bounded by \b to avoid "Chapter MIXED"),
+# optional title. Decorations (#, *, ...) and separators tolerated.
 _LATIN_CHAPTER_RES: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"^\s*(?:[\#*>~=_-]\s*)*"
@@ -481,8 +481,8 @@ _LATIN_CHAPTER_RES: tuple[re.Pattern[str], ...] = (
     ),
 )
 
-# En-têtes de volume latins (couche `volume_rules`) : Partie/Livre/Tome (fr),
-# Part/Book/Volume (en) — frontière d'arc, jamais un chapitre numéroté.
+# Latin volume headers (`volume_rules` layer): Partie/Livre/Tome (fr),
+# Part/Book/Volume (en) -- arc boundary, never a numbered chapter.
 _LATIN_VOLUME_RES: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"^\s*(?:[\#*>~=_-]\s*)*"
@@ -491,8 +491,8 @@ _LATIN_VOLUME_RES: tuple[re.Pattern[str], ...] = (
     ),
 )
 
-# Titres non numérotés connus par profil (front_rules) : reconnus par
-# l'heuristique de repli du parser comme titres de chapitre à index séquentiel.
+# Known unnumbered titles per profile (front_rules): recognized by
+# the parser fallback heuristic as chapter titles with sequential index.
 _ZH_FRONT_RE = re.compile(r"^\s*(序章|楔子|前言|引子|尾声|终章|番外|后记|终卷)\s*(.*?)\s*$")
 _JA_FRONT_RE = re.compile(
     r"^\s*(プロローグ|エピローグ|序章|終章|楔子|あとがき|おわりに)\s*(.*?)\s*$"
@@ -504,11 +504,11 @@ _EN_FRONT_RE = re.compile(
     r"^\s*(?i:Prologue|Epilogue|Foreword|Afterword|Interlude)\s*(.*?)\s*$"
 )
 
-# --- E-6 : profils déclaratifs de/es/it/pt/ru/ko ------------------------------
-# Chapitrage : les langues latines partagent `_LATIN_CHAPTER_RES` (Kapitel,
-# Capítulo, Capitolo y sont déjà) ; le russe et le coréen ont leurs marqueurs.
-# Le numéro reste arabe (romain accepté pour les latins via `_latin_to_int`) :
-# jamais de numéral écrit à reconnaître sans mesure.
+# --- E-6: declarative profiles de/es/it/pt/ru/ko ------------------------------
+# Chaptering: Latin languages share `_LATIN_CHAPTER_RES` (Kapitel,
+# Capítulo, Capitolo are already there); Russian and Korean have their markers.
+# The number stays Arabic (Roman accepted for Latin via `_latin_to_int`):
+# never a written numeral to recognize without measurement.
 _DE_VOLUME_RULE_RE = re.compile(
     r"^\s*(?:[\#*>~=_-]\s*)*(?i:Band|Buch)\s+([0-9０-９]+)\b\s*[.:—–\-]?\s*(.*?)\s*$"
 )
@@ -550,9 +550,9 @@ _KO_FRONT_RE = re.compile(
     r"^\s*(프롤로그|에필로그|에피로그|부록|서문|후기|작가의 말)\s*(.*?)\s*$"
 )
 
-# --- Profils arabes et hindi (jeu prioritaire multilingue) --------------------
-# Chapitrage : numéros arabes/arabes-indiens et latins/devanagari. Les chiffres
-# Unicode décimaux sont acceptés par `_latin_to_int` (`str.isdigit` + `int`).
+# --- Arabic and Hindi profiles (multilingual priority set) ---------------------
+# Chaptering: Arabic/Arabic-Indic and Latin/Devanagari numbers. Unicode
+# decimal digits are accepted by `_latin_to_int` (`str.isdigit` + `int`).
 _AR_CHAPTER_RE = re.compile(
     r"^\s*(?:[\#*>~=_-]\s*)*(?:الفصل|الباب)\s+([0-9٠-٩]+)\s*[.:—–\-]?\s*(.*?)\s*$"
 )
@@ -572,17 +572,17 @@ _HI_FRONT_RE = re.compile(
     r"^\s*(प्रस्तावना|प्राक्कथन|उपसंहार|परिशिष्ट|अनुबंध)\s*(.*?)\s*$"
 )
 
-# Script résiduel arabe / devanagari (source `ar` / `hi`) : même régime que les
-# autres profils non latins — caractères du script source restés dans la cible.
+# Arabic / Devanagari residual script (`ar` / `hi` source): same regime as the
+# other non-Latin profiles -- source-script characters left in the target.
 _AR_RESIDUAL_RE = re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]")
 _HI_RESIDUAL_RE = re.compile(r"[\u0900-\u097f]")
 
-# Vouvoiement T-V (E-6) par profil cible. Règles de sélectivité :
-# - les possessifs homographes sont écartés (es : « tu casa » ≠ « tú ») ;
-# - les formes allemandes de politesse restent capitalisées (Sie/Ihr),
-#   insensibles à la casse seulement pour les formes informelles ;
-# - le coréen marque la politesse par les désinences (pas de pronom T-V) :
-#   sans frontières de mots (particules attachées), jetons distinctifs.
+# T-V address (E-6) per target profile. Selectivity rules:
+# - homograph possessives are excluded (es: "tu casa" != "tú");
+# - German politeness forms stay capitalized (Sie/Ihr),
+#   case-insensitive only for the informal forms;
+# - Korean marks politeness through endings (no T-V pronoun):
+#   without word boundaries (attached particles), distinctive tokens.
 _DE_TU_RE = re.compile(
     r"\b(?:du|dich|dir|dein|deine|deinen|deinem|deiner|deines)\b", re.IGNORECASE
 )
@@ -598,19 +598,19 @@ _PT_VOUS_RE = re.compile(r"\b(?:você|vocês)\b", re.IGNORECASE)
 _KO_TU_RE = re.compile(r"(?:했어|해라|잖아|이야|거든)")
 _KO_VOUS_RE = re.compile(r"(?:습니다|습니까|해요|하세요|드려요|시죠)")
 
-# Script résiduel cyrillique (source `ru`) et hangul (source `ko`) : même régime
-# que les profils CJK — caractères du script source restés dans la cible.
+# Cyrillic (`ru` source) and hangul (`ko` source) residual script: same regime
+# as the CJK profiles -- source-script characters left in the target.
 _RU_RESIDUAL_RE = re.compile(r"[\u0400-\u04ff]")
 _KO_RESIDUAL_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
 
 
 _CN_ZERO_CHARS = frozenset("零〇")
 
-# Tables « nombre en lettres » (B-9, pré-enregistrées 30/10) : mots simples et
-# locutions composées figées du français/de l'anglais. Les valeurs ≥ 100
-# (`cent`, `mille`, `hundred`, `thousand`) servent de multiplicateurs ; les
-# chaînes adjacentes se composent dans ``check_numbers`` (« trois cents » = 3
-# × 100, « quatre cent vingt » = 4 × 100 + 20, « vingt-trois » = 20 + 3).
+# "Number in words" tables (B-9, pre-registered 30/10): simple words and
+# fixed compound phrases of French/English. Values >= 100
+# (`cent`, `mille`, `hundred`, `thousand`) serve as multipliers; adjacent
+# strings compose in ``check_numbers`` ("trois cents" = 3
+# x 100, "quatre cent vingt" = 4 x 100 + 20, "vingt-trois" = 20 + 3).
 _FR_NUMBER_WORDS: dict[str, int] = {
     "zéro": 0, "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4,
     "cinq": 5, "six": 6, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
@@ -619,8 +619,8 @@ _FR_NUMBER_WORDS: dict[str, int] = {
     "soixante": 60, "soixante-dix": 70, "quatre-vingts": 80,
     "quatre-vingt": 80, "quatre-vingt-dix": 90,
     "cent": 100, "cents": 100, "mille": 1000,
-    # Ordinaux (années, rangs) : une cible peut rendre « 第20年 » par « la
-    # vingtième année » — même valeur, pas de faux positif.
+    # Ordinals (years, ranks): a target can render "第20年" by "la
+    # vingtième année" -- same value, no false positive.
     "premier": 1, "première": 1, "second": 2, "seconde": 2,
     "deuxième": 2, "troisième": 3, "quatrième": 4, "cinquième": 5,
     "sixième": 6, "septième": 7, "huitième": 8, "neuvième": 9, "dixième": 10,
@@ -639,7 +639,7 @@ _EN_NUMBER_WORDS: dict[str, int] = {
     "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
     "seventy": 70, "eighty": 80, "ninety": 90,
     "hundred": 100, "thousand": 1000,
-    # Ordinaux (années, rangs) : « the twentieth year » satisfait 20.
+    # Ordinals (years, ranks): "the twentieth year" satisfies 20.
     "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
     "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
     "eleventh": 11, "twelfth": 12, "thirteenth": 13, "fourteenth": 14,
@@ -651,11 +651,11 @@ _EN_NUMBER_WORDS: dict[str, int] = {
 
 
 def chinese_to_int(value: str) -> int | None:
-    """Convertit un numéro de chapitre arabe ou chinois en entier (None si illisible).
+    """Converts an Arabic or Chinese chapter number to an integer (None if unreadable).
 
-    Formes complètes **et** raccourcies courantes : la dernière unité peut être
-    élidée (一百三 = 130, 二万三 = 23000, 二百三万 = 2 300 000) ; un 零 explicite
-    force la position des unités (一千零五 = 1005).
+    Common full **and** shortened forms: the last unit can be
+    elided (一百三 = 130, 二万三 = 23000, 二百三万 = 2 300 000); an explicit 零
+    forces the units position (一千零五 = 1005).
     """
     value = value.strip()
     if not value:
@@ -664,12 +664,12 @@ def chinese_to_int(value: str) -> int | None:
         return int(value)
     total = 0
     current = 0
-    last_unit = 0  # dernière unité traitée : échelle de la position suivante
-    zero_seen = False  # 零 explicite : le chiffre qui suit est aux unités
+    last_unit = 0  # last processed unit: scale of the next position
+    zero_seen = False  # explicit 零: the following digit is in units
 
     def pending() -> int:
-        # Chiffre sans unité explicite : la dernière unité est sous-entendue
-        # (facteur last_unit // 10), sauf après 零 ou sans unité précédente.
+        # Digit without an explicit unit: the last unit is implied
+        # (factor last_unit // 10), except after 零 or without a previous unit.
         if current and last_unit and not zero_seen:
             return current * (last_unit // 10)
         return current
@@ -682,8 +682,8 @@ def chinese_to_int(value: str) -> int | None:
             else:
                 current = _CN_DIGITS[ch]
         elif ch == "万":
-            # Unité supérieure : tout l'accumulé est multiplié (二十三万 = 230000) ;
-            # « 万 » seul vaut 10000.
+            # Higher unit: everything accumulated is multiplied (二十三万 = 230000);
+            # "万" alone is worth 10000.
             total += pending()
             if total == 0 and not zero_seen:
                 total = 1
@@ -695,7 +695,7 @@ def chinese_to_int(value: str) -> int | None:
             unit = _CN_UNITS[ch]
             amount = current
             if amount == 0 and not zero_seen:
-                amount = 1  # « 十 » seul = 10
+                amount = 1  # "十" alone = 10
             total += amount * unit
             current = 0
             last_unit = unit
@@ -722,11 +722,11 @@ def _to_roman(number: int) -> str:
 
 
 def roman_to_int(value: str) -> int | None:
-    """Numéro romain canonique (majuscules) → entier ; None sinon.
+    """Canonical Roman numeral (uppercase) -> integer; None otherwise.
 
-    La forme doit être canonique (``MIX`` = 1009 accepté, ``VX`` ou ``IIII``
-    refusés) : une simple somme de valeurs accepterait n'importe quel
-    assemblage de lettres I/V/X/L/C/D/M.
+    The form must be canonical (``MIX`` = 1009 accepted, ``VX`` or ``IIII``
+    refused): a simple sum of values would accept any
+    assembly of letters I/V/X/L/C/D/M.
     """
     token = value.strip().upper()
     if not token or any(ch not in _ROMAN_VALUES for ch in token):
@@ -746,7 +746,7 @@ def roman_to_int(value: str) -> int | None:
 
 
 def _latin_to_int(value: str) -> int | None:
-    """Numéro arabe (y compris pleine largeur) ou romain majuscule → entier."""
+    """Arabic number (including full width) or uppercase Roman -> integer."""
     value = value.strip()
     if not value:
         return None
@@ -756,18 +756,18 @@ def _latin_to_int(value: str) -> int | None:
 
 
 def parse_chapter_number(value: str) -> int | None:
-    """Numéro de chapitre quel que soit le script : arabe, romain, chinois/kanji.
+    """Chapter number whatever the script: Arabic, Roman, Chinese/kanji.
 
-    Utilisé par la règle de titre fournie par l'utilisateur (``--chapter-regex``)
-    et par l'heuristique de repli, qui ne savent pas de quel profil relève le
-    numéro capturé.
+    Used by the user-provided title rule (``--chapter-regex``)
+    and by the fallback heuristic, which do not know which profile the
+    captured number belongs to.
     """
     latin = _latin_to_int(value)
     return latin if latin is not None else chinese_to_int(value)
 
 
 def convert_fullwidth(text: str) -> str:
-    """Caractères pleine largeur (lettres/chiffres U+FF01–U+FF5E) → demi-large."""
+    """Full-width characters (letters/digits U+FF01-U+FF5E) -> half-width."""
     out: list[str] = []
     for ch in text:
         code = ord(ch)
@@ -781,13 +781,13 @@ def convert_fullwidth(text: str) -> str:
 
 
 def translate_cjk_punct(text: str) -> str:
-    """Ponctuation CJK pleine largeur → équivalents demi-large."""
+    """Full-width CJK punctuation -> half-width equivalents."""
     return text.translate(_PUNCT_TABLE)
 
 
 def detect_zh_variant(text: str) -> str:
-    """Sous-détection simplifié/traditionnel sur un échantillon (fréquence de caractères
-    typiquement traditionnels)."""
+    """Simplified/traditional sub-detection on a sample (frequency of
+    typically traditional characters)."""
     sample = text[:20_000]
     traditional_markers = "為國學時書長門問話語說發點對開關後會機發變讓問讀寫聽話讓進遠"
     simplified_markers = "为国学时书长门问话语说发点对开关后会机发变让问读写听话让进远"
@@ -797,18 +797,18 @@ def detect_zh_variant(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Structure des profils.
+# Profile structure.
 # ---------------------------------------------------------------------------
 
 
 class ProfileStatus(StrEnum):
-    """Statut explicite d'un profil de langue (jamais implicite).
+    """Explicit status of a language profile (never implicit).
 
-    ``implemented`` : le profil porte des règles déterministes propres (script,
-    typographie, chapitrage, QA). ``identity`` : le profil est un repli déclaré
-    — aucune transformation n'est appliquée, la raison est portée par
-    ``LanguageProfile.status_reason``. Ce statut rend la dégradation visible
-    (D-Q9) et évite de confondre « identité par choix » et « profil manquant ».
+    ``implemented``: the profile carries its own deterministic rules (script,
+    typography, chaptering, QA). ``identity``: the profile is a declared fallback
+    -- no transformation is applied, the reason is carried by
+    ``LanguageProfile.status_reason``. This status makes degradation visible
+    (D-Q9) and avoids confusing "identity by choice" and "missing profile".
     """
 
     IMPLEMENTED = "implemented"
@@ -821,7 +821,7 @@ DIRECTION_RTL = "rtl"
 
 @dataclass(frozen=True)
 class ChapterRule:
-    """Pattern de titre de chapitre : groupe 1 = numéro, groupe 2 = titre optionnel."""
+    """Chapter title pattern: group 1 = number, group 2 = optional title."""
 
     pattern: re.Pattern[str]
     parse_number: Callable[[str], int | None]
@@ -829,13 +829,13 @@ class ChapterRule:
 
 @dataclass(frozen=True)
 class CleanerRules:
-    """Patterns de nettoyage (pubs / filigranes / notes d'auteur / crédits). Les
-    URLs sont retirées quel que soit le profil (règle universelle).
+    """Cleaning patterns (ads / watermarks / author notes / credits). URLs
+    are removed whatever the profile (universal rule).
 
-    ``credit`` (E-5b) : paratexte de traducteur/éditeur, ancré en début de
-    ligne — **uniquement** sur les profils portant les mots-clés (`en`, `fr`) ;
-    jamais de mot-clé d'une langue dans le chemin par défaut de `other` (y
-    compris via `detect_source_language`, qui résout latin → `en`/`fr`).
+    ``credit`` (E-5b): translator/editor paratext, anchored at line start
+    -- **only** on profiles carrying the keywords (`en`, `fr`);
+    never a language keyword in the default path of `other` (including
+    via `detect_source_language`, which resolves Latin -> `en`/`fr`).
     """
 
     ad_line: re.Pattern[str] | None = None
@@ -846,13 +846,13 @@ class CleanerRules:
 
 @dataclass(frozen=True)
 class SegmentRules:
-    """Patterns de typage de segment (système / poésie). Défaut : narration/dialogue.
+    """Segment typing patterns (system / poetry). Default: narration/dialogue.
 
-    Le profil porte **toute** l'heuristique de typage (F-9, T9) : motifs
-    `system`/`poem_hint` propres au script et longueur maximale d'une ligne de
-    poésie (`poem_max_chars`, 20 par défaut — un vers court, jamais un
-    paragraphe qui contient un mot poétique). Un profil sans règle ne type que
-    le dialogue (guillemets) et la narration.
+    The profile carries **all** the typing heuristic (F-9, T9): `system`/`poem_hint`
+    patterns specific to the script and maximum length of a poetry
+    line (`poem_max_chars`, 20 by default -- a short verse, never a
+    paragraph containing a poetic word). A profile without a rule types only
+    dialogue (quotes) and narration.
     """
 
     system: re.Pattern[str] | None = None
@@ -862,16 +862,16 @@ class SegmentRules:
 
 @dataclass(frozen=True)
 class PolitenessRules:
-    """Marqueurs de vouvoiement par forme (profil de langue cible, ex. fr).
+    """T-V address markers per form (target language profile, e.g. fr).
 
-    Les clés de ``markers`` sont les étiquettes T-V canoniques (``tu`` = informel,
-    ``vous`` = formel) portées par `ExtractedAddress.form` ; la matrice d'appel
-    stocke ces étiquettes, indépendantes de la langue. Un profil sans
-    ``politeness`` (ex. en : pas de distinction T-V morphologique) ne rend aucun
-    marqueur : l'extraction d'adressage y est ignorée.
+    The keys of ``markers`` are the canonical T-V labels (``tu`` = informal,
+    ``vous`` = formal) carried by `ExtractedAddress.form`; the call matrix
+    stores these labels, independent of the language. A profile without
+    ``politeness`` (e.g. en: no morphological T-V distinction) renders no
+    marker: address extraction is ignored there.
 
-    ``forms`` (E-6) : libellés **affichés** par rôle dans les prompts
-    (de : ``du`` / ``Sie``) — défaut : les clés elles-mêmes (fr inchangé).
+    ``forms`` (E-6): labels **displayed** per role in the prompts
+    (de: ``du`` / ``Sie``) -- default: the keys themselves (fr unchanged).
     """
 
     markers: dict[str, re.Pattern[str]] = field(default_factory=dict)
@@ -884,53 +884,53 @@ class PolitenessRules:
 
 @dataclass(frozen=True)
 class GenderRules:
-    """Marqueurs de genre du profil **cible** (C-3 rendu, C-4 QA d'accord).
+    """Gender markers of the **target** profile (C-3 rendering, C-4 agreement QA).
 
-    Les clés sont les étiquettes canoniques de genre de l'extraction
-    (`masculine`, `feminine`, `neuter`, `plural`) — jamais de devinette sur la
-    valeur. ``pronouns`` : pronoms attendus par genre, rendus dans le prompt
-    (C-3 « pronoms attendus ») ; ``markers`` : marqueurs d'accord (pronoms
-    sujet, participes au verbe être) alimentant le contrôle d'accord
-    `check_gender_agreement` (C-4) — qui ne signale qu'une contradiction
-    franche (marqueurs du genre opposé présents **et** aucun marqueur du genre
-    attendu). Un dictionnaire ``markers`` vide rend le contrôle inerte : les
-    autres cibles attendent leur calibrage (V-15), pas une approximation.
+    The keys are the canonical gender labels of the extraction
+    (`masculine`, `feminine`, `neuter`, `plural`) -- never a guess on the
+    value. ``pronouns``: expected pronouns per gender, rendered in the prompt
+    (C-3 "expected pronouns"); ``markers``: agreement markers (subject
+    pronouns, participles with the verb to be) feeding the agreement check
+    `check_gender_agreement` (C-4) -- which flags only a clear
+    contradiction (markers of the opposite gender present **and** no marker of the
+    expected gender). An empty ``markers`` dictionary makes the check inert: the
+    other targets await their calibration (V-15), not an approximation.
 
-    Attribution (contrat QA, C-4) : ``subject_pronouns`` et ``noun_phrase``
-    permettent au contrôle générique de rattacher un marqueur à son sujet. Un
-    marqueur du genre opposé qui se rattache à **un autre nom** (groupe nominal
-    distinct de l'entité) est exclu ; ``exclusions`` couvre les tournures
-    impersonnelles (« il était une fois »). Ces données sont propres au profil
-    (le français les porte) — aucun motif de langue n'est codé dans le contrôle.
+    Attribution (QA contract, C-4): ``subject_pronouns`` and ``noun_phrase``
+    let the generic check attach a marker to its subject. A
+    marker of the opposite gender that attaches to **another noun** (noun phrase
+    distinct from the entity) is excluded; ``exclusions`` covers impersonal
+    constructions ("il était une fois"). These data are specific to the profile
+    (French carries them) -- no language pattern is coded in the check.
     """
 
     pronouns: dict[str, tuple[str, ...]] = field(default_factory=dict)
     markers: dict[str, re.Pattern[str]] = field(default_factory=dict)
-    #: Pronoms **sujets** par genre, pour attribuer un accord au sujet.
+    #: **Subject** pronouns per gender, to attribute agreement to the subject.
     subject_pronouns: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    #: Groupe nominal (déterminant + nom) : candidat « autre référent ».
+    #: Noun phrase (determiner + noun): "other referent" candidate.
     noun_phrase: re.Pattern[str] | None = None
-    #: Introducteurs non sujet (prépositions, possessifs) : une entité citée
-    #: derrière eux (« par Li Yao », « de Li Yao ») n'est pas le sujet de la
-    #: phrase et ne peut pas être l'antécédent d'un pronom sujet.
+    #: Non-subject introducers (prepositions, possessives): an entity cited
+    #: behind them ("par Li Yao", "de Li Yao") is not the subject of the
+    #: sentence and cannot be the antecedent of a subject pronoun.
     non_subject_introducers: tuple[str, ...] = ()
-    #: Tournures où le marqueur n'est jamais attribué à l'entité (impersonnel).
+    #: Constructions where the marker is never attributed to the entity (impersonal).
     exclusions: tuple[re.Pattern[str], ...] = ()
 
 
 @dataclass(frozen=True)
 class NameQaRules:
-    """Contrat du contrôle `names` (profil de langue **cible**).
+    """Contract of the `names` check (**target** language profile).
 
-    Le contrôle vérifie qu'une entité détectée dans le source laisse une trace
-    dans la traduction. La correspondance reste générique : forme décidée
-    complète, puis **jetons distinctifs** (mots pleins de la forme cible, hors
-    ``stopwords`` et au-delà de ``min_distinctive_len``) — une forme courte
-    (« Daiyu ») ou un pluriel déclaré par `TermRules.inflections` suffit alors.
-    ``synonyms`` déclare les variantes lexicales admises par la langue cible
-    (clé = forme décidée, valeur = variantes). Un profil sans liste (langue
-    inconnue) garde le repli générique : jetons alphabétiques longs, sans
-    synonymes — jamais de règle de langue inventée.
+    The check verifies that an entity detected in the source leaves a trace
+    in the translation. The matching stays generic: full decided form,
+    then **distinctive tokens** (content words of the target form, outside
+    ``stopwords`` and beyond ``min_distinctive_len``) -- a short form
+    ("Daiyu") or a plural declared by `TermRules.inflections` then suffices.
+    ``synonyms`` declares the lexical variants allowed by the target language
+    (key = decided form, value = variants). A profile without a list (unknown
+    language) keeps the generic fallback: long alphabetic tokens, without
+    synonyms -- never an invented language rule.
     """
 
     stopwords: frozenset[str] = frozenset()
@@ -940,28 +940,28 @@ class NameQaRules:
 
 @dataclass(frozen=True)
 class NumberQaRules:
-    """Contrat du contrôle `numbers` (profil source **et** cible).
+    """Contract of the `numbers` check (**source** and target profile).
 
-    L'extraction générique compare des **valeurs numériques** (décimales,
-    chiffres Unicode, groupements du profil). Les règles d'extraction
-    (approximations, unités, grammaire idéographique) sont lues sur le profil
-    **source** ; le lexique des mots et la sévérité sur le profil **cible**. Les
-    nombres en toutes lettres ne sont lus que si le profil cible fournit un
-    lexique (``words`` ou ``LanguageProfile.number_words``) ; sans lexique, ils
-    sont **ignorés** (jamais de faux positif sur une langue non outillée).
+    The generic extraction compares **numeric values** (decimals,
+    Unicode digits, profile groupings). The extraction rules
+    (approximations, units, ideographic grammar) are read on the **source**
+    profile; the word lexicon and the severity on the **target** profile.
+    Numbers in words are read only if the target profile provides a
+    lexicon (``words`` or ``LanguageProfile.number_words``); without a lexicon, they
+    are **ignored** (never a false positive on an unequipped language).
 
-    - ``skippable_markers`` : marqueurs d'approximation/idiome du **source**
-      (十几, 约三百, 九十年代) — le numéral n'est pas une quantité exacte ;
-    - ``identifier_suffixes`` : suffixes qui, collés à un nombre, en font un
-      identifiant (millésime/modèle : ``11款``) — jamais une quantité ;
-    - ``unit_factors`` : unités sources convertibles (facteur vers l'unité
-      canonique) — la valeur brute **ou** convertie satisfait le contrôle ;
-    - ``blocking`` : défaut **faux** (warning). Un profil n'active le blocage
-      que par choix explicite et mesuré ;
-    - ``ideographic_digits`` / ``ideographic_units`` / ``ideographic_stoplist`` :
-      grammaire des numéraux idéographiques (scripts han/kana). Vide = pas de
-      lecture de ces numéraux ; aucune donnée de script n'est codée dans le
-      contrôle générique.
+    - ``skippable_markers``: approximation/idiom markers of the **source**
+      (十几, 约三百, 九十年代) -- the numeral is not an exact quantity;
+    - ``identifier_suffixes``: suffixes that, glued to a number, make it an
+      identifier (year model/model: ``11款``) -- never a quantity;
+    - ``unit_factors``: convertible source units (factor to the canonical
+      unit) -- the raw **or** converted value satisfies the check;
+    - ``blocking``: default **false** (warning). A profile enables blocking
+      only by explicit and measured choice;
+    - ``ideographic_digits`` / ``ideographic_units`` / ``ideographic_stoplist``:
+      grammar of ideographic numerals (han/kana scripts). Empty = no
+      reading of these numerals; no script data is coded in the
+      generic check.
     """
 
     blocking: bool = False
@@ -976,14 +976,14 @@ class NumberQaRules:
 
 @dataclass(frozen=True)
 class RatioQaRules:
-    """Contrat du contrôle `ratio` (profil de langue **cible**).
+    """Contract of the `ratio` check (**target** language profile).
 
-    ``bounds_by_source`` : bornes mesurées par code source normalisé et par type
-    de segment (le couple de référence vit donc dans le profil, pas dans le
-    contrôle générique). ``uncalibrated_types`` : types dont les bornes ne sont
-    pas mesurées (poésie, note d'auteur) — **neutralisés**, jamais comparés à
-    une borne inventée. ``enumeration_separators`` : une énumération compacte
-    (liste) n'est pas de la prose et ne porte pas de signal de ratio.
+    ``bounds_by_source``: bounds measured per normalized source code and per segment
+    type (the reference pair therefore lives in the profile, not in the
+    generic check). ``uncalibrated_types``: types whose bounds are not
+    measured (poetry, author note) -- **neutralized**, never compared to
+    an invented bound. ``enumeration_separators``: a compact enumeration
+    (list) is not prose and carries no ratio signal.
     """
 
     bounds_by_source: dict[str, dict[str, tuple[float, float]]] = field(
@@ -996,19 +996,19 @@ class RatioQaRules:
 
 @dataclass(frozen=True)
 class QaProfile:
-    """Section QA d'un profil de langue (contrat minimal, repli sûr).
+    """QA section of a language profile (minimal contract, safe fallback).
 
-    Regroupe les règles **linguistiques** des contrôles déterministes :
+    Groups the **linguistic** rules of the deterministic checks:
 
-    - ``names`` : morphologie/lexique des noms (jetons distinctifs, synonymes) ;
-    - ``numbers`` : lexique de nombres, approximations, unités, sévérité ;
-    - ``ratio`` : bornes par paire/type, types non calibrés, listes.
+    - ``names``: name morphology/lexicon (distinctive tokens, synonyms);
+    - ``numbers``: number lexicon, approximations, units, severity;
+    - ``ratio``: bounds per pair/type, uncalibrated types, lists.
 
-    Le genre d'accord reste porté par `LanguageProfile.gender_rules` (même
-    section logique). Défaut vide = **repli sûr** : jetons génériques pour les
-    noms, nombres en warning et nombres en lettres ignorés, aucune borne de
-    paire (famille de scripts seulement), aucun contrôle de genre. Une langue
-    sans profil (`other`) ne produit donc jamais de faux positif inventé.
+    Agreement gender remains carried by `LanguageProfile.gender_rules` (same
+    logical section). Empty default = **safe fallback**: generic tokens for
+    names, numbers in warning and numbers in words ignored, no pair bound
+    (script family only), no gender check. A language
+    without a profile (`other`) therefore never produces an invented false positive.
     """
 
     names: NameQaRules = field(default_factory=NameQaRules)
@@ -1018,93 +1018,93 @@ class QaProfile:
 
 @dataclass(frozen=True)
 class TranslateRules:
-    """Consignes de traduction par sujet, paramétrées par profil cible (F-1).
+    """Translation instructions per subject, parameterized by target profile (F-1).
 
-    Blocs injectés dans `prompts/{version}/translate-constraints.md` — fragment
-    partagé par `translate.md` et `repair.md` (R7/F2 : la réparation suit les
-    mêmes règles que la passe de traduction) — via les placeholders
-    `__…_RULES__` / `__NARRATIVE_TENSE__`, remplis par `translate_rule_blocks`.
+    Blocks injected into `prompts/{version}/translate-constraints.md` -- fragment
+    shared by `translate.md` and `repair.md` (R7/F2: repair follows the
+    same rules as the translation pass) -- via the placeholders
+    `__..._RULES__` / `__NARRATIVE_TENSE__`, filled by `translate_rule_blocks`.
 
-    Chaque champ est le bloc rendu tel quel (lignes `# - …`) ; chaîne vide =
-    bloc absent (le placeholder est retiré). Les défauts portent les consignes
-    **génériques**, valides pour toute cible ; un profil les surcharge par ses
-    conventions (le français est le profil de référence).
+    Each field is the block rendered as is (lines `# - ...`); empty string =
+    absent block (the placeholder is removed). The defaults carry the
+    **generic** instructions, valid for any target; a profile overrides them with its
+    conventions (French is the reference profile).
 
-    Dialogues et genre ne sont pas des champs : ils sont **dérivés** du profil
-    (`dialogue_rules_block` ← `TypographyProfile`, `gender_rules_block` ←
+    Dialogues and gender are not fields: they are **derived** from the profile
+    (`dialogue_rules_block` <- `TypographyProfile`, `gender_rules_block` <-
     `has_grammatical_gender`).
     """
 
     fidelity: str = (
-        "# - Arbitrage fidélité/naturalité : la fidélité au sens prime ; viser\n"
-        "#   une lecture naturelle dans la langue cible, sans trahir le sens,\n"
-        "#   les connotations ni le registre."
+        "# - Fidelity/naturalness arbitration: fidelity to meaning prevails; aim\n"
+        "#   for a natural reading in the target language, without betraying the\n"
+        "#   meaning, connotations or register."
     )
     narrative_tense: str = (
-        "# - Voix et temps : conserver la voix (active/passive) et le temps du\n"
-        "#   récit ; ne pas moderniser ni déplacer le temps sans raison\n"
-        "#   textuelle ; si le guide de style fixe voix et temps, ils priment."
+        "# - Voice and tense: preserve the voice (active/passive) and the tense of\n"
+        "#   the narrative; do not modernize or shift the tense without textual\n"
+        "#   reason; if the style guide sets voice and tense, they prevail."
     )
     idioms: str = (
-        "# - Idiomes et expressions figées : traiter selon l'intention `intent`\n"
-        "#   de l'analyse de scène (définition unique dans la consigne « Analyse\n"
-        "#   de scène » du prompt). Sans intention marquée : adapter si un\n"
-        "#   équivalent existe, gloser sinon. Les expressions figées imposées\n"
-        "#   par le guide de style priment."
+        "# - Idioms and fixed expressions: handle according to the `intent` of\n"
+        "#   the scene analysis (single definition in the \"Scene analysis\"\n"
+        "#   instruction of the prompt). Without a marked intent: adapt if an\n"
+        "#   equivalent exists, gloss otherwise. Fixed expressions imposed\n"
+        "#   by the style guide prevail."
     )
     onomatopoeia: str = (
-        "# - Onomatopées : les rendre par une onomatopée naturelle de la cible\n"
-        "#   quand elle existe, sinon les transcrire ; ne jamais les laisser\n"
-        "#   dans la langue source."
+        "# - Onomatopoeia: render them with a natural onomatopoeia of the target\n"
+        "#   when one exists, otherwise transcribe them; never leave them\n"
+        "#   in the source language."
     )
     humor: str = (
-        "# - Humour : préserver l'effet comique (jeu de mots, ironie, décalage)\n"
-        "#   plutôt que la lettre ; adapter plutôt que commenter ou gloser."
+        "# - Humor: preserve the comic effect (wordplay, irony, mismatch)\n"
+        "#   rather than the letter; adapt rather than comment or gloss."
     )
     poetry: str = (
-        "# - Poésie et vers : conserver la structure (vers, strophes,\n"
-        "#   répétitions) et la densité ; privilégier l'effet poétique sur la\n"
-        "#   littéralité."
+        "# - Poetry and verse: preserve the structure (lines, stanzas,\n"
+        "#   repetitions) and the density; favor the poetic effect over\n"
+        "#   literalness."
     )
     system_messages: str = (
-        "# - Messages système : registre neutre et technique (interfaces,\n"
-        "#   notifications, mentions de système) ; concision, aucune\n"
-        "#   coloration littéraire."
+        "# - System messages: neutral and technical register (interfaces,\n"
+        "#   notifications, system mentions); concision, no\n"
+        "#   literary coloring."
     )
     thoughts: str = (
-        "# - Pensées et monologue intérieur : conserver la fluidité et la voix\n"
-        "#   intérieure ; ne pas ajouter de guillemets de citation là où le\n"
-        "#   source n'en porte pas."
+        "# - Thoughts and interior monologue: preserve the fluidity and the inner\n"
+        "#   voice; do not add quotation marks where the\n"
+        "#   source does not carry them."
     )
     titles: str = (
-        "# - Titres et segments courts : rester concis et idiomatiques ; ne pas\n"
-        "#   développer un titre en phrase, ne pas remplir un segment court de\n"
-        "#   remplissage."
+        "# - Titles and short segments: stay concise and idiomatic; do not\n"
+        "#   expand a title into a sentence, do not fill a short segment with\n"
+        "#   padding."
     )
     repetitions: str = (
-        "# - Répétitions voulues : conserver les répétitions du source\n"
-        "#   (anaphores, insistance, effets de style) ; ne pas les lisser par\n"
-        "#   souci de variété."
+        "# - Deliberate repetitions: preserve the repetitions of the source\n"
+        "#   (anaphora, insistence, stylistic effects); do not smooth them for\n"
+        "#   the sake of variety."
     )
 
 
 @dataclass(frozen=True)
 class TermRules:
-    """Vérification des termes de bible dans le texte cible (profil de langue cible).
+    """Bible term verification in the target text (target language profile).
 
-    - ``word_boundaries`` : faux pour les cibles CJK (pas de frontières de mots) —
-      la correspondance y est une sous-chaîne normalisée ;
-    - ``inflections`` : suffixes de flexion tolérés en mode ``inflectable``
-      (fr : pluriels ; en : pluriel ; CJK : aucun) ;
-    - ``plural_alternations`` : réécritures de radical au pluriel, appliquées
-      **par composant** d'une forme cible composée (« cristal-cerveau » ->
-      « cristaux-cerveaux ») : couple (terminaison, remplacement), p. ex.
-      ``("al", "aux")``, ``("eau", "eaux")`` pour le français ;
-    - ``article_contractions`` : contractions d'article définie admises en tête
-      de forme cible (« le Vieux » reconnu dans « du Vieux », « au Vieux ») :
-      couple (forme en tête, surface contractée) ;
-    - ``min_core_len`` : longueur minimale d'un mot pour porter une flexion ou
-      servir de noyau de détection d'insertion parasite.
+    - ``word_boundaries``: false for CJK targets (no word boundaries) --
+      matching there is a normalized substring;
+    - ``inflections``: inflection suffixes tolerated in ``inflectable`` mode
+      (fr: plurals; en: plural; CJK: none);
+    - ``plural_alternations``: plural stem rewrites, applied
+      **per component** of a compound target form ("cristal-cerveau" ->
+      "cristaux-cerveaux"): pair (ending, replacement), e.g.
+      ``("al", "aux")``, ``("eau", "eaux")`` for French;
+    - ``article_contractions``: definite article contractions allowed at the head
+      of a target form ("le Vieux" recognized in "du Vieux", "au Vieux"):
+      pair (head form, contracted surface);
+    - ``min_core_len``: minimum length of a word to carry an inflection or
+      serve as a core for parasite insertion detection.
     """
 
     word_boundaries: bool = True
@@ -1112,64 +1112,64 @@ class TermRules:
     plural_alternations: tuple[tuple[str, str], ...] = ()
     article_contractions: tuple[tuple[str, str], ...] = ()
     min_core_len: int = 4
-    # Seuil de longueur par script (D-3) : forme courte minimale d'une paire de
-    # fusion de variantes. Deux hanzi sont le plus court nom chinois crédible ;
-    # deux lettres latines (« Ma ») sont du bruit. Valeurs de départ
-    # pré-enregistrées, à calibrer comme les autres seuils (§2.1 du plan).
+    # Length threshold per script (D-3): minimum short form of a variant
+    # merge pair. Two hanzi are the shortest credible Chinese name;
+    # two Latin letters ("Ma") are noise. Pre-registered starting
+    # values, to calibrate like the other thresholds (plan section 2.1).
     variant_min_len: int = 2
 
 
 @dataclass(frozen=True)
 class TypographyProfile:
-    """Conventions typographiques déclaratives d'une cible (E-1).
+    """Declarative typographic conventions of a target (E-1).
 
-    La clé reste portée par ``LanguageProfile.typography`` pour compatibilité ;
-    ce registre séparé rend l'identité explicite et évite un dispatch sur le code
-    de langue. Les règles effectives restent des fonctions pures de l'export.
+    The key remains carried by ``LanguageProfile.typography`` for compatibility;
+    this separate registry makes identity explicit and avoids a dispatch on the
+    language code. The effective rules remain pure functions of the export.
 
-    ``dialogue_quotes`` (B-9) : guillemets acceptés dans une **traduction**
-    dont le source portait des guillemets — consultation du profil de la
-    **cible** par ``check_dialogue_punctuation``. Historique (pré-B-9) couvert
-    par ``none`` : `"` et `«` ; ``fr`` ajoute `”` (les modèles sortent des
-    guillemets typographiques que la mise en forme normalisera en `« »`).
-    Les profils E-1 portent leur jeu de guillemets ; une cible sans profil de
-    typographie enregistré laisse le contrôle inerte.
+    ``dialogue_quotes`` (B-9): quotes accepted in a **translation**
+    whose source carried quotes -- consultation of the **target**
+    profile by ``check_dialogue_punctuation``. History (pre-B-9) covered
+    by ``none``: `"` and `«`; ``fr`` adds `”` (the models output
+    typographic quotes that formatting will normalize to `« »`).
+    The E-1 profiles carry their quote set; a target without a registered
+    typography profile leaves the check inert.
     """
 
     code: str
     nbsp_before: tuple[str, ...] = ()
     thin_space_before: tuple[str, ...] = ()
-    #: Guillemets acceptable en sortie d'un dialogue source guillemeté (B-9).
+    #: Acceptable quotes on output of a quoted source dialogue (B-9).
     dialogue_quotes: tuple[str, ...] = ()
     title_case: str = "title"  # "title" | "sentence"
     dialogue_style: str = "quotes"  # "quotes" | "dash"
     identity: bool = False
-    # --- E-1 : guillemets de sortie (paire de niveau 0, paire imbriquée) et
-    # leur espacement interne (fr : U+00A0 / U+202F ; les autres : collés).
+    # --- E-1: output quotes (level-0 pair, nested pair) and
+    # their internal spacing (fr: U+00A0 / U+202F; the others: glued).
     quote_open: str = ""
     quote_close: str = ""
     nested_open: str = ""
     nested_close: str = ""
     quote_space: str = ""
     nested_space: str = ""
-    # --- E-2 : tiret de dialogue, décision de profil : « spaced » (espace
-    # autour du tiret, fr/ru/de) ou « glued » (raya espagnole, CJK) — le
-    # post-traitement convertit les formes (``--``, tiret initial de
-    # dialogue) vers la convention de la cible.
+    # --- E-2: dialogue dash, profile decision: "spaced" (space
+    # around the dash, fr/ru/de) or "glued" (Spanish raya, CJK) -- the
+    # post-processing converts the forms (``--``, leading dialogue
+    # dash) to the target convention.
     dash_spacing: str = "spaced"  # "spaced" | "glued"
-    # --- E-2 : `1,234` conservé hors fr (ambiguïté décimale documentée) ;
-    # ordinaux anglais résiduels : fr seul (`1st` → `1er`).
+    # --- E-2: `1,234` kept outside fr (documented decimal ambiguity);
+    # residual English ordinals: fr only (`1st` -> `1er`).
     format_numbers: bool = False
     format_ordinals: bool = False
-    # --- Multilingue : format des nombres et des pourcentages (déterministe).
-    # ``percent_space`` : espace canonique avant ``%`` — ``None`` = règle
-    # inactive (le texte est laissé tel quel, comportement historique `fr`),
-    # ``""`` = collé (``50%``), ``" "``/NBSP = espace inséré et normalisé.
-    # ``number_thousands_sep`` : séparateur de groupement cible — ``None`` =
-    # pas de regroupement générique (le profil peut garder ``format_numbers``
-    # pour un comportement historique, comme `fr`). Le regroupement n'agit que
-    # sur des nombres non ambigus (au moins deux groupes de trois chiffres,
-    # séparateur homogène, aucun séparateur décimal adjacent).
+    # --- Multilingual: number and percentage formatting (deterministic).
+    # ``percent_space``: canonical space before ``%`` -- ``None`` = inactive
+    # rule (the text is left as is, historical `fr` behavior),
+    # ``""`` = glued (``50%``), ``" "``/NBSP = inserted and normalized space.
+    # ``number_thousands_sep``: target grouping separator -- ``None`` =
+    # no generic grouping (the profile can keep ``format_numbers``
+    # for a historical behavior, like `fr`). Grouping acts only
+    # on unambiguous numbers (at least two groups of three digits,
+    # homogeneous separator, no adjacent decimal separator).
     percent_space: str | None = None
     number_thousands_sep: str | None = None
     number_decimal_sep: str = "."
@@ -1300,9 +1300,9 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         percent_space="",
         number_thousands_sep=",",
     ),
-    # Arabe : guillemets français (usage éditorial courant), imbrication
-    # ``‹ ›``. Le texte arabe n'est jamais réordonné : le sens RTL est porté
-    # par ``LanguageProfile.direction`` et le rendu, pas par la typographie.
+    # Arabic: French quotes (common editorial usage), nesting
+    # ``‹ ›``. Arabic text is never reordered: the RTL direction is carried
+    # by ``LanguageProfile.direction`` and the rendering, not by typography.
     "ar": TypographyProfile(
         code="ar",
         title_case="sentence",
@@ -1316,7 +1316,7 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         number_thousands_sep="\u066c",
         number_decimal_sep="\u066b",
     ),
-    # Hindi : guillemets courbes anglais (``“ ”``), imbrication ``‘ ’``.
+    # Hindi: English curly quotes (``“ ”``), nesting ``‘ ’``.
     "hi": TypographyProfile(
         code="hi",
         title_case="sentence",
@@ -1339,183 +1339,183 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
 
 @dataclass(frozen=True)
 class LanguageProfile:
-    code: str  # BCP-47, ex. "zh-s", "fr", "en"
-    name: str  # libellé pour les prompts
-    # Famille d'écriture (B-5) : « latin », « han », « japanese » (kanji ou
-    # kana), « cyrillic », … ; `None` = script inconnu (profil « other »), le
-    # contrôle `target_script` est alors inerte. Vocabulaire : qa.generic.
+    code: str  # BCP-47, e.g. "zh-s", "fr", "en"
+    name: str  # label for prompts
+    # Writing family (B-5): "latin", "han", "japanese" (kanji or
+    # kana), "cyrillic", ...; `None` = unknown script ("other" profile), the
+    # `target_script` check is then inert. Vocabulary: qa.generic.
     script: str | None = None
-    # Scripts attendus dans une **forme cible** (données de profil, jamais une
-    # règle de langue codée dans l'audit de bible). Vide = contrôle inerte
-    # (profil inconnu, aucune attente inventée). Les familles sont les clés de
-    # `SCRIPT_CHAR_CLASSES` ; un profil bilingue peut en déclarer plusieurs.
+    # Expected scripts in a **target form** (profile data, never a
+    # language rule coded in the bible audit). Empty = inert check
+    # (unknown profile, no invented expectation). The families are the keys of
+    # `SCRIPT_CHAR_CLASSES`; a bilingual profile can declare several.
     expected_scripts: tuple[str, ...] = ()
-    # Sens d'écriture : ``ltr`` par défaut, ``rtl`` pour l'arabe (et l'hébreu
-    # si un profil est ajouté). Métadonnée déclarative : la typographie ne
-    # réordonne jamais le texte — le rendu RTL relève du format de sortie.
+    # Writing direction: ``ltr`` by default, ``rtl`` for Arabic (and Hebrew
+    # if a profile is added). Declarative metadata: typography never
+    # reorders the text -- RTL rendering is up to the output format.
     direction: str = DIRECTION_LTR
-    # Statut explicite (jamais implicite) : ``implemented`` ou ``identity``,
-    # avec la raison portée par ``status_reason``.
+    # Explicit status (never implicit): ``implemented`` or ``identity``,
+    # with the reason carried by ``status_reason``.
     status: ProfileStatus = ProfileStatus.IMPLEMENTED
     status_reason: str = "profil déterministe enregistré"
-    is_cjk: bool = False  # opencc / pleine largeur / ponctuation CJK
-    space_aware: bool = False  # True = langue espacée (préserver les espaces)
+    is_cjk: bool = False  # opencc / full width / CJK punctuation
+    space_aware: bool = False  # True = spaced language (preserve spaces)
     chapter_rules: tuple[ChapterRule, ...] = ()
-    # Titres non numérotés connus (prologue, épilogue, postface…) : consommés
-    # par l'heuristique de repli du parser, qui leur assigne un index séquentiel.
+    # Known unnumbered titles (prologue, epilogue, afterword...): consumed
+    # by the parser fallback heuristic, which assigns them a sequential index.
     front_rules: tuple[re.Pattern[str], ...] = ()
-    # En-têtes de volume/section numérotés (第N巻, Partie N…) : couche
-    # structurelle, frontière d'arc — jamais un chapitre numéroté. Repli du
-    # parser (avant l'heuristique) si aucune ligne de chapitre n'existe.
+    # Numbered volume/section headers (第N巻, Partie N...): structural
+    # layer, arc boundary -- never a numbered chapter. Parser fallback
+    # (before the heuristic) if no chapter line exists.
     volume_rules: tuple[ChapterRule, ...] = ()
     cleaner: CleanerRules | None = None
     segment_rules: SegmentRules | None = None
     nomenclature: str = "identity"  # "pinyin" | "hepburn" | "identity"
-    # Clé du registre de typographie (E-1) : fr, en, es, de, it, ru, pt, ja,
-    # zh, ko — « none » = identité déclarée (profil `other`).
+    # Typography registry key (E-1): fr, en, es, de, it, ru, pt, ja,
+    # zh, ko -- "none" = declared identity (`other` profile).
     typography: str = "none"
     residual_re: re.Pattern[str] | None = None
     politeness: PolitenessRules | None = None
     term_rules: TermRules = field(default_factory=TermRules)
-    #: Suffixes nominaux d'un script sans espaces qui transforment un alias en
-    #: un **autre mot** lorsqu'ils le suivent directement (« 小黑点 »). Donnee
-    #: de script du profil **source** (vide = aucun filtrage, comportement
-    #: historique) ; le controle QA reste generique et lit cette donnee.
+    #: Nominal suffixes of a spaceless script that turn an alias into
+    #: **another word** when they directly follow it ("小黑点"). Script
+    #: data of the **source** profile (empty = no filtering, historical
+    #: behavior); the QA check stays generic and reads this data.
     alias_compound_suffixes: frozenset[str] = frozenset()
     dialog_quotes: tuple[str, ...] = ('"',)
-    # --- B-9 : bornes et nombres par famille de scripts (pré-enregistrées 30/10) ---
-    # Bornes statiques du ratio de longueur cible/source, par script du
-    # **source**, pour les paires non calibrées : filet large (le han explose
-    # vers une cible alphabétique et reste ~1 vers une cible CJK), le travail
-    # fin est fait par la borne robuste par médiane de fenêtre
-    # (``check_ratio``). À calibrer depuis la sonde ``ratio_calibration``
-    # (V-7) — la sonde propose, l'opérateur reporte.
+    # --- B-9: bounds and numbers per script family (pre-registered 30/10) ---
+    # Static bounds of the target/source length ratio, per **source**
+    # script, for uncalibrated pairs: wide net (han explodes
+    # toward an alphabetic target and stays ~1 toward a CJK target), the fine
+    # work is done by the robust bound by window median
+    # (``check_ratio``). To calibrate from the ``ratio_calibration`` probe
+    # (V-7) -- the probe proposes, the operator reports.
     ratio_bounds: tuple[float, float] = (0.3, 4.0)
-    # Plancher de longueur source : en dessous, le ratio segment est trop
-    # bruité pour porter un signal (2 hanzi → 8 lettres latines).
+    # Source length floor: below it, the segment ratio is too
+    # noisy to carry a signal (2 hanzi -> 8 Latin letters).
     ratio_min_source_chars: int = 30
-    # Séparateurs de **groupement** des nombres : ces caractères entre deux
-    # chiffres reforment un seul nombre (« 10 000 », « 10,000 »). Jamais les
-    # séparateurs décimaux (l'ambiguïté « 1,234 » est documentée E-2 : le sens
-    # relève du LLM + ``check_numbers``).
+    # Number **grouping** separators: these characters between two
+    # digits reform a single number ("10 000", "10,000"). Never the
+    # decimal separators (the "1,234" ambiguity is documented E-2: the meaning
+    # is up to the LLM + ``check_numbers``).
     number_separators: tuple[str, ...] = ()
-    # Table « nombre en lettres » optionnelle : mot/locution → valeur. La cible
-    # satisfait un nombre du source en l'écrivant en toutes lettres (« trois
-    # cents ») ; les locutions composées sont des entrées propres
-    # (« quatre-vingts » : 80). Vide par défaut : chaque langue décide.
+    # Optional "number in words" table: word/phrase -> value. The target
+    # satisfies a source number by writing it in words ("trois
+    # cents"); the compound phrases are their own entries
+    # ("quatre-vingts": 80). Empty by default: each language decides.
     number_words: dict[str, int] = field(default_factory=dict)
-    # Seuil d'omission : en dessous, le ratio source/cible est trop bruité
-    # (script-dépendant : ~4 mots, soit 20 caractères latins vs ~10 CJK).
+    # Omission threshold: below it, the source/target ratio is too noisy
+    # (script-dependent: ~4 words, i.e. 20 Latin characters vs ~10 CJK).
     min_omission_chars: int = 20
-    # Pseudonymes de substitution (sondes de contamination), dans la langue du
-    # profil ; tuple vide = repli neutre côté évaluation.
+    # Substitution pseudonyms (contamination probes), in the profile
+    # language; empty tuple = neutral fallback on the evaluation side.
     pseudonyms: tuple[str, ...] = ()
-    # Trou de masquage des noms (sondes), placeholder de la langue du profil.
+    # Name masking hole (probes), placeholder of the profile language.
     name_mask: str = "[NAME]"
-    # --- E-4 : libellés d'export du profil **cible** -------------------------
-    # Libellé de chapitre : gabarit `{n}` (« Chapitre {n} », « 제{n}장 ») ;
-    # `None` = repli générique « #N ». Glossaire/notes : `None` = libellés
-    # historiques du module d'export. Description DC : gabarit `{title}`.
+    # --- E-4: export labels of the **target** profile -------------------------
+    # Chapter label: template `{n}` ("Chapitre {n}", "제{n}장");
+    # `None` = generic fallback "#N". Glossary/notes: `None` = historical
+    # labels of the export module. DC description: template `{title}`.
     chapter_label: str | None = None
     glossary_label: str | None = None
     notes_label: str | None = None
     description_template: str = "Traduction automatique : {title}"
-    # --- C-1 (D-Q1) : drapeaux de genre, jamais la paire de langues ----------
-    # `gendered_source` : la source marque le genre (pronom écrit, désinence) —
-    # l'extraction y relève les preuves de genre au lieu de deviner.
-    # `has_grammatical_gender` : la cible accorde le genre (déterminants,
-    # participes) — la QA y contrôle les accords (C-4/V-15). Les deux démarrent
-    # faux : `other` ne devine rien (« unknown plutôt qu'inventer »).
+    # --- C-1 (D-Q1): gender flags, never the language pair ----------
+    # `gendered_source`: the source marks gender (written pronoun, ending) --
+    # the extraction there collects gender evidence instead of guessing.
+    # `has_grammatical_gender`: the target agrees gender (determiners,
+    # participles) -- QA there checks agreement (C-4/V-15). Both start
+    # false: `other` guesses nothing ("unknown rather than invent").
     gendered_source: bool = False
     has_grammatical_gender: bool = False
-    # C-3/C-4 : pronoms attendus et marqueurs d'accord de la **cible**.
+    # C-3/C-4: expected pronouns and agreement markers of the **target**.
     gender_rules: GenderRules | None = None
-    # --- Contrat QA déterministe (contrôles names/numbers/ratio) --------------
-    # Section linguistique des contrôles : morphologie/lexique de noms,
-    # nombres (mots/unités/approximations), bornes de ratio par paire/type.
-    # Défaut vide = repli sûr (aucune règle de langue inventée), voir `QaProfile`.
+    # --- Deterministic QA contract (names/numbers/ratio checks) --------------
+    # Linguistic section of the checks: name morphology/lexicon,
+    # numbers (words/units/approximations), ratio bounds per pair/type.
+    # Empty default = safe fallback (no invented language rule), see `QaProfile`.
     qa: QaProfile = field(default_factory=QaProfile)
-    # Convention horaire par défaut de la **cible** (résolue par la politique de
-    # traduction quand elle vaut `auto`). Déclaratif : l'anglais est en 12 h,
-    # toutes les autres cibles (y compris `other`/inconnu) en 24 h. Une valeur
-    # hors `12h`/`24h` retombe sur 24 h côté politique (repli sûr).
+    # Default time convention of the **target** (resolved by the translation
+    # policy when it is `auto`). Declarative: English is 12 h,
+    # all other targets (including `other`/unknown) are 24 h. A value
+    # outside `12h`/`24h` falls back to 24 h on the policy side (safe fallback).
     time_format: str = "24h"
-    # --- F-1 : consignes de traduction par sujet (blocs de prompt) -----------
-    # Règles **écrites** du prompt traducteur/réparation, par sujet (arbitrage
-    # fidélité/naturalité, voix et temps, idiomes, onomatopées, humour, poésie,
-    # messages système, pensées, titres, répétitions voulues). Défauts
-    # génériques dans `TranslateRules` ; chaque profil surcharge par ses
-    # conventions. Les dialogues et le genre sont dérivés (TypographyProfile,
-    # GenderRules) — jamais dupliqués ici.
+    # --- F-1: translation instructions per subject (prompt blocks) -----------
+    # **Written** rules of the translator/repair prompt, per subject (fidelity/naturalness
+    # arbitration, voice and tense, idioms, onomatopoeia, humor, poetry,
+    # system messages, thoughts, titles, intended repetitions). Generic
+    # defaults in `TranslateRules`; each profile overrides with its
+    # conventions. Dialogues and gender are derived (TypographyProfile,
+    # GenderRules) -- never duplicated here.
     translate_rules: TranslateRules = field(default_factory=TranslateRules)
 
 
 def dialogue_rules_block(target: LanguageProfile) -> str:
-    """Bloc de consignes de dialogue du prompt, dérivé du profil de typographie.
+    """Dialogue instruction block of the prompt, derived from the typography profile.
 
-    F-1 (`__DIALOGUE_RULES__`, renseigné par le profil) : la convention de
-    réplique de la **cible** vient de `TypographyProfile.dialogue_style`
-    (guillemets ou tiret cadratin) — jamais une convention en dur. Les cibles
-    guillemetées sortent en guillemets droits neutres (la typographie est
-    appliquée en post-traitement) ; les cibles rayées sortent en tiret
-    cadratin ; une cible d'identité (`TypographyProfile.identity`) n'a aucun
-    post-traitement — jamais de ponctuation du script source.
+    F-1 (`__DIALOGUE_RULES__`, filled by the profile): the reply convention of
+    the **target** comes from `TypographyProfile.dialogue_style`
+    (quotes or em dash) -- never a hard-coded convention. Quoted targets
+    output neutral straight quotes (typography is applied
+    in post-processing); dashed targets output an em dash; an identity
+    target (`TypographyProfile.identity`) has no post-processing -- never
+    source-script punctuation.
     """
     typo = TYPOGRAPHY_REGISTRY.get(target.typography)
     if typo is None or typo.identity:
         return (
-            "# - Dialogues : conserver la structure de réplique du source\n"
-            "#   (guillemets ou tirets) sans jamais garder la ponctuation du\n"
-            "#   script source ; les guillemets sortent en guillemets droits\n"
-            "#   neutres — aucune typographie de cible déclarée, aucun post-traitement."
+            "# - Dialogues: preserve the dialogue structure of the source\n"
+            "#   (quotes or dashes) without ever keeping the punctuation of the\n"
+            "#   source script; quotes are output as neutral straight quotes\n"
+            "#   - no declared target typography, no post-processing."
         )
     if typo.dialogue_style == "dash":
         return (
-            f"# - Dialogues ({target.name}) : chaque réplique est introduite par\n"
-            "#   un tiret de dialogue cadratin (—), sans guillemets de réplique ;\n"
-            "#   toute citation enchâssée sort en guillemets droits neutres, la\n"
-            "#   typographie est appliquée en post-traitement."
+            f"# - Dialogues ({target.name}): each reply is introduced by\n"
+            "#   an em dash, without reply quotes;\n"
+            "#   any embedded quotation is output as neutral straight quotes, the\n"
+            "#   typography is applied in post-processing."
         )
-    quotes = f"{typo.quote_open}…{typo.quote_close}" if typo.quote_open else "« … »"
+    quotes = f"{typo.quote_open}...{typo.quote_close}" if typo.quote_open else "« ... »"
     return (
-        f"# - Dialogues ({target.name}) : les répliques sont encadrées de\n"
-        f"#   guillemets (convention {quotes} en sortie normalisée) ; sortir en\n"
-        "#   guillemets droits neutres, la typographie est appliquée en\n"
-        "#   post-traitement."
+        f"# - Dialogues ({target.name}): replies are enclosed in\n"
+        f"#   quotes (convention {quotes} in normalized output); output in\n"
+        "#   neutral straight quotes, the typography is applied in\n"
+        "#   post-processing."
     )
 
 
 def gender_rules_block(target: LanguageProfile) -> str:
-    """Bloc de consignes de genre du prompt, dérivé du profil cible (F-1).
+    """Gender instruction block of the prompt, derived from the target profile (F-1).
 
-    `__GENDER_RULES__`, renseigné par le profil : la règle d'accord n'a de
-    sens que pour une cible à genre grammatical (`has_grammatical_gender`) ;
-    sinon elle se réduit au respect des pronoms fournis.
+    `__GENDER_RULES__`, filled by the profile: the agreement rule only makes
+    sense for a target with grammatical gender (`has_grammatical_gender`);
+    otherwise it reduces to respecting the provided pronouns.
     """
     if target.has_grammatical_gender:
         return (
-            "# - Respecter le genre fourni (si présent) : quand une entité porte\n"
-            "#   `genre :` et `pronoms attendus`, accorder pronoms, déterminants et\n"
-            "#   participes en conséquence ; ne jamais imposer d'accord de genre\n"
-            "#   là où aucun n'est fourni."
+            "# - Respect the provided gender (if present): when an entity carries\n"
+            "#   `gender:` and `expected pronouns:`, agree pronouns, determiners and\n"
+            "#   participles accordingly; never impose gender agreement\n"
+            "#   where none is provided."
         )
     return (
-        "# - Respecter les pronoms fournis (si présent) : employer les pronoms\n"
-        "#   indiqués (`pronoms attendus`) ; ne pas introduire de distinction de\n"
-        "#   genre là où la cible n'en porte pas."
+        "# - Respect the provided pronouns (if present): use the indicated\n"
+        "#   pronouns (`expected pronouns:`); do not introduce a gender distinction\n"
+        "#   where the target does not carry one."
     )
 
 
 def translate_rule_blocks(target: LanguageProfile) -> dict[str, str]:
-    """Blocs de règles de traduction par placeholder, pour un profil cible (F-1).
+    """Translation rule blocks per placeholder, for a target profile (F-1).
 
-    Renseigne les jetons `__…_RULES__` / `__NARRATIVE_TENSE__` de
-    `prompts/{version}/translate-constraints.md` — fragment partagé par
-    `translate.md` et `repair.md` (R7/F2 : la réparation suit les mêmes
-    règles) — depuis le profil : champs de `TranslateRules` pour les sujets
-    écrits, blocs **dérivés** pour les dialogues (`TypographyProfile`) et le
-    genre (`has_grammatical_gender`). Un champ vide rend un bloc vide (le
-    jeton est retiré), comme `__POLITENESS_RULES__`.
+    Fills the `__..._RULES__` / `__NARRATIVE_TENSE__` tokens of
+    `prompts/{version}/translate-constraints.md` -- fragment shared by
+    `translate.md` and `repair.md` (R7/F2: repair follows the same
+    rules) -- from the profile: `TranslateRules` fields for the written
+    subjects, **derived** blocks for dialogues (`TypographyProfile`) and
+    gender (`has_grammatical_gender`). An empty field yields an empty block (the
+    token is removed), like `__POLITENESS_RULES__`.
     """
     rules = target.translate_rules
     return {
@@ -1535,7 +1535,7 @@ def translate_rule_blocks(target: LanguageProfile) -> dict[str, str]:
 
 
 def _make_zh_profile(code: str, name: str) -> LanguageProfile:
-    """Construit un profil chinois (zh-s / zh-t) complet."""
+    """Builds a complete Chinese profile (zh-s / zh-t)."""
     return LanguageProfile(
         code=code,
         name=name,
@@ -1550,19 +1550,19 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
             ad_line=_ZH_AD_LINE_RE, watermark=_ZH_WATERMARK_RE, author_note=_ZH_AUTHOR_NOTE_RE
         ),
         segment_rules=SegmentRules(system=_ZH_SYSTEM_RE, poem_hint=_ZH_POEM_HINT_RE),
-        # w002 (point 4) : les web-novels chinois emploient les guillemets
-        # courbes et les crochets de dialogue, pas seulement le guillemet ASCII ;
-        # sans eux, un dialogue `“…”`/`「…」` tombait en narration.
+        # w002 (point 4): Chinese web-novels use curly quotes
+        # and dialogue brackets, not only the ASCII quote;
+        # without them, a `“…”`/`「…」` dialogue fell into narration.
         dialog_quotes=("“", "”", "‘", "’", "「", "」", "『", "』", '"'),
         nomenclature="pinyin",
         typography="zh",
         residual_re=_ZH_RESIDUAL_RE,
         politeness=None,
-        # Cible CJK : pas de frontières de mots ni de flexion.
+        # CJK target: no word boundaries and no inflection.
         term_rules=TermRules(word_boundaries=False, inflections=(), min_core_len=2),
         alias_compound_suffixes=_CJK_ALIAS_COMPOUND_SUFFIXES,
-        # B-9 : han → cible alphabétique (×3–5) ou CJK (~1) : filet large, la
-        # médiane de fenêtre fait le travail fin ; groupement « , » (web-novels).
+        # B-9: han -> alphabetic target (x3-5) or CJK (~1): wide net, the
+        # window median does the fine work; grouping "," (web-novels).
         ratio_bounds=(0.5, 6.0),
         ratio_min_source_chars=10,
         number_separators=(",",),
@@ -1573,8 +1573,8 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         notes_label="注释",
         description_template="自动翻译：{title}",
         gendered_source=True,
-        # Contrat QA chinois : approximations/idiomes, unités convertibles et
-        # grammaire des numéraux idéographiques (données de script).
+        # Chinese QA contract: approximations/idioms, convertible units and
+        # ideographic numeral grammar (script data).
         qa=QaProfile(
             numbers=NumberQaRules(
                 skippable_markers=_ZH_NUMBER_SKIPPABLE_MARKERS,
@@ -1591,9 +1591,9 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
 REGISTRY: dict[str, LanguageProfile] = {
     "zh-s": _make_zh_profile("zh-s", "chinois simplifié"),
     "zh-t": _make_zh_profile("zh-t", "chinois traditionnel"),
-    # Japonais : partage avec le chinois la pleine largeur et la ponctuation CJK ;
-    # chapitres 第N話/章/回 (web-novels type Syosetu/Kakuyomu) ; dialogues 「…」 ;
-    # romanisation Hepburn (pykakasi, import paresseux côté nomenclature).
+    # Japanese: shares full width and CJK punctuation with Chinese;
+    # chapters 第N話/章/回 (web-novels like Syosetu/Kakuyomu); dialogues 「…」;
+    # Hepburn romanization (pykakasi, lazy import on the naming side).
     "ja": LanguageProfile(
         code="ja",
         name="japonais",
@@ -1623,7 +1623,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         notes_label="注釈",
         description_template="自動翻訳：{title}",
         gendered_source=True,
-        # Numéraux idéographiques (kanji) : même grammaire de script que zh.
+        # Ideographic numerals (kanji): same script grammar as zh.
         qa=QaProfile(
             numbers=NumberQaRules(
                 ideographic_digits=_IDEOGRAPHIC_NUMERAL_DIGITS,
@@ -1655,8 +1655,8 @@ REGISTRY: dict[str, LanguageProfile] = {
             plural_alternations=_FR_TERM_PLURAL_ALTERNATIONS,
             article_contractions=_FR_ARTICLE_CONTRACTIONS,
         ),
-        # B-9 : latin → latin ~1,1 ; exempter les segments courts du ratio ;
-        # groupement par espace (fine) ; nombres en toutes lettres assumés.
+        # B-9: Latin -> Latin ~1.1; exempt short segments from the ratio;
+        # space grouping (thin); numbers in words assumed.
         ratio_bounds=(0.4, 3.0),
         ratio_min_source_chars=30,
         number_separators=(" ", "\u00a0", "\u202f", "\u2009", "'"),
@@ -1676,13 +1676,13 @@ REGISTRY: dict[str, LanguageProfile] = {
             non_subject_introducers=_FR_NON_SUBJECT_INTRODUCERS,
             exclusions=_FR_GENDER_EXCLUSIONS,
         ),
-        # Contrat QA français : jetons de noms (stopwords + morphologie cible),
-        # bornes de ratio mesurées du couple de référence, listes neutralisées.
+        # French QA contract: name tokens (stopwords + target morphology),
+        # measured ratio bounds of the reference pair, neutralized lists.
         qa=QaProfile(
             names=NameQaRules(stopwords=_FR_NAME_STOPWORDS, min_distinctive_len=4),
-            # w004 : un nombre présent dans le source et absent de la cible est
-            # une erreur factuelle localisée (九千五 -> « neuf mille cinq ») :
-            # le profil fr opte pour le blocage et la réparation ciblée.
+            # w004: a number present in the source and absent from the target is
+            # a localized factual error (九千五 -> "neuf mille cinq"):
+            # the fr profile opts for blocking and targeted repair.
             numbers=NumberQaRules(blocking=True),
             ratio=RatioQaRules(
                 bounds_by_source={
@@ -1694,15 +1694,15 @@ REGISTRY: dict[str, LanguageProfile] = {
                 enumeration_min_separators=3,
             ),
         ),
-        # F-1 : le français littéraire se cale sur les temps du passé (le
-        # chinois ne marque pas le temps : la cible fixe le temps du récit).
+        # F-1: literary French aligns with past tenses (Chinese
+        # does not mark tense: the target fixes the narrative tense).
         translate_rules=TranslateRules(
             narrative_tense=(
-                "# - Voix et temps : narration aux temps du passé — imparfait\n"
-                "#   pour la description, passé simple ou passé composé pour\n"
-                "#   l'action selon le registre ; conserver la voix (active/\n"
-                "#   passive) du récit ; si le guide de style fixe voix et temps,\n"
-                "#   ils priment."
+                "# - Voice and tense: narration in past tenses - imperfect\n"
+                "#   for description, simple past or compound past for\n"
+                "#   action depending on the register; preserve the voice (active/\n"
+                "#   passive) of the narrative; if the style guide sets voice and tense,\n"
+                "#   they prevail."
             ),
         ),
     ),
@@ -1726,7 +1726,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         residual_re=None,
         politeness=None,
         term_rules=TermRules(inflections=("es", "s")),
-        # B-9 : latin → latin ~1,0 ; groupement « , » ; nombres en lettres assumés.
+        # B-9: Latin -> Latin ~1.0; grouping ","; numbers in words assumed.
         ratio_bounds=(0.4, 3.0),
         ratio_min_source_chars=30,
         number_separators=(",",),
@@ -1737,15 +1737,15 @@ REGISTRY: dict[str, LanguageProfile] = {
         notes_label="Notes",
         description_template="Automatic translation: {title}",
         gendered_source=True,
-        # Contrat QA anglais : jetons de noms ; nombres en warning par défaut.
+        # English QA contract: name tokens; numbers in warning by default.
         qa=QaProfile(
             names=NameQaRules(stopwords=_EN_NAME_STOPWORDS, min_distinctive_len=4),
         ),
     ),
-    # --- E-6 : profils déclaratifs (chapitrage latin partagé, T-V, flexions) ---
-    # `cleaner` et `segment_rules` restent vides : pas de mot-clé sans mesure
-    # (règle du bloc de nettoyage). Les `ratio_bounds` sont provisoires (famille
-    # de scripts), à calibrer depuis la sonde `ratio_calibration` (V-7).
+    # --- E-6: declarative profiles (shared Latin chaptering, T-V, inflections) ---
+    # `cleaner` and `segment_rules` stay empty: no keyword without measurement
+    # (cleaning block rule). The `ratio_bounds` are provisional (script
+    # family), to calibrate from the `ratio_calibration` probe (V-7).
     "de": LanguageProfile(
         code="de",
         name="allemand",
@@ -1770,8 +1770,8 @@ REGISTRY: dict[str, LanguageProfile] = {
             markers={"tu": _DE_TU_RE, "vous": _DE_VOUS_RE},
             forms={"tu": "du", "vous": "Sie"},
         ),
-        # Flexions de cas (« Arthasen », « Arthasens ») : suffixes tolérés sur
-        # le noyau de l'entité.
+        # Case inflections ("Arthasen", "Arthasens"): tolerated suffixes on
+        # the entity core.
         term_rules=TermRules(inflections=("en", "es", "em", "er", "e", "n", "s")),
         ratio_bounds=(0.4, 3.0),
         ratio_min_source_chars=30,
@@ -1782,8 +1782,8 @@ REGISTRY: dict[str, LanguageProfile] = {
         description_template="Automatische Übersetzung: {title}",
         gendered_source=True,
         has_grammatical_gender=True,
-        # Pronoms rendus (C-3) ; `markers` vide = QA d'accord inerte en attente
-        # de calibrage (V-15) — jamais de marqueur approximatif.
+        # Rendered pronouns (C-3); empty `markers` = agreement QA inert pending
+        # calibration (V-15) -- never an approximate marker.
         gender_rules=GenderRules(
             pronouns={
                 "masculine": ("er", "ihn", "ihm"),
@@ -1938,13 +1938,13 @@ REGISTRY: dict[str, LanguageProfile] = {
             markers={"tu": _RU_TU_RE, "vous": _RU_VOUS_RE},
             forms={"tu": "ты", "vous": "вы"},
         ),
-        # Cas russes : le noyau de l'entité accepte les désinences (« Артасом »).
+        # Russian cases: the entity core accepts the endings ("Артасом").
         term_rules=TermRules(
             inflections=("а", "я", "ы", "и", "е", "у", "ю", "ой", "ей", "ом", "ем", "ов", "ев")
         ),
         ratio_bounds=(0.3, 3.5),
         ratio_min_source_chars=30,
-        # Le point est décimal en russe : jamais un séparateur de groupement.
+        # The dot is decimal in Russian: never a grouping separator.
         number_separators=(" ", "\u00a0", "\u202f"),
         chapter_label="Глава {n}",
         glossary_label="Словарь",
@@ -1980,7 +1980,7 @@ REGISTRY: dict[str, LanguageProfile] = {
             markers={"tu": _KO_TU_RE, "vous": _KO_VOUS_RE},
             forms={"tu": "반말", "vous": "존댓말"},
         ),
-        # Particules attachées (« 아서스는 ») : flexions courtes, noyau court.
+        # Attached particles ("아서스는"): short inflections, short core.
         term_rules=TermRules(
             inflections=(
                 "은", "는", "이", "가", "을", "를", "의", "에", "에서",
@@ -2084,11 +2084,11 @@ REGISTRY: dict[str, LanguageProfile] = {
         ),
         is_cjk=False,
         space_aware=True,
-        # Filet de sécurité uniquement : le parser teste pour ce profil le
-        # détecteur agnostique de script (heuristique, toute langue) EN PREMIER,
-        # et ces patterns latins seulement en repli (EPUB « Chapter N » classés
-        # other, texte latin non détecté). Aucun mot-clé non-latin ici : un
-        # titre « Глава 1 » / « الفصل 12 » est couvert par l'heuristique.
+        # Safety net only: for this profile the parser tests the
+        # script-agnostic detector (heuristic, any language) FIRST,
+        # and these Latin patterns only as a fallback (EPUB "Chapter N" classified
+        # other, undetected Latin text). No non-Latin keyword here: a
+        # title "Глава 1" / "الفصل 12" is covered by the heuristic.
         chapter_rules=tuple(
             ChapterRule(p, _latin_to_int) for p in _LATIN_CHAPTER_RES
         ),
@@ -2099,7 +2099,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         time_format="24h",
         residual_re=_NONLATIN_RESIDUAL_RE,
         politeness=None,
-        # B-9 : famille inconnue : bornes les plus larges, groupements usuels.
+        # B-9: unknown family: widest bounds, usual groupings.
         ratio_bounds=(0.3, 4.0),
         ratio_min_source_chars=30,
         number_separators=(",", " ", "\u00a0", "\u202f"),
@@ -2108,8 +2108,8 @@ REGISTRY: dict[str, LanguageProfile] = {
 
 _FALLBACK_CODE = "other"
 
-#: Jeu prioritaire défendu (source ou cible) : profils déterministes complets.
-#: ``zh-Hant`` se normalise en ``zh-t`` (voir ``normalize_language_code``).
+#: Defended priority set (source or target): complete deterministic profiles.
+#: ``zh-Hant`` normalizes to ``zh-t`` (see ``normalize_language_code``).
 PRIORITY_LANGUAGES: tuple[str, ...] = (
     "en",
     "es",
@@ -2124,18 +2124,18 @@ PRIORITY_LANGUAGES: tuple[str, ...] = (
     "hi",
 )
 
-#: Profil de référence : comportement historique zh→fr figé (non-régression).
+#: Reference profile: frozen historical zh->fr behavior (non-regression).
 REFERENCE_LANGUAGE = "fr"
 
 
 @dataclass(frozen=True)
 class ProfileInventoryEntry:
-    """Vue synthétique d'un profil (inventaire explicite, testable).
+    """Synthetic view of a profile (explicit, testable inventory).
 
-    Le schéma expose ce dont dépendent l'ingestion, la QA et l'export : script,
-    sens d'écriture, statut, paire de guillemets, convention de dialogue,
-    espacement des pourcentages et séparateur de milliers. Les valeurs viennent
-    du `LanguageProfile` et de son `TypographyProfile` — jamais dupliquées.
+    The schema exposes what ingestion, QA and export depend on: script,
+    writing direction, status, quote pair, dialogue convention,
+    percentage spacing and thousands separator. The values come
+    from the `LanguageProfile` and its `TypographyProfile` -- never duplicated.
     """
 
     code: str
@@ -2154,7 +2154,7 @@ class ProfileInventoryEntry:
 
 
 def language_inventory() -> tuple[ProfileInventoryEntry, ...]:
-    """Inventaire ordonné des profils enregistrés (ordre du registre)."""
+    """Ordered inventory of the registered profiles (registry order)."""
     entries: list[ProfileInventoryEntry] = []
     for profile in REGISTRY.values():
         typo = TYPOGRAPHY_REGISTRY[profile.typography]
@@ -2179,11 +2179,11 @@ def language_inventory() -> tuple[ProfileInventoryEntry, ...]:
 
 
 def is_rtl(code: str | None) -> bool:
-    """Vrai si le profil de langue est de sens droite-à-gauche (arabe)."""
+    """True if the language profile is right-to-left (Arabic)."""
     return get_profile(code).direction == DIRECTION_RTL
 
-# Codes ISO 639-2/3 rencontrés dans les métadonnées (EPUB, Calibre, exports)
-# → code primaire BCP-47 (clé de profil).
+# ISO 639-2/3 codes found in metadata (EPUB, Calibre, exports)
+# -> primary BCP-47 code (profile key).
 _ISO3_TO_PRIMARY = {
     "chi": "zh",
     "zho": "zh",
@@ -2207,28 +2207,28 @@ _ISO3_TO_PRIMARY = {
     "tur": "tr",
     "pol": "pl",
 }
-# Sous-étiquettes d'écriture / de région qui départagent le chinois.
-# `s`/`t` : les clés internes `zh-s`/`zh-t` (variante déjà résolue).
+# Script / region subtags that distinguish Chinese.
+# `s`/`t`: the internal `zh-s`/`zh-t` keys (variant already resolved).
 _ZH_SCRIPT_TAGS = {"hans": "zh-s", "hant": "zh-t", "s": "zh-s", "t": "zh-t"}
 _ZH_REGION_TAGS = {"cn": "zh-s", "sg": "zh-s", "my": "zh-s", "tw": "zh-t", "hk": "zh-t", "mo": "zh-t"}
 
 
 def normalize_language_code(raw: str | None) -> str | None:
-    """Normalise un code de langue en clé de profil (``zh-s``, ``en``, ``fr``…).
+    """Normalizes a language code into a profile key (``zh-s``, ``en``, ``fr``...).
 
-    Les métadonnées et les saisies écrivent une même langue de plusieurs façons :
-    ``en_US`` (souligné, Calibre), ``en-GB`` (BCP-47 avec région), ``eng``
-    (ISO 639-2), ``zh-Hans`` / ``zh-CN`` (chinois avec écriture ou région). Sans
-    normalisation, le code est **méconnu** et tombe sur le profil de repli
-    ``other`` — ou sur la détection par script, qui se laisse détourner.
+    Metadata and input write the same language in several ways:
+    ``en_US`` (underscore, Calibre), ``en-GB`` (BCP-47 with region), ``eng``
+    (ISO 639-2), ``zh-Hans`` / ``zh-CN`` (Chinese with script or region). Without
+    normalization, the code is **unknown** and falls on the fallback profile
+    ``other`` -- or on script detection, which can be diverted.
 
-    Mesuré (21/10) : un EPUB anglais déclaré ``en_US``, contenant un unique hanzi
-    résiduel dans le récit, était classé ``zh-s`` — profil chinois, aucun titre
-    « Chapter N » reconnu, 0 chapitre à l'ingestion.
+    Measured (21/10): an English EPUB declared ``en_US``, containing a single residual
+    hanzi in the narrative, was classified ``zh-s`` -- Chinese profile, no title
+    "Chapter N" recognized, 0 chapters at ingestion.
 
-    Retourne la clé de profil, ou ``None`` si le code est absent/illisible. Un
-    chinois sans sous-étiquette reste ``zh`` (ambigu) : c'est au résolveur de
-    variante (``detect_zh_variant``, sur le texte) de trancher.
+    Returns the profile key, or ``None`` if the code is absent/unreadable. A
+    Chinese without a subtag stays ``zh`` (ambiguous): it is up to the variant
+    resolver (``detect_zh_variant``, on the text) to decide.
     """
     if not raw:
         return None
@@ -2247,7 +2247,7 @@ def normalize_language_code(raw: str | None) -> str | None:
 
 
 def get_profile(code: str | None) -> LanguageProfile:
-    """Profil pour un code de langue (BCP-47, ISO 639, ``en_US``…) ; repli ``other``."""
+    """Profile for a language code (BCP-47, ISO 639, ``en_US``...); ``other`` fallback."""
     normalized = normalize_language_code(code)
     if not normalized:
         return REGISTRY[_FALLBACK_CODE]
@@ -2257,13 +2257,13 @@ def get_profile(code: str | None) -> LanguageProfile:
 def ratio_bounds_registry() -> dict[
     tuple[str, str], dict[str, tuple[float, float]]
 ]:
-    """Bornes de ratio calibrées, construites depuis les profils **cibles**.
+    """Calibrated ratio bounds, built from the **target** profiles.
 
-    Chaque profil cible porte ses bornes par code source normalisé
-    (`QaProfile.ratio.bounds_by_source`) ; cette fonction expose le registre
-    `(source, cible) -> {type: bornes}` consommé par `check_ratio`, sans
-    constante de paire dans le code générique. Un profil sans bornes ne
-    contribue rien (repli famille de scripts).
+    Each target profile carries its bounds per normalized source code
+    (`QaProfile.ratio.bounds_by_source`); this function exposes the registry
+    `(source, target) -> {type: bounds}` consumed by `check_ratio`, without a
+    pair constant in the generic code. A profile without bounds
+    contributes nothing (script family fallback).
     """
     registry: dict[tuple[str, str], dict[str, tuple[float, float]]] = {}
     for target in REGISTRY.values():
@@ -2273,15 +2273,15 @@ def ratio_bounds_registry() -> dict[
 
 
 def fallback_language_codes(**languages: str | None) -> dict[str, str]:
-    """Langues résolues au profil de repli ``other`` (D-Q9 : dégradation visible).
+    """Languages resolved to the ``other`` fallback profile (D-Q9: visible degradation).
 
-    Chaque argument nommé (``source="ko"``, ``target="pt"``) est normalisé puis
-    confronté au registre : un code absent du registre sert le profil ``other``
-    (typographie identité, aucune règle T-V, aucune frontière de mots). La
-    dégradation n'est plus silencieuse : le bilan du job porte le résultat.
-    Retourne ``{role: code normalisé}`` — dictionnaire vide = aucun repli
-    actif. Un code illisible (``None``) n'est pas rapporté : c'est une absence
-    de donnée (fiche à l'import), pas un repli de profil.
+    Each named argument (``source="ko"``, ``target="pt"``) is normalized then
+    compared to the registry: a code absent from the registry serves the ``other``
+    profile (identity typography, no T-V rule, no word boundary). The
+    degradation is no longer silent: the job summary carries the result.
+    Returns ``{role: normalized code}`` -- empty dictionary = no active
+    fallback. An unreadable code (``None``) is not reported: it is a missing
+    datum (sheet at import), not a profile fallback.
     """
     fallbacks: dict[str, str] = {}
     for role, code in languages.items():
@@ -2292,20 +2292,20 @@ def fallback_language_codes(**languages: str | None) -> dict[str, str]:
 
 
 def pseudonyms_for(code: str | None) -> tuple[str, ...]:
-    """Pseudonymes de substitution pour un profil ; repli neutre si non listé."""
+    """Substitution pseudonyms for a profile; neutral fallback if not listed."""
     profile = get_profile(code)
     return profile.pseudonyms or _GENERIC_PSEUDONYMS
 
 
 # ---------------------------------------------------------------------------
-# Variantes orthographiques et index d'alias (D-2 : règles par script).
+# Spelling variants and alias index (D-2: rules per script).
 # ---------------------------------------------------------------------------
 
-# Données de script (pas une règle de langue) : classe de caractères Unicode
-# par famille déclarée. L'audit de qualité de bible s'en sert pour vérifier
-# qu'une forme cible n'emprunte pas un autre script que ceux attendus par le
-# profil de langue cible (voir `LanguageProfile.expected_scripts`). Une famille
-# inconnue n'est jamais inventée : le profil la déclare ou le contrôle s'abstient.
+# Script data (not a language rule): Unicode character class
+# per declared family. The bible quality audit uses it to verify
+# that a target form does not borrow a script other than those expected by the
+# target language profile (see `LanguageProfile.expected_scripts`). An unknown
+# family is never invented: the profile declares it or the check abstains.
 SCRIPT_CHAR_CLASSES: dict[str, str] = {
     "latin": "A-Za-z\u00c0-\u024f\u1e00-\u1eff",
     "han": "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff",
@@ -2316,31 +2316,31 @@ SCRIPT_CHAR_CLASSES: dict[str, str] = {
     "devanagari": "\u0900-\u097f",
 }
 
-# Scripts **sans espaces** (han + kana) : les mots s'y collent, la correspondance
-# y reste une sous-chaîne et la clé de compaction y efface les espaces
-# (« 林 黛 玉 » ≡ « 林黛玉 »). Les scripts à espaces (latin, cyrillique, grec,
-# hangul, arabe, hébreu…) gardent frontières de mots, apostrophes et espaces
-# internes : « Ma Ry » ≠ « Mary », « Han » ≠ « Hannah », « l'Ordre » ≠ « lOrdre ».
+# **Spaceless** scripts (han + kana): words stick together there, matching
+# stays a substring there and the compaction key erases spaces there
+# ("林 黛 玉" == "林黛玉"). Spaced scripts (Latin, Cyrillic, Greek,
+# hangul, Arabic, Hebrew...) keep word boundaries, apostrophes and internal
+# spaces: "Ma Ry" != "Mary", "Han" != "Hannah", "l'Ordre" != "lOrdre".
 _SPACELESS_SCRIPT_RE = re.compile(
     r"[\u3005\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]"
 )
-#: Frontière de mot : lettre/chiffre (Unicode) ou marque insécable de mot.
+#: Word boundary: letter/digit (Unicode) or word joiner mark.
 _WORD_EDGE_RE = re.compile(r"\w", re.UNICODE)
 
 
 def form_uses_spaces(form: str) -> bool:
-    """Vrai si la forme relève d'un script à espaces (latin, cyrillique…)."""
+    """True if the form belongs to a spaced script (Latin, Cyrillic...)."""
     return _SPACELESS_SCRIPT_RE.search(form) is None
 
 
 def compact_form_key(form: str) -> str:
-    """Clé de variante orthographique (D-2), neutre en langue.
+    """Spelling variant key (D-2), language-neutral.
 
-    Casse non significative partout ; apostrophe courbe/apostrophe droite
-    normalisées. Scripts **à espaces** (latin…) : espaces internes et
-    apostrophes **conservés** (« Ma Ry » ≠ « Mary ») — seules les suites
-    d'espaces sont resserrées. Scripts sans espaces (han, kana) : espaces et
-    apostrophes retirés (« 林 黛 玉 » ≡ « 林黛玉 »).
+    Case-insensitive everywhere; curly/straight apostrophes
+    normalized. **Spaced** scripts (Latin...): internal spaces and
+    apostrophes **kept** ("Ma Ry" != "Mary") -- only runs
+    of spaces are tightened. Spaceless scripts (han, kana): spaces and
+    apostrophes removed ("林 黛 玉" == "林黛玉").
     """
     normalized = form.replace("\u2019", "'").replace("\u02bc", "'")
     if form_uses_spaces(normalized):
@@ -2349,12 +2349,12 @@ def compact_form_key(form: str) -> str:
 
 
 def alias_match_word_bounded(form: str, *, word_boundaries: bool | None = None) -> bool:
-    """Un match d'alias de cette forme exige-t-il les frontières de mots ?
+    """Does an alias match of this form require word boundaries?
 
-    `word_boundaries` porte la règle du **profil source**
-    (`TermRules.word_boundaries`) ; sans profil (repli), la décision est prise
-    par script de la forme : les formes de script à espaces sont bornées, les
-    formes de script sans espaces restent des sous-chaînes.
+    `word_boundaries` carries the **source profile** rule
+    (`TermRules.word_boundaries`); without a profile (fallback), the decision is made
+    by the form script: spaced-script forms are bounded, spaceless-script
+    forms remain substrings.
     """
     if word_boundaries is not None:
         return word_boundaries
@@ -2362,10 +2362,10 @@ def alias_match_word_bounded(form: str, *, word_boundaries: bool | None = None) 
 
 
 def alias_form_word_bounded(text: str, form: str, start: int) -> bool:
-    """Vrai si l'occurrence `text[start:start+len(form)]` respecte les frontières.
+    """True if the occurrence `text[start:start+len(form)]` respects the boundaries.
 
-    Le voisin immédiat ne doit pas être un caractère de mot (`\\w` Unicode) :
-    « Han » dans « Hannah » est refusé, « Han » dans « Han Solo » accepté.
+    The immediate neighbor must not be a word character (`\\w` Unicode):
+    "Han" in "Hannah" is refused, "Han" in "Han Solo" accepted.
     """
     end = start + len(form)
     if start > 0 and _WORD_EDGE_RE.match(text[start - 1]):
@@ -2374,12 +2374,12 @@ def alias_form_word_bounded(text: str, form: str, start: int) -> bool:
 
 
 def alias_form_word_bounded_anywhere(text: str, form: str) -> bool:
-    """Vrai si **une** occurrence de `form` dans `text` respecte les frontières.
+    """True if **one** occurrence of `form` in `text` respects the boundaries.
 
-    La première occurrence peut être noyée dans un mot plus long
-    (« han » dans « hannah han ») : seule l'existence d'une occurrence entière
-    compte pour la candidature de fusion (D-2) — sinon la paire disparaît
-    silencieusement, sans même rejoindre le reliquat.
+    The first occurrence may be drowned in a longer word
+    ("han" in "hannah han"): only the existence of a whole occurrence
+    counts for the merge candidacy (D-2) -- otherwise the pair disappears
+    silently, without even joining the remainder.
     """
     start = text.find(form)
     while start >= 0:
@@ -2390,7 +2390,7 @@ def alias_form_word_bounded_anywhere(text: str, form: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Détection de la langue source (par script, robuste, sans dépendance).
+# Source language detection (by script, robust, dependency-free).
 # ---------------------------------------------------------------------------
 
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
@@ -2399,22 +2399,22 @@ _ARABIC_RE = re.compile(r"[\u0600-\u06ff]")
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097f]")
 _HANGUL_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
-# Marqueurs français forts (diacritiques + mots invariables) pour départager latin.
+# Strong French markers (diacritics + invariant words) to decide Latin.
 _FR_MARKERS_RE = re.compile(r"[àâéèêëîïôûç]|(?:\ble\b|\bla\b|\bdes\b|\bune\b|\best\b|\bet\b)", re.IGNORECASE)
 
 
 def script_counts(text: str) -> dict[str, int]:
-    """Nombre de caractères par script sur un échantillon (50k).
+    """Number of characters per script on a sample (50k).
 
-    Sert de garde-fou à une déclaration de langue : une langue déclarée
-    contredite par l'évidence du texte (ex. EPUB déclaré ``en`` mais 99 % hanzi,
-    ou inversement un seul hanzi résiduel dans un texte latin) retombe sur la
-    détection par script.
+    Serves as a guard for a language declaration: a declared language
+    contradicted by the text evidence (e.g. EPUB declared ``en`` but 99% hanzi,
+    or conversely a single residual hanzi in a Latin text) falls back on
+    script detection.
 
-    Le dictionnaire garde ses clés historiques (``latin``, ``cjk``, ``kana``,
-    ``cyrillique``, ``arabe``) : les codecs d'ingestion en dépendent. Les scripts
-    hangul et devanagari sont comptés par ``_script_family_counts`` pour la
-    détection de source, sans élargir cette vue consommée ailleurs.
+    The dictionary keeps its historical keys (``latin``, ``cjk``, ``kana``,
+    ``cyrillique``, ``arabe``): the ingestion codecs depend on them. The hangul
+    and devanagari scripts are counted by ``_script_family_counts`` for
+    source detection, without widening this view consumed elsewhere.
     """
     sample = text[:50_000]
     return {
@@ -2427,7 +2427,7 @@ def script_counts(text: str) -> dict[str, int]:
 
 
 def _script_family_counts(text: str) -> dict[str, int]:
-    """Comptage étendu pour la détection de source (hangul, devanagari inclus)."""
+    """Extended counting for source detection (hangul, devanagari included)."""
     sample = text[:50_000]
     counts = script_counts(sample)
     counts["hangul"] = len(_HANGUL_RE.findall(sample))
@@ -2436,25 +2436,25 @@ def _script_family_counts(text: str) -> dict[str, int]:
 
 
 def detect_source_language(text: str) -> str:
-    """Détection de la langue source par script (robuste, sans dépendance).
+    """Source language detection by script (robust, dependency-free).
 
-    - kana présents → ``ja`` (le japonais contient toujours des kana, le chinois
-      jamais ; testé avant la branche CJK car le japonais utilise aussi des kanji) ;
-    - sinon le script **dominant** décide : CJK → sous-détection ``zh-s``/``zh-t`` ;
-      hangul → ``ko`` ; cyrillique → ``ru`` ; arabe → ``ar`` ; devanagari → ``hi`` ;
-      latin → ``fr`` si marqueurs français, sinon ``en`` ; script inconnu ou vide
-      → ``other``.
+    - kana present -> ``ja`` (Japanese always contains kana, Chinese
+      never; tested before the CJK branch because Japanese also uses kanji);
+    - otherwise the **dominant** script decides: CJK -> ``zh-s``/``zh-t`` sub-detection;
+      hangul -> ``ko``; Cyrillic -> ``ru``; Arabic -> ``ar``; Devanagari -> ``hi``;
+      Latin -> ``fr`` if French markers, otherwise ``en``; unknown or empty script
+      -> ``other``.
 
-    Le script **dominant**, jamais le premier trouvé : un hanzi isolé (glose, nom,
-    glyphe cité dans le récit) dans un texte massivement latin ne fait pas une
-    œuvre chinoise. Mesuré (21/10) : un seul hanzi pour 39 687 lettres latines
-    classait un EPUB anglais en ``zh-s``, ce qui détruisait le découpage en
-    chapitres (mauvais profil → 0 chapitre). En cas d'égalité de comptage, le
-    script non latin l'emporte (le latin porte crédits, métadonnées et gloses
-    même dans une œuvre chinoise).
+    The **dominant** script, never the first found: an isolated hanzi (gloss, name,
+    glyph quoted in the narrative) in a massively Latin text does not make a
+    Chinese work. Measured (21/10): a single hanzi for 39 687 Latin letters
+    classified an English EPUB as ``zh-s``, which destroyed the chapter
+    splitting (wrong profile -> 0 chapters). In case of a count tie, the
+    non-Latin script wins (Latin carries credits, metadata and glosses
+    even in a Chinese work).
 
-    Cas dégénéré : un fragment japonais 100 % kanji (titre court, aucun kana) est
-    classé ``zh-s``/``zh-t`` — faux positif acceptable, levé dès qu'un kana apparaît.
+    Degenerate case: a 100% kanji Japanese fragment (short title, no kana) is
+    classified ``zh-s``/``zh-t`` -- acceptable false positive, lifted as soon as a kana appears.
     """
     sample = text[:50_000]
     if _KANA_RE.search(sample):
@@ -2487,29 +2487,29 @@ def detect_source_language(text: str) -> str:
     return _FALLBACK_CODE
 
 
-#: Séparateurs de fin de phrase pour la troncature déterministe des résumés —
-#: ponctuation de fin de phrase par script (latin + CJK).
+#: Sentence-end separators for deterministic summary truncation --
+#: sentence-ending punctuation per script (Latin + CJK).
 _SENTENCE_ENDS: tuple[str, ...] = (". ", ".\n", "。", "！", "？", " !", " ?", "…")
 
 
 def truncate_head(text: str, limit: int, *, min_chars: int = 0) -> tuple[str, int]:
-    """Tronque **par la tête** (D-7) : la fin est conservée, le début cède.
+    """Truncates **from the head** (D-7): the end is kept, the beginning yields.
 
-    Jamais la fin d'un arc : la traîne du résumé — qui mène au point d'entrée
-    suivant — est gardée telle quelle, c'est le contexte lointain qui cède. La
-    tête est recalée **après** la première fin de phrase de la fenêtre
-    tronquée (jamais un mot coupé), à défaut sur le premier espace. Retourne
-    `(texte conservé, caractères retirés)` — la dégradation n'est jamais
-    silencieuse (A-8).
+    Never the end of an arc: the summary tail -- which leads to the next
+    entry point -- is kept as is; it is the distant context that yields. The
+    head is realigned **after** the first sentence end of the truncated
+    window (never a cut word), failing that on the first space. Returns
+    `(kept text, removed characters)` -- the degradation is never
+    silent (A-8).
 
-    `min_chars` borne le plancher : quand le recalage sur une fin de phrase
-    laisserait moins que ce minimum, une queue dure de `min_chars` caractères
-    est conservée (repli explicite, jamais un résumé vidé). Le plancher est
-    borné par `limit` ; il ne s'applique qu'en cas de troncature réelle.
+    `min_chars` bounds the floor: when realigning on a sentence end
+    would leave less than this minimum, a hard tail of `min_chars` characters
+    is kept (explicit fallback, never an emptied summary). The floor is
+    bounded by `limit`; it applies only in case of actual truncation.
 
-    Partagée par la troncature du préfixe stable (`context.assembler`) et la
-    borne de repli des pliages (`prepass.summaries.bound_summary`) : une seule
-    implémentation, jamais deux qui divergeraient.
+    Shared by the stable prefix truncation (`context.assembler`) and the
+    fallback bound of folds (`prepass.summaries.bound_summary`): a single
+    implementation, never two that would diverge.
     """
     if limit < 1:
         raise ValueError(f"limite de troncature invalide : {limit}")

@@ -1,17 +1,17 @@
-"""Tolerance des formes courtes de noms, partagee par la QA et l'audit.
+"""Tolerance of short name forms, shared by QA and the audit.
 
-La QA deterministe (`qa.deterministic.check_names`) et l'audit de coherence
-(`audit.arc_audit.check_term_variants`) doivent appliquer **la meme** regle
-lorsqu'un segment source emploie un alias strictement plus court que la forme
-canonique de l'entite. Ce module heberge le matcher de formes externes et les
-helpers de bord cible, sans dependance au pipeline ni au LLM.
+The deterministic QA (`qa.deterministic.check_names`) and the consistency audit
+(`audit.arc_audit.check_term_variants`) must apply **the same** rule
+when a source segment uses an alias strictly shorter than the
+canonical form of the entity. This module hosts the external forms matcher and
+the target edge helpers, without dependency on the pipeline or the LLM.
 
-Regle (invariant 2 : la bible decide) : la tolerance ne s'ouvre que si
-**toutes** les formes source matchees sont strictement plus courtes que la
-forme canonique. Un bord contigu (prefixe ou suffixe) de la forme cible est
-alors admis, avec au moins deux mots pleins ; un profil cible sans stopwords
-(non calibre) ou une cible a script sans espaces (CJK) desactive la tolerance.
-Aucune forme inventee, aucun assemblage de jetons disjoints.
+Rule (invariant 2: the bible decides): tolerance opens only if
+**all** the matched source forms are strictly shorter than the
+canonical form. A contiguous edge (prefix or suffix) of the target form is
+then allowed, with at least two full words; a target profile without stopwords
+(uncalibrated) or a target with a space-less script (CJK) disables tolerance.
+No invented form, no assembly of disjoint tokens.
 """
 
 from __future__ import annotations
@@ -25,24 +25,24 @@ from factory.languages import NameQaRules, form_uses_spaces
 from factory.models.bible import Entity, TermDecision
 from factory.qa import term_check
 
-#: Jetons alphabetiques Unicode (lettres seules) d'une forme cible.
+#: Unicode alphabetic tokens (letters only) of a target form.
 NAME_TOKEN_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 
-#: Nombre maximal de jetons d'un run court : une "forme courte" ne s'etend pas
-#: sur une longue enumeration ; borne le cout sur les formes cibles tres longues.
+#: Maximum number of tokens of a short run: a "short form" does not extend
+#: over a long enumeration; bounds the cost on very long target forms.
 SHORT_RUN_MAX_TOKENS = 8
 
 
 def outermost_match_forms(matches: Sequence[AliasMatch]) -> list[AliasMatch]:
-    """Matchs les plus externes, en conservant la **forme** de chaque occurrence.
+    """Outermost matches, keeping the **form** of each occurrence.
 
-    Meme semantique d'inclusion que `outermost_matches` : seuls les matchs
-    **strictement inclus** dans un match de portee plus grande sont supprimes ;
-    les occurrences autonomes restent controlees, deux entites de portee **egale**
-    sur le meme span ne se suppriment pas l'une l'autre, un chevauchement partiel
-    n'est pas une inclusion et est conserve. Deduplication par couple
-    (entite, forme) dans l'ordre d'apparition : une meme entite peut donc porter
-    plusieurs formes dans un segment (forme canonique **et** alias court).
+    Same inclusion semantics as `outermost_matches`: only the matches
+    **strictly included** in a match of larger span are removed;
+    standalone occurrences remain checked, two entities of **equal** span
+    on the same span do not remove each other, a partial overlap
+    is not an inclusion and is kept. Deduplication by pair
+    (entity, form) in order of appearance: the same entity can therefore carry
+    several forms in a segment (canonical form **and** short alias).
     """
     kept: list[AliasMatch] = []
     seen: set[tuple[str, str]] = set()
@@ -63,13 +63,13 @@ def outermost_match_forms(matches: Sequence[AliasMatch]) -> list[AliasMatch]:
 
 
 def outermost_matches(matches: Sequence[AliasMatch]) -> list[str]:
-    """Entites des matchs, en ignorant les alias **inclus** dans un plus long.
+    """Entities of the matches, ignoring the aliases **included** in a longer one.
 
-    Seuls les matchs **strictement inclus** dans un match de portee plus grande
-    sont supprimes. Les occurrences autonomes du meme alias restent controlees ;
-    deux entites de portee **egale** sur le meme span ne se suppriment pas l'une
-    l'autre ; un chevauchement partiel n'est pas une inclusion et est conserve.
-    Deduplication dans l'ordre d'apparition.
+    Only the matches **strictly included** in a match of larger span
+    are removed. Standalone occurrences of the same alias remain checked;
+    two entities of **equal** span on the same span do not remove each
+    other; a partial overlap is not an inclusion and is kept.
+    Deduplication in order of appearance.
     """
     kept: list[str] = []
     seen: set[str] = set()
@@ -81,13 +81,13 @@ def outermost_matches(matches: Sequence[AliasMatch]) -> list[str]:
 
 
 def distinctive_tokens(form: str, rules: NameQaRules) -> list[str]:
-    """Jetons distinctifs d'une forme cible (repli generique, profil-driven).
+    """Distinctive tokens of a target form (generic fallback, profile-driven).
 
-    Script a espaces : mots pleins hors ``stopwords`` et au-dela de
-    ``min_distinctive_len`` ; a defaut, mots de deux lettres au moins. Script
-    sans espaces (CJK) : la forme entiere est le jeton (la correspondance y est
-    deja une sous-chaine normalisee). Un profil inconnu n'a ni stopwords ni
-    seuil surcharge : les jetons longs restent un repli sur.
+    Spaced script: full words outside ``stopwords`` and beyond
+    ``min_distinctive_len``; failing that, words of at least two letters. Space-less
+    script (CJK): the whole form is the token (the match there is
+    already a normalized substring). An unknown profile has neither stopwords nor
+    an overridden threshold: the long tokens remain a safe fallback.
     """
     normalized = term_check.normalize(form)
     if not form_uses_spaces(form):
@@ -104,13 +104,13 @@ def distinctive_tokens(form: str, rules: NameQaRules) -> list[str]:
 
 
 def short_form_key(form: str) -> str:
-    """Cle compacte d'une forme source, pour comparer les longueurs.
+    """Compact key of a source form, to compare lengths.
 
-    NFC (formes composees/decomposees equivalentes), casse repliee, diacritiques
-    retires, puis seuls les caracteres alphanumeriques conserves : les variantes
-    d'espacement, de trait d'union, d'apostrophe ou d'accentuation d'un meme nom
-    partagent la meme cle. Un alias strictement plus court doit l'etre aussi sur
-    cette cle, sinon une simple variante orthographique ouvrirait la tolerance.
+    NFC (equivalent composed/decomposed forms), case folded, diacritics
+    removed, then only the alphanumeric characters kept: the variants
+    of spacing, hyphen, apostrophe or accentuation of the same name
+    share the same key. A strictly shorter alias must also be so on
+    this key, otherwise a simple spelling variant would open the tolerance.
     """
     text = unicodedata.normalize("NFC", form).casefold()
     decomposed = unicodedata.normalize("NFD", text)
@@ -122,14 +122,14 @@ def short_form_key(form: str) -> str:
 
 
 def is_strict_short_form(source_form: str, canonical_form: str) -> bool:
-    """`source_form` est un alias **strictement plus court** que la forme canonique.
+    """`source_form` is an alias **strictly shorter** than the canonical form.
 
-    Comparaison sur une cle compacte (`short_form_key`) : casse, espaces,
-    traits d'union, apostrophes, accents et normalisation Unicode ne creent pas
-    une fausse difference de longueur. Une mention de la forme canonique
-    complete, ou d'un alias de longueur egale ou superieure, n'ouvre **pas** la
-    tolerance de forme courte : le rappel sur les mentions explicites du nom
-    complet reste inchange.
+    Comparison on a compact key (`short_form_key`): case, spaces,
+    hyphens, apostrophes, accents and Unicode normalization do not create
+    a false length difference. A mention of the full canonical form,
+    or of an alias of equal or greater length, does **not** open the
+    short form tolerance: recall on explicit mentions of the full name
+    remains unchanged.
     """
     short = short_form_key(source_form)
     canonical = short_form_key(canonical_form)
@@ -137,19 +137,19 @@ def is_strict_short_form(source_form: str, canonical_form: str) -> bool:
 
 
 def short_target_runs(target_form: str, rules: NameQaRules) -> list[str]:
-    """Bords contigus (prefixe/suffixe) de la forme cible, au moins deux mots pleins.
+    """Contiguous edges (prefix/suffix) of the target form, at least two full words.
 
-    Un run est un **bord litteral** de la forme decidee : une suite contigue de
-    ses jetons, prefixe ou suffixe, jamais un assemblage de jetons disjoints ni
-    une forme inventee. Il doit porter au moins deux jetons hors ``stopwords`` :
-    un bord fait uniquement de mots-outils ne suffit pas. Les separateurs
-    internes (virgule, trait d'union, apostrophe) sont conserves par la tranche
-    de la forme normalisee. La longueur d'un run est bornee par
-    ``SHORT_RUN_MAX_TOKENS``, ce qui borne aussi leur nombre (une forme courte
-    ne couvre pas une longue enumeration). Un profil cible sans ``stopwords``
-    (non calibre) ou une forme cible a script sans espaces (CJK) ne produit
-    aucun run : le comportement strict reste en vigueur, aucune regle de langue
-    n'est inventee.
+    A run is a **literal edge** of the decided form: a contiguous sequence of
+    its tokens, prefix or suffix, never an assembly of disjoint tokens nor
+    an invented form. It must carry at least two tokens outside ``stopwords``:
+    an edge made only of function words is not enough. The internal
+    separators (comma, hyphen, apostrophe) are kept by the slice
+    of the normalized form. The length of a run is bounded by
+    ``SHORT_RUN_MAX_TOKENS``, which also bounds their number (a short form
+    does not cover a long enumeration). A target profile without ``stopwords``
+    (uncalibrated) or a target form with a space-less script (CJK) produces
+    no run: the strict behavior remains in force, no language rule
+    is invented.
     """
     normalized = term_check.normalize(target_form)
     if not rules.stopwords or not form_uses_spaces(target_form):
@@ -188,14 +188,14 @@ def present_short_runs(
     rules: NameQaRules,
     source_forms: Sequence[str],
 ) -> list[str]:
-    """Runs courts presents, si le source n'emploie que des alias **plus courts**.
+    """Present short runs, if the source uses only **shorter** aliases.
 
-    La tolerance exige que **toutes** les formes source matchees soient
-    strictement plus courtes que la forme canonique : une mention complete (ou
-    un alias de longueur egale/superieure) garde le comportement strict, meme
-    si un alias court figure aussi dans le segment. Condition **cible** : un
-    bord contigu de la forme decidee (prefixe/suffixe, au moins deux mots
-    pleins) est present selon le mode de l'entite. Aucune autre tolerance.
+    The tolerance requires that **all** the matched source forms be
+    strictly shorter than the canonical form: a full mention (or
+    an alias of equal/greater length) keeps the strict behavior, even
+    if a short alias also appears in the segment. **Target** condition: a
+    contiguous edge of the decided form (prefix/suffix, at least two full
+    words) is present according to the entity's mode. No other tolerance.
     """
     if entity is None or not source_forms:
         return []
@@ -219,7 +219,7 @@ def short_alias_present(
     rules: NameQaRules,
     source_forms: Sequence[str],
 ) -> bool:
-    """Un bord court de la forme cible est admis si le source a raccourci le nom."""
+    """A short edge of the target form is allowed if the source shortened the name."""
     return bool(
         present_short_runs(
             decision, entity, text, target_language, mode, rules, source_forms

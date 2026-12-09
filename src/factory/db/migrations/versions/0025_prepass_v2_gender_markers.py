@@ -1,19 +1,19 @@
-"""Pré-passe v2 (J5) : genre, marqueurs de personne, homonymes, faits bornés.
+"""Pre-pass v2 (J5): gender, person markers, homonyms, bounded facts.
 
-- `entities.gender` + `entities.gender_from_chapter` : genre réduit (vote
-  majoritaire pondéré par les preuves, C-2) et chapitre d'entrée du régime
-  courant (une transition explicite l'emporte à date).
-- `entities.disambiguator` : discriminant d'homonyme (D-4).
-- `entities.alias_of` + `entities.alias_of_from_chapter` : lien d'alias **daté**
-  (D-4) — la date de la fusion est le chapitre de révélation de l'identité,
-  jamais la première occurrence de la surface.
-- `person_markers` : marqueurs de personne append-only (C-2) — genre observé
-  (votes), auto-désignations, honorifiques.
-- `character_facts.supersedes_ids` / `.statut` / `.camp` (D-5) : fold de faits
-  (remplacement d'un lot, contradictions) et facettes structurées de la fiche.
+- `entities.gender` + `entities.gender_from_chapter`: reduced gender (majority
+  vote weighted by evidence, C-2) and entry chapter of the current
+  regime (an explicit transition prevails as of a date).
+- `entities.disambiguator`: homonym discriminator (D-4).
+- `entities.alias_of` + `entities.alias_of_from_chapter`: **dated** alias link
+  (D-4) - the merge date is the chapter of identity reveal,
+  never the first occurrence of the surface.
+- `person_markers`: append-only person markers (C-2) - observed gender
+  (votes), self-references, honorifics.
+- `character_facts.supersedes_ids` / `.statut` / `.camp` (D-5): fact fold
+  (replacement of a batch, contradictions) and structured facets of the sheet.
 
-Nullable, sans backfill : les lignes antérieures ont un genre non décidé et une
-provenance non tracée, jamais inventée.
+Nullable, no backfill: the earlier rows have an undecided gender and an
+untracked provenance, never invented.
 
 Revision ID: 0025
 Revises: 0024

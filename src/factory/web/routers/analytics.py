@@ -1,25 +1,25 @@
-"""Webui : analytics de l'instance (W7) - `GET /api/analytics`.
+"""Webui: instance analytics (W7) - `GET /api/analytics`.
 
-Lecture seule, reservee aux comptes `reader`+ (401 sans session). Aucune
-ecriture, aucun appel LLM, aucun acces reseau : uniquement des agregats SQL.
+Read-only, reserved for `reader`+ accounts (401 without session). No
+write, no LLM call, no network access: only SQL aggregates.
 
-Conventions de mesure :
+Measurement conventions:
 
-- **volumes** : totaux **all-time** (oeuvres, chapitres, segments, entites),
-  explicitement etiquetes `scope="all-time"` et jamais filtres par `days` ;
-- **qualite, cout, debit** : tables horodatees (`translations`, `qa_results`,
-  `llm_calls`, `jobs`, `runs`) filtrees par la fenetre `days` (defaut 30,
-  `0` = tout l'historique) ;
-- `work_id` restreint **toutes** les tables scopees a l'oeuvre (404 si
-  inconnue), y compris les appels LLM (jointure sur le prefixe de run) ;
-- seuls des agregats sont lus : jamais une ligne par segment, jamais de prompt,
-  de cle, d'en-tete ou de texte d'histoire.
+- **volumes**: **all-time** totals (works, chapters, segments, entities),
+  explicitly labeled `scope="all-time"` and never filtered by `days`;
+- **quality, cost, throughput**: timestamped tables (`translations`, `qa_results`,
+  `llm_calls`, `jobs`, `runs`) filtered by the `days` window (default 30,
+  `0` = all history);
+- `work_id` restricts **all** scoped tables to the work (404 if
+  unknown), including LLM calls (join on the run prefix);
+- only aggregates are read: never a row per segment, never a prompt,
+  a key, a header or a story text.
 
-Les pourcentages sont calcules serveur, 0.0 quand le denominateur est nul.
+Percentages are computed server-side, 0.0 when the denominator is zero.
 
-`POST /api/analytics/reset` (editeur+, CSRF) supprime l'historique de
-`llm_calls` (toute l'instance ou une oeuvre) ; la provenance du pipeline
-(runs, jobs, segments, traductions) reste intacte.
+`POST /api/analytics/reset` (editor+, CSRF) deletes the history of
+`llm_calls` (whole instance or one work); the pipeline provenance
+(runs, jobs, segments, translations) stays intact.
 """
 
 from __future__ import annotations
@@ -111,7 +111,7 @@ FAILED_JOBS_LIMIT = 5
 RECENT_RUNS_LIMIT = 5
 ERROR_SUMMARY_MAX = 240
 RUN_PREFIXES = ("prepass-", "translate-", "bench-", "retranslate-", "synonyms-")
-# Runs attribues a une oeuvre (pipeline, renommage, evaluation).
+# Runs attributed to a work (pipeline, rename, evaluation).
 WORK_RUN_PREFIXES = (
     "prepass-",
     "translate-",
@@ -138,7 +138,7 @@ JOB_CANCELED = "canceled"
 
 
 def _pct(part: int, total: int) -> float:
-    """Pourcentage borne, 0.0 quand le denominateur est nul."""
+    """Bounded percentage, 0.0 when the denominator is zero."""
     return (100.0 * part / total) if total else 0.0
 
 
@@ -167,16 +167,16 @@ def _work_call_scope(work_id: str) -> Any:
 
 
 async def _delete_calls(session: AsyncSession, condition: Any | None) -> int:
-    """Supprime les `llm_calls` par lots commites (verrou SQLite relache).
+    """Delete `llm_calls` in committed batches (SQLite lock released).
 
-    Delegue a `persist.delete_llm_calls` : la session de la requete est commitee
-    par lots, puis l'audit du reset est commite par l'appelant.
+    Delegates to `persist.delete_llm_calls`: the request session is committed
+    in batches, then the reset audit is committed by the caller.
     """
     return await persist.delete_llm_calls(session, condition)
 
 
 def _error_summary(raw: str | None) -> str | None:
-    """Message d'echec borne, secret-redige et limite a 240 caracteres."""
+    """Bounded failure message, secret-redacted and limited to 240 characters."""
     if not raw:
         return None
     text = " ".join(raw.split())
@@ -232,11 +232,11 @@ def _translation_query(work_id: str | None, since: datetime | None) -> Any:
 
 
 def _current_final_translation_ids() -> Any:
-    """Ids de la ligne finale **courante** de chaque segment.
+    """Ids of the **current** final row of each segment.
 
-    Plusieurs lignes finales d'un meme segment (anomalie historique ou reprise
-    concurrente) ne doivent jamais etre agregees ensemble : la plus recente
-    (tentative puis id) est la seule courante.
+    Several final rows of the same segment (historical anomaly or concurrent
+    resume) must never be aggregated together: the most recent
+    (attempt then id) is the only current one.
     """
     ranked = (
         select(
@@ -274,9 +274,9 @@ def _qa_query(column: Any, work_id: str | None, since: datetime | None) -> Any:
     stmt = (
         select(column, func.count(QaResultRow.id))
         .join(TranslationRow, TranslationRow.id == QaResultRow.translation_id)
-        # Seuls les verdicts de la traduction finale courante sont agrégés :
-        # les QA de lignes `stale` / `superseded` / `draft` décrivent un texte
-        # remplacé et ne doivent jamais gonfler le rapport (constat w007).
+        # Only the verdicts of the current final translation are aggregated:
+        # the QA of `stale` / `superseded` / `draft` rows describe a replaced
+        # text and must never inflate the report (finding w007).
         .where(
             TranslationRow.status.in_(FINAL_STATUSES),
             TranslationRow.id.in_(_current_final_translation_ids()),
@@ -294,7 +294,7 @@ def _qa_query(column: Any, work_id: str | None, since: datetime | None) -> Any:
 
 
 async def _volumes(session: AsyncSession, work_id: str | None) -> AnalyticsVolumesOut:
-    """Volumes all-time : oeuvres, chapitres, segments et entites."""
+    """All-time volumes: works, chapters, segments and entities."""
     work_conditions = [WorkRow.id == work_id] if work_id else []
     works_total = await _scalar_int(session, select(func.count(WorkRow.id)).where(*work_conditions))
     works_archived = await _scalar_int(
@@ -398,7 +398,7 @@ async def _volumes(session: AsyncSession, work_id: str | None) -> AnalyticsVolum
 async def _second_chance(
     session: AsyncSession, work_id: str | None, since: datetime | None
 ) -> AnalyticsSecondChanceOut:
-    """Taux de reparation de la seconde chance (meme logique que les stats)."""
+    """Second chance repair rate (same logic as the stats)."""
     call_conditions: list[Any] = [LlmCallRow.role == SECOND_CHANCE_ROLE]
     if since is not None:
         call_conditions.append(LlmCallRow.created_at >= since)
@@ -684,7 +684,7 @@ async def reset_analytics(
     session: DbSession,
     payload: AnalyticsResetIn | None = None,
 ) -> AnalyticsResetOut:
-    """Supprime l'historique des appels LLM (cout et usage), pas la provenance."""
+    """Delete the history of LLM calls (cost and usage), not the provenance."""
     work_id = payload.work_id if payload else None
     await _resolve_work(session, work_id)
     condition = _work_call_scope(work_id) if work_id else None
@@ -709,7 +709,7 @@ async def get_analytics(
     work_id: Annotated[str | None, Query(max_length=32)] = None,
     days: Annotated[int, Query(ge=0, le=MAX_DAYS)] = DEFAULT_DAYS,
 ) -> AnalyticsOut:
-    """Agregats read-only de l'instance, fenetre `days` et filtre d'oeuvre."""
+    """Read-only aggregates of the instance, `days` window and work filter."""
     del auth
     work = await _resolve_work(session, work_id)
     window = _window(days)
@@ -720,8 +720,8 @@ async def get_analytics(
     cost = await _cost(session, settings, work_id, window)
     throughput = await _throughput(session, work_id, window)
 
-    # Commit explicite meme en lecture (SQLite StaticPool) : evite un rollback
-    # implicite qui destructurerait les ecritures d'une autre session.
+    # Explicit commit even on read (SQLite StaticPool): avoids an implicit
+    # rollback that would destructure the writes of another session.
     await session.commit()
 
     return AnalyticsOut(

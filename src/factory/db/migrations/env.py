@@ -1,4 +1,4 @@
-"""Environment Alembic (async) — l'URL vient de la configuration FACTORY_DB_URL."""
+"""Alembic environment (async) - the URL comes from the FACTORY_DB_URL configuration."""
 
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# L'URL est injectée par env.py depuis la configuration de l'application ; un URL
-# explicite posé par `factory.db.migrate.alembic_config` (CLI `migrate`, démarrage
-# des services) l'emporte.
+# The URL is injected by env.py from the application configuration; an explicit
+# URL set by `factory.db.migrate.alembic_config` (CLI `migrate`, startup
+# of the services) takes precedence.
 if not config.get_main_option("sqlalchemy.url"):
     config.set_main_option("sqlalchemy.url", get_settings().db_url)
 
@@ -58,8 +58,8 @@ async def run_async_migrations() -> None:
 
 
 def run_migrations_online() -> None:
-    # psycopg async exige une SelectorEventLoop ; Windows en donne une Proactor
-    # par défaut (`loop_factory` = Python 3.12+, exigé par le projet).
+    # psycopg async requires a SelectorEventLoop; Windows gives a Proactor
+    # by default (`loop_factory` = Python 3.12+, required by the project).
     if sys.platform == "win32":
         asyncio.run(run_async_migrations(), loop_factory=asyncio.SelectorEventLoop)
     else:

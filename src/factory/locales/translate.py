@@ -1,15 +1,15 @@
-"""Traduction du bundle d'interface par le modèle de langue (rôle `translator`).
+"""Translation of the UI bundle by the language model (role `translator`).
 
-La traduction se fait **par lots** : le bundle est aplati en éléments
-(chaînes, libellés, sujets d'aide), puis découpé en invocations bornées. Chaque
-élément porte son contexte d'usage et, pour les libellés d'action, le titre et
-le texte de l'aide contextuelle liée : le modèle sait donc dans quel cas la
-chaîne est employée (invariant 4 : sortie structurée, cl�� sur les IDs).
+Translation is done **in batches**: the bundle is flattened into items
+(strings, labels, help topics), then split into bounded invocations. Each
+item carries its usage context and, for action labels, the title and
+the text of the linked contextual help: the model therefore knows in which case the
+string is used (invariant 4: structured output, keys on the IDs).
 
-Chaque appel est tracé (journal `llm_calls` : rôle, modèle, version de prompt,
-coût, latence — invariant 9) et sa clé d'idempotence est calculée sur la
-source, la langue cible et le lot (jamais sur du texte brut — invariant 1) :
-relancer la traduction d'une langue déjà traduite rejoue les appels en cache.
+Each call is traced (`llm_calls` log: role, model, prompt version,
+cost, latency - invariant 9) and its idempotency key is computed on the
+source, the target language and the batch (never on raw text - invariant 1):
+re-running the translation of an already translated language replays the cached calls.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ UI_LOCALES_ROLE = "translator"
 
 
 class TranslatedItem(BaseModel):
-    """Élément traduit renvoyé par le modèle."""
+    """Translated item returned by the model."""
 
     key: str
     text: str = ""
@@ -58,7 +58,7 @@ class TranslatedItem(BaseModel):
 
 
 class TranslatedChunk(BaseModel):
-    """Lot d'éléments traduits."""
+    """Batch of translated items."""
 
     items: list[TranslatedItem] = Field(default_factory=list)
 
@@ -69,7 +69,7 @@ def load_ui_locales_prompt(prompts_dir: str | Path, version: str) -> str:
 
 
 def bundle_digest(bundle: Bundle) -> str:
-    """Empreinte du contenu du bundle (jamais le texte brut dans une clé)."""
+    """Fingerprint of the bundle content (never raw text in a key)."""
     payload = json.dumps(
         {
             "strings": bundle.model_dump(mode="json")["strings"],
@@ -85,11 +85,11 @@ def bundle_digest(bundle: Bundle) -> str:
 def ui_locales_idempotency_key(
     target_locale: str, source_digest: str, prompt_version: str, chunk_index: int, prompt_text: str
 ) -> str:
-    """Clé d'idempotence/cache : langue cible + empreinte source + lot.
+    """Idempotency/cache key: target language + source fingerprint + batch.
 
-    L'empreinte de **contenu** du prompt (`prompt_text`) entre dans la clé : une
-    édition en place de `prompts/{version}/ui_locales.md` re-traduit le lot
-    (invariant 6, §6.1) — jamais le texte brut, seulement ce digest.
+    The **content** fingerprint of the prompt (`prompt_text`) enters the key: an
+    in-place edit of `prompts/{version}/ui_locales.md` re-translates the batch
+    (invariant 6, section 6.1) - never the raw text, only this digest.
     """
     return (
         f"ui-locales:{target_locale}:{source_digest}:{prompt_version}:c{chunk_index}"
@@ -98,7 +98,7 @@ def ui_locales_idempotency_key(
 
 
 def _item_payload(item: TranslationItem) -> dict[str, object]:
-    """Charge utile d'un élément (jamais la clé de traductions du contexte)."""
+    """Payload of an item (never the context translations key)."""
     payload: dict[str, object] = {"kind": item.kind, "key": item.key}
     if item.kind == "string":
         payload["text"] = item.text
@@ -114,8 +114,8 @@ def _item_payload(item: TranslationItem) -> dict[str, object]:
     if item.context:
         payload["context"] = item.context
     if item.help_title:
-        # Lien explicite libellé → aide contextuelle : le modèle sait dans quel
-        # cas la chaîne est employée.
+        # Explicit label -> contextual help link: the model knows in which
+        # case the string is used.
         payload["related_help"] = {"title": item.help_title, "plain": item.help_plain}
     return payload
 
@@ -133,7 +133,7 @@ async def translate_chunk(
     prompts_dir: str | Path,
     prompt_version: str,
 ) -> tuple[list[TranslatedItem], LlmCall]:
-    """Traduit un lot d'éléments (rôle `translator`)."""
+    """Translate a batch of items (role `translator`)."""
     system_prompt = load_ui_locales_prompt(prompts_dir, prompt_version)
     user_payload = {
         "source_language": source_locale,
@@ -179,41 +179,41 @@ async def translate_bundle(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> tuple[Bundle, list[LlmCall]]:
-    """Traduit l'intégralité du bundle et renvoie le bundle traduit + les appels.
+    """Translate the whole bundle and return the translated bundle + the calls.
 
-    Chaque lot est **valide (commit) des qu'il est traduit**, avant d'appeler
-    `on_progress`. Une transaction d'ecriture ne couvre donc jamais plusieurs
-    lots : sur SQLite, le verrou d'ecriture pris par le journal `llm_calls` est
-    relache entre deux lots, et les ecritures concurrentes des autres jobs ne
-    sont plus bloquees pendant les appels LLM.
+    Each batch is **validated (committed) as soon as it is translated**, before calling
+    `on_progress`. A write transaction therefore never covers several
+    batches: on SQLite, the write lock taken by the `llm_calls` log is
+    released between two batches, and the concurrent writes of the other jobs are no
+    longer blocked during the LLM calls.
 
-    Les lots sont **independants** : avec une `session_factory`, ils tournent en
-    parallele (une session DB par lot, au plus `concurrency` a la fois, 0 =
-    illimite), sans second limiteur global - le plafond de requetes et le debit
-    restent ceux de la passerelle (`llm_max_concurrency`,
-    `llm_rate_limit_per_second`). Sans fabrique, la session partagee impose le
-    sequentiel d'origine (arret au premier echec). Les resultats (bundle et
-    appels) sont toujours rendus **dans l'ordre des lots**, jamais a l'arrivee ;
-    la progression est monotone (compteur partage sous verrou).
+    The batches are **independent**: with a `session_factory`, they run in
+    parallel (one DB session per batch, at most `concurrency` at a time, 0 =
+    unlimited), without a second global limiter - the request cap and the throughput
+    remain those of the gateway (`llm_max_concurrency`,
+    `llm_rate_limit_per_second`). Without a factory, the shared session imposes the
+    original sequential mode (stop at the first failure). The results (bundle and
+    calls) are always returned **in batch order**, never on arrival;
+    progress is monotonic (shared counter under lock).
 
-    Avec une fabrique, **tous** les lots sont tentes meme si l'un echoue, puis la
-    premiere erreur dans l'ordre des lots est levee : les lots deja commites
-    restent valides et une reprise rejoue les manquants (memes cles, index
-    inchanges). Sans fabrique, le premier echec interrompt les lots suivants.
+    With a factory, **all** the batches are attempted even if one fails, then the
+    first error in batch order is raised: the already committed batches
+    remain valid and a resume replays the missing ones (same keys, unchanged
+    indexes). Without a factory, the first failure interrupts the following batches.
 
-    Consequence assumee : la progression est **partielle mais valide** - si un
-    lot ulterieur echoue, les lots deja commites restent acquis et une reprise
-    rejoue seulement les lots manquants (memes cles d'idempotence). L'appelant
-    reste responsable du commit final des eventuelles ecritures hors lots.
+    Assumed consequence: progress is **partial but valid** - if a later
+    batch fails, the already committed batches remain acquired and a resume
+    replays only the missing batches (same idempotency keys). The caller
+    remains responsible for the final commit of any writes outside batches.
 
-    En sequentiel, la session est commitee par cette fonction : elle doit donc
-    etre dediee a la traduction (aucune ecriture etrangere en attente) et
-    configuree avec `expire_on_commit=False`, comme le fait
-    `make_session_factory`, car les objets `LlmCall` renvoyes sont lus apres les
-    commits. En parallele, chaque session de lot vient de `session_factory` et
-    est refermee (donc annulee si non commitee) apres son lot ; elle doit aussi
-    avoir `expire_on_commit=False` pour que les `LlmCall` restent lisibles une
-    fois la session refermee.
+    In sequential mode, the session is committed by this function: it must therefore
+    be dedicated to translation (no pending foreign write) and
+    configured with `expire_on_commit=False`, as
+    `make_session_factory` does, because the returned `LlmCall` objects are read after the
+    commits. In parallel, each batch session comes from `session_factory` and
+    is closed again (hence rolled back if not committed) after its batch; it must also
+    have `expire_on_commit=False` so that the `LlmCall` remain readable once
+    the session is closed again.
     """
     items = bundle_items(source)
     chunks = chunk_items(items)
@@ -239,11 +239,11 @@ async def translate_bundle(
                 prompts_dir=prompts_dir,
                 prompt_version=prompt_version,
             )
-            # Lu avant le commit : la session appelante peut expirer ses objets.
+            # Read before the commit: the calling session may expire its objects.
             model = call.model
-            # Un lot = une transaction : le verrou d'ecriture SQLite est relache
-            # avant le lot suivant (et avant la progression, qui reflete donc
-            # l'etat reellement commite). Un echec ulterieur ne defait pas ce lot.
+            # One batch = one transaction: the SQLite write lock is released
+            # before the next batch (and before progress, which therefore reflects
+            # the actually committed state). A later failure does not undo this batch.
             await unit.commit()
         async with progress_lock:
             done += 1
@@ -253,8 +253,8 @@ async def translate_bundle(
 
     indexed_chunks = list(enumerate(chunks))
     if session_factory is None:
-        # Sans fabrique, la session partagee n'est pas concurrente : on garde le
-        # sequentiel d'origine (un echec interrompt les lots suivants).
+        # Without a factory, the shared session is not concurrent: we keep the
+        # original sequential mode (a failure interrupts the following batches).
         ordered = [await _translate_one(item) for item in indexed_chunks]
     else:
         ordered = await fan_out(

@@ -1,16 +1,16 @@
-"""`qa_results.score_version` — version du protocole de score (lot B-2).
+"""`qa_results.score_version` - version of the scoring protocol (batch B-2).
 
-Colonne nullable, sans backfill (`docs/plan.md` §2.1, §4.3 et §8) : le score MQM
-normalisé par le volume source (`qa/routing.SCORE_VERSION`, `"mqm1-window"`) n'est
-**pas comparable** aux scores historiques (mélange confiance × gravité).
-`NULL` = score écrit avant cette migration ; les lecteurs
-(comparaisons « original vs proposition », webui, sondes) comparent uniquement
-des scores de **même** `score_version`. Les scores par segment (lot B-3)
-porteront leur propre version — jamais de comparaison entre granularités.
+Nullable column, no backfill (`docs/plan.md` section 2.1, 4.3 and 8): the MQM score
+normalized by the source volume (`qa/routing.SCORE_VERSION`, `"mqm1-window"`) is
+**not comparable** to the historical scores (mixture confidence x severity).
+`NULL` = score written before this migration; the readers
+("original vs proposal" comparisons, webui, probes) compare only
+scores of **the same** `score_version`. The per-segment scores (batch B-3)
+will carry their own version - never a comparison between granularities.
 
-Parité avec `orm.py` (`QaResult.score_version`) qui porte la colonne en dev
-SQLite (`create_all` + `SQLITE_COLUMN_PATCHES`) ; cette migration la crée sur
-les bases PostgreSQL existantes.
+Parity with `orm.py` (`QaResult.score_version`) which carries the column in SQLite
+dev (`create_all` + `SQLITE_COLUMN_PATCHES`); this migration creates it on
+the existing PostgreSQL databases.
 
 Revision ID: 0021
 Revises: 0020

@@ -1,59 +1,59 @@
-"""Plan de modeles guide par capacites (backend uniquement, sans UI).
+"""Capacity-driven model plan (backend only, no UI).
 
-Le plan est un choix **manuel** : l'operateur designe un modele par *slot*
-(fente de capacite) et le systeme propage ce modele aux roles du slot. Il
-n'existe ni preset ni derivation automatique depuis les roles courants : un
-plan neuf est vide (`GET` renvoie les slots sans selection).
+The plan is a **manual** choice: the operator designates a model per *slot*
+(capacity slot) and the system propagates that model to the slot's roles. There
+is neither a preset nor automatic derivation from the current roles: a fresh
+plan is empty (`GET` returns the slots without a selection).
 
-Structure **equilibree** (decision operateur) — 2 slots + une seconde chance
-optionnelle :
+**Balanced** structure (operator decision) - 2 slots + an optional
+second chance:
 
 - `main`            -> `translator`, `extractor`, `summarizer`, `analyst`,
-  `chapter_rule_generator`, `namer`, `reviewer`, `council` (un seul modele pour
-  la traduction, les utilitaires et le nommage/relecture/conseil) ;
-- `judge`           -> `judge` (famille **different** de `main` attendue ; garde
-  souple, jamais bloquante) ;
-- `second_chance`   -> `second_chance_translator` (optionnel ; non renseigne,
-  le role retombe sur le modele du slot `main`).
+  `chapter_rule_generator`, `namer`, `reviewer`, `council` (a single model for
+  translation, the utilities and the naming/review/council);
+- `judge`           -> `judge` (a **different** family from `main` expected; a soft
+  guard, never blocking);
+- `second_chance`   -> `second_chance_translator` (optional; unset,
+  the role falls back to the `main` slot model).
 
-Chaque selection de slot porte un reglage **tri-etat** `thinking` :
-`None` = heriter (ne rien changer au role), `True` = forcer la pensee,
-`False` = la couper. Un slot `second_chance` non renseigne herite de la
-selection du slot `main` **le modele et le tri-etat `thinking`** ; un
-tri-etat herite `None` laisse donc chaque role conserver son thinking stocke
-(ce n'est pas une valeur effective copiee). `apply_plan` ecrit ce thinking ;
-couper la pensee (`False`) efface `reasoning_effort`/`reasoning_budget` dans la
-meme ecriture (combinaison refusee par `config_store`).
+Each slot selection carries a **tri-state** `thinking` setting:
+`None` = inherit (change nothing on the role), `True` = force thinking,
+`False` = cut it. An unset `second_chance` slot inherits from the `main`
+slot selection **the model and the `thinking` tri-state**; an inherited
+tri-state `None` therefore leaves each role with its stored thinking
+(it is not a copied effective value). `apply_plan` writes this thinking;
+cutting thinking (`False`) clears `reasoning_effort`/`reasoning_budget` in the
+same write (combination refused by `config_store`).
 
-Persistance : une **seule valeur JSON** dans `app_settings` (cle `model_plan`),
-sans migration de schema. `save_plan` est **inerte** : il n'ecrit aucun role et
-ne change pas `config_version` (aucune traduction n'est invalidee). Seul
-`apply_plan` ecrit les roles, via `config_store.save_role` (donc avec ses
-validations et son journal de version).
+Persistence: a **single JSON value** in `app_settings` (key `model_plan`),
+without a schema migration. `save_plan` is **inert**: it writes no role and
+does not change `config_version` (no translation invalidated). Only
+`apply_plan` writes the roles, via `config_store.save_role` (hence with its
+validations and its version log).
 
-Format JSON : `MODEL_PLAN_VERSION = 3` restructure le plan en slots
-`main`/`judge`/`second_chance`. Le chargement reste tolerant aux anciens plans
-(v1 et v2) : `main` est lu depuis l'ancien slot `translator`, `judge` et
-`second_chance` gardent leur identifiant, et les anciens slots `naming`/`utility`
-sont **ignores** (les roles concernes gardent leur modele courant jusqu'a la
-prochaine application ; aucune surcharge silencieuse). Aucune migration ni
-reecriture n'est faite au chargement : un ancien plan se lit tel quel et est
-reecrit en v3 au prochain `save_plan`.
+JSON format: `MODEL_PLAN_VERSION = 3` restructures the plan into slots
+`main`/`judge`/`second_chance`. Loading remains tolerant of older plans
+(v1 and v2): `main` is read from the old `translator` slot, `judge` and
+`second_chance` keep their identifier, and the old `naming`/`utility` slots
+are **ignored** (the affected roles keep their current model until the
+next application; no silent override). No migration or rewrite is done
+on load: an old plan is read as is and is rewritten to v3 on the next
+`save_plan`.
 
-Garde-fous : les avertissements de famille et de seconde chance ne bloquent
-**jamais** ; ils signalent. Une famille inconnue (identifiant sans prefixe
-fournisseur) n'est jamais devinee : aucune comparaison de famille n'est alors
-possible, donc aucun avertissement de famille n'est emis. En revanche, la
-validation projetee partagee (`config_store.validate_role_projection` : profil
-publie, garde de raisonnement D-J35 et echelle d'effort) reste appliquee :
-`plan_view` remonte chaque conflit en **erreur bloquante** (role + slot) et
-`apply_plan` pre-valide exactement la meme projection, donc la vue et
-l'application ne peuvent pas diverger. Les roles surcharges
-(`overrides[role] = true`) ne sont ni valides ni ecrits : c'est la porte de
-sortie d'un role regle a la main. Une selection devenue indisponible (modele
-supprime ou retire de l'instance) est une **erreur de validation**, pas un
-avertissement souple : elle est signalee en lecture et refusee a l'application,
-comme toute selection invalide.
+Guardrails: family and second-chance warnings never block
+**ever**; they signal. An unknown family (identifier without a provider
+prefix) is never guessed: no family comparison is then
+possible, so no family warning is emitted. On the other hand, the shared projected
+validation (`config_store.validate_role_projection`: published profile,
+D-J35 reasoning guard and effort ladder) remains applied:
+`plan_view` raises each conflict as a **blocking error** (role + slot) and
+`apply_plan` pre-validates exactly the same projection, so the view and
+the application cannot diverge. Overridden roles
+(`overrides[role] = true`) are neither validated nor written: it is the exit
+door for a hand-set role. A selection that becomes unavailable (model
+deleted or removed from the instance) is a **validation error**, not a soft
+warning: it is reported on read and refused on application,
+like any invalid selection.
 """
 
 from __future__ import annotations
@@ -70,23 +70,23 @@ from factory.llm.roles import (
     reasoning_compatibility,
 )
 
-#: Cle `app_settings` du plan (valeur JSON unique, pas de table dediee).
+#: `app_settings` key of the plan (single JSON value, no dedicated table).
 MODEL_PLAN_SETTING_KEY = "model_plan"
 
-#: Version du format JSON persiste (evolution additive).
-#: v2 : `slots[slot].thinking` (tri-etat ; absent = heriter).
-#: v3 : structure equilibree `main`/`judge`/`second_chance`. Le chargement
-#: accepte les plans v1/v2 sans migration (voir `LEGACY_SLOT_MAP`).
+#: Version of the persisted JSON format (additive evolution).
+#: v2: `slots[slot].thinking` (tri-state; absent = inherit).
+#: v3: balanced structure `main`/`judge`/`second_chance`. Loading
+#: accepts v1/v2 plans without migration (see `LEGACY_SLOT_MAP`).
 MODEL_PLAN_VERSION = 3
 
-#: Ancien slot -> nouveau slot equivalent, applique **a la lecture uniquement**.
-#: Un plan v1/v2 sans `main` alimente `main` depuis `translator` ; `judge` et
-#: `second_chance` gardent leur identifiant. `naming`/`utility` ne sont pas
-#: mappes : ils sont ignores, sans ecraser les modeles courants des roles.
+#: Old slot -> equivalent new slot, applied **on read only**.
+#: A v1/v2 plan without `main` feeds `main` from `translator`; `judge` and
+#: `second_chance` keep their identifier. `naming`/`utility` are not
+#: mapped: they are ignored, without overriding the current models of the roles.
 LEGACY_SLOT_MAP: dict[str, str] = {"translator": "main"}
 
-#: Message d'aide statique de la seconde chance : aucune metrique fiable de
-#: « plus fort » n'existe, la recommendation est donc qualitative.
+#: Static help message of the second chance: no reliable metric of
+#: "stronger" exists, the recommendation is therefore qualitative.
 SECOND_CHANCE_GUIDANCE = (
     "No reliable strength metric exists: prefer a model that is strictly "
     "stronger than the main slot and from another family. This is "
@@ -96,7 +96,7 @@ SECOND_CHANCE_GUIDANCE = (
 
 @dataclass(frozen=True)
 class SlotDefinition:
-    """Definition d'un slot de capacite (statique, cote serveur)."""
+    """Definition of a capacity slot (static, server side)."""
 
     id: str
     label_key: str
@@ -149,12 +149,12 @@ SLOT_DEFINITIONS: tuple[SlotDefinition, ...] = (
 
 SLOT_BY_ID: dict[str, SlotDefinition] = {slot.id: slot for slot in SLOT_DEFINITIONS}
 
-#: Ensemble des roles couverts par un slot (union statique).
+#: Set of roles covered by a slot (static union).
 PLAN_ROLES: tuple[str, ...] = tuple(
     role for slot in SLOT_DEFINITIONS for role in slot.roles
 )
 
-#: Codes d'avertissement stables (l'UI les traduit, le backend les utilise).
+#: Stable warning codes (the UI translates them, the backend uses them).
 WARNING_JUDGE_FAMILY = "judge_family_matches_main"
 WARNING_SECOND_CHANCE_IDENTICAL = "second_chance_matches_main"
 WARNING_SECOND_CHANCE_FAMILY = "second_chance_family_matches_main"
@@ -168,11 +168,11 @@ SEVERITY_ERROR = "error"
 
 @dataclass(frozen=True)
 class PlanSelection:
-    """Modele choisi pour un slot (backend + identifiant fournisseur).
+    """Model chosen for a slot (backend + provider identifier).
 
-    `thinking` est tri-etat : `None` = heriter (ne rien changer au role),
-    `True` = forcer la pensee, `False` = la couper (et effacer les leviers de
-    raisonnement du role dans la meme ecriture).
+    `thinking` is tri-state: `None` = inherit (change nothing on the role),
+    `True` = force thinking, `False` = cut it (and clear the reasoning levers of
+    the role in the same write).
     """
 
     backend_id: str
@@ -182,7 +182,7 @@ class PlanSelection:
 
 @dataclass(frozen=True)
 class ModelPlan:
-    """Plan persiste : selections par slot + surcharges par role."""
+    """Persisted plan: selections per slot + overrides per role."""
 
     slots: dict[str, PlanSelection]
     overrides: dict[str, bool]
@@ -190,7 +190,7 @@ class ModelPlan:
 
 @dataclass(frozen=True)
 class PlanTarget:
-    """Role cible d'une application, avec la selection qui l'alimente."""
+    """Target role of an application, with the selection that feeds it."""
 
     role: str
     slot_id: str
@@ -200,12 +200,12 @@ class PlanTarget:
 
 
 def model_family(model_name: str) -> str | None:
-    """Famille derivee du prefixe fournisseur (`qwen/`, `deepseek/`, ...).
+    """Family derived from the provider prefix (`qwen/`, `deepseek/`, ...).
 
-    Le catalogue ne porte pas de colonne `family` : le prefixe de l'identifiant
-    OpenRouter est la seule information stable. Un identifiant sans prefixe
-    (`deepseek-chat`) reste de famille inconnue (`None`) : jamais de famille
-    devinee a partir du nom du modele.
+    The catalogue carries no `family` column: the OpenRouter identifier
+    prefix is the only stable information. An identifier without a prefix
+    (`deepseek-chat`) remains of unknown family (`None`): never a family
+    guessed from the model name.
     """
     name = (model_name or "").strip().lower()
     if "/" not in name:
@@ -215,15 +215,15 @@ def model_family(model_name: str) -> str | None:
 
 
 def resolve_targets(plan: ModelPlan) -> list[PlanTarget]:
-    """Roles cibles du plan, dans l'ordre des slots.
+    """Target roles of the plan, in slot order.
 
-    La seconde chance non renseignee retombe sur le slot `main` :
-    `source_slot_id` vaut alors `main` (le role garde son `slot_id`
-    `second_chance`). L'heritage porte sur la **selection entiere**, donc le
-    modele **et** le tri-etat `thinking` du slot `main` : un tri-etat
-    herite `None` conserve le thinking stocke de chaque role (le role garde son
-    propre reglage). Un role surcharge reste cible mais ne sera ni valide ni
-    ecrit par `apply_plan`.
+    An unset second chance falls back to the `main` slot:
+    `source_slot_id` is then `main` (the role keeps its `slot_id`
+    `second_chance`). Inheritance covers the **entire selection**, hence the
+    model **and** the `thinking` tri-state of the `main` slot: an inherited
+    tri-state `None` keeps the stored thinking of each role (the role keeps its
+    own setting). An overridden role remains a target but will be neither validated nor
+    written by `apply_plan`.
     """
     targets: list[PlanTarget] = []
     for slot in SLOT_DEFINITIONS:
@@ -249,21 +249,21 @@ def resolve_targets(plan: ModelPlan) -> list[PlanTarget]:
 def projected_reasoning(
     selection: PlanSelection, row: Any
 ) -> tuple[bool | None, str | None, int | None]:
-    """Raisonnement projete apres application du thinking du slot.
+    """Reasoning projected after applying the slot's thinking.
 
-    Source **unique** partagee par `plan_view` et `apply_plan` : `None` dans le
-    slot = conserver le thinking stocke ; `False` = couper la pensee **et**
-    effacer `reasoning_effort`/`reasoning_budget` (combinaison refusee par
-    `config_store`). Retourne `(thinking, effort, budget)`.
+    **Single** source shared by `plan_view` and `apply_plan`: `None` in the
+    slot = keep the stored thinking; `False` = cut thinking **and**
+    clear `reasoning_effort`/`reasoning_budget` (combination refused by
+    `config_store`). Returns `(thinking, effort, budget)`.
 
-    `effort_ladder` est volontairement **hors** de cette projection :
-    - une pensee coupee sur un modele a efforts conserve l'echelle stockee,
-      mais celle-ci est **inerte** (`escalate_effort` ne s'execute jamais sous
-      `thinking: false`) : elle sert si l'operateur rallume la pensee plus tard ;
-    - un changement de modele vers `toggle`/`budget_tokens` rend une echelle
-      stockee **invalide** (D-M20). Ce cas n'est pas efface silencieusement :
-      `plan_view` le signale en erreur bloquante et `apply_plan` refuse sans
-      ecriture partielle. L'operateur retire l'echelle (ou surcharge le role).
+    `effort_ladder` is deliberately **out** of this projection:
+    - a cut thinking on an effort model keeps the stored ladder,
+      but it is **inert** (`escalate_effort` never runs under
+      `thinking: false`): it is used if the operator turns thinking back on later;
+    - a model change to `toggle`/`budget_tokens` makes a stored ladder
+      **invalid** (D-M20). This case is not silently cleared:
+      `plan_view` reports it as a blocking error and `apply_plan` refuses without
+      partial write. The operator removes the ladder (or overrides the role).
     """
     stored_thinking = row.thinking if row is not None else None
     thinking = selection.thinking if selection.thinking is not None else stored_thinking
@@ -275,11 +275,11 @@ def projected_reasoning(
 
 
 async def validate_selection(session: AsyncSession, selection: PlanSelection) -> None:
-    """Le modele choisi existe et a ete **ajoute a l'instance**.
+    """The chosen model exists and has been **added to the instance**.
 
-    Un simple candidat de catalogue (`active=False`) n'est pas un choix : il
-    faut d'abord l'ajouter (meme contrat que la selection des roles). Aucun
-    modele n'est invente ni normalise : l'identifiant fournisseur est la verite.
+    A mere catalogue candidate (`active=False`) is not a choice: it must
+    first be added (same contract as the role selection). No
+    model is invented or normalized: the provider identifier is the truth.
     """
     backend = await cs.get_backend(session, selection.backend_id)
     row = await cs.get_model(session, selection.backend_id, selection.model)
@@ -296,21 +296,21 @@ async def validate_selection(session: AsyncSession, selection: PlanSelection) ->
 
 
 async def load_plan(session: AsyncSession) -> ModelPlan:
-    """Plan persiste ; plan **vide** si la cle est absente ou illisible.
+    """Persisted plan; an **empty** plan if the key is absent or unreadable.
 
-    Une valeur corrompue ne casse jamais la lecture : les selections invalides
-    sont ignorees (l'UI repart d'un slot vide). Les anciens plans (v1/v2) sont
-    lus sans migration : `main` vient de l'ancien slot `translator` quand il est
-    present, `judge`/`second_chance` gardent leur identifiant, et
-    `naming`/`utility` sont ignores (les roles concernes conservent leur modele
-    courant jusqu'a la prochaine application).
+    A corrupted value never breaks the read: invalid selections
+    are ignored (the UI starts from an empty slot). Older plans (v1/v2) are
+    read without migration: `main` comes from the old `translator` slot when it is
+    present, `judge`/`second_chance` keep their identifier, and
+    `naming`/`utility` are ignored (the affected roles keep their current
+    model until the next application).
     """
     row = await session.get(AppSetting, MODEL_PLAN_SETTING_KEY)
     data = row.value if row is not None and isinstance(row.value, dict) else {}
     slots: dict[str, PlanSelection] = {}
     raw_slots = data.get("slots")
     if isinstance(raw_slots, dict):
-        # Tolerance ascendante : un plan sans `main` mais avec `translator`.
+        # Ascending tolerance: a plan without `main` but with `translator`.
         read_slots = dict(raw_slots)
         for legacy_id, slot_id in LEGACY_SLOT_MAP.items():
             if slot_id not in read_slots and legacy_id in read_slots:
@@ -331,7 +331,7 @@ async def load_plan(session: AsyncSession) -> ModelPlan:
                 slots[slot_id] = PlanSelection(
                     backend_id=backend_id,
                     model=model,
-                    # v1 sans champ / valeur invalide -> heriter (`None`).
+                    # v1 without field / invalid value -> inherit (`None`).
                     thinking=raw_thinking if isinstance(raw_thinking, bool) else None,
                 )
     overrides: dict[str, bool] = {}
@@ -350,12 +350,12 @@ async def save_plan(
     overrides: dict[str, bool],
     user_id: int | None = None,
 ) -> ModelPlan:
-    """Remplace le plan persiste — **sans ecrire aucun role** (inerte).
+    """Replace the persisted plan - **without writing any role** (inert).
 
-    Le corps est autoritaire pour les slots couverts : un slot absent ou `None`
-    efface la selection. Chaque selection est validee (backend + modele ajoute) ;
-    une surcharge ne peut viser qu'un role couvert par un slot. Aucun bump de
-    `config_version` : le plan seul n'invalide rien.
+    The body is authoritative for the covered slots: an absent or `None` slot
+    clears the selection. Each selection is validated (backend + added model);
+    an override can only target a role covered by a slot. No bump of
+    `config_version`: the plan alone invalidates nothing.
     """
     slots = _validated_slots(selections, overrides)
     for selection in slots.values():
@@ -390,11 +390,11 @@ def _validated_slots(
     selections: dict[str, PlanSelection | None],
     overrides: dict[str, bool],
 ) -> dict[str, PlanSelection]:
-    """Valide les noms de slots/roles et rend les selections non nulles.
+    """Validate the slot/role names and return the non-null selections.
 
-    Le corps est autoritaire : un slot absent ou `None` est efface. Aucune
-    selection n'est inventee ni normalisee ; l'existence du modele est validee a
-    part (`validate_selection` pour la sauvegarde, `plan_view` pour l'apercu).
+    The body is authoritative: an absent or `None` slot is cleared. No
+    selection is invented or normalized; the model's existence is validated
+    separately (`validate_selection` for the save, `plan_view` for the preview).
     """
     unknown = sorted(set(selections) - set(SLOT_BY_ID))
     if unknown:
@@ -425,14 +425,14 @@ async def preview_plan_view(
     selections: dict[str, PlanSelection | None],
     overrides: dict[str, bool],
 ) -> dict[str, Any]:
-    """Apercu **non persistant** du plan projete (meme corps que le PUT).
+    """**Non-persistent** preview of the projected plan (same body as the PUT).
 
-    Construit le plan en memoire, puis appelle exactement `plan_view` : les
-    avertissements et erreurs de projection sont ceux de la vue persistee, sans
-    ecrire `app_settings`, aucun role, ni bumper `config_version`. Aucun audit
-    n'est journalise (l'apercu n'est pas une action). Contrairement a
-    `save_plan`, l'apercu ne refuse pas une selection indisponible : il la
-    remonte comme erreur `selection_unavailable` (comportement de `plan_view`).
+    Builds the plan in memory, then calls exactly `plan_view`: the
+    projection warnings and errors are those of the persisted view, without
+    writing `app_settings`, any role, or bumping `config_version`. No audit
+    is journaled (the preview is not an action). Unlike
+    `save_plan`, the preview does not refuse an unavailable selection: it
+    reports it as a `selection_unavailable` error (`plan_view` behavior).
     """
     plan = ModelPlan(
         slots=_validated_slots(selections, overrides),
@@ -444,22 +444,22 @@ async def preview_plan_view(
 async def plan_view(
     session: AsyncSession, plan: ModelPlan | None = None
 ) -> dict[str, Any]:
-    """Vue complete consommee par l'API (slots, roles, surcharges, avertissements).
+    """Complete view consumed by the API (slots, roles, overrides, warnings).
 
-    Les avertissements sont recalcules a chaque lecture : famille, seconde
-    chance, profil `toggle`, selection devenue indisponible et validation
-    projetee de chaque role non surcharge. Les conflits projetes (profil publie
-    incompatible, ex. `toggle` + `reasoning_effort`, ou echelle refusee) et les
-    selections indisponibles sont des **erreurs** qui bloquent l'application ;
-    les autres restent des avertissements souples. La validation projetee est
-    celle de `apply_plan` (`validate_role_projection`), donc la vue ne peut pas
-    annoncer applicables des roles que l'application refuserait.
+    The warnings are recomputed on each read: family, second
+    chance, `toggle` profile, selection become unavailable and projected
+    validation of each non-overridden role. Projected conflicts (published profile
+    incompatible, e.g. `toggle` + `reasoning_effort`, or refused ladder) and
+    unavailable selections are **errors** that block the application;
+    the others remain soft warnings. The projected validation is
+    that of `apply_plan` (`validate_role_projection`), so the view cannot
+    announce as applicable roles that the application would refuse.
     """
     current = plan if plan is not None else await load_plan(session)
     stored = await cs.load_roles(session)
     details: dict[str, dict[str, Any]] = {}
-    # Row de modele par couple backend/modele : une seule lecture par selection,
-    # réutilisée pour les details et la validation projetee de chaque role.
+    # Model row per backend/model pair: a single read per selection,
+    # reused for the details and the projected validation of each role.
     model_rows: dict[tuple[str, str], Any] = {}
     slots_out: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
@@ -536,7 +536,7 @@ async def plan_view(
             and row is not None
             and row.backend_id == selection.backend_id
             and row.model == selection.model
-            # `None` = heriter : le thinking stocke n'entre pas dans la comparaison.
+            # `None` = inherit: the stored thinking does not enter the comparison.
             and (selection.thinking is None or row.thinking == selection.thinking)
         )
         roles_out.append(
@@ -560,9 +560,9 @@ async def plan_view(
         if detail is None or not detail["available"]:
             continue
         model_row = model_rows.get((selection.backend_id, selection.model))
-        # Projection exacte de `apply_plan` : couper la pensee efface les
-        # leviers de raisonnement dans la meme ecriture, donc la validation
-        # projetee doit les voir absents (sinon conflit fantome).
+        # Exact projection of `apply_plan`: cutting thinking clears the
+        # reasoning levers in the same write, so the projected validation
+        # must see them absent (otherwise a phantom conflict).
         projected_thinking, projected_effort, projected_budget = projected_reasoning(
             selection, row
         )
@@ -608,29 +608,29 @@ async def plan_view(
 async def apply_plan(
     session: AsyncSession, *, user_id: int | None = None
 ) -> dict[str, Any]:
-    """Ecrit les roles des slots selectionnes, en respectant les surcharges.
+    """Write the roles of the selected slots, respecting the overrides.
 
-    Pre-validation **avant toute ecriture** : selections existantes, puis
-    validation projetee de chaque role non surcharge
-    (`config_store.validate_role_projection` — la **meme** que `plan_view` :
-    profil publie, garde D-J35 et echelle d'effort), puis rayon d'invalidation
-    (`config_store.role_impact`). Une erreur sur un role annule l'application
-    entiere (aucune ecriture partielle) ; la surcharge du role est la porte de
-    sortie. Le thinking du slot est ecrit tel quel (`None` = conserver le
-    thinking stocke) ; le couper (`False`) efface `reasoning_effort` et
-    `reasoning_budget` dans la meme ecriture. Les autres parametres du role
-    (max_token, temperature, output_mode, echelle) sont conserves : seul le
-    couple backend/modele et le thinking changent. L'echelle d'effort n'est
-    jamais effacee par un thinking off : elle reste stockee mais inerte. En
-    revanche, si le changement de modele rend l'echelle stockee invalide
-    (`toggle`/`budget_tokens`, D-M20), la vue le signale et l'application est
-    refusee avant toute ecriture — jamais un effacement silencieux. Un seul bump
-    de `config_version` cloture l'application quand au moins un `spec` change
-    (une application idempotente n'invalide rien).
+    Pre-validation **before any write**: existing selections, then
+    projected validation of each non-overridden role
+    (`config_store.validate_role_projection` - the **same** as `plan_view`:
+    published profile, D-J35 guard and effort ladder), then invalidation scope
+    (`config_store.role_impact`). An error on a role cancels the whole
+    application (no partial write); the role override is the exit
+    door. The slot thinking is written as is (`None` = keep the stored
+    thinking); cutting it (`False`) clears `reasoning_effort` and
+    `reasoning_budget` in the same write. The other role parameters
+    (max_token, temperature, output_mode, ladder) are kept: only the
+    backend/model pair and the thinking change. The effort ladder is
+    never cleared by a thinking off: it stays stored but inert. On the
+    other hand, if the model change makes the stored ladder invalid
+    (`toggle`/`budget_tokens`, D-M20), the view reports it and the application is
+    refused before any write - never a silent clearing. A single bump
+    of `config_version` closes the application when at least one `spec` changes
+    (an idempotent application invalidates nothing).
 
-    Les ecritures sont enveloppees dans un point de sauvegarde : meme une erreur
-    de validation qui echapperait a la pre-validation ne laisse aucune ecriture
-    partielle derriere elle.
+    The writes are wrapped in a savepoint: even a validation error
+    that escaped the pre-validation leaves no partial write
+    behind it.
     """
     plan = await load_plan(session)
     stored = await cs.load_roles(session)
@@ -660,9 +660,9 @@ async def apply_plan(
             selection, row
         )
         try:
-            # Même validation projetée que `plan_view` : si la vue a signalé une
-            # erreur, l'application la refuse ; si elle n'a rien signalé, rien
-            # n'est refusé ici pour un conflit de réglages.
+            # Same projected validation as `plan_view`: if the view reported an
+            # error, the application refuses it; if it reported nothing, nothing
+            # is refused here for a settings conflict.
             cs.validate_role_projection(
                 target.role,
                 selection.model,
@@ -681,8 +681,8 @@ async def apply_plan(
                 target.role,
                 backend_id=selection.backend_id,
                 model=selection.model,
-                # `None` = conserver le thinking stocke ; `False` = le couper,
-                # ce qui projette aussi le retrait effort/budget (meme ecriture).
+                # `None` = keep the stored thinking; `False` = cut it,
+                # which also projects the removal of effort/budget (same write).
                 thinking=selection.thinking,
                 clear_reasoning_effort=projected_thinking is False,
                 clear_reasoning_budget=projected_thinking is False,
@@ -748,15 +748,15 @@ async def apply_plan(
 def _selection_details(
     selection: PlanSelection, row: Any
 ) -> dict[str, Any]:
-    """Details d'une selection : famille, profil publie, borne, disponibilite."""
+    """Details of a selection: family, published profile, bound, availability."""
     options = row.reasoning_options if row is not None else None
     compat = reasoning_compatibility(options)
     profile_type = options.get("type") if isinstance(options, dict) else None
     return {
         "backend_id": selection.backend_id,
         "model": selection.model,
-        # Tri-etat du slot : `None` = heriter. Expose tel quel (pas de defaut
-        # invente ici) pour que l'UI distingue « heriter » de « on/off ».
+        # Slot tri-state: `None` = inherit. Exposed as is (no default
+        # invented here) so that the UI distinguishes "inherit" from "on/off".
         "thinking": selection.thinking,
         "family": model_family(selection.model),
         "available": row is not None and row.active,
@@ -796,12 +796,12 @@ def _same_family(
 def _family_warnings(
     plan: ModelPlan, details: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Avertit sur les croisements de famille (jamais bloquant).
+    """Warn about family crossings (never blocking).
 
-    Une famille inconnue (identifiant sans prefixe fournisseur) ne peut pas etre
-    comparee : **aucun** avertissement de famille n'est alors emis, plutot qu'une
-    famille devinee a partir du nom du modele. Seule l'egalite exacte du modele
-    reste detectable dans ce cas.
+    An unknown family (identifier without provider prefix) cannot be
+    compared: **no** family warning is then emitted, rather than a
+    family guessed from the model name. Only the exact model equality
+    remains detectable in this case.
     """
     warnings: list[dict[str, Any]] = []
     main = plan.slots.get("main")

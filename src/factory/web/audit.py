@@ -1,4 +1,4 @@
-"""Webui : journal des modifications humaines (invariant 9)."""
+"""Webui: log of human modifications (invariant 9)."""
 
 from __future__ import annotations
 

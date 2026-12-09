@@ -1,7 +1,7 @@
-"""W6 : `jobs.progress` — indicateur de progression des étapes (temps réel).
+"""W6: `jobs.progress` - step progress indicator (real time).
 
-Événements `job.progress` déjà éphémères (SSE) ; la colonne rend la progression
-consultable au rechargement de la page (`{phase, current, total, message}`).
+`job.progress` events are already ephemeral (SSE); the column makes the progress
+consultable on page reload (`{phase, current, total, message}`).
 
 Revision ID: 0011
 Revises: 0010

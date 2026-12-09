@@ -1,21 +1,21 @@
-"""Webui : langues de l'interface (W7) — bundle JSON par langue.
+"""Webui: interface languages (W7) - JSON bundle per language.
 
-- `GET /api/locales` : langues disponibles (bundles d'origine + traductions) ;
-- `GET /api/locales/coverage` : couverture par langue (cles traduites, cles
-  manquantes, source perimee) ;
-- `GET /api/locales/{code}` : le bundle d'une langue (JSON) ;
-- `POST /api/locales` : **ajoute le support d'une autre langue** — le bundle
-  source (anglais) est traduit par le modèle configuré (rôle `translator`),
-  par lots, puis écrit dans `locales/<code>.json`. Pour une langue existante,
-  l'appel **met à jour** : seules les clés manquantes sont traduites si la
-  source n'a pas changé, sinon le bundle complet est re-traduit ;
-- `GET /api/locales/{code}/progress` : avancement de la traduction en cours ;
-- `DELETE /api/locales/{code}` : retire une langue générée (administrateur).
+- `GET /api/locales`: available languages (original bundles + translations);
+- `GET /api/locales/coverage`: coverage per language (translated keys, missing
+  keys, stale source);
+- `GET /api/locales/{code}`: the bundle of a language (JSON);
+- `POST /api/locales`: **adds support for another language** - the source
+  bundle (English) is translated by the configured model (`translator` role),
+  in batches, then written to `locales/<code>.json`. For an existing language,
+  the call **updates**: only the missing keys are translated if the
+  source has not changed, otherwise the full bundle is re-translated;
+- `GET /api/locales/{code}/progress`: progress of the translation in progress;
+- `DELETE /api/locales/{code}`: removes a generated language (administrator).
 
-La traduction est **asynchrone** (une invite de LLM par lot, plusieurs minutes) :
-le client suit l'avancement. Chaque appel est tracé (journal `llm_calls`) et la
-clé d'idempotence est calculée sur la source, la cible et le lot — relancer
-rejoue les appels déjà payés.
+The translation is **asynchronous** (one LLM prompt per batch, several minutes):
+the client follows the progress. Each call is traced (`llm_calls` log) and the
+idempotency key is computed on the source, the target and the batch - restarting
+replays the already paid calls.
 """
 
 from __future__ import annotations
@@ -48,22 +48,22 @@ EditorUser = Annotated[AuthContext, Depends(require_role(Role.EDITOR))]
 AdminUser = Annotated[AuthContext, Depends(require_role(Role.ADMIN))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
-#: Traductions en cours (code → tâche) : évite deux traductions simultanées.
+#: Translations in progress (code -> task): avoids two simultaneous translations.
 _TASKS: dict[str, asyncio.Task[None]] = {}
 
-#: Codes dont le démarrage est réservé, entre le contrôle de concurrence et
-#: l'enregistrement de la tâche. Sans cette réservation, deux requêtes
-#: simultanées pouvaient franchir le contrôle pendant l'audit (point d'attente)
-#: et lancer deux tâches pour le même code ; la seconde écrasait la première
-#: dans `_TASKS`.
+#: Codes whose start is reserved, between the concurrency check and
+#: the task registration. Without this reservation, two simultaneous
+#: requests could cross the check during the audit (wait point)
+#: and start two tasks for the same code; the second overwrote the first
+#: in `_TASKS`.
 _RESERVED: set[str] = set()
 
 
-# ------------------------------------------------------------------ schémas
+# ------------------------------------------------------------------ schemas
 
 
 class LocaleInfoOut(BaseModel):
-    """Langue disponible dans l'interface."""
+    """Language available in the interface."""
 
     code: str
     label: str
@@ -74,21 +74,21 @@ class LocaleInfoOut(BaseModel):
 
 
 class LocalesListOut(BaseModel):
-    """Liste des langues + langue par défaut."""
+    """List of languages + default language."""
 
     locales: list[LocaleInfoOut] = Field(default_factory=list)
     default_locale: str = bundle_mod.SOURCE_LOCALE
 
 
 class LocaleTranslateRequest(BaseModel):
-    """Demande d'ajout du support d'une langue."""
+    """Request to add support for a language."""
 
     code: str = Field(min_length=2, max_length=12)
     label: str = Field(default="", max_length=64)
 
 
 class LocaleProgressOut(BaseModel):
-    """Avancement de la traduction d'une langue."""
+    """Progress of the translation of a language."""
 
     code: str
     status: str = "idle"
@@ -103,7 +103,7 @@ class LocaleProgressOut(BaseModel):
 
 
 class LocaleCoverageOut(BaseModel):
-    """Couverture d'une langue par rapport au bundle source."""
+    """Coverage of a language relative to the source bundle."""
 
     code: str
     label: str
@@ -117,7 +117,7 @@ class LocaleCoverageOut(BaseModel):
 
 
 class LocalesCoverageOut(BaseModel):
-    """Couverture de toutes les langues + besoin de mise à jour agrégé."""
+    """Coverage of all languages + aggregated update need."""
 
     locales: list[LocaleCoverageOut] = Field(default_factory=list)
     default_locale: str = bundle_mod.SOURCE_LOCALE
@@ -133,12 +133,12 @@ async def _settings_of(request: Request) -> Any:
 
 
 async def _effective_settings(app: Any) -> Any:
-    """Réglages effectifs (base prime sur `.env`, D-M23) — chemins et prompts.
+    """Effective settings (database overrides `.env`, D-M23) - paths and prompts.
 
-    Même ordre de résolution que les jobs (`run_pipeline_stage`) : un réglage
-    admin (écran « Réglages ») s'applique aussi aux tâches webui, sinon la
-    traduction d'un bundle lirait des chemins/prompts différents de ceux
-    affichés.
+    Same resolution order as the jobs (`run_pipeline_stage`): an admin
+    setting ("Settings" screen) also applies to webui tasks, otherwise the
+    translation of a bundle would read paths/prompts different from those
+    displayed.
     """
     base = app.state.orchestrator.settings
     async with app.state.session_factory() as session:
@@ -151,29 +151,29 @@ def _write_state(path: Path, state: dict[str, Any]) -> None:
 
 
 def running_translation_codes() -> set[str]:
-    """Codes des traductions actives dans ce processus web.
+    """Codes of the active translations in this web process.
 
-    Le registre est process-local : apres un redemarrage, un fichier d'etat
-    encore `running` est considere comme interrompu par l'endpoint d'avancement
-    et n'apparait donc plus dans le bandeau temps reel. Les codes reserves
-    (demarrage en cours) comptent comme actifs : leur fichier d'etat est deja
-    ecrit, et les ignorer les ferait passer pour interrompus.
+    The registry is process-local: after a restart, a state file
+    still `running` is considered interrupted by the progress endpoint
+    and therefore no longer appears in the real-time banner. The reserved codes
+    (start in progress) count as active: their state file is already
+    written, and ignoring them would make them look interrupted.
     """
     active = {code for code, task in _TASKS.items() if not task.done()}
     return active | _RESERVED
 
 
 def _origin_of(bundle: bundle_mod.Bundle) -> str:
-    """Origine d'un bundle : source livre ou traduction par le modele."""
+    """Origin of a bundle: delivered source or translation by the model."""
     return "source" if bundle.generator == "source" or not bundle.generator else "llm"
 
 
 def _bundles(settings: Any) -> list[tuple[str, bundle_mod.Bundle]]:
-    """Bundles lisibles du repertoire, tries par code (best-effort).
+    """Readable bundles of the directory, sorted by code (best-effort).
 
-    Le code vient du **nom de fichier** (valide), pas du champ `locale` du
-    bundle : un fichier corrompu ne peut donc pas injecter un chemin dans
-    `state_path`. Un fichier au nom invalide ou au JSON illisible est ignore.
+    The code comes from the **file name** (validated), not from the `locale` field of the
+    bundle: a corrupted file therefore cannot inject a path into
+    `state_path`. A file with an invalid name or unreadable JSON is ignored.
     """
     directory = Path(settings.locales_dir)
     found: list[tuple[str, bundle_mod.Bundle]] = []
@@ -190,7 +190,7 @@ def _bundles(settings: Any) -> list[tuple[str, bundle_mod.Bundle]]:
 
 
 def _list_locales(settings: Any) -> list[LocaleInfoOut]:
-    """Langues disponibles : un fichier JSON par langue dans `locales_dir`."""
+    """Available languages: one JSON file per language in `locales_dir`."""
     return [
         LocaleInfoOut(
             code=code,
@@ -205,7 +205,7 @@ def _list_locales(settings: Any) -> list[LocaleInfoOut]:
 
 
 def _load_target(settings: Any, code: str) -> bundle_mod.Bundle | None:
-    """Bundle cible existant, ou `None` si la langue n'est pas encore traduite."""
+    """Existing target bundle, or `None` if the language is not yet translated."""
     path = bundle_mod.bundle_path(settings.locales_dir, code)
     if not path.is_file():
         return None
@@ -220,11 +220,11 @@ def _load_target(settings: Any, code: str) -> bundle_mod.Bundle | None:
 
 @router.get("", response_model=LocalesListOut)
 async def list_locales(request: Request) -> LocalesListOut:
-    """Langues disponibles + langue par défaut (anglais).
+    """Available languages + default language (English).
 
-    Public : la liste des langues de l'interface ne contient aucune donnée
-    sensible et l'écran de connexion doit pouvoir choisir sa langue avant
-    toute authentification.
+    Public: the list of interface languages contains no sensitive
+    data and the login screen must be able to choose its language before
+    any authentication.
     """
     settings = await _settings_of(request)
     return LocalesListOut(
@@ -235,11 +235,11 @@ async def list_locales(request: Request) -> LocalesListOut:
 
 @router.get("/coverage", response_model=LocalesCoverageOut)
 async def locales_coverage(request: Request) -> LocalesCoverageOut:
-    """Couverture des langues : cles traduites, manquantes et source perimee.
+    """Language coverage: translated keys, missing ones and stale source.
 
-    Public comme la liste : aucune donnee sensible, seulement des codes et des
-    comptes de cles (jamais de texte). La langue source est toujours complete ;
-    `needs_update` compte les langues traduites incompletes ou perimees.
+    Public like the list: no sensitive data, only codes and
+    key counts (never text). The source language is always complete;
+    `needs_update` counts the translated languages that are incomplete or stale.
     """
     settings = await _settings_of(request)
     bundles = _bundles(settings)
@@ -261,8 +261,8 @@ async def locales_coverage(request: Request) -> LocalesCoverageOut:
             source if is_source else bundle,
             code=code,
             label=bundle.label or code,
-            # La couverture distingue la langue source (toujours complete) des
-            # cibles traduites, independamment du champ `generator` du fichier.
+            # Coverage distinguishes the source language (always complete) from the
+            # translated targets, regardless of the `generator` field of the file.
             origin="source" if is_source else "llm",
             state=state,
         )
@@ -291,7 +291,7 @@ async def locales_coverage(request: Request) -> LocalesCoverageOut:
 
 @router.get("/{code}", response_model=bundle_mod.Bundle)
 async def get_locale(code: str, request: Request) -> bundle_mod.Bundle:
-    """Bundle d'une langue (JSON) — public, comme la liste."""
+    """Bundle of a language (JSON) - public, like the list."""
     settings = await _settings_of(request)
     try:
         return bundle_mod.load_bundle(bundle_mod.bundle_path(settings.locales_dir, code))
@@ -301,7 +301,7 @@ async def get_locale(code: str, request: Request) -> bundle_mod.Bundle:
 
 @router.get("/{code}/progress", response_model=LocaleProgressOut)
 async def locale_progress(code: str, request: Request, auth: Viewer) -> LocaleProgressOut:
-    """Avancement de la traduction d'une langue."""
+    """Progress of the translation of a language."""
     del auth
     settings = await _settings_of(request)
     try:
@@ -314,8 +314,8 @@ async def locale_progress(code: str, request: Request, auth: Viewer) -> LocalePr
     task = _TASKS.get(normalized)
     active = normalized in _RESERVED or (task is not None and not task.done())
     if state.get("status") == "running" and not active:
-        # La tâche a disparu (redémarrage du service) : la traduction est
-        # interrompue, l'utilisateur peut la relancer.
+        # The task disappeared (service restart): the translation is
+        # interrupted, the user can restart it.
         state = {**state, "status": "interrupted"}
     return LocaleProgressOut(
         code=normalized,
@@ -342,13 +342,13 @@ async def start_locale_translation(
     auth: EditorUser,
     session: DbSession,
 ) -> LocaleProgressOut:
-    """Lance (ou met à jour) la traduction du bundle source vers une langue.
+    """Start (or update) the translation of the source bundle to a language.
 
-    Nouvelle langue : le bundle complet est traduit. Langue existante : si la
-    source n'a pas changé depuis la baseline du fichier d'état, seules les clés
-    manquantes sont traduites (reprise incrémentale, coût minimal) ; si la
-    source a changé, le bundle complet est re-traduit car on ne sait pas quelles
-    valeurs existantes ont changé (coût complet, annoncé dans l'interface).
+    New language: the full bundle is translated. Existing language: if the
+    source has not changed since the baseline of the state file, only the missing
+    keys are translated (incremental resume, minimal cost); if the
+    source has changed, the full bundle is re-translated because it is not known which
+    existing values changed (full cost, announced in the interface).
     """
     settings = await _settings_of(request)
     try:
@@ -365,9 +365,9 @@ async def start_locale_translation(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"traduction de « {code} » déjà en cours",
         )
-    # Réservation synchrone avant le premier point d'attente : deux requêtes
-    # simultanées ne peuvent pas franchir le contrôle puis lancer chacune une
-    # tâche pour le même code (l'audit ci-dessous cède la main).
+    # Synchronous reservation before the first wait point: two simultaneous
+    # requests cannot cross the check then each start a
+    # task for the same code (the audit below yields control).
     _RESERVED.add(code)
     try:
         try:
@@ -454,8 +454,8 @@ async def start_locale_translation(
         _TASKS[code] = task
 
         def _forget(done: asyncio.Task[None]) -> None:
-            # Ne retirer que la tâche enregistrée : une tâche plus récente pour
-            # le même code ne doit pas être oubliée par l'ancien callback.
+            # Only remove the registered task: a more recent task for
+            # the same code must not be forgotten by the old callback.
             if _TASKS.get(code) is done:
                 _TASKS.pop(code, None)
 
@@ -477,7 +477,7 @@ async def start_locale_translation(
     dependencies=[Depends(require_csrf)],
 )
 async def delete_locale(code: str, request: Request, auth: AdminUser, session: DbSession) -> None:
-    """Retire une langue générée (la langue source est protégée)."""
+    """Remove a generated language (the source language is protected)."""
     settings = await _settings_of(request)
     try:
         normalized = bundle_mod.validate_locale_code(code)
@@ -506,18 +506,18 @@ async def delete_locale(code: str, request: Request, auth: AdminUser, session: D
     await session.flush()
 
 
-# ------------------------------------------------------------------ tâche
+# ------------------------------------------------------------------ task
 
 
 async def _run_translation(
     app: Any, code: str, label: str, path: Path, mode: str
 ) -> None:
-    """Traduit (ou met à jour) le bundle et écrit `locales/<code>.json`.
+    """Translate (or update) the bundle and write `locales/<code>.json`.
 
-    `mode="incremental"` ne traduit que les clés manquantes et les fusionne dans
-    la cible existante ; `mode="full"` re-traduit le bundle source complet
-    (nouvelle langue, ou source changée). Le mode est décidé au lancement et
-    conservé dans l'état.
+    `mode="incremental"` only translates the missing keys and merges them into
+    the existing target; `mode="full"` re-translates the full source bundle
+    (new language, or changed source). The mode is decided at launch and
+    kept in the state.
     """
     settings = await _effective_settings(app)
     session_factory = app.state.session_factory
@@ -559,8 +559,8 @@ async def _run_translation(
             if target is not None:
                 missing = coverage_mod.missing_keys(source, target)
                 if coverage_mod.missing_count(missing) == 0:
-                    # Source changée pendant la tâche : la cible est déjà
-                    # complète, rien à traduire.
+                    # Source changed during the task: the target is already
+                    # complete, nothing to translate.
                     bundle = target
                     state["missing"] = 0
                 else:
@@ -570,8 +570,8 @@ async def _run_translation(
                         target, translated, missing, source=source
                     )
             else:
-                # La cible a disparu entre le lancement et la tâche : on
-                # retombe sur une traduction complète, et l'état le reflète.
+                # The target disappeared between launch and the task: we
+                # fall back to a full translation, and the state reflects it.
                 state["mode"] = "full"
                 state["missing"] = 0
                 bundle, calls = await _translate(source)
@@ -590,7 +590,7 @@ async def _run_translation(
                 "finished_at": utcnow().isoformat(),
             }
         )
-    except (LlmError, Exception) as exc:  # noqa: BLE001 — l'échec doit être visible
+    except (LlmError, Exception) as exc:  # noqa: BLE001 - the failure must be visible
         state.update(
             {
                 "status": "error",

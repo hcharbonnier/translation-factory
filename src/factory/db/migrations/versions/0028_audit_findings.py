@@ -1,10 +1,10 @@
-"""Audit fermé (G-1) : signalements persistés par ronde.
+"""Closed audit (G-1): findings persisted per round.
 
-`audit_findings` conserve, pour chaque ronde de la boucle audit → correction
-ciblée → ré-audit, le type, le segment et le statut du signalement
-(`reported`, `repaired`, `remaining`). Append-only : une ronde n'écrase jamais
-la précédente (invariant 9). Aucun backfill — les audits antérieurs n'étaient
-pas persistés.
+`audit_findings` keeps, for each round of the audit -> targeted correction
+-> re-audit loop, the type, the segment and the status of the finding
+(`reported`, `repaired`, `remaining`). Append-only: a round never overwrites
+the previous one (invariant 9). No backfill - the earlier audits were not
+persisted.
 
 Revision ID: 0028
 Revises: 0027

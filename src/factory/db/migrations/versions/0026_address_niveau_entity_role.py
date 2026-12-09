@@ -1,12 +1,12 @@
-"""Assemblage et rendu (J6) : niveau d'appel, rôle narratif.
+"""Assembly and rendering (J6): address level, narrative role.
 
-- `address_matrix.niveau` (P9) : niveau de registre de la matrice d'appel
-  **dirigée** (familier | neutre | respectueux | honorifique), au-delà du T-V.
-- `entities.role` (D-8) : rôle narratif réduit (protagonist | antagonist |
-  secondary | mention) — heuristique de priorité du noyau de bible.
+- `address_matrix.niveau` (P9): register level of the **directed** address
+  matrix (familier | neutre | respectueux | honorifique), beyond T-V.
+- `entities.role` (D-8): reduced narrative role (protagonist | antagonist |
+  secondary | mention) - bible core priority heuristic.
 
-Nullable, sans backfill : les lignes antérieures ont un niveau non observé et
-un rôle non tracé, jamais inventés.
+Nullable, no backfill: the earlier rows have an unobserved level and
+an untracked role, never invented.
 
 Revision ID: 0026
 Revises: 0025

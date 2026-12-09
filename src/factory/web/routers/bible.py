@@ -1,8 +1,8 @@
-"""Webui : éditeur de bible — entités, familles versionnées, impact, synonymes (W3/W6).
+"""Webui: bible editor - entities, versioned families, impact, synonyms (W3/W6).
 
-Décisions de terminologie (W3) + familles complètes (W6, rapport de parité §4.3) :
-alias, faits personnages, matrice d'appel, relations, guide de style — même
-régime versionné partagé (`factory/bible/edit.py` : verrou optimiste, nouvelle
+Terminology decisions (W3) + complete families (W6, parity report section 4.3):
+aliases, character facts, address matrix, relations, style guide - same
+shared versioned regime (`factory/bible/edit.py`: optimistic lock, new
 version `auteur="human"`, append-only + `invalidate_stale`).
 """
 
@@ -116,12 +116,12 @@ async def bible_inputs(
 async def bible_for_proposals(
     session: AsyncSession, work_id: str, settings: Any
 ) -> tuple[Bible, str]:
-    """Bible + version de prompt, **sans** exiger le rôle `translator`.
+    """Bible + prompt version, **without** requiring the `translator` role.
 
-    L'assistant synonymes multi-modèles interroge des modèles choisis par
-    l'admin, indépendamment de leur affectation à un rôle ; exiger `translator`
-    pour charger l'œuvre bloquerait l'action dans une configuration où seuls
-    l'analyste et les modèles ad hoc sont présents.
+    The multi-model synonym assistant queries models chosen by
+    the admin, regardless of their assignment to a role; requiring `translator`
+    to load the work would block the action in a configuration where only
+    the analyst and ad hoc models are present.
     """
     bible = await persist.load_bible(session, work_id)
     if bible is None:
@@ -144,12 +144,12 @@ def _target_of(
 async def _synonym_targets(
     session: AsyncSession, model_ids: list[int] | None
 ) -> list[synonyms_mod.SynonymModelTarget]:
-    """Modèles interrogés par l'assistant multi-modèles (actifs + backend ouvert).
+    """Models queried by the multi-model assistant (active + enabled backend).
 
-    Sans sélection explicite, tous les modèles **ajoutés à l'instance**
-    (`active=True`) d'un backend **activé** sont retenus — jamais les candidats
-    de catalogue, jamais un backend désactivé. Une sélection explicite est
-    validée : modèle inconnu (404), inactif ou backend indisponible (409).
+    Without an explicit selection, all models **added to the instance**
+    (`active=True`) of an **enabled** backend are retained - never the catalog
+    candidates, never a disabled backend. An explicit selection is
+    validated: unknown model (404), inactive or unavailable backend (409).
     """
     backends = {row.id: row for row in await cs.list_backends(session)}
     if model_ids is None:
@@ -164,8 +164,8 @@ async def _synonym_targets(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="aucun modele actif sur un backend disponible",
             )
-        # Ordre stable de l'affichage et des tests, y compris quand deux backends
-        # servent le même nom de modèle (l'id de ligne départage).
+        # Stable order of display and tests, including when two backends
+        # serve the same model name (the row id breaks the tie).
         targets.sort(key=lambda target: (target.backend_name, target.model_name, target.model_id))
         return targets
     wanted = list(dict.fromkeys(model_ids))
@@ -270,11 +270,11 @@ def _evidence_dicts(bible: Bible, row: EntityRelationRow) -> list[dict[str, Any]
 
 
 def _resolved_for_review(bible: Bible, entity: Any) -> ResolvedEntity:
-    """`ResolvedEntity` de l'aperçu de relecture, reconstruite depuis la bible.
+    """`ResolvedEntity` of the review preview, rebuilt from the bible.
 
-    La fréquence (proxy d'ordonnancement), les chapitres et la table d'alias
-    viennent de la base : le relecteur reçoit la même matière que la pré-passe
-    (invariant 3), sans relancer le reduce.
+    The frequency (scheduling proxy), the chapters and the alias table
+    come from the database: the reviewer receives the same material as the
+    pre-pass (invariant 3), without rerunning the reduce.
     """
     aliases = [a for a in bible.aliases if a.entity_id == entity.id]
     first = entity.first_chapter or 1
@@ -302,17 +302,17 @@ def _review_table(
     confidence: float | None,
     mechanical_form: str | None,
 ) -> tuple[NomenclatureDecision, list[NomenclatureDecision]]:
-    """Décision modifiée + table complète des décisions courantes.
+    """Modified decision + full table of current decisions.
 
-    La table entière alimente la détection de collision (une forme cible peut
-    déjà appartenir à une autre entité, hors du périmètre transmis à la revue
-    ciblée du re-nommage). Les entités sans décision courante sont ignorées :
-    il n'y a pas encore de forme cible à comparer.
+    The entire table feeds collision detection (a target form may
+    already belong to another entity, outside the scope transmitted to the targeted
+    review of the rename). Entities without a current decision are ignored:
+    there is not yet a target form to compare.
 
-    `mechanical_form` n'est renseigné que pour une décision **mécanique**
-    courante non modifiée (`auteur="nomenclature"`) : le relecteur retrouve
-    alors le candidat que la pré-passe lui fournissait. Une décision éditée à
-    la main ou issue du namer/du conseil reste éditoriale (`None`).
+    `mechanical_form` is set only for an unmodified current **mechanical**
+    decision (`auteur="nomenclature"`): the reviewer then finds the candidate
+    that the pre-pass provided. A decision edited by hand or coming from the
+    namer/council stays editorial (`None`).
     """
     current = {d.entity_id: d for d in bible.decisions}
     target: NomenclatureDecision | None = None
@@ -349,7 +349,7 @@ def _review_table(
 
 
 def _work_for_review(row: WorkRow) -> Work:
-    """Projection IR de l'œuvre (langues + politique) pour la relecture."""
+    """IR projection of the work (languages + policy) for review."""
     return Work(
         id=row.id,
         title=row.title,
@@ -414,8 +414,8 @@ async def get_bible(
         style_auteur=bible.style_guide.auteur if bible.style_guide else None,
         address_rules=[AddressRuleOut.model_validate(r) for r in address_rows],
         relations=[_relation_out(r, _evidence_dicts(bible, r)) for r in relation_rows],
-        # C-5 : sans régime de genre décidé, l'entité reste à qualifier —
-        # jamais devinée.
+        # C-5: without a decided gender regime, the entity remains to be qualified -
+        # never guessed.
         unknown_gender_count=sum(
             1 for e in bible.entities if e.gender in (None, "unknown")
         ),
@@ -606,14 +606,13 @@ async def get_bible_series(
 async def get_bible_quality(
     work_id: str, request: Request, auth: Viewer, session: DbSession
 ) -> BibleQualityOut:
-    """Audit de qualité des données de bible (lecture seule, borné).
+    """Bible data quality audit (read-only, bounded).
 
-    Signale les alias inutilisés ou hors plage, les décisions qui commencent
-    après la première occurrence, les formes cibles d'un script étranger au
-    profil cible et les alias toujours imbriqués dans un mot plus long. Aucune
-    écriture, aucune correction automatique : le rapport est une donnée de
-    comparaison. Un profil de langue inconnu rend les contrôles correspondants
-    inertes.
+    Flags unused or out-of-range aliases, decisions that start
+    after the first occurrence, target forms in a script foreign to the
+    target profile and aliases still nested in a longer word. No
+    write, no automatic correction: the report is comparison data. An unknown
+    language profile makes the corresponding checks inert.
     """
     del auth
     bible, _ = await bible_for_proposals(session, work_id, _settings_of(request))
@@ -706,16 +705,16 @@ async def get_entity_occurrences(
     per_chapter: int = Query(default=3, ge=1, le=10),
     max_chars: int = Query(default=240, ge=1, le=500),
 ) -> EntityOccurrencesOut:
-    """Exemples d'usage **source** d'une entité (lecture seule, borné, W3/W6).
+    """**Source** usage examples of an entity (read-only, bounded, W3/W6).
 
-    Le balayage porte sur `segments.source_text` de l'œuvre (jamais sur
-    `segment_terms`, qui ne couvre que les fenêtres déjà traduites) ; le
-    préfiltre SQL est borné aux formes les plus fréquentes, la confirmation est
-    l'automate d'alias de l'invariant 3. Les plages d'alias datées s'appliquent
-    (un exemple ne peut pas précéder la forme dans le récit). L'extrait est
-    ancré : `excerpt[match_start:match_end] == form`. Si la forme dépasse
-    `max_chars`, l'extrait vaut la forme seule : l'ancre prime sur la borne de
-    contexte.
+    The scan covers `segments.source_text` of the work (never
+    `segment_terms`, which only covers already translated windows); the
+    SQL prefilter is bounded to the most frequent forms, the confirmation is
+    the alias automaton of invariant 3. Dated alias ranges apply
+    (an example cannot precede the form in the narrative). The excerpt is
+    anchored: `excerpt[match_start:match_end] == form`. If the form exceeds
+    `max_chars`, the excerpt is the form alone: the anchor takes precedence over the
+    context bound.
     """
     del auth
     bible, _ = await bible_for_proposals(session, work_id, _settings_of(request))
@@ -820,15 +819,15 @@ async def get_rename_preview(
     session: DbSession,
     scope: str = "identity",
 ) -> RenamePreviewOut:
-    """Aperçu du re-nommage (N7 identité, N6 non décidées).
+    """Renaming preview (N7 identity, N6 undecided).
 
-    `scope=identity` : replis « identité » de repli courants ; `scope=undecided`
-    : entités sans décision courante (« relancer le nommage »). Sélection +
-    impact en **borne haute** (les nouvelles formes cibles ne sont pas encore
-    connues), **sans écriture** : la confirmation du bouton webui démarre le
-    job `rename` (même file que les autres étapes, pause/arrêt ; le périmètre
-    voyage dans les options du job, `params.scope`). Une entité déjà re-tranchée
-    (`namer`, `council`, `human`, `inherited`) n'est jamais re-sélectionnée
+    `scope=identity`: current "identity" fallbacks; `scope=undecided`
+    : entities without a current decision ("rerun naming"). Selection +
+    impact as an **upper bound** (the new target forms are not yet
+    known), **without writing**: confirming the webui button starts the
+    `rename` job (same queue as the other stages, pause/stop; the scope
+    travels in the job options, `params.scope`). An entity already re-decided
+    (`namer`, `council`, `human`, `inherited`) is never re-selected
     (idempotent, D-N8).
     """
     del auth
@@ -858,14 +857,14 @@ async def get_proposals_preview(
     auth: Viewer,
     session: DbSession,
 ) -> RenamePreviewOut:
-    """Aperçu de la ratification en masse des propositions namer (N6).
+    """Preview of the bulk ratification of the namer proposals (N6).
 
-    Sélection (décisions courantes `auteur="namer"` — le namer propose et
-    justifie, D-N3) + impact de l'invalidation, **sans écriture**. Les formes
-    ne changent pas : seule la version de chaque décision avance (v+1,
-    `auteur="human"`), l'empreinte des chapitres mentionnant une entité
-    ratifiée bifurque (invariant 6). La confirmation appelle le `apply`
-    ci-dessous.
+    Selection (current decisions `auteur="namer"` - the namer proposes and
+    justifies, D-N3) + invalidation impact, **without writing**. The forms
+    do not change: only the version of each decision advances (v+1,
+    `auteur="human"`), the fingerprint of the chapters mentioning a ratified
+    entity forks (invariant 6). Confirmation calls the `apply`
+    below.
     """
     del auth
     bible, index, translator_cfg, prompt_version = await bible_inputs(
@@ -906,19 +905,19 @@ async def apply_proposals(
     auth: EditorUser,
     session: DbSession,
 ) -> ProposalsApplyOut:
-    """Ratifie les propositions namer courantes : v+1 `auteur="human"` (N6).
+    """Ratify the current namer proposals: v+1 `auteur="human"` (N6).
 
-    Même chemin que l'édition manuelle (`bible/edit.py`) : le verrou optimiste
-    par entité est **ancré sur l'aperçu** — le client renvoie les versions
-    prévisualisées (`expected_versions`), une proposition apparue ou changée
-    depuis est écartée, le reste du lot est ratifié. Une décision ratifiée
-    n'est jamais re-tranchée (D-N8).
+    Same path as manual editing (`bible/edit.py`): the optimistic lock
+    per entity is **anchored on the preview** - the client returns the previewed
+    versions (`expected_versions`), a proposal that appeared or changed
+    since is discarded, the rest of the batch is ratified. A ratified decision
+    is never re-decided (D-N8).
 
-    Refusé (409) tant qu'un job qui écrit des décisions namer est actif
-    (pré-passe, re-nommage ou pipeline — le pipeline enchaîne la pré-passe) :
-    les propositions bougent pendant le run et la revue ciblée peut ne pas
-    encore les avoir relues — rien ne doit être gelé `human` à l'insu du
-    relecteur.
+    Refused (409) while a job that writes namer decisions is active
+    (pre-pass, rename or pipeline - the pipeline chains the pre-pass):
+    the proposals move during the run and the targeted review may not
+    have re-read them yet - nothing must be frozen `human` without the
+    reviewer's knowledge.
     """
     manager = request.app.state.orchestrator
     writers = [
@@ -1067,7 +1066,7 @@ async def propose_synonyms(
             prompt_version=prompt_version,
             bible_version=bible.version,
         )
-    except Exception as exc:  # noqa: BLE001 — toute erreur LLM est visible, jamais muette
+    except Exception as exc:  # noqa: BLE001 - any LLM error is visible, never silent
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"assistant synonymes indisponible : {exc}",
@@ -1102,16 +1101,16 @@ async def review_term(
     session: DbSession,
     payload: TermReviewRequest | None = None,
 ) -> TermReviewOut:
-    """Aperçu **rapport seul** du relecteur sur une décision modifiée (D-N8).
+    """**Report-only** preview of the reviewer on a modified decision (D-N8).
 
-    Même relecteur (`reviewer`, repli `judge`) et même routage par risque que la
-    pré-passe ; le conseil peut trancher, mais **aucune décision n'est écrite** :
-    une édition humaine n'est pas re-décidée par la machine. La décision
-    courante sert de base, les champs fournis la remplacent. La table complète
-    des formes cibles de la bible entre dans la détection de collision.
+    Same reviewer (`reviewer`, fallback `judge`) and same risk-based routing as the
+    pre-pass; the council may decide, but **no decision is written**:
+    a human edit is not re-decided by the machine. The current decision
+    serves as the base, the provided fields replace it. The full table
+    of bible target forms enters collision detection.
 
-    Erreurs : 404 (entité/œuvre inconnue), 400 (aucune décision courante),
-    409 (rôle de relecture non configuré), 502 (échec LLM).
+    Errors: 404 (unknown entity/work), 400 (no current decision),
+    409 (reviewer role not configured), 502 (LLM failure).
     """
     settings = _settings_of(request)
     bible, prompt_version = await bible_for_proposals(session, work_id, settings)
@@ -1139,14 +1138,14 @@ async def review_term(
         if overrides.justification is not None
         else (current.justification or "")
     )
-    # Une forme/stratégie remplacée par l'éditeur invalide la confiance déclarée
-    # par le namer sur l'ancienne décision : ne pas router l'aperçu sur une
-    # confiance qui ne porte plus sur la décision soumise (D-N8).
+    # A form/strategy replaced by the editor invalidates the confidence declared
+    # by the namer on the old decision: do not route the preview on a
+    # confidence that no longer applies to the submitted decision (D-N8).
     overridden = overrides.target_form is not None or overrides.strategie is not None
     confidence = None if overridden else current.confidence
-    # Une décision mécanique courante non modifiée retrouve son candidat
-    # mécanique (le relecteur pré-passe l'a reçu) ; une édition humaine/namer
-    # n'en a pas.
+    # An unmodified current mechanical decision finds its mechanical candidate
+    # again (the pre-pass reviewer received it); a human/namer edit
+    # does not have one.
     mechanical_form: str | None = None
     if not overridden and current.auteur == "nomenclature":
         entity = next((e for e in bible.entities if e.id == entity_id), None)
@@ -1155,7 +1154,7 @@ async def review_term(
                 mechanical_form = nomenclature_mod.decide(
                     _resolved_for_review(bible, entity), work_row.source_language
                 ).mechanical_form
-            except Exception:  # noqa: BLE001 — candidat indicatif, jamais bloquant
+            except Exception:  # noqa: BLE001 - indicative candidate, never blocking
                 mechanical_form = None
     try:
         decision, table = _review_table(
@@ -1195,7 +1194,7 @@ async def review_term(
         ) from exc
     except JobCanceled:
         raise
-    except Exception as exc:  # noqa: BLE001 — toute erreur LLM est visible, jamais muette
+    except Exception as exc:  # noqa: BLE001 - any LLM error is visible, never silent
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"relecture indisponible : {exc}",
@@ -1240,13 +1239,13 @@ async def propose_synonyms_multi(
     auth: EditorUser,
     session: DbSession,
 ) -> SynonymsMultiOut:
-    """Propositions de variantes par **chaque** modèle actif sélectionné.
+    """Variant proposals by **each** selected active model.
 
-    Le prompt et le schéma sont ceux de l'assistant `analyst` ; seul le modèle
-    (et son backend) change, en mémoire, par appel. Les propositions restent
-    éphémères (aucune décision de bible). Un échec isolé (budget, schéma,
-    troncature, transport) est rapporté pour son modèle, les autres résultats
-    sont rendus ; l'erreur HTTP n'arrive que si **tous** les modèles échouent.
+    The prompt and schema are those of the `analyst` assistant; only the model
+    (and its backend) changes, in memory, per call. The proposals stay
+    ephemeral (no bible decision). An isolated failure (budget, schema,
+    truncation, transport) is reported for its model, the other results
+    are returned; the HTTP error only occurs if **all** models fail.
     """
     settings = _settings_of(request)
     bible, prompt_version = await bible_for_proposals(session, work_id, settings)
@@ -1269,8 +1268,8 @@ async def propose_synonyms_multi(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"role analyst non configure : {exc}",
         ) from exc
-    # Valeurs figées avant la frontière de transaction : aucune écriture du
-    # endpoint ne reste ouverte pendant les appels LLM concurrents.
+    # Values frozen before the transaction boundary: no write of the
+    # endpoint stays open during the concurrent LLM calls.
     canonical_form = entity.canonical_form
     entity_type = entity.type
     target_form = decision.target_form if decision else canonical_form
@@ -1299,16 +1298,16 @@ async def propose_synonyms_multi(
             prompt_version=prompt_version,
             bible_version=bible_version,
             concurrency=settings.llm_phase_concurrency,
-            # Run propre à la requête : le budget est un plafond **par run**, donc un
-            # run stable par œuvre ferait s'accumuler tous les clics passés jusqu'à
-            # bloquer l'assistant. Les modèles d'un même clic partagent ce run (le
-            # plafond couvre l'ensemble des appels de l'action).
+            # Run specific to the request: the budget is a cap **per run**, so a
+            # stable run per work would accumulate all past clicks until
+            # blocking the assistant. The models of the same click share this run (the
+            # cap covers all the calls of the action).
             run_id=f"synonyms-multi-{work_id}-{uuid.uuid4().hex[:8]}",
             session_factory=request.app.state.session_factory,
         )
     except JobCanceled:
         raise
-    except Exception as exc:  # noqa: BLE001 — erreur hors isolation (prompt, fan-out)
+    except Exception as exc:  # noqa: BLE001 - error outside isolation (prompt, fan-out)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"assistant synonymes indisponible : {exc}",
@@ -1368,7 +1367,7 @@ async def propose_synonyms_multi(
     )
 
 
-# --------------------------------------------------------------- W6 : familles
+# --------------------------------------------------------------- W6: families
 
 
 def _edit_http_error(exc: Exception) -> HTTPException:
@@ -1438,7 +1437,7 @@ async def add_bible_alias(
 
 
 def _edit_fields(payload: Any) -> dict[str, Any]:
-    """Champs explicitement fournis par l'édition (les absents gardent l'actuel)."""
+    """Fields explicitly provided by the edit (absent ones keep the current value)."""
     fields: dict[str, Any] = payload.model_dump(exclude_unset=True)
     for key in ("expected_version", "invalidate", "reason"):
         fields.pop(key, None)

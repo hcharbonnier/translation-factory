@@ -1,9 +1,9 @@
-"""Historique d'audit : index composite `(work_id, round, id)`.
+"""Audit history: composite index `(work_id, round, id)`.
 
-La vue d'audit lit les rondes persistées par œuvre, triées `round DESC, id`
-(`GET /works/{id}/audit/history`), et la webui la sonde pendant un job. Sans
-index couvrant le filtre et le tri, Postgres trie tout l'historique de l'œuvre
-à chaque requête.
+The audit view reads the rounds persisted per work, sorted `round DESC, id`
+(`GET /works/{id}/audit/history`), and the webui polls it during a job. Without
+an index covering the filter and the sort, Postgres sorts the whole history of the work
+on each request.
 
 Revision ID: 0029
 Revises: 0028

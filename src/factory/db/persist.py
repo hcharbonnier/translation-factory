@@ -1,4 +1,4 @@
-"""Persistance de l'IR en base (idempotente par ID stable)."""
+"""Persistence of the IR in the database (idempotent by stable ID)."""
 
 from __future__ import annotations
 
@@ -54,20 +54,20 @@ from factory.models.relations import RelationKind, WorkRelation
 
 
 def is_human_model(model: str | None) -> bool:
-    """Retouche humaine : modèle ``human``/``human|<modèle>`` (racine avant ``|``).
+    """Human edit: model ``human``/``human|<model>`` (root before ``|``).
 
-    Convention unique partagée par la persistance, la relecture web, la fusion
-    V-16 et l'export JSONL — une seule parse de la marque, jamais recopiée.
+    Single convention shared by persistence, web review, the V-16 merge
+    and the JSONL export - a single parse of the mark, never copied.
     """
     return (model or "").split("|", 1)[0] == "human"
 
 
 async def work_exists(session: AsyncSession, work_id: str) -> bool:
-    """Existence d'une œuvre — garde-fou léger, sans reconstruction de l'IR.
+    """Existence of a work - lightweight guard, without rebuilding the IR.
 
-    Pour les étapes qui n'ont besoin de l'IR que conditionnellement (audit
-    fermé G-1) : le contrôle `œuvre introuvable` ne doit pas payer le
-    chargement complet du roman.
+    For the steps that need the IR only conditionally (closed audit
+    G-1): the `work not found` check must not pay for the
+    full loading of the novel.
     """
     return (await session.get(WorkRow, work_id)) is not None
 
@@ -78,10 +78,10 @@ async def load_work(
     *,
     chapter_indices: set[int] | None = None,
 ) -> WorkIR | None:
-    """Reconstruit l'IR d'une œuvre depuis la base (arcs, chapitres, segments).
+    """Rebuild the IR of a work from the database (arcs, chapters, segments).
 
-    `chapter_indices` restreint le chargement aux chapitres demandés (segments
-    inclus) : l'invalidation ne paie pas le roman entier en mémoire (R7).
+    `chapter_indices` restricts loading to the requested chapters (segments
+    included): invalidation does not pay for the whole novel in memory (R7).
     """
     work_row = await session.get(WorkRow, work_id)
     if work_row is None:
@@ -159,10 +159,10 @@ async def load_work(
 
 
 def _parse_evidence(raw: str | None, from_chapter: int | None) -> list[RelationEvidence]:
-    """Preuves d'une relation : JSON `[{"c": chapitre, "q": citation"}]`.
+    """Evidence of a relation: JSON `[{"c": chapter, "q": quote"}]`.
 
-    Repli legacy : une chaîne non-JSON (ancien format « citation; citation »)
-    devient une entrée unique datée du `from_chapter` de la relation.
+    Legacy fallback: a non-JSON string (old format "quote; quote")
+    becomes a single entry dated from the relation's `from_chapter`.
     """
     if not raw:
         return []
@@ -191,11 +191,11 @@ async def save_work_metadata(
     model: str,
     prompt_version: str,
 ) -> None:
-    """Enregistre la forme cible du titre et de l'auteur (E-4, append-only).
+    """Record the target form of the title and the author (E-4, append-only).
 
-    Chaque champ est une paire `(source, cible)` ; la dernière ligne par champ
-    fait foi (`latest_work_metadata`). La provenance (modèle, version de prompt)
-    est portée par la ligne (invariant 9).
+    Each field is a `(source, target)` pair; the last row per field
+    prevails (`latest_work_metadata`). Provenance (model, prompt version)
+    is carried by the row (invariant 9).
     """
     for field, (source_text, target_text) in (("title", title), ("author", author)):
         session.add(
@@ -211,7 +211,7 @@ async def save_work_metadata(
 
 
 async def latest_work_metadata(session: AsyncSession, work_id: str) -> dict[str, WorkMetadataRow]:
-    """Dernière ligne `work_metadata` par champ (`title`/`author`) ; `{}` si absente."""
+    """Last `work_metadata` row per field (`title`/`author`); `{}` if absent."""
     rows = (
         (
             await session.execute(
@@ -229,21 +229,21 @@ async def latest_work_metadata(session: AsyncSession, work_id: str) -> dict[str,
     return out
 
 
-#: Lignes finales d'une traduction (invariant 9 : une seule ligne courante).
+#: Final rows of a translation (invariant 9: a single current row).
 FINAL_STATUSES = ("accepted", "flagged")
-#: Lignes ouvertes : finales **et** proposition en attente. Ensemble unique
-#: partagé par tous les call sites de remplacement (invariant 9).
+#: Open rows: final **and** pending proposal. Single set
+#: shared by all replacement call sites (invariant 9).
 OPEN_STATUSES = (*FINAL_STATUSES, "draft")
 
 
 def _latest_term_rows(
     decision_rows: Iterable[TermDecisionRow], alias_rows: Iterable[AliasRow]
 ) -> tuple[dict[str, TermDecisionRow], dict[tuple[str, str], AliasRow]]:
-    """Dernière décision par entité, dernier alias par (entité, forme).
+    """Last decision per entity, last alias per (entity, form).
 
-    Règle unique partagée par `load_bible` et `load_bible_terms` (aucune dérive
-    possible entre les deux chargements) : append-only, la plus haute version
-    gagne ; égalité de version → ligne `human`, puis la plus récente.
+    Single rule shared by `load_bible` and `load_bible_terms` (no possible
+    drift between the two loadings): append-only, the highest version
+    wins; equal version -> `human` row, then the most recent.
     """
     latest_decision: dict[str, TermDecisionRow] = {}
     for d in decision_rows:
@@ -269,12 +269,12 @@ def _bible_version(
     fact_versions: Iterable[int],
     alias_versions: Iterable[int] = (),
 ) -> int:
-    """Version de bible : décisions, style, faits **et alias** courants.
+    """Bible version: decisions, style, facts **and aliases** current.
 
-    Les alias sont rendus dans le prompt : les ignorer laisserait une traduction
-    périmée après leur édition (invariant 6). Les marqueurs de personne (C-2) ne
-    sont pas encore rendus : leur ref de `context_hash` arrive avec le rendu de
-    genre (J6, `entity_refs` gagne `gv`) — rien à invalider avant.
+    Aliases are rendered in the prompt: ignoring them would leave a stale
+    translation after their edit (invariant 6). Person markers (C-2) are
+    not yet rendered: their `context_hash` ref arrives with the gender
+    rendering (J6, `entity_refs` gains `gv`) - nothing to invalidate before.
     """
     version = max((d.version for d in latest_decision.values()), default=0)
     if style_version is not None:
@@ -284,16 +284,16 @@ def _bible_version(
 
 
 async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
-    """Reconstruit la vue agrégée de la bible depuis la base.
+    """Rebuild the aggregated view of the bible from the database.
 
-    Une seule décision par entité (la dernière version), le guide de style dernier,
-    tous les résumés, faits et règles d'appel. Retourne `None` si l'œuvre est absente.
+    A single decision per entity (the last version), the last style guide,
+    all summaries, facts and address rules. Return `None` if the work is absent.
     """
     work_row = await session.get(WorkRow, work_id)
     if work_row is None:
         return None
 
-    # Risques de segment : indépendants des entités (chargés même sans entité).
+    # Segment risks: independent of entities (loaded even without an entity).
     risk_rows = (
         (
             await session.execute(
@@ -318,9 +318,9 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         for r in risk_rows
     ]
 
-    # Série littéraire : résumé de l'œuvre de référence **lu à travers** (jamais
-    # copié) — `sequel` en priorité, puis `same_universe` ; une préquelle n'hérite
-    # d'aucun résumé (anachronique, profil D3).
+    # Literary series: summary of the reference work **read through** (never
+    # copied) - `sequel` first, then `same_universe`; a prequel inherits
+    # no summary (anachronistic, profile D3).
     prior_summary: Summary | None = None
     prior_kind: RelationKind | None = None
     work_rel_rows = sorted(
@@ -456,13 +456,13 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
 
     latest_decision, latest_alias = _latest_term_rows(decision_rows, alias_rows)
 
-    # Faits courants : les lignes remplacées par une édition (`supersedes_id`)
-    # ou par un fold de la pré-passe (`supersedes_ids`, D-5) sortent de la vue
-    # (l'historique reste en base, append-only). Définition partagée avec le
-    # fold pré-passe (`factory.db.orm.current_fact_rows`, D-5).
+    # Current facts: rows replaced by an edit (`supersedes_id`)
+    # or by a pre-pass fold (`supersedes_ids`, D-5) leave the view
+    # (history stays in the database, append-only). Definition shared with the
+    # pre-pass fold (`factory.db.orm.current_fact_rows`, D-5).
     current_facts = current_fact_rows(fact_rows)
 
-    # Dernier résumé par (scope, ref_id).
+    # Last summary per (scope, ref_id).
     latest_summary: dict[tuple[str, str], SummaryRow] = {}
     for s in summary_rows:
         key = (s.scope, s.ref_id)
@@ -620,11 +620,11 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
 
 
 async def load_bible_terms(session: AsyncSession, work_id: str) -> Bible | None:
-    """Bible allégée : entités, alias et dernières décisions de terminologie.
+    """Lightweight bible: entities, aliases and last terminology decisions.
 
-    Suffisante au matching d'expressions (`web.routers.review`) — qui n'a pas
-    besoin des résumés, faits et règles d'appel que charge `load_bible`. Retourne
-    `None` si l'œuvre est absente.
+    Sufficient for expression matching (`web.routers.review`) - which does not
+    need the summaries, facts and address rules that `load_bible` loads. Return
+    `None` if the work is absent.
     """
     work_row = await session.get(WorkRow, work_id)
     if work_row is None:
@@ -646,8 +646,8 @@ async def load_bible_terms(session: AsyncSession, work_id: str) -> Bible | None:
 
     latest_decision, latest_alias = _latest_term_rows(decision_rows, alias_rows)
 
-    # Même notion de version que `load_bible` : le guide de style et les faits
-    # participent (agrégats seuls, sans charger les lignes).
+    # Same notion of version as `load_bible`: the style guide and the facts
+    # participate (aggregates only, without loading the rows).
     style_version = (
         (
             await session.execute(
@@ -730,11 +730,11 @@ async def load_bible_terms(session: AsyncSession, work_id: str) -> Bible | None:
 
 
 async def next_attempt(session: AsyncSession, segment_ids: list[str]) -> int:
-    """Prochaine tentative d'un ensemble de segments : `max(attempt) + 1`.
+    """Next attempt of a set of segments: `max(attempt) + 1`.
 
-    Règle unique partagée par l'édition humaine et la re-traduction, calculée
-    sur **toutes** les lignes (brouillons compris) : deux numéros de version ne
-    peuvent jamais coexister pour un même segment.
+    Single rule shared by human editing and re-translation, computed
+    over **all** the rows (drafts included): two version numbers can
+    never coexist for the same segment.
     """
     if not segment_ids:
         return 1
@@ -749,21 +749,21 @@ async def next_attempt(session: AsyncSession, segment_ids: list[str]) -> int:
 async def delete_qa_for_translations(
     session: AsyncSession, translation_ids: Iterable[int]
 ) -> int:
-    """Supprime les `qa_results` rattachés aux traductions remplacées.
+    """Delete the `qa_results` attached to replaced translations.
 
-    Règle unique de cycle de vie : un verdict ne survit jamais à la ligne qu'il
-    décrivait. Les appelants suppriment les QA **avant** de republier une ligne
-    finale (ou juste après l'avoir supplantée), de sorte que seuls les verdicts
-    de la traduction finale courante restent visibles et agrégés. Les lignes
-    conservées pour la provenance (tentative de seconde chance écartée) gardent
-    leurs QA, exclues des lectures par `qa_rows_for_translation`.
+    Single lifecycle rule: a verdict never outlives the row it
+    described. Callers delete the QA **before** republishing a final row
+    (or just after superseding it), so that only the verdicts
+    of the current final translation stay visible and aggregated. Rows
+    kept for provenance (discarded second-chance attempt) keep
+    their QA, excluded from reads by `qa_rows_for_translation`.
     """
     ids = sorted({int(translation_id) for translation_id in translation_ids})
     if not ids:
         return 0
     deleted = 0
-    # SQLite limite le nombre de variables d'une requete : borner les lots
-    # garde la purge utilisable sur les invalidations de chapitre massives.
+    # SQLite limits the number of variables in a query: bounding the batches
+    # keeps the purge usable on massive chapter invalidations.
     for start in range(0, len(ids), 500):
         batch = ids[start : start + 500]
         result = cast(
@@ -779,19 +779,19 @@ async def delete_qa_for_translations(
 async def supersede_open_translations_for_segments(
     session: AsyncSession, segment_ids: Iterable[str]
 ) -> int:
-    """Supplante les lignes ouvertes d'un ensemble de segments et purge leur QA.
+    """Supersede the open rows of a set of segments and purge their QA.
 
-    Une seule ligne courante par segment (invariant 9) : les lignes remplacées
-    restent consultables avec `status="superseded"` (provenance intacte) mais
-    ne portent plus de verdict — celui-ci décrivait un texte qui n'est plus
-    courant. Retourne le nombre de lignes supplantées.
+    A single current row per segment (invariant 9): the replaced rows
+    stay consultable with `status="superseded"` (provenance intact) but
+    no longer carry a verdict - it described a text that is no longer
+    current. Return the number of superseded rows.
     """
     ids = sorted({str(segment_id) for segment_id in segment_ids})
     if not ids:
         return 0
     total = 0
-    # Borner la clause `IN` (limite de variables SQLite sur les chapitres
-    # entiers) ; la purge QA borne elle-meme ses lots.
+    # Bound the `IN` clause (SQLite variable limit on whole
+    # chapters); the QA purge bounds its own batches.
     for start in range(0, len(ids), 500):
         batch = ids[start : start + 500]
         row_ids = (
@@ -822,11 +822,11 @@ async def supersede_open_translations_for_segments(
 
 
 async def supersede_open_translations(session: AsyncSession, segment_id: str) -> int:
-    """Supplante chaque ligne ouverte d'un segment (finales **et** brouillons).
+    """Supersede each open row of a segment (final **and** draft).
 
-    Une seule ligne courante par segment (invariant 9) : les lignes remplacées
-    restent consultables avec `status="superseded"` (provenance intacte) et
-    perdent leurs `qa_results` (règle unique de cycle de vie).
+    A single current row per segment (invariant 9): the replaced rows
+    stay consultable with `status="superseded"` (provenance intact) and
+    lose their `qa_results` (single lifecycle rule).
     """
     return await supersede_open_translations_for_segments(session, (segment_id,))
 
@@ -834,18 +834,18 @@ async def supersede_open_translations(session: AsyncSession, segment_id: str) ->
 async def qa_rows_for_translation(
     session: AsyncSession, row: TranslationRow
 ) -> list[QaResultRow]:
-    """QA propre ou QA de la **dernière publication** de la fenêtre (BF-10).
+    """Own QA or QA of the **last publication** of the window (BF-10).
 
-    Convention de `_persist_qa` : une paire QA par fenêtre, ancrée sur la
-    première ligne publiée. Les brouillons et lignes humaines gardent leurs
-    propres résultats ; pour une ligne machine, l'ancre retenue est celle de la
-    plus haute tentative portant une QA dans le chapitre et le `context_hash` :
-    après une re-traduction ciblée **sous le même contexte**, tous les segments
-    voient le nouveau verdict, pas celui de l'ancienne ancre restée ouverte. Si
-    le contexte a changé (constat w007), les lignes sœurs restées sur l'ancien
-    hash ne rejouent pas un verdict périmé : aucune ancre courante ne leur
-    correspond, elles ne renvoient rien. Le couple `(attempt, id)` départage les
-    publications. Partagée par la relecture web et la fusion V-16
+    `_persist_qa` convention: one QA pair per window, anchored on the
+    first published row. Drafts and human rows keep their
+    own results; for a machine row, the retained anchor is that of the
+    highest attempt carrying a QA in the chapter and the `context_hash`:
+    after a targeted re-translation **under the same context**, all segments
+    see the new verdict, not that of the old anchor left open. If
+    the context changed (finding w007), the sibling rows left on the old
+    hash do not replay a stale verdict: no current anchor corresponds
+    to them, they return nothing. The pair `(attempt, id)` breaks ties between
+    publications. Shared by web review and the V-16 merge
     (`evaluation/annotation.py`).
     """
     if row.status == "draft" or is_human_model(row.model):
@@ -859,11 +859,11 @@ async def qa_rows_for_translation(
             .all()
         )
     if row.status not in FINAL_STATUSES:
-        # `stale` / `superseded` / `rejected` : le texte n'est plus courant,
-        # son verdict ne doit jamais être présenté comme actuel (constat w007).
+        # `stale` / `superseded` / `rejected`: the text is no longer current,
+        # its verdict must never be presented as current (finding w007).
         return []
-    # Le chapitre est résolu par sous-requête scalaire : une seule requête par
-    # ligne (pas de chargement préalable du segment — N+1 de la fusion V-16).
+    # The chapter is resolved by a scalar subquery: a single query per
+    # row (no prior loading of the segment - N+1 of the V-16 merge).
     chapter_of_row = (
         select(SegmentRow.chapter_id)
         .where(SegmentRow.id == row.segment_id)
@@ -903,12 +903,12 @@ async def qa_rows_for_translation(
 
 
 async def revoke_unevaluated_drafts(session: AsyncSession) -> int:
-    """Révoque les propositions orphelines : brouillons sans verdict du juge.
+    """Revoke the orphan proposals: drafts without a judge verdict.
 
-    Un redémarrage interrompt les évaluations en vol (tâches de fond) ; ces
-    brouillons ne sont plus promouvables (verdict exigé) — on les replie en
-    `superseded`, comme une panne d'évaluation (jamais de proposition orpheline
-    promouvable). Retourne le nombre de lignes révoquées.
+    A restart interrupts in-flight evaluations (background tasks); these
+    drafts are no longer promotable (verdict required) - they are folded to
+    `superseded`, like an evaluation failure (never a promotable orphan
+    proposal). Return the number of revoked rows.
     """
     judged = select(QaResultRow.translation_id).where(
         QaResultRow.kind == "judge", QaResultRow.translation_id.is_not(None)
@@ -931,9 +931,9 @@ async def revoke_unevaluated_drafts(session: AsyncSession) -> int:
         .where(TranslationRow.status == "draft", TranslationRow.id.notin_(judged))
         .values(status="superseded")
     )
-    # Un brouillon révoqué est une proposition remplacée : sa QA ne doit pas
-    # rester agrégée (règle unique de cycle de vie). On relit le statut effectif
-    # par lots : un brouillon promu concurremment reste final et garde sa QA.
+    # A revoked draft is a replaced proposal: its QA must not
+    # stay aggregated (single lifecycle rule). The effective status is re-read
+    # in batches: a concurrently promoted draft stays final and keeps its QA.
     revoked: list[int] = []
     for start in range(0, len(ids), 500):
         batch = ids[start : start + 500]
@@ -954,7 +954,7 @@ async def revoke_unevaluated_drafts(session: AsyncSession) -> int:
 
 
 def _add_chapter(session: AsyncSession, work: WorkIR, chapter: Chapter) -> None:
-    """Ajoute un chapitre et ses dependances (notes, segments) a la session."""
+    """Add a chapter and its dependencies (notes, segments) to the session."""
     chapter_id = f"{work.id}.c{chapter.index:04d}"
     arc_id = _arc_id_for(work, chapter.index)
     session.add(
@@ -994,30 +994,30 @@ def _add_chapter(session: AsyncSession, work: WorkIR, chapter: Chapter) -> None:
 
 
 async def save_work(session: AsyncSession, work: WorkIR) -> None:
-    """Insere ou remplace l'oeuvre et sa hierarchie (arcs, chapitres, segments).
+    """Insert or replace the work and its hierarchy (arcs, chapters, segments).
 
-    La ligne `works` est mise a jour **en place** (jamais supprimee) : `jobs`,
-    entites et bible la referencent (FK stricte sur PG, provenance invariant 9).
-    Les dependances des segments (QA, traductions, termes, risques, signalements
-    d'audit) sont purgees avant recreation - sur **tous** les chapitres existants
-    de l'oeuvre, pas seulement ceux de la nouvelle IR (un fichier tronque ne doit
-    pas laisser d'orphelins). La bible est conservee.
+    The `works` row is updated **in place** (never deleted): `jobs`,
+    entities and bible reference it (strict FK on PG, provenance invariant 9).
+    The segment dependencies (QA, translations, terms, risks, audit
+    findings) are purged before recreation - on **all** the existing chapters
+    of the work, not only those of the new IR (a truncated file must not
+    leave orphans). The bible is kept.
 
-    **Frontiere de commit (SQLite, un seul ecrivain).** La purge, la fiche
-    `works` et les arcs sont commites d'abord ; chaque chapitre (avec ses notes
-    et segments) est ensuite commite dans sa propre transaction courte. Le
-    `source_sha256` n'est ecrit qu'au commit final : une ingestion interrompue
-    laisse le hash a `NULL` et seulement les chapitres deja commites - elle ne
-    peut donc pas se faire passer pour une oeuvre complete. La re-ingestion est
-    idempotente (la purge retire l'etat partiel). La session de l'appelant est
-    commitee par cette fonction : elle doit etre dediee a l'ingestion (aucune
-    ecriture sans rapport en attente).
+    **Commit boundary (SQLite, single writer).** The purge, the `works`
+    row and the arcs are committed first; each chapter (with its notes
+    and segments) is then committed in its own short transaction. The
+    `source_sha256` is written only at the final commit: an interrupted ingestion
+    leaves the hash at `NULL` and only the already committed chapters - it
+    therefore cannot pass itself off as a complete work. Re-ingestion is
+    idempotent (the purge removes the partial state). The caller's session is
+    committed by this function: it must be dedicated to ingestion (no
+    unrelated write pending).
     """
     existing = await session.get(WorkRow, work.id)
     if existing is not None:
-        # Dependances des segments d'abord (FK stricte sur PG) : QA, risques,
-        # termes de segment, traductions et signalements d'audit — sinon la
-        # re-ingestion casse sur `qa_results` puis `segment_risks`.
+        # Segment dependencies first (strict FK on PG): QA, risks,
+        # segment terms, translations and audit findings - otherwise
+        # re-ingestion breaks on `qa_results` then `segment_risks`.
         chapter_ids = select(ChapterRow.id).where(ChapterRow.work_id == work.id)
         segment_ids = select(SegmentRow.id).where(SegmentRow.chapter_id.in_(chapter_ids))
         translation_ids = select(TranslationRow.id).where(
@@ -1042,7 +1042,7 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
         existing.source_language = work.source_language
         existing.target_language = work.target_language
         existing.source_file = work.source_file
-        # Marqueur d'incompletude : pose au debut, remplace au commit final.
+        # Incompleteness marker: set at the start, replaced at the final commit.
         existing.source_sha256 = None
         work_row = existing
     else:
@@ -1075,23 +1075,23 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
             _add_chapter(session, work, chapter)
             await session.commit()
     except Exception:
-        # Le lot courant est annule ; les chapitres deja commites restent.
+        # The current batch is rolled back; the already committed chapters remain.
         await session.rollback()
         raise
 
-    # Commit final : marque l'ingestion complete (hash source + date).
+    # Final commit: marks the ingestion complete (source hash + date).
     await session.execute(
         update(WorkRow)
         .where(WorkRow.id == work.id)
         .values(source_sha256=work.source_sha256, ingested_at=utcnow())
     )
     await session.commit()
-    # Le hash final a ete ecrit en SQL : rafraichit l'objet eventuellement en
-    # cache pour que la meme session ne relise pas l'ancien etat.
+    # The final hash was written in SQL: refresh the possibly cached
+    # object so that the same session does not re-read the old state.
     await session.refresh(work_row)
 
 
-# --- Relations entre œuvres (série littéraire) ---------------------------------
+# --- Relations between works (literary series) ---------------------------------
 
 
 def _relation_row_to_model(r: WorkRelationRow) -> WorkRelation:
@@ -1104,7 +1104,7 @@ def _relation_row_to_model(r: WorkRelationRow) -> WorkRelation:
 
 
 async def list_work_relations(session: AsyncSession, work_id: str) -> list[WorkRelation]:
-    """Relations déclarées **par** `work_id` (sens direct), triées par nature puis cible."""
+    """Relations declared **by** `work_id` (direct direction), sorted by kind then target."""
     rows = (
         (
             await session.execute(
@@ -1137,10 +1137,10 @@ async def get_work_relation(
 async def add_work_relation(
     session: AsyncSession, work_id: str, related_work_id: str, kind: RelationKind
 ) -> WorkRelation:
-    """Ajoute la relation si elle n'existe pas déjà (idempotent) ; `flush` seulement.
+    """Add the relation if it does not already exist (idempotent); `flush` only.
 
-    Pas de commit ici : l'ajout doit être atomique avec l'invalidation des
-    chapitres périmés qui suit (invariant 6) — c'est l'appelant qui commit.
+    No commit here: the addition must be atomic with the invalidation of the
+    stale chapters that follows (invariant 6) - the caller commits.
     """
     existing = await get_work_relation(session, work_id, related_work_id, kind)
     if existing is not None:
@@ -1156,10 +1156,10 @@ async def add_work_relation(
 async def remove_work_relation(
     session: AsyncSession, work_id: str, related_work_id: str, kind: RelationKind
 ) -> bool:
-    """Supprime la relation ; `True` si une ligne a effectivement disparu.
+    """Delete the relation; `True` if a row actually disappeared.
 
-    `flush` seulement : la suppression doit être atomique avec l'invalidation
-    des chapitres périmés qui suit (invariant 6) — c'est l'appelant qui commit.
+    `flush` only: the deletion must be atomic with the invalidation
+    of the stale chapters that follows (invariant 6) - the caller commits.
     """
     result = cast(
         "CursorResult[Any]",
@@ -1176,10 +1176,10 @@ async def remove_work_relation(
 
 
 async def work_dependents(session: AsyncSession, work_id: str) -> list[WorkRelation]:
-    """Relations d'**autres** œuvres qui pointent vers `work_id` (enfants à charge).
+    """Relations of **other** works that point to `work_id` (dependent children).
 
-    Purger `work_id` orphelinerait ces œuvres : l'appelant doit refuser (ou
-    exiger `force`, qui coupe les liens).
+    Purging `work_id` would orphan these works: the caller must refuse (or
+    require `force`, which cuts the links).
     """
     rows = (
         (
@@ -1195,27 +1195,27 @@ async def work_dependents(session: AsyncSession, work_id: str) -> list[WorkRelat
     return [_relation_row_to_model(r) for r in rows if r.work_id != work_id]
 
 
-# Journaux conservés par `purge_work` : append-only, hors périmètre de l'œuvre.
+# Logs kept by `purge_work`: append-only, outside the scope of the work.
 PURGE_KEPT_TABLES = ("audit_log", "llm_calls", "runs")
 
 
 async def purge_work(session: AsyncSession, work_id: str) -> dict[str, int]:
-    """Supprime définitivement une œuvre et toute sa hiérarchie (nettoyage complet).
+    """Permanently delete a work and its whole hierarchy (complete cleanup).
 
-    Réservé aux œuvres **archivées** — l'appelant vérifie l'état, refuse un job
-    actif et trace la purge. Suppression ordonnée (FK stricte, enfants d'abord) :
-    relations inter-œuvres (`work_relations`, les deux sens — l'appelant refuse
-    une purge qui orphelinerait une œuvre fille, `work_dependents`), IR
-    (`segments`, `chapitres`, `arcs`), dépendances des segments (traductions,
-    QA, risques, termes, signalements d'audit), bible (`entities` + alias,
-    décisions, faits, relations, matrice d'adressage), résumés, style guide,
-    `jobs` (résultats de bench inclus), puis la fiche `works`. Renvoie le compte
-    supprimé par table.
+    Reserved for **archived** works - the caller checks the state, refuses an
+    active job and traces the purge. Ordered deletion (strict FK, children first):
+    inter-work relations (`work_relations`, both directions - the caller refuses
+    a purge that would orphan a child work, `work_dependents`), IR
+    (`segments`, `chapters`, `arcs`), segment dependencies (translations,
+    QA, risks, terms, audit findings), bible (`entities` + alias,
+    decisions, facts, relations, address matrix), summaries, style guide,
+    `jobs` (bench results included), then the `works` row. Return the count
+    deleted per table.
 
-    Conservés volontairement (voir `PURGE_KEPT_TABLES`) : `audit_log`
-    (append-only — la purge y est tracée avec ses volumes) et `llm_calls`/`runs`
-    (journal de coût : `budgetstate` somme `llm_calls.cost_usd`, supprimer ces
-    lignes annulerait une dépense déjà engagée).
+    Kept on purpose (see `PURGE_KEPT_TABLES`): `audit_log`
+    (append-only - the purge is traced there with its volumes) and `llm_calls`/`runs`
+    (cost log: `budgetstate` sums `llm_calls.cost_usd`, deleting these
+    rows would cancel an already committed expense).
     """
     deleted: dict[str, int] = {}
     chapter_ids = select(ChapterRow.id).where(ChapterRow.work_id == work_id)
@@ -1255,7 +1255,7 @@ async def purge_work(session: AsyncSession, work_id: str) -> dict[str, int]:
             ),
         ),
         (
-            # G-1 : signalements d'audit (FK `works` **et** `segments`).
+            # G-1: audit findings (FK `works` **and** `segments`).
             "audit_findings",
             delete(AuditFindingRow).where(AuditFindingRow.work_id == work_id),
         ),
@@ -1307,15 +1307,15 @@ async def delete_llm_calls(
     *,
     batch_size: int = LLM_CALL_DELETE_BATCH,
 ) -> int:
-    """Supprime des `llm_calls` par lots commites (SQLite : un seul ecrivain).
+    """Delete `llm_calls` in committed batches (SQLite: a single writer).
 
-    Le lot est borne a l'`id` maximal visible au debut de l'appel : les appels
-    inseres concurremment ensuite (id superieur) ne sont pas poursuivis et
-    restent visibles pour la lecture de budget qui suit. Chaque lot est commite
-    dans sa propre transaction courte, ce qui relache le verrou d'ecriture entre
-    deux lots. Une panne laisse un prefixe supprime ; un nouvel appel termine la
-    purge (idempotent). La session de l'appelant est commitee : elle doit etre
-    dediee a cette purge. Retourne le nombre de lignes supprimees.
+    The batch is bounded by the maximum `id` visible at the start of the call:
+    the calls inserted concurrently afterwards (higher id) are not pursued and
+    stay visible for the budget read that follows. Each batch is committed
+    in its own short transaction, which releases the write lock between
+    two batches. A failure leaves a deleted prefix; a new call finishes the
+    purge (idempotent). The caller's session is committed: it must be
+    dedicated to this purge. Return the number of deleted rows.
     """
     if batch_size < 1:
         raise ValueError("batch_size doit etre >= 1")
@@ -1351,8 +1351,8 @@ async def delete_llm_calls(
         rowcount = result.rowcount
         deleted += int(rowcount) if rowcount is not None and rowcount >= 0 else len(ids)
         await session.commit()
-    # Ferme la transaction de lecture ouverte par le dernier SELECT vide (le
-    # dernier lot a deja son propre commit).
+    # Close the read transaction opened by the last empty SELECT (the
+    # last batch already has its own commit).
     await session.commit()
     return deleted
 

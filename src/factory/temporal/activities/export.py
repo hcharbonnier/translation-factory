@@ -1,10 +1,10 @@
-"""Activité Temporal M5 : export EPUB + JSONL (reconstruction déterministe, hors LLM).
+"""Temporal activity M5: EPUB + JSONL export (deterministic reconstruction, outside the LLM).
 
-Sans état et idempotente : reconstruit l'EPUB et le JSONL d'alignement depuis l'IR.
-S'appuie sur le conteneur de dépendances (base, settings) ; la CLI expose le même
-opérant (`translate-factory export`). L'activité n'est pas appelée par le
-BookWorkflow (l'export est une reconstruction post-run) ; elle est enregistrée pour
-pouvoir l'orchestrer à la demande.
+Stateless and idempotent: rebuilds the EPUB and the alignment JSONL from the IR.
+Relies on the dependency container (database, settings); the CLI exposes the same
+operation (`translate-factory export`). The activity is not called by the
+BookWorkflow (export is a post-run reconstruction); it is registered so it can be
+orchestrated on demand.
 """
 
 from __future__ import annotations
@@ -37,21 +37,21 @@ class ExportSummary:
     jsonl_path: str
     chapter_count: int
     segment_count: int
-    #: Identifiants d'artefact (chemins relatifs encodes, cf. webui) : sans eux
-    #: le pont Temporal ne peut pas exposer de lien de telechargement. La sortie
-    #: est toujours `artifacts_dir/export` (depot effectif), donc `artifact_id`
-    #: ne peut pas lever pour un chemin hors racine.
+    #: Artifact identifiers (encoded relative paths, cf. webui): without them
+    #: the Temporal bridge cannot expose a download link. The output
+    #: is always `artifacts_dir/export` (effective repository), so `artifact_id`
+    #: cannot raise for a path outside the root.
     epub_artifact: str
     jsonl_artifact: str
 
 
 @activity.defn
 async def export_activity(work_id: str) -> ExportSummary:
-    """Export (M5) : reconstruction EPUB + JSONL bilingue depuis l'IR."""
+    """Export (M5): EPUB + bilingual JSONL reconstruction from the IR."""
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
-        # Réglages effectifs (D-M23) : `artifacts_dir` vient de `app_settings`
-        # si un admin l'a déplacé — jamais le `artifacts_dir` de démarrage.
+        # Effective settings (D-M23): `artifacts_dir` comes from `app_settings`
+        # if an admin moved it -- never the startup `artifacts_dir`.
         settings = await effective_settings(session, deps.settings)
         output_dir = settings.artifacts_dir / "export"
         result = await build_epub(session, work_id, output_dir)

@@ -1,4 +1,4 @@
-"""Webui : administration des comptes (admin uniquement, §5 du plan)."""
+"""Webui: account administration (admin only, section 5 of the plan)."""
 
 from __future__ import annotations
 
@@ -24,14 +24,14 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
 
 
 async def _lock_active_admin_ids(session: AsyncSession) -> list[int]:
-    """Verrouille et renvoie les admins actifs dans l'ordre des ids.
+    """Lock and return the active admins in id order.
 
-    PostgreSQL (`FOR UPDATE`) serialise les transactions concurrentes qui
-    touchent le meme ensemble : la seconde attend le commit de la premiere puis
-    relit un ensemble a jour, ce qui empeche deux suppressions/demotions
-    concurrentes de retirer les deux derniers admins actifs. SQLite ignore
-    `FOR UPDATE`, mais les tests web y sont sequentiels ; l'invariant reste
-    garanti cote PostgreSQL, la cible de production.
+    PostgreSQL (`FOR UPDATE`) serializes the concurrent transactions that
+    touch the same set: the second waits for the commit of the first then
+    re-reads an up-to-date set, which prevents two concurrent
+    deletions/demotions from removing the last two active admins. SQLite ignores
+    `FOR UPDATE`, but the web tests there are sequential; the invariant stays
+    guaranteed on the PostgreSQL side, the production target.
     """
     rows = await session.execute(
         select(UserRow.id)
@@ -126,7 +126,7 @@ async def update_user(
         row.password_hash = hash_password(payload.password)
         row.must_change_password = bool(payload.must_change_password)
         changed["password"] = "changé"
-        # Toute session ouverte avant la réinitialisation est révoquée (D-W2).
+        # Any session opened before the reset is revoked (D-W2).
         await session.execute(delete(UserSessionRow).where(UserSessionRow.user_id == row.id))
     elif payload.must_change_password is not None and payload.must_change_password != (
         row.must_change_password

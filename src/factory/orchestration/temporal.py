@@ -1,7 +1,7 @@
-"""Pont Temporal (D-W3) : démarrage du BookWorkflow et signaux pause/reprise/arrêt.
+"""Temporal bridge (D-W3): start the BookWorkflow and pause/resume/stop signals.
 
-Interface injectable : les tests utilisent un pont factice, la production le pont
-réel (`temporalio`). Le workflow_id reste `book-{work_id}` (parité avec la CLI M3).
+Injectable interface: tests use a fake bridge, production uses the real bridge
+(`temporalio`). The workflow_id remains `book-{work_id}` (parity with the M3 CLI).
 """
 
 from __future__ import annotations
@@ -15,14 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db import persist
 
-#: Borne de la sonde Temporal : une page Web ne doit pas attendre un serveur
-#: absent plus de quelques secondes (même ordre que la sonde LLM).
+#: Temporal probe bound: a web page must not wait for an absent server
+#: more than a few seconds (same order as the LLM probe).
 TEMPORAL_PROBE_TIMEOUT_S = 3.0
 
 
 @dataclass(frozen=True)
 class TemporalReachability:
-    """Résultat d'une sonde de joignabilité Temporal (lecture seule)."""
+    """Result of a Temporal reachability probe (read-only)."""
 
     ok: bool
     latency_ms: int | None = None
@@ -30,7 +30,7 @@ class TemporalReachability:
 
 
 def _short_error(exc: BaseException) -> str:
-    """Message court et sans secret (adresse publique seulement, jamais de creds)."""
+    """Short message without secrets (public address only, never credentials)."""
     message = " ".join(str(exc).split())
     return f"{type(exc).__name__}: {message}"[:200] if message else type(exc).__name__
 
@@ -38,14 +38,14 @@ def _short_error(exc: BaseException) -> str:
 async def probe_temporal(
     address: str, *, timeout_s: float = TEMPORAL_PROBE_TIMEOUT_S
 ) -> TemporalReachability:
-    """Sonde réelle d'un serveur Temporal : RPC de santé borné, client non retenu.
+    """Real probe of a Temporal server: bounded health RPC, client not retained.
 
-    `Client.connect` seul ne prouve rien (la connexion gRPC est paresseuse) :
-    la sonde ouvre un client `lazy`, émet le RPC de santé du `WorkflowService`
-    avec un timeout, puis relâche sa référence. `temporalio` 1.34 n'expose
-    aucun `close` sur le client : supprimer la dernière référence laisse
-    SDK-core libérer la connexion. Aucune commande n'est envoyée : la sonde ne
-    démarre, ne met en pause et n'arrête rien.
+    `Client.connect` alone proves nothing (the gRPC connection is lazy):
+    the probe opens a `lazy` client, emits the `WorkflowService` health RPC
+    with a timeout, then releases its reference. `temporalio` 1.34 exposes no
+    `close` on the client: dropping the last reference lets SDK-core release
+    the connection. No command is sent: the probe starts, pauses and stops
+    nothing.
     """
     from datetime import timedelta
 
@@ -60,13 +60,13 @@ async def probe_temporal(
                 timeout=timedelta(seconds=timeout_s)
             )
         finally:
-            # Pas de `client.close()` dans temporalio 1.34 : relâcher la
-            # référence permet à SDK-core de fermer la connexion.
+            # No `client.close()` in temporalio 1.34: releasing the
+            # reference lets SDK-core close the connection.
             del client
 
     try:
         serving = await asyncio.wait_for(_connect_and_check(), timeout=timeout_s)
-    except Exception as exc:  # noqa: BLE001 - la sonde doit rapporter l'échec
+    except Exception as exc:  # noqa: BLE001 - the probe must report the failure
         latency_ms = int((time.perf_counter() - started) * 1000)
         return TemporalReachability(ok=False, latency_ms=latency_ms, detail=_short_error(exc))
     latency_ms = int((time.perf_counter() - started) * 1000)
@@ -94,11 +94,11 @@ class TemporalBridge(Protocol):
 
 
 def _chapter_scope(params: dict[str, Any], work: Any) -> set[int] | None:
-    """Périmètre de chapitres demandé (BF-02) — `None` = toute l'œuvre.
+    """Requested chapter scope (BF-02) -- `None` = the whole work.
 
-    Deux formes, comme le mode local : `only_chapters` (index explicites) ou
-    `chapters` (N premiers chapitres, ou liste d'index). Aucun paramètre accepté
-    par l'interface n'est ignoré silencieusement.
+    Two forms, like local mode: `only_chapters` (explicit indices) or
+    `chapters` (first N chapters, or a list of indices). No parameter accepted
+    by the interface is silently ignored.
     """
     only = params.get("only_chapters")
     if only:
@@ -113,12 +113,12 @@ def _chapter_scope(params: dict[str, Any], work: Any) -> set[int] | None:
 
 
 def build_arcs(work: Any, params: dict[str, Any]) -> list[Any]:
-    """Arcs du workflow, filtrés par le périmètre demandé (BF-02).
+    """Workflow arcs, filtered by the requested scope (BF-02).
 
-    `only_chapters` / `chapters` restreignent les chapitres de chaque arc (mêmes
-    options que le mode local) ; les arcs sans chapitre restant sont retirés. Un
-    périmètre sans aucune correspondance est refusé explicitement — jamais un run
-    sur toute l'œuvre par oubli de filtre.
+    `only_chapters` / `chapters` restrict the chapters of each arc (same
+    options as local mode); arcs with no remaining chapter are removed. A
+    scope with no match is explicitly refused -- never a run over the whole
+    work because a filter was forgotten.
     """
     from factory.temporal.book_workflow import ArcInfo
 
@@ -146,7 +146,7 @@ def build_arcs(work: Any, params: dict[str, Any]) -> list[Any]:
 
 
 class RealTemporalBridge:
-    """Pont réel : `Client.connect` à la première utilisation (lazy)."""
+    """Real bridge: `Client.connect` on first use (lazy)."""
 
     def __init__(
         self,
@@ -168,7 +168,7 @@ class RealTemporalBridge:
         return self._client
 
     async def probe(self) -> TemporalReachability:
-        """Sonde de joignabilité (RPC de santé réel, client éphémère)."""
+        """Reachability probe (real health RPC, ephemeral client)."""
         return await probe_temporal(self._address)
 
     async def _handle(self, workflow_id: str) -> Any:
@@ -184,9 +184,9 @@ class RealTemporalBridge:
             work = await persist.load_work(session, work_id)
         if work is None:
             raise ValueError(f"œuvre introuvable : {work_id}")
-        # Périmètre de chapitres (BF-02) : mêmes options que le mode local —
-        # `only_chapters` (index explicites) ou `chapters` (échantillon) — jamais
-        # silencieusement ignorées par le mode durable.
+        # Chapter scope (BF-02): same options as local mode --
+        # `only_chapters` (explicit indices) or `chapters` (sample) -- never
+        # silently ignored by durable mode.
         arcs = build_arcs(work, params)
         await client.start_workflow(
             BookWorkflow.run,
@@ -216,12 +216,12 @@ class RealTemporalBridge:
         await handle.signal(BookWorkflow.resume)
 
     async def stop(self, workflow_id: str) -> None:
-        """Arrêt **dur** : annulation du workflow.
+        """**Hard** stop: cancel the workflow.
 
-        L'annulation interrompt les activités en cours — donc leurs requêtes LLM
-        (abortées, aucune nouvelle lancée) — et se propage aux arcs enfants.
-        Le signal `BookWorkflow.stop` reste disponible pour un arrêt différé
-        (au prochain gate), mais il laisse tourner le lot d'arcs en cours.
+        Cancellation interrupts running activities -- hence their LLM requests
+        (aborted, no new one started) -- and propagates to child arcs.
+        The `BookWorkflow.stop` signal remains available for a deferred stop
+        (at the next gate), but it lets the current arc batch run.
         """
         handle = await self._handle(workflow_id)
         await handle.cancel()

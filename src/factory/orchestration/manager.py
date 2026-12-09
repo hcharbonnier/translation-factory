@@ -1,11 +1,11 @@
-"""Gestionnaire de jobs (D-W3) : lancement, pause, reprise, arrêt, relance.
+"""Job manager (D-W3): launch, pause, resume, stop, relaunch.
 
-- Pause coopérative (exécuteur local) : le drapeau persisté sur la ligne `jobs`
-  est consulté entre deux unités de travail — jamais en plein milieu d'une unité ;
-- Reprise : l'étape reprend à l'unité suivante non finalisée, les clés
-  d'idempotence des pipelines garantissant zéro doublon ;
-- Relance : nouvelle ligne `jobs` (append-only, invariant 9) sur la même étape ;
-- Traduction durable : signaux du BookWorkflow via `TemporalBridge`.
+- Cooperative pause (local executor): the flag persisted on the `jobs` row
+  is consulted between two work units -- never in the middle of a unit;
+- Resume: the stage resumes at the next unfinished unit, the pipelines'
+  idempotency keys guaranteeing zero duplicates;
+- Relaunch: new `jobs` row (append-only, invariant 9) on the same stage;
+- Durable translation: BookWorkflow signals via `TemporalBridge`.
 """
 
 from __future__ import annotations
@@ -48,43 +48,43 @@ STAGES = tuple(REGISTRY.keys())
 
 logger = logging.getLogger(__name__)
 
-# Dépendances entre étapes (BF-05) : fermeture symétrique des **incompatibilités**.
-# Tout ce qui n'est pas déclaré compatible est incompatible — deux exécutions
-# concurrentes sur une même œuvre sont donc refusées par défaut (doubles
-# exécutions, bible en cours de modification pendant une traduction, export d'un
-# état partiellement traduit). Depuis G-1, `audit` n'est plus une lecture seule
-# (sa boucle fermée invalide et re-traduit des segments) : il est verrouillé
-# comme les autres étapes de production. Une étape inconnue est traitée comme
-# incompatible avec tout.
+# Stage dependencies (BF-05): symmetric closure of **incompatibilities**.
+# Everything not declared compatible is incompatible -- two concurrent
+# executions on the same work are therefore refused by default (double
+# executions, bible being modified during a translation, export of a
+# partially translated state). Since G-1, `audit` is no longer read-only
+# (its closed loop invalidates and re-translates segments): it is locked
+# like the other production stages. An unknown stage is treated as
+# incompatible with everything.
 #
-# Matrice **dérivée d'un seul ensemble** : pas de copie littérale par étape —
-# une édition partielle des copies créerait un verrou asymétrique (une direction
-# acceptée, l'inverse refusé). Une future paire réellement sûre se déclare comme
-# exception littérale, **dans les deux sens** (le verrou est lu depuis l'entrée
-# de l'étape lancée seulement).
+# **Single-set derived** matrix: no literal copy per stage --
+# a partial edit of the copies would create an asymmetric lock (one direction
+# accepted, the reverse refused). A future genuinely safe pair declares itself as
+# a literal exception, **in both directions** (the lock is read from the entry
+# of the launched stage only).
 _ALL_STAGES: frozenset[str] = frozenset(STAGES)
 STAGE_CONFLICTS: dict[str, frozenset[str]] = {stage: _ALL_STAGES for stage in STAGES}
 
-# Arrêt **demandé** d'un job exécuté par un autre processus : le drapeau est
-# persisté, l'exécutant s'y soumet à son prochain point de contrôle. L'état
-# reste actif (le verrou est conservé) jusqu'à cette prise d'effet — sinon un
-# lancement suivant s'exécuterait en parallèle de l'ancien processus. Un second
-# `stop(force=True)` ferme la ligne (processus exécutant mort).
+# **Requested** stop of a job executed by another process: the flag is
+# persisted, the executor submits to it at its next checkpoint. The state
+# remains active (the lock is kept) until it takes effect -- otherwise a
+# following launch would run in parallel with the old process. A second
+# `stop(force=True)` closes the row (executing process dead).
 STOPPING_STATUS = "stopping"
 
-# Origine d'un job exécuté **hors** de ce processus (la CLI). Un job lancé par la
-# CLI vit dans le processus CLI et peut être en cours : `recover()` ne le réclame
-# pas — le marquer en échec ferait croire à un arrêt et rouvrirait le verrou
-# « étape déjà en cours » (double exécution). Un job CLI mort reste visible et
-# **arrêtable** depuis la webui (`/jobs/{id}/stop`, drapeau persisté pris en
-# compte au prochain checkpoint du processus CLI).
+# Origin of a job executed **outside** this process (the CLI). A job launched by the
+# CLI lives in the CLI process and may be running: `recover()` does not claim
+# it -- marking it failed would look like a stop and reopen the
+# "stage already running" lock (double execution). A dead CLI job remains visible and
+# **stoppable** from the webui (`/jobs/{id}/stop`, persisted flag taken into
+# account at the next checkpoint of the CLI process).
 CLI_TRIGGERED_BY = "cli"
 
-# Coordinateur de séquence : la ligne `pipeline` reste un job ordinaire visible,
-# mais elle n'exécute plus les étapes en processus — elle les crée une à une
-# comme des jobs ordinaires (mêmes lignes `jobs`, même progression, même SSE).
-# Le marqueur dans `jobs.params` distingue un coordinateur d'un ancien job
-# `pipeline` (avant la séquence) sans nouvelle colonne ni migration.
+# Sequence coordinator: the `pipeline` row remains an ordinary visible job,
+# but it no longer executes the stages in-process -- it creates them one by one
+# as ordinary jobs (same `jobs` rows, same progress, same SSE).
+# The marker in `jobs.params` distinguishes a coordinator from an old
+# `pipeline` job (before the sequence) without a new column or migration.
 SEQUENCE_STAGE = "pipeline"
 SEQUENCE_MARKER = "__sequence__"
 
@@ -102,20 +102,20 @@ class InvalidJobState(JobError):
 
 
 def _is_workflow_cancelled(exc: BaseException) -> bool:
-    """Le workflow Temporal a été annulé (arrêt opérateur) — pas une erreur.
+    """The Temporal workflow was cancelled (operator stop) -- not an error.
 
-    `temporalio.exceptions.CancelledError` est levée par `WorkflowHandle.result()`
-    quand le workflow a été annulé ; l'import est local pour ne pas charger le
-    SDK Temporal dans les chemins qui ne l'utilisent pas.
+    `temporalio.exceptions.CancelledError` is raised by `WorkflowHandle.result()`
+    when the workflow was cancelled; the import is local so as not to load the
+    Temporal SDK in paths that do not use it.
     """
     from temporalio.exceptions import CancelledError as TemporalCancelledError
 
     return isinstance(exc, TemporalCancelledError)
 
 
-# `JobCanceled` est importée depuis `factory.orchestration.errors` (re-exportée
-# ici pour compatibilité) : les pipelines de phases la reconnaissent sans cycle
-# d'imports — une annulation n'est jamais un échec de chapitre.
+# `JobCanceled` is imported from `factory.orchestration.errors` (re-exported
+# here for compatibility): the phase pipelines recognize it without an import
+# cycle -- a cancellation is never a chapter failure.
 
 
 class JobManager:
@@ -138,28 +138,28 @@ class JobManager:
         self._poll_interval = poll_interval
         self._tasks: dict[int, asyncio.Task[None]] = {}
         self._gateway_factory: GatewayFactory | None = gateway_factory
-        # Plafond LLM **partagé** par toutes les passerelles du processus
-        # (`llm_max_concurrency` des réglages **effectifs** — base avant `.env`,
-        # 0 = illimité) : un sémaphore dérivé par passerelle laisserait chaque
-        # job doubler le plafond (parité avec le `llm_limiter` partagé du worker
-        # Temporal). Dérivé à la première construction de passerelle puis
-        # épinglé pour le processus — la valeur admin est prise en compte, elle
-        # ne crée pas un plafond par passerelle. Porte d'affinité (O2) : même
-        # plafond, les requêtes d'un même modèle se suivent.
+        # LLM ceiling **shared** by all gateways of the process
+        # (`llm_max_concurrency` of the **effective** settings -- DB before `.env`,
+        # 0 = unlimited): a semaphore derived per gateway would let each
+        # job double the ceiling (parity with the worker's shared `llm_limiter`
+        # Temporal). Derived on the first gateway construction then
+        # pinned for the process -- the admin value is taken into account, it
+        # does not create a ceiling per gateway. Affinity gate (O2): same
+        # ceiling, requests for the same model follow each other.
         self._llm_limiter: Limiter | None = None
         self._llm_limiter_ready = False
-        # Debit d'emissions LLM (appels/s, par backend) : un seul registre pour
-        # toutes les passerelles du processus, comme `_llm_limiter`. Portee
-        # **processus-local** (aucun limiteur distribue) ; le worker Temporal a
-        # son propre registre, partage entre ses activites.
+        # LLM emission rate (calls/s, per backend): a single registry for
+        # all gateways of the process, like `_llm_limiter`. **Process-local**
+        # scope (no distributed limiter); the Temporal worker has
+        # its own registry, shared between its activities.
         self._rate_limiters = RateLimitRegistry()
-        # Enfant courant d'une séquence (coordinateur id → job id) : borne le
-        # proxy pause/arrêt et évite d'attendre un job qui n'est pas le sien.
+        # Current child of a sequence (coordinator id -> job id): bounds the
+        # pause/stop proxy and avoids waiting for a job that is not its own.
         self._sequence_children: dict[int, int] = {}
 
     @staticmethod
     def _is_sequence_job(job: Job) -> bool:
-        """Coordinateur de séquence (`pipeline` créé par `start_sequence`)."""
+        """Sequence coordinator (`pipeline` created by `start_sequence`)."""
         return job.stage == SEQUENCE_STAGE and bool(
             (job.params or {}).get(SEQUENCE_MARKER)
         )
@@ -170,12 +170,12 @@ class JobManager:
 
     @property
     def llm_limiter(self) -> Limiter | None:
-        """Borne partagée du plafond LLM (None = illimité, ou pas encore dérivée)."""
+        """Shared bound of the LLM ceiling (None = unlimited, or not yet derived)."""
         return self._llm_limiter
 
     @property
     def rate_limiters(self) -> RateLimitRegistry:
-        """Registre de débit partagé par les passerelles du processus."""
+        """Rate registry shared by the gateways of the process."""
         return self._rate_limiters
 
     @property
@@ -184,18 +184,18 @@ class JobManager:
 
     @property
     def temporal(self) -> TemporalBridge | None:
-        """Pont Temporal configuré (None = exécution locale) — santé système."""
+        """Configured Temporal bridge (None = local execution) -- system health."""
         return self._temporal
 
-    # ------------------------------------------------------------------ état
+    # ------------------------------------------------------------------- state
 
     async def get(self, job_id: int) -> Job:
         async with self._session_factory() as session:
             job = await session.get(Job, job_id)
-            # Commit explicite même en lecture : une fermeture sans commit ferait
-            # un rollback implicite — destructeur quand les sessions partagent une
-            # connexion (SQLite StaticPool des tests) et qu'une autre requête a des
-            # écritures en cours.
+            # Explicit commit even on read: a close without commit would do
+            # an implicit rollback -- destructive when sessions share a
+            # connection (SQLite StaticPool in tests) and another request has
+            # writes in progress.
             await session.commit()
         if job is None:
             raise JobError(f"job introuvable : {job_id}")
@@ -219,17 +219,17 @@ class JobManager:
     def _lock_conflicts(
         self, stage: str, active: list[Job], *, ignore_job_id: int | None = None
     ) -> list[Job]:
-        """Jobs actifs qui verrouillent le lancement de `stage` (BF-05).
+        """Active jobs that lock the launch of `stage` (BF-05).
 
-        Matrice de dépendances `STAGE_CONFLICTS` : une étape incompatible avec
-        `stage` (ou inconnue) la verrouille. Depuis G-1, `audit` n'est plus une
-        lecture seule : il écrit des traductions (boucle fermée), donc il est
-        verrouillé comme `translate`.
+        Dependency matrix `STAGE_CONFLICTS`: a stage incompatible with
+        `stage` (or unknown) locks it. Since G-1, `audit` is no longer
+        read-only: it writes translations (closed loop), so it is
+        locked like `translate`.
 
-        `ignore_job_id` est **exactement** le coordinateur de séquence qui crée
-        son propre enfant : ce seul job est ignoré, jamais une étape ni un autre
-        job. Un lancement manuel n'ignore rien et reste donc refusé pendant une
-        séquence ; un second coordinateur reste refusé (conflit `pipeline`).
+        `ignore_job_id` is **exactly** the sequence coordinator that creates
+        its own child: that single job is ignored, never a stage or another
+        job. A manual launch ignores nothing and is therefore still refused during a
+        sequence; a second coordinator is still refused (`pipeline` conflict).
         """
         conflicts: list[Job] = []
         for job in active:
@@ -237,17 +237,17 @@ class JobManager:
                 continue
             incompatible = STAGE_CONFLICTS.get(stage)
             if incompatible is None or job.stage not in STAGE_CONFLICTS:
-                # Étape inconnue de part ou d'autre : par défaut, conflit.
+                # Unknown stage on either side: by default, conflict.
                 conflicts.append(job)
             elif job.stage in incompatible:
                 conflicts.append(job)
         return conflicts
 
     async def lock_conflicts_for(self, work_id: str, stage: str) -> list[Job]:
-        """Tous les jobs actifs qui verrouillent le lancement de `stage`.
+        """All active jobs that lock the launch of `stage`.
 
-        Source de vérité unique du verrou : l'interface prépare ses dialogues
-        ici (et non par des listes dupliquées côté client).
+        Single source of truth for the lock: the interface prepares its dialogs
+        here (and not through duplicated lists on the client side).
         """
         if stage not in self._runners:
             raise UnknownStage(f"étape inconnue : {stage}")
@@ -255,7 +255,7 @@ class JobManager:
         return self._lock_conflicts(stage, active)
 
     def is_hard_stoppable(self, job_id: int) -> bool:
-        """Un job de ce processus est arrêté en dur ; un job externe, coopératif."""
+        """A job of this process is hard-stopped; an external job is cooperative."""
         return job_id in self._tasks
 
     def _raise_locked(self, stage: str, conflicts: list[Job]) -> None:
@@ -277,12 +277,12 @@ class JobManager:
         *,
         ignore_job_id: int | None = None,
     ) -> None:
-        """Garde d'exécution centralisée (BF-06) : archivage, budget, jobs actifs.
+        """Centralized execution guard (BF-06): archiving, budget, active jobs.
 
-        Appliquée par `start()` **et** par tout point d'entrée qui écrit des
-        traductions hors d'un job (relecture, exports directs) : les mêmes
-        règles quel que soit le bouton utilisé dans l'UI. `ignore_job_id` sert
-        uniquement au coordinateur de séquence pour laisser passer son enfant.
+        Applied by `start()` **and** by any entry point that writes
+        translations outside a job (review, direct exports): the same
+        rules whatever button is used in the UI. `ignore_job_id` is used
+        only by the sequence coordinator to let its child through.
         """
         work_row = await session.get(Work, work_id)
         if work_row is None:
@@ -321,18 +321,18 @@ class JobManager:
         *,
         parent_job_id: int | None = None,
     ) -> int:
-        """Crée le job dans la section critique atomique (BF-05).
+        """Create the job in the atomic critical section (BF-05).
 
-        Le verrou de ligne sur `works` (`job_lock_seq` incrémenté) est pris
-        **avant** toute lecture des jobs actifs, dans la même transaction que
-        l'insertion : deux processus qui créent un job pour la même œuvre sont
-        sérialisés par la base, le second voit le job du premier et se voit
-        refuser le sien — jamais deux exécutions concurrentes, même entre
-        managers ou processus distincts partageant la base.
+        The row lock on `works` (`job_lock_seq` incremented) is taken
+        **before** any read of active jobs, in the same transaction as
+        the insert: two processes creating a job for the same work are
+        serialized by the database, the second sees the first's job and has its own
+        refused -- never two concurrent executions, even between
+        managers or distinct processes sharing the database.
 
-        `parent_job_id` (séquence) est le **seul** job ignoré dans le contrôle
-        des conflits : son propre coordinateur. Tout autre job actif — et tout
-        lancement manuel — conserve les règles normales.
+        `parent_job_id` (sequence) is the **only** job ignored in the conflict
+        check: its own coordinator. Any other active job -- and any
+        manual launch -- keeps the normal rules.
         """
         async with self._session_factory() as session:
             locked = cast(
@@ -357,9 +357,9 @@ class JobManager:
                             f"budget en état `{budget_state}` : "
                             "reprendre le budget avant de lancer"
                         )
-            # Œuvre absente : rien à verrouiller — le job est quand même créé
-            # pour que l'échec soit tracé par le job lui-même (comportement CLI).
-            # Les conflits, eux, restent contrôlés avant insertion (BF-05).
+            # Work absent: nothing to lock -- the job is still created
+            # so that the failure is traced by the job itself (CLI behavior).
+            # Conflicts, however, remain checked before insertion (BF-05).
             active = (
                 (await session.execute(
                     select(Job).where(Job.work_id == work_id, Job.status.in_(ACTIVE_STATUSES))
@@ -367,9 +367,9 @@ class JobManager:
                 .scalars()
                 .all()
             )
-            # L'id parent est **interne** : il doit désigner le coordinateur de
-            # séquence de cette œuvre. Un appelant ne peut pas s'en servir pour
-            # contourner un conflit avec un autre job.
+            # The parent id is **internal**: it must designate the sequence coordinator
+            # of this work. A caller cannot use it to
+            # bypass a conflict with another job.
             if parent_job_id is not None:
                 parent = await session.get(Job, parent_job_id)
                 if (
@@ -403,11 +403,11 @@ class JobManager:
         stage: str,
         stop_job_ids: list[int] | None,
     ) -> None:
-        """Arrête les jobs conflictuels **confirmés** avant un lancement (BF-05).
+        """Stop the **confirmed** conflicting jobs before a launch (BF-05).
 
-        La prise de contrôle se joue hors verrou (elle arrête des jobs —
-        plusieurs transactions) ; la création recontrôle ensuite les conflits
-        dans sa propre section critique.
+        Taking control happens outside the lock (it stops jobs --
+        several transactions); creation then rechecks conflicts
+        in its own critical section.
         """
         active = [job for job in await self.list_jobs(work_id) if job.status in ACTIVE_STATUSES]
         conflicts = self._lock_conflicts(stage, active)
@@ -436,8 +436,8 @@ class JobManager:
             try:
                 await self.stop(job.id)
             except InvalidJobState:
-                # Terminé entre l'instantané et son arrêt : rien à arrêter.
-                # On continue — jamais d'arrêt partiel suivi d'un échec.
+                # Finished between the snapshot and its stop: nothing to stop.
+                # Continue -- never a partial stop followed by a failure.
                 continue
 
     async def start(
@@ -451,33 +451,32 @@ class JobManager:
         stop_job_ids: list[int] | None = None,
         parent_job_id: int | None = None,
     ) -> Job:
-        """Lance une étape ; `stop_active` arrête d'abord les jobs conflictuels.
+        """Launch a stage; `stop_active` first stops the conflicting jobs.
 
-        Le stage `pipeline` est **le coordinateur de séquence** : il route vers
-        `start_sequence` (aucune exécution en processus, l'API et la CLI
-        partagent le même comportement). Les étapes ordinaires restent des jobs
-        ordinaires.
+        The `pipeline` stage is **the sequence coordinator**: it routes to
+        `start_sequence` (no in-process execution, the API and the CLI
+        share the same behavior). Ordinary stages remain ordinary jobs.
 
-        `stop_active` (opt-in, confirmé par l'interface) : les jobs actifs qui
-        verrouillent le lancement sont **arrêtés** (arrêt dur, comme `stop()`) et
-        l'étape démarre ensuite — le travail déjà fait et payé est conservé et
-        repris (idempotence, invariant 6), seul l'appel LLM en vol est perdu.
+        `stop_active` (opt-in, confirmed by the interface): the active jobs that
+        lock the launch are **stopped** (hard stop, like `stop()`) and
+        the stage then starts -- the work already done and paid for is kept and
+        resumed (idempotency, invariant 6), only the in-flight LLM call is lost.
 
-        L'arrêt n'est autorisé que sur les jobs **confirmés** (`stop_job_ids`,
-        l'ensemble exact des conflits vus par l'opérateur) : un job conflictuel
-        apparu entre-temps n'est jamais arrêté sans confirmation — refus explicite
-        **avant** tout arrêt, rien n'est arrêté ni lancé. Un job exécuté par un
-        autre processus (la CLI) ne peut pas être arrêté en dur : son arrêt est
-        coopératif (prochain point de contrôle) et il garde le verrou — même
-        refus sans effet de bord.
+        The stop is only allowed on **confirmed** jobs (`stop_job_ids`,
+        the exact set of conflicts seen by the operator): a conflicting job
+        that appeared in the meantime is never stopped without confirmation -- explicit refusal
+        **before** any stop, nothing is stopped or launched. A job executed by another
+        process (the CLI) cannot be hard-stopped: its stop is
+        cooperative (next checkpoint) and it keeps the lock -- same
+        refusal without side effect.
 
-        `parent_job_id` est réservé au coordinateur de séquence qui crée son
-        propre enfant : ce seul job est ignoré dans le contrôle des conflits.
-        Un lancement manuel n'ignore rien.
+        `parent_job_id` is reserved for the sequence coordinator that creates its
+        own child: that single job is ignored in the conflict check.
+        A manual launch ignores nothing.
 
-        La création du job passe par `_create_job_locked` : contrôle des gardes
-        (archivage, budget) et des conflits **dans la même transaction** que
-        l'insertion (BF-05/BF-06).
+        Job creation goes through `_create_job_locked`: check of the guards
+        (archiving, budget) and of conflicts **in the same transaction** as
+        the insert (BF-05/BF-06).
         """
         if stage == SEQUENCE_STAGE:
             return await self.start_sequence(
@@ -508,25 +507,25 @@ class JobManager:
         stop_active: bool = False,
         stop_job_ids: list[int] | None = None,
     ) -> Job:
-        """Lance le pipeline comme une **séquence de jobs ordinaires**.
+        """Launch the pipeline as a **sequence of ordinary jobs**.
 
-        Le coordinateur (`jobs.stage = 'pipeline'`, marqueur de séquence) est
-        créé atomiquement : au plus une séquence active par œuvre (le conflit
-        `pipeline` s'applique). Il crée ensuite, **une étape à la fois**, un job
-        ordinaire via `start(..., parent_job_id=coordinateur)` avec les
-        paramètres imbriqués de cette étape. Chaque enfant est visible et
-        progresse comme un lancement manuel ; la séquence attend son état final
-        (`done`/`failed`/`canceled`) avant l'étape suivante. Elle ne lance
-        jamais deux étapes en parallèle.
+        The coordinator (`jobs.stage = 'pipeline'`, sequence marker) is
+        created atomically: at most one active sequence per work (the `pipeline`
+        conflict applies). It then creates, **one stage at a time**, an ordinary job
+        via `start(..., parent_job_id=coordinator)` with the nested
+        parameters of that stage. Each child is visible and
+        progresses like a manual launch; the sequence waits for its final state
+        (`done`/`failed`/`canceled`) before the next stage. It never launches
+        two stages in parallel.
 
-        Les sauts sont **identiques** à l'ancien `run_pipeline_stage` : plan
-        recalculé depuis la base et `pipeline_stage_skip_reason` évalué juste
-        avant chaque étape. Un échec/arrêt d'un enfant arrête la séquence et
-        marque le coordinateur `failed`/`canceled` avec l'étape fautive.
+        Skips are **identical** to the former `run_pipeline_stage`: plan
+        recomputed from the DB and `pipeline_stage_skip_reason` evaluated just
+        before each stage. A failure/stop of a child stops the sequence and
+        marks the coordinator `failed`/`canceled` with the faulty stage.
 
-        `translate` est un job ordinaire : `temporal` y est **accepté** (le
-        coordinateur attend simplement sa ligne `jobs` finale), au lieu du
-        refus de l'ancien enchaînement en processus.
+        `translate` is an ordinary job: `temporal` is **accepted** there (the
+        coordinator simply waits for its final `jobs` row), instead of the
+        refusal of the former in-process chain.
         """
         if stop_active:
             await self._stop_active_conflicts(work_id, SEQUENCE_STAGE, stop_job_ids)
@@ -545,16 +544,16 @@ class JobManager:
     async def pause(self, job_id: int) -> Job:
         job = await self.get(job_id)
         if self._is_sequence_job(job):
-            # Le coordinateur ne travaille pas : la pause est portée par l'état
-            # du coordinateur (aucune étape suivante ne démarre) et relayée à
-            # l'enfant courant, qui s'arrête à son prochain point de contrôle.
+            # The coordinator does not work: the pause is carried by the coordinator
+            # state (no next stage starts) and relayed to the
+            # current child, which stops at its next checkpoint.
             await self._transition_status(job_id, "paused", expected=("running",))
             child_id = await self._sequence_current_child(job_id)
             if child_id is not None:
                 await self._pause_sequence_child(child_id)
-                # Une reprise concurrente peut avoir remis le coordinateur
-                # `running` entre-temps : ne laisse pas l'enfant en pause
-                # derrière un coordinateur actif.
+                # A concurrent resume may have put the coordinator back
+                # `running` in the meantime: do not leave the child paused
+                # behind an active coordinator.
                 if (await self.get(job_id)).status == "running":
                     with contextlib.suppress(InvalidJobState):
                         await self.resume(child_id)
@@ -562,11 +561,11 @@ class JobManager:
                 job.work_id, {"kind": "job.paused", "job_id": job_id, "stage": job.stage}
             )
             return await self.get(job_id)
-        # Transition conditionnelle : si `done` a été commité entre la lecture et
-        # cette requête, la pause échoue au lieu de réouvrir un job terminé. Dans
-        # l'autre sens, `_finish_done` ne peut plus écraser ce `paused` (BF-07).
-        # `pending` est accepté : une pause demandée avant le démarrage de
-        # l'exécuteur empêche ce démarrage (voir `_mark_running`).
+        # Conditional transition: if `done` was committed between the read and
+        # this request, the pause fails instead of reopening a finished job. In
+        # the other direction, `_finish_done` can no longer overwrite this `paused` (BF-07).
+        # `pending` is accepted: a pause requested before the executor starts
+        # prevents that start (see `_mark_running`).
         job = await self._transition_status(job_id, "paused", expected=("pending", "running"))
         if (
             self._uses_temporal(job.stage, job.params)
@@ -574,16 +573,16 @@ class JobManager:
             and job.workflow_id is not None
         ):
             await self._temporal.pause(self._workflow_id(job))
-        # Sinon le workflow n'a jamais été lancé : la pause bloque son départ.
+        # Otherwise the workflow was never launched: the pause blocks its departure.
         await self._emit(job.work_id, {"kind": "job.paused", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
     async def resume(self, job_id: int) -> Job:
         job = await self.get(job_id)
         if self._is_sequence_job(job):
-            # Une séquence en pause garde sa tâche vivante (elle attend entre
-            # deux étapes ou sur l'enfant courant) : la reprise relance d'abord
-            # l'enfant, puis le coordinateur poursuit.
+            # A paused sequence keeps its task alive (it waits between
+            # two stages or on the current child): the resume first restarts
+            # the child, then the coordinator continues.
             if job_id not in self._tasks:
                 raise InvalidJobState(
                     "séquence interrompue (aucune tâche active) : relancer le pipeline"
@@ -593,26 +592,26 @@ class JobManager:
             if child_id is not None:
                 with contextlib.suppress(InvalidJobState):
                     await self.resume(child_id)
-                # Une pause concurrente peut avoir remis le coordinateur
-                # `paused` : l'enfant doit suivre, pas courir seul.
+                # A concurrent pause may have put the coordinator back
+                # `paused`: the child must follow, not run alone.
                 if (await self.get(job_id)).status == "paused":
                     await self._pause_sequence_child(child_id)
             await self._emit(
                 job.work_id, {"kind": "job.resumed", "job_id": job_id, "stage": job.stage}
             )
             return await self.get(job_id)
-        # Un seul repreneur peut franchir `paused → running` : deux requêtes
-        # concurrentes ne doivent jamais lancer deux tâches locales.
+        # Only one resumer can cross `paused -> running`: two concurrent
+        # requests must never launch two local tasks.
         job = await self._transition_status(job_id, "running", expected=("paused",))
         if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
             stashed = await self._clear_completed_result(job_id)
             if stashed is not None:
-                # Workflow terminé pendant la pause : poser `done` sans le
-                # relancer (un `start` sur le même workflow échouerait).
+                # Workflow finished during the pause: set `done` without
+                # restarting it (a `start` on the same workflow would fail).
                 finished = await self._finish_done(job_id, stashed)
                 if finished is None:
-                    # Une pause/annulation concurrente a gagné : remettre le
-                    # bilan pour la prochaine reprise.
+                    # A concurrent pause/cancel won: put the
+                    # report back for the next resume.
                     await self._stash_completed_result(job_id, stashed)
                     return await self.get(job_id)
                 await self._emit(
@@ -626,50 +625,50 @@ class JobManager:
                 )
                 return await self.get(job_id)
             if job.workflow_id is None:
-                # Workflow jamais lancé (pause avant `start`) : relancer la
-                # veille s'il n'en reste aucune. Une veille encore vivante
-                # observera l'état `running` par son propre retry.
+                # Workflow never launched (pause before `start`): restart the
+                # watch if none remains. A still-alive watch
+                # will observe the `running` state through its own retry.
                 if job_id not in self._tasks:
                     task = asyncio.create_task(self._run_temporal(job_id))
                     self._tasks[job_id] = task
             elif job_id in self._tasks:
                 await self._temporal.resume(self._workflow_id(job))
             else:
-                # Workflow lancé mais veille absente : attendre son résultat
-                # sans relancer un workflow déjà démarré.
+                # Workflow launched but no watch: wait for its result
+                # without restarting an already started workflow.
                 task = asyncio.create_task(
                     self._run_temporal(job_id, start_workflow=False)
                 )
                 self._tasks[job_id] = task
         elif job_id not in self._tasks:
-            # L'étape s'est terminée pendant la pause (fin de la dernière unité,
-            # BF-07) : la reprise relance l'étape — idempotente, elle ne refait
-            # aucune unité déjà finalisée et pose `done`.
+            # The stage finished during the pause (end of the last unit,
+            # BF-07): the resume restarts the stage -- idempotent, it redoes
+            # no already finalized unit and sets `done`.
             self._launch_local(job_id)
         await self._emit(job.work_id, {"kind": "job.resumed", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
     async def stop(self, job_id: int, *, force: bool = False) -> Job:
-        """Arrêt **dur** d'une étape : le travail en cours est interrompu.
+        """**Hard** stop of a stage: the work in progress is interrupted.
 
-        La pause est coopérative (aucune unité de travail n'est coupée en plein
-        milieu) ; l'arrêt, lui, doit couper le travail : les requêtes LLM en vol
-        sont abandonnées et aucune nouvelle n'est lancée.
+        Pause is cooperative (no work unit is cut mid-way);
+        stop, however, must cut the work: in-flight LLM requests
+        are abandoned and no new one is started.
 
-        - exécuteur local : la tâche d'exécution est annulée (`asyncio`) — la
-          coroutine de l'étape, ses unités parallèles et leurs requêtes HTTP en
-          vol sont interrompues ;
-        - mode durable : le workflow Temporal est annulé — Temporal annule les
-          activités en cours, donc leurs requêtes LLM ;
-        - job lancé par un autre processus : **arrêt demandé** (`stopping`) —
-          l'exécutant s'y soumet à son prochain point de contrôle et pose
-          l'état final. Le verrou est conservé jusqu'à cette prise d'effet :
-          un lancement suivant s'exécute sinon en parallèle de l'ancien
-          processus (écritures concurrentes). Un second arrêt avec `force`
-          ferme la ligne immédiatement (processus exécutant mort).
+        - local executor: the execution task is cancelled (`asyncio`) -- the
+          stage coroutine, its parallel units and their in-flight HTTP requests
+          are interrupted;
+        - durable mode: the Temporal workflow is cancelled -- Temporal cancels the
+          running activities, hence their LLM requests;
+        - job launched by another process: **stop requested** (`stopping`) --
+          the executor submits to it at its next checkpoint and sets
+          the final state. The lock is kept until it takes effect:
+          a following launch would otherwise run in parallel with the old
+          process (concurrent writes). A second stop with `force`
+          closes the row immediately (executing process dead).
 
-        Le travail déjà validé (chapitres finalisés) est conservé : la reprise
-        repart de la première unité non finalisée (idempotence, invariant 6).
+        Already validated work (finalized chapters) is kept: the resume
+        restarts from the first unfinished unit (idempotency, invariant 6).
         """
         job = await self.get(job_id)
         if self._is_sequence_job(job):
@@ -687,8 +686,8 @@ class JobManager:
             raise InvalidJobState(f"job {job_id} déjà terminé ({job.status})")
         if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
             await self._update(job_id, status="canceled")
-            # Annuler aussi la tâche de veille locale : elle empêche un
-            # `temporal.start` encore en attente de ressusciter la ligne.
+            # Cancel also the local watch task: it prevents a
+            # `temporal.start` still pending from resurrecting the row.
             task = self._tasks.get(job_id)
             if task is not None and not task.done():
                 task.cancel()
@@ -698,28 +697,28 @@ class JobManager:
             if task is not None:
                 await self._update(job_id, status="canceled")
                 task.cancel()
-                # La tâche pose elle-même l'état final (`canceled` + `finished_at`)
-                # — sauf si elle n'a jamais démarré : on ferme alors la ligne.
+                # The task sets the final state itself (`canceled` + `finished_at`)
+                # -- unless it never started: the row is then closed.
                 await asyncio.sleep(0)
                 if task.done():
                     await self._update(job_id, status="canceled", finished=True)
             else:
                 if job.triggered_by != CLI_TRIGGERED_BY:
-                    # Pas de tâche locale pour un job de ce processus : l'étape est
-                    # déjà hors exécution (pause en fin d'étape, BF-07) — fermeture
-                    # directe, personne ne prendrait le relais pour confirmer.
+                    # No local task for a job of this process: the stage is
+                    # already out of execution (pause at end of stage, BF-07) -- direct
+                    # closure, nobody would take over to confirm.
                     await self._update(job_id, status="canceled", finished=True)
                 else:
-                    # Exécution dans un autre processus (CLI) : seul l'exécutant
-                    # peut confirmer la fin — le verrou reste posé.
+                    # Execution in another process (CLI): only the executor
+                    # can confirm the end -- the lock remains held.
                     await self._update(job_id, status=STOPPING_STATUS)
         await self._emit(job.work_id, {"kind": "job.stopped", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
-    # -------------------------------------------------------- séquence pipeline
+    # -------------------------------------------------------- pipeline sequence
 
     async def _sequence_current_child(self, coordinator_id: int) -> int | None:
-        """Enfant courant de la séquence (mémoire, puis repli persisté)."""
+        """Current child of the sequence (memory, then persisted fallback)."""
         child = self._sequence_children.get(coordinator_id)
         if child is not None:
             return child
@@ -734,23 +733,23 @@ class JobManager:
             return None
 
     async def _pause_sequence_child(self, child_id: int) -> None:
-        """Pause l'enfant courant, y compris s'il n'a pas encore démarré.
+        """Pause the current child, including if it has not started yet.
 
-        `pause` accepte `pending` : l'exécuteur ne démarre pas (ou ne lance pas
-        son workflow) tant que la ligne reste `paused`. Une course avec une
-        reprise concurrente est rattrapée par les contrôles d'état de
+        `pause` accepts `pending`: the executor does not start (or does not launch
+        its workflow) as long as the row remains `paused`. A race with a
+        concurrent resume is caught by the state checks of
         `_run_local`/`_run_temporal`.
         """
         with contextlib.suppress(InvalidJobState):
             await self.pause(child_id)
 
     async def _stop_sequence(self, job: Job, *, force: bool) -> Job:
-        """Arrêt d'une séquence : arrête l'enfant courant, interdit le suivant.
+        """Stop of a sequence: stop the current child, forbid the next one.
 
-        La tâche du coordinateur n'est **pas** annulée : elle observe l'état
-        `canceled` à son prochain point d'attente et s'arrête. Un `start()` en
-        cours d'exécution achète ainsi son enfant puis vérifie l'état du
-        coordinateur et l'arrête immédiatement — jamais d'enfant orphelin.
+        The coordinator task is **not** cancelled: it observes the `canceled`
+        state at its next wait point and stops. A `start()` in
+        progress thus buys its child then checks the coordinator state and stops it
+        immediately -- never an orphan child.
         """
         coordinator_id = job.id
         if job.status == STOPPING_STATUS:
@@ -767,9 +766,9 @@ class JobManager:
             return await self.get(coordinator_id)
         if job.status not in ACTIVE_STATUSES:
             raise InvalidJobState(f"job {coordinator_id} déjà terminé ({job.status})")
-        # 1) Fermer le coordinateur **d'abord**, conditionnellement : la tâche
-        #    de séquence ne peut plus démarrer l'étape suivante et un `done`
-        #    concurrent n'est jamais écrasé en `canceled`.
+        # 1) Close the coordinator **first**, conditionally: the sequence
+        #    task can no longer start the next stage and a concurrent `done`
+        #    is never overwritten as `canceled`.
         canceled = await self._cancel_sequence(coordinator_id)
         if not canceled:
             current = await self.get(coordinator_id)
@@ -777,9 +776,9 @@ class JobManager:
                 raise InvalidJobState(
                     f"job {coordinator_id} déjà terminé ({current.status})"
                 )
-        # 2) Arrêter l'enfant courant au mieux : un échec d'arrêt ne doit pas
-        #    empêcher le coordinateur d'être fermé, mais l'enfant ne doit pas
-        #    rester actif (fermeture de secours + annulation de la tâche locale).
+        # 2) Stop the current child on a best-effort basis: a stop failure must not
+        #    prevent the coordinator from being closed, but the child must not
+        #    remain active (fallback closure + cancellation of the local task).
         child_id = await self._sequence_current_child(coordinator_id)
         if child_id is not None:
             await self._stop_sequence_child(coordinator_id, child_id, force=force)
@@ -790,7 +789,7 @@ class JobManager:
         return await self.get(coordinator_id)
 
     async def _cancel_sequence(self, coordinator_id: int) -> bool:
-        """Ferme un coordinateur actif en `canceled` (transition atomique)."""
+        """Close an active coordinator as `canceled` (atomic transition)."""
         async with self._session_factory() as session:
             changed = cast(
                 "CursorResult[Any]",
@@ -809,13 +808,13 @@ class JobManager:
     async def _stop_sequence_child(
         self, coordinator_id: int, child_id: int, *, force: bool
     ) -> None:
-        """Arrêt au mieux de l'enfant courant, sans bloquer la fermeture."""
+        """Best-effort stop of the current child, without blocking the closure."""
         try:
             await self.stop(child_id, force=force)
             return
         except InvalidJobState:
             return
-        except Exception as exc:  # noqa: BLE001 — l'arrêt ne doit pas masquer l'état
+        except Exception as exc:  # noqa: BLE001 -- the stop must not mask the state
             logger.warning(
                 "séquence %s : arrêt de l'enfant %s impossible : %s: %s",
                 coordinator_id,
@@ -823,7 +822,7 @@ class JobManager:
                 type(exc).__name__,
                 str(exc)[:200],
             )
-        # Fermeture de secours : la ligne enfant ne doit pas rester active.
+        # Fallback closure: the child row must not remain active.
         with contextlib.suppress(Exception):
             current = await self.get(child_id)
             if current.status in ACTIVE_STATUSES:
@@ -833,18 +832,18 @@ class JobManager:
             task.cancel()
 
     async def _begin_sequence(self, coordinator_id: int) -> bool:
-        """Passe le coordinateur `pending → running` (transition atomique)."""
+        """Move the coordinator `pending -> running` (atomic transition)."""
         return await self._mark_running(coordinator_id, allowed=("pending",))
 
     async def _mark_running(
         self, job_id: int, *, allowed: tuple[str, ...] = ("pending", "running")
     ) -> bool:
-        """Passe un job à `running` seulement s'il est encore dans `allowed`.
+        """Move a job to `running` only if it is still in `allowed`.
 
-        La course avec `pause`/`stop` est tranchée par la base : un job déjà
-        `paused`/`canceled`/`stopping` ne peut pas être « ressuscité » par le
-        démarrage de son exécuteur (ni par un `_run_temporal` qui allait lancer
-        un workflow). `started_at` est posé une seule fois (reprise incluse).
+        The race with `pause`/`stop` is decided by the database: a job already
+        `paused`/`canceled`/`stopping` cannot be "resurrected" by the
+        start of its executor (nor by a `_run_temporal` about to launch
+        a workflow). `started_at` is set only once (resume included).
         """
         async with self._session_factory() as session:
             changed = cast(
@@ -862,7 +861,7 @@ class JobManager:
         return changed.rowcount == 1
 
     async def _await_sequence_running(self, coordinator_id: int) -> str:
-        """Attend la fin d'une pause ; rend l'état courant (`running` = continuer)."""
+        """Wait for a pause to end; return the current state (`running` = continue)."""
         while True:
             job = await self.get(coordinator_id)
             if job.status == "paused":
@@ -889,10 +888,10 @@ class JobManager:
         current_child: int | None = None,
         message: str = "",
     ) -> None:
-        """Persiste l'avancement de la séquence (survit au rechargement).
+        """Persist the sequence progress (survives reload).
 
-        La persistance est **au mieux** : un indicateur de progression ne doit
-        jamais faire échouer la séquence (même contrat que `_Gate.progress`).
+        Persistence is **best-effort**: a progress indicator must
+        never make the sequence fail (same contract as `_Gate.progress`).
         """
         try:
             async with self._session_factory() as session:
@@ -917,7 +916,7 @@ class JobManager:
                     progress["message"] = message
                 job.progress = progress
                 await session.commit()
-        except Exception as exc:  # noqa: BLE001 — progression non bloquante
+        except Exception as exc:  # noqa: BLE001 -- non-blocking progress
             logger.warning(
                 "séquence %s : écriture de progression échouée : %s: %s",
                 coordinator_id,
@@ -926,7 +925,7 @@ class JobManager:
             )
 
     async def _wait_child_final(self, child_id: int) -> Job:
-        """Attend l'état final de l'enfant (tâche locale ou durable)."""
+        """Wait for the child's final state (local or durable task)."""
         missing_polls = 0
         while True:
             job = await self.get(child_id)
@@ -936,9 +935,9 @@ class JobManager:
                 missing_polls = 0
                 await self.wait(child_id)
                 continue
-            # Pas de tâche locale : un enfant en pause attend une reprise (on
-            # patiente sans consommer de CPU) ; un enfant `running` sans tâche
-            # est une exécution perdue — inutile de bloquer la séquence.
+            # No local task: a paused child waits for a resume (we
+            # wait without consuming CPU); a `running` child without a task
+            # is a lost execution -- no point blocking the sequence.
             if job.status == "paused":
                 await asyncio.sleep(self._poll_interval)
                 continue
@@ -950,12 +949,12 @@ class JobManager:
             await asyncio.sleep(self._poll_interval)
 
     async def _run_sequence(self, coordinator_id: int) -> None:
-        """Exécute la séquence : un job ordinaire par étape, strictement en série.
+        """Execute the sequence: one ordinary job per stage, strictly in series.
 
-        Le plan des étapes candidates est figé au départ (l'ingestion n'est
-        incluse que pour une œuvre vide), mais la **raison de saut** de chaque
-        étape est recalculée depuis la base juste avant son lancement — les
-        entrées d'audit/export dépendent de la traduction qui vient de tourner.
+        The plan of candidate stages is frozen at start (ingestion is
+        included only for an empty work), but the **skip reason** of each
+        stage is recomputed from the DB just before its launch -- the
+        audit/export inputs depend on the translation that just ran.
         """
         job = await self.get(coordinator_id)
         work_id = job.work_id
@@ -1004,8 +1003,8 @@ class JobManager:
                 if status != "running":
                     return
                 stage = stages[index]
-                # Plan recalculé **à l'étape** : chapitres, manifeste de gel,
-                # traduction en attente/couture, empreintes audit/export.
+                # Plan recomputed **at the stage**: chapters, freeze manifest,
+                # pending translation/seam, audit/export fingerprints.
                 fresh = await pipeline_plan(self._session_factory, work_id, params)
                 reason = await pipeline_stage_skip_reason(
                     fresh, self._session_factory, stage, settings=settings
@@ -1051,17 +1050,17 @@ class JobManager:
                     current_child=child.id,
                     message=f"{stage} en cours",
                 )
-                # Course pause/arrêt avec la création de l'enfant : l'état du
-                # coordinateur peut avoir changé pendant `start()`. On arrête ou
-                # met en pause **l'enfant qui vient d'être créé**.
+                # Pause/stop race with child creation: the coordinator
+                # state may have changed during `start()`. We stop or
+                # pause **the child that was just created**.
                 coordinator = await self.get(coordinator_id)
                 if coordinator.status in ("canceled", STOPPING_STATUS):
                     await self._stop_sequence_child(coordinator_id, child.id, force=True)
                     return
                 if coordinator.status == "paused":
                     await self._pause_sequence_child(child.id)
-                    # Une reprise concurrente peut avoir remis le coordinateur
-                    # `running` : l'enfant ne doit pas rester en pause.
+                    # A concurrent resume may have put the coordinator back
+                    # `running`: the child must not remain paused.
                     if (await self.get(coordinator_id)).status == "running":
                         with contextlib.suppress(InvalidJobState):
                             await self.resume(child.id)
@@ -1149,7 +1148,7 @@ class JobManager:
                 summary["completed"] = " → ".join(executed)
             if skipped:
                 summary["skipped"] = ", ".join(skipped)
-            # La pause/annulation demandée pendant la dernière étape fait foi.
+            # The pause/cancel requested during the last stage is authoritative.
             while True:
                 status = await self._await_sequence_running(coordinator_id)
                 if status != "running":
@@ -1168,10 +1167,10 @@ class JobManager:
                     return
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 — une séquence en échec est tracée
+        except Exception as exc:  # noqa: BLE001 -- a failed sequence is traced
             current = await self.get(coordinator_id)
-            # Une erreur pendant l'attente ne doit pas laisser l'enfant actif
-            # derrière un coordinateur fermé (œuvre verrouillée).
+            # An error during the wait must not leave the child active
+            # behind a closed coordinator (locked work).
             with contextlib.suppress(Exception):
                 active_child = await self._sequence_current_child(coordinator_id)
                 if active_child is not None:
@@ -1179,10 +1178,10 @@ class JobManager:
                         coordinator_id, active_child, force=True
                     )
                 else:
-                    # `start()` a pu créer l'enfant puis échouer avant de le
-                    # rendre : tout job actif postérieur au coordinateur est un
-                    # enfant de cette séquence (les lancements manuels sont
-                    # refusés pendant la séquence).
+                    # `start()` may have created the child then failed before
+                    # returning it: any active job after the coordinator is a
+                    # child of this sequence (manual launches are
+                    # refused during the sequence).
                     for row in await self.list_jobs(work_id):
                         if (
                             row.id > coordinator_id
@@ -1234,44 +1233,44 @@ class JobManager:
         )
 
     async def wait(self, job_id: int) -> None:
-        """Attend la fin de l'exécution en cours (tests, CLI).
+        """Wait for the end of the current execution (tests, CLI).
 
-        Un job arrêté (`stop`) se termine par l'annulation de sa tâche : ce n'est
-        pas une erreur d'attente, la fonction revient normalement.
+        A stopped job (`stop`) ends with the cancellation of its task: it is
+        not a wait error, the function returns normally.
         """
         task = self._tasks.get(job_id)
         if task is not None:
             try:
                 await task
             except asyncio.CancelledError:
-                # La tâche a été annulée (arrêt) : fin attendue. Si c'est
-                # l'appelant qui a été annulé, on propage.
+                # The task was cancelled (stop): expected end. If it is
+                # the caller that was cancelled, we propagate.
                 if not task.cancelled():
                     raise
 
     async def recover(self) -> list[int]:
-        """Redémarrage : les jobs orphelins **de ce processus** sont marqués en échec.
+        """Restart: orphan jobs **of this process** are marked failed.
 
-        Un job dont l'exécution vit dans un autre processus n'est pas orphelin :
-        les jobs lancés par la CLI (`CLI_TRIGGERED_BY`) sont ignorés — ils peuvent
-        être en cours. Un job actif dont plus personne ne s'occupe (exécuteur
-        local mort sans `stop`) reste visible et arrêtable depuis la webui.
+        A job whose execution lives in another process is not an orphan:
+        jobs launched by the CLI (`CLI_TRIGGERED_BY`) are ignored -- they may
+        be running. An active job that nobody handles anymore (local executor
+        dead without `stop`) remains visible and stoppable from the webui.
 
-        Un job **durable** (Temporal) est un cas à part : sa tâche locale a
-        disparu avec le processus, mais le workflow continue de tourner dans le
-        serveur Temporal. Le marquer en échec sans l'annuler laisserait une
-        exécution active écrire après le redémarrage et bloquer la reprise ;
-        chaque workflow orphelin est donc **annulé** avant la fermeture des
-        lignes (les échecs d'annulation sont journalisés, jamais ignorés, et la
-        ligne est tout de même fermée pour ne pas bloquer l'œuvre).
+        A **durable** job (Temporal) is a special case: its local task
+        disappeared with the process, but the workflow keeps running in the
+        Temporal server. Marking it failed without cancelling it would leave an
+        active execution writing after the restart and block the resume;
+        each orphan workflow is therefore **cancelled** before closing the
+        rows (cancellation failures are logged, never ignored, and the
+        row is still closed so as not to block the work).
 
-        Une séquence interrompue est marquée en échec avec son étape courante et
-        ses enfants actifs sont **aussi** fermés (ils sont dans la même liste) :
-        aucun enfant orphelin ne reste actif, et l'œuvre est immédiatement
-        re-lançable (les étapes déjà terminées restent sautées par le plan).
+        An interrupted sequence is marked failed with its current stage and
+        its active children are **also** closed (they are in the same list):
+        no orphan child remains active, and the work is immediately
+        re-launchable (already finished stages remain skipped by the plan).
         """
-        # 1) Instantané des lignes actives dont ce processus n'a pas la tâche.
-        #    Les jobs CLI restent hors périmètre (un autre processus peut vivre).
+        # 1) Snapshot of active rows whose task this process does not have.
+        #    CLI jobs remain out of scope (another process may be alive).
         pending: list[tuple[int, str | None, bool, str | None]] = []
         async with self._session_factory() as session:
             rows = (
@@ -1287,14 +1286,14 @@ class JobManager:
                     (row.id, row.workflow_id, self._is_sequence_job(row), seq.get("current_stage"))
                 )
 
-        # 2) Annulation des workflows durables **hors transaction** (appel réseau).
+        # 2) Cancellation of durable workflows **outside the transaction** (network call).
         if self._temporal is not None:
             for job_id, workflow_id, _is_sequence, _stage in pending:
                 if not workflow_id:
                     continue
                 try:
                     await self._temporal.stop(str(workflow_id))
-                except Exception as exc:  # noqa: BLE001 — la reprise ne doit pas échouer
+                except Exception as exc:  # noqa: BLE001 -- recovery must not fail
                     logger.warning(
                         "recover: annulation du workflow %s (job %s) impossible : %s: %s",
                         workflow_id,
@@ -1303,7 +1302,7 @@ class JobManager:
                         str(exc)[:200],
                     )
 
-        # 3) Fermeture des lignes (relecture : l'état a pu bouger entre-temps).
+        # 3) Closing of the rows (re-read: the state may have moved in the meantime).
         recovered: list[int] = []
         async with self._session_factory() as session:
             for job_id, _workflow_id, is_sequence, stage in pending:
@@ -1329,7 +1328,7 @@ class JobManager:
             await session.commit()
         return recovered
 
-    # ------------------------------------------------------------- exécution
+    # -------------------------------------------------------------- execution
 
     def _uses_temporal(self, stage: str, params: dict[str, Any] | None) -> bool:
         return stage == "translate" and bool((params or {}).get("temporal"))
@@ -1338,7 +1337,7 @@ class JobManager:
         return str(job.workflow_id or f"book-{job.work_id}")
 
     def _launch(self, job: Job) -> None:
-        """Démarre la tâche d'exécution (locale ou durable) du job créé."""
+        """Start the execution task (local or durable) of the created job."""
         if self._uses_temporal(job.stage, job.params):
             task = asyncio.create_task(self._run_temporal(job.id))
         else:
@@ -1346,18 +1345,18 @@ class JobManager:
         self._tasks[job.id] = task
 
     def _launch_local(self, job_id: int) -> None:
-        """Relance l'exécution locale d'un job (reprise après pause, BF-07)."""
+        """Restart the local execution of a job (resume after pause, BF-07)."""
         task = asyncio.create_task(self._run_local(job_id))
         self._tasks[job_id] = task
 
     async def gateway(self, run_id: str) -> LlmGateway:
-        """Passerelle du run : config de rôles **résolue à la construction**.
+        """Run gateway: role config **resolved at build time**.
 
-        La config est relue à chaque construction (fin d'activité, §12) : un
-        changement d'admin entre deux jobs est pris sans redémarrage ; le run
-        garde ensuite sa copie (épinglage de fait, D-M12). Les réglages
-        d'application viennent aussi de la base (D-M23 : `app_settings` prime
-        sur `.env`).
+        The config is re-read on each construction (end of activity, section 12): an
+        admin change between two jobs is taken without restart; the run
+        then keeps its copy (de facto pinning, D-M12). The application settings
+        also come from the DB (D-M23: `app_settings` takes precedence
+        over `.env`).
         """
         if self._gateway_factory is not None:
             return await self._gateway_factory(run_id)
@@ -1365,8 +1364,8 @@ class JobManager:
             models = await effective_models(session)
             settings = await effective_settings(session, self._settings)
         if not self._llm_limiter_ready:
-            # Plafond dérivé des réglages effectifs (base avant `.env`) : la
-            # valeur admin s'applique AU plafond partagé, pas par passerelle.
+            # Ceiling derived from the effective settings (DB before `.env`): the
+            # admin value applies TO the shared ceiling, not per gateway.
             self._llm_limiter_ready = True
             if settings.llm_max_concurrency > 0:
                 self._llm_limiter = ModelAffinityGate(settings.llm_max_concurrency)
@@ -1387,11 +1386,11 @@ class JobManager:
         try:
             started = await self._mark_running(job_id)
             if not started and (await self.get(job_id)).status == "running":
-                # Une reprise a pu courir entre l'échec et maintenant : réessayer.
+                # A resume may have run between the failure and now: retry.
                 started = await self._mark_running(job_id)
             if not started:
-                # Arrêt/pause commité avant le démarrage : l'exécuteur ne
-                # ressuscite pas la ligne (BF-07).
+                # Stop/pause committed before the start: the executor does not
+                # resurrect the row (BF-07).
                 return
             await self._emit(
                 work_id, {"kind": "job.started", "job_id": job_id, "stage": stage}
@@ -1440,8 +1439,8 @@ class JobManager:
                 )
             else:
                 summary = {**summary, **switch_report.result_fields()}
-            # Finalisation (BF-07) : l'état demandé pendant la dernière unité fait
-            # foi — jamais un `done` qui écraserait un arrêt ou une pause en cours.
+            # Finalization (BF-07): the state requested during the last unit is
+            # authoritative -- never a `done` that would overwrite an ongoing stop or pause.
             current = (await self.get(job_id)).status
             if current in ("canceled", STOPPING_STATUS):
                 await self._finish(job_id, "canceled")
@@ -1450,14 +1449,14 @@ class JobManager:
                 )
                 return
             if current == "paused":
-                # La pause est arrivée alors que la dernière unité se terminait :
-                # le job reste `paused` — `resume()` relancera l'étape (idempotente,
-                # rien n'est refait) qui posera `done`.
+                # The pause arrived while the last unit was finishing:
+                # the job remains `paused` -- `resume()` will restart the stage (idempotent,
+                # nothing is redone) which will set `done`.
                 return
             finished = await self._finish_done(job_id, summary)
             if finished is None:
-                # Une pause/annulation a gagné la transition atomique : son état
-                # et ses événements restent inchangés, aucun `job.done` n'est émis.
+                # A pause/cancel won the atomic transition: its state
+                # and its events remain unchanged, no `job.done` is emitted.
                 return
             await self._emit(
                 work_id,
@@ -1467,13 +1466,13 @@ class JobManager:
             await self._finish(job_id, "canceled")
             await self._emit(work_id, {"kind": "job.canceled", "job_id": job_id, "stage": stage})
         except asyncio.CancelledError:
-            # Arrêt dur (`stop`) : la tâche a été annulée — les requêtes LLM en
-            # vol sont abandonnées et l'étape ne repart pas. L'état final est
-            # `canceled` (pas `failed` : ce n'est pas une erreur).
+            # Hard stop (`stop`): the task was cancelled -- in-flight LLM requests
+            # are abandoned and the stage does not restart. The final state is
+            # `canceled` (not `failed`: it is not an error).
             await self._finish(job_id, "canceled")
             await self._emit(work_id, {"kind": "job.canceled", "job_id": job_id, "stage": stage})
             raise
-        except Exception as exc:  # noqa: BLE001 — toute erreur d'étape est tracée sur le job
+        except Exception as exc:  # noqa: BLE001 -- any stage error is traced on the job
             message = str(exc) or exc.__class__.__name__
             await self._finish(job_id, "failed", error=message)
             await self._emit(
@@ -1494,9 +1493,9 @@ class JobManager:
         workflow_id = self._workflow_id(job)
         try:
             if start_workflow:
-                # La course avec pause/arrêt est tranchée avant de lancer le
-                # workflow : une ligne déjà `paused`/`canceled` ne doit jamais
-                # démarrer (ni ressusciter) un workflow Temporal.
+                # The race with pause/stop is decided before launching the
+                # workflow: a row already `paused`/`canceled` must never
+                # start (nor resurrect) a Temporal workflow.
                 started = await self._mark_running(job_id)
                 if not started and (await self.get(job_id)).status == "running":
                     started = await self._mark_running(job_id)
@@ -1513,17 +1512,17 @@ class JobManager:
                         "workflow_id": workflow_id,
                     },
                 )
-                # Dernier contrôle avant l'effet irréversible.
+                # Last check before the irreversible effect.
                 if (await self.get(job_id)).status != "running":
                     return
                 await self._temporal.start(workflow_id, work_id, dict(job.params or {}))
             elif (await self.get(job_id)).status != "running":
-                # Reprise d'un workflow déjà lancé : seule une ligne running
-                # peut attendre son résultat.
+                # Resume of an already launched workflow: only a running row
+                # can wait for its result.
                 return
-            # Progression du mode durable (W6 fine) : le workflow n'émet pas
-            # d'événements `progress` — la boucle relit l'avancement en base et
-            # le persiste sur le job (comme la voie locale).
+            # Durable-mode progress (fine W6): the workflow does not emit
+            # `progress` events -- the loop re-reads the progress from the DB and
+            # persists it on the job (like the local path).
             gate = _Gate(
                 self._session_factory,
                 job_id,
@@ -1538,9 +1537,9 @@ class JobManager:
                 watcher.cancel()
             finished = await self._finish_done(job_id, summary)
             if finished is None:
-                # Pause arrivée alors que la dernière unité se terminait : le
-                # résultat est conservé pour que `resume` pose `done` sans
-                # relancer un workflow déjà terminé.
+                # Pause arrived while the last unit was finishing: the
+                # result is kept so that `resume` sets `done` without
+                # restarting an already finished workflow.
                 if (await self.get(job_id)).status == "paused":
                     await self._stash_completed_result(job_id, summary)
                 return
@@ -1550,8 +1549,8 @@ class JobManager:
             )
         except Exception as exc:  # noqa: BLE001
             if _is_workflow_cancelled(exc):
-                # Arrêt dur : le workflow a été annulé (Temporal annule les
-                # activités en cours, donc leurs requêtes LLM).
+                # Hard stop: the workflow was cancelled (Temporal cancels the
+                # running activities, hence their LLM requests).
                 await self._finish(job_id, "canceled")
                 await self._emit(
                     work_id, {"kind": "job.canceled", "job_id": job_id, "stage": stage}
@@ -1568,10 +1567,10 @@ class JobManager:
                 self._tasks.pop(job_id, None)
 
     async def _translated_chapters(self, work_id: str) -> tuple[int, int]:
-        """(chapitres finalisés, chapitres total) — relecture de la source de vérité.
+        """(finalized chapters, total chapters) -- re-read of the source of truth.
 
-        Un chapitre est finalisé quand tous ses segments ont une traduction
-        finale (`accepted`/`flagged`) ; échelle de la progression durable.
+        A chapter is finalized when all its segments have a final
+        translation (`accepted`/`flagged`); scale of the durable progress.
         """
         async with self._session_factory() as session:
             rows = (
@@ -1600,7 +1599,7 @@ class JobManager:
         return done, len(rows)
 
     async def _watch_temporal_progress(self, gate: _Gate, work_id: str) -> None:
-        """Diffuse la progression de la traduction durable jusqu'à la fin du workflow."""
+        """Broadcast the durable translation progress until the workflow ends."""
         try:
             while True:
                 await asyncio.sleep(max(self._poll_interval, 0.5))
@@ -1617,17 +1616,17 @@ class JobManager:
                 )
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 — la progression ne doit jamais faire échouer le job
+        except Exception:  # noqa: BLE001 -- progress must never make the job fail
             return
 
-    # --------------------------------------------------------------- persistance
+    # --------------------------------------------------------------- persistence
 
     async def _transition_status(self, job_id: int, status: str, *, expected: tuple[str, ...]) -> Job:
-        """Transition SQL conditionnelle, sans lecture/écriture concurrente.
+        """Conditional SQL transition, without concurrent read/write.
 
-        Le filtre sur l'état source est appliqué dans le `UPDATE` lui-même :
-        deux contrôleurs ne peuvent donc pas valider la même transition sur la
-        base d'un état déjà périmé (BF-07/BF-12).
+        The filter on the source state is applied in the `UPDATE` itself:
+        two controllers therefore cannot validate the same transition on the
+        basis of an already stale state (BF-07/BF-12).
         """
         async with self._session_factory() as session:
             changed = cast(
@@ -1650,10 +1649,10 @@ class JobManager:
         return await self.get(job_id)
 
     async def _finish_done(self, job_id: int, result: dict[str, Any]) -> Job | None:
-        """Passe à `done` uniquement si le job est toujours `running`.
+        """Move to `done` only if the job is still `running`.
 
-        Une pause ou un arrêt commité après la dernière unité fait donc foi ;
-        aucun bilan de succès n'est écrit sur cet état demandé (BF-07).
+        A pause or a stop committed after the last unit is therefore authoritative;
+        no success report is written on this requested state (BF-07).
         """
         async with self._session_factory() as session:
             changed = cast(
@@ -1675,7 +1674,7 @@ class JobManager:
         return await self.get(job_id)
 
     async def _set_workflow_id(self, job_id: int, workflow_id: str) -> bool:
-        """Enregistre l'identifiant du workflow seulement si la ligne est `running`."""
+        """Record the workflow identifier only if the row is `running`."""
         async with self._session_factory() as session:
             changed = cast(
                 "CursorResult[Any]",
@@ -1691,7 +1690,7 @@ class JobManager:
     async def _stash_completed_result(
         self, job_id: int, result: dict[str, Any]
     ) -> None:
-        """Conserve le bilan d'un workflow terminé pendant une pause."""
+        """Keep the report of a workflow finished during a pause."""
         async with self._session_factory() as session:
             job = await session.get(Job, job_id)
             if job is None:
@@ -1702,7 +1701,7 @@ class JobManager:
             await session.commit()
 
     async def _clear_completed_result(self, job_id: int) -> dict[str, Any] | None:
-        """Retire et rend le bilan conservé (reprise d'un workflow déjà terminé)."""
+        """Remove and return the kept report (resume of an already finished workflow)."""
         async with self._session_factory() as session:
             job = await session.get(Job, job_id)
             if job is None:
@@ -1762,7 +1761,7 @@ class JobManager:
 
 
 def _progress_current(value: Any) -> int | None:
-    """Entier de progression tolere (int, float entier, chaine numerique)."""
+    """Tolerated progress integer (int, whole float, numeric string)."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -1776,13 +1775,13 @@ def _progress_current(value: Any) -> int | None:
 
 
 def _monotone_progress(stored: Any, payload: dict[str, Any]) -> dict[str, Any]:
-    """Clampe une progression pour que la jauge globale ne recule jamais.
+    """Clamp a progress so that the global gauge never goes back.
 
-    Compare uniquement des evenements du meme job/stage (le job est deja
-    identifie par l'appel ; les labels `overall` differents ne sont pas
-    comparables). Les changements de phase/tache restent autorises : seule la
-    valeur du compteur est clampee. Valeur egale ou superieure : ecriture
-    inchangee (dernier ecrit gagne, comportement historique).
+    Compare only events of the same job/stage (the job is already
+    identified by the call; different `overall` labels are not
+    comparable). Phase/task changes remain allowed: only the
+    counter value is clamped. Equal or higher value: unchanged write
+    (last write wins, historical behavior).
     """
     if not isinstance(stored, dict):
         return payload
@@ -1811,9 +1810,9 @@ def _monotone_progress(stored: Any, payload: dict[str, Any]) -> dict[str, Any]:
             payload["overall"] = {**new_overall, "current": stored_current}
         return payload
 
-    # Evenement legacy sans `overall` : la comparaison porte sur les `current`
-    # legacy (memes unites) et seulement pour la meme phase. Un changement de
-    # phase (sous-etape) reinitialise legitimement son propre compteur.
+    # Legacy event without `overall`: the comparison is on the legacy
+    # `current` (same units) and only for the same phase. A phase
+    # change (sub-stage) legitimately resets its own counter.
     if stored.get("phase") != payload.get("phase"):
         return payload
     new_current = _progress_current(payload.get("current"))
@@ -1829,7 +1828,7 @@ def _monotone_progress(stored: Any, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 class _Gate:
-    """Pause coopérative : consulté entre deux unités de travail (D-W3)."""
+    """Cooperative pause: consulted between two work units (D-W3)."""
 
     def __init__(
         self,
@@ -1857,8 +1856,8 @@ class _Gate:
     async def wait(self) -> None:
         while True:
             status = await self._status()
-            # `stopping` : arrêt demandé par un autre processus — l'exécutant s'y
-            # soumet ici, à son point de contrôle, et pose l'état final.
+            # `stopping`: stop requested by another process -- the executor submits to it
+            # here, at its checkpoint, and sets the final state.
             if status in ("canceled", STOPPING_STATUS):
                 raise JobCanceled()
             if status != "paused":
@@ -1875,18 +1874,18 @@ class _Gate:
             await asyncio.sleep(self._poll_interval)
 
     async def progress(self, event: dict[str, Any]) -> None:
-        """Progression d'une étape : persistée sur le job + diffusée en SSE.
+        """Progress of a stage: persisted on the job + broadcast over SSE.
 
-        La colonne `jobs.progress` survit au rechargement de la page (les
-        événements SSE sont éphémères) — payload standard :
+        The `jobs.progress` column survives a page reload (SSE
+        events are ephemeral) -- standard payload:
         `{phase, current, total, message}`.
 
-        La persistance est **au mieux** : une transaction d'ecriture ouverte
-        sur une autre connexion (SQLite serialise les ecritures) ne doit jamais
-        faire echouer le job pour un indicateur de progression - meme contrat
-        que `_watch_temporal_progress`. Le premier echec est journalise en
-        `warning` (une seule fois par porte, pas de spam) pour rendre la
-        contention de verrou visible ; les suivants restent silencieux.
+        Persistence is **best-effort**: an open write transaction
+        on another connection (SQLite serializes writes) must never
+        make the job fail for a progress indicator -- same contract
+        as `_watch_temporal_progress`. The first failure is logged as
+        `warning` (once per gate, no spam) to make the lock
+        contention visible; subsequent ones remain silent.
         """
         payload = dict(event)
         payload.setdefault("kind", "job.progress")
@@ -1895,8 +1894,8 @@ class _Gate:
             async with self._session_factory() as session:
                 job = await session.get(Job, self._job_id)
                 if job is not None:
-                    # F4 : la jauge globale ne recule jamais sous des ecritures
-                    # concurrentes ; les changements de phase/tache passent.
+                    # F4: the global gauge never goes back under concurrent
+                    # writes; phase/task changes pass.
                     payload = _monotone_progress(job.progress, payload)
                     job.progress = {
                         key: payload[key]
@@ -1904,7 +1903,7 @@ class _Gate:
                         if key in payload
                     }
                     await session.commit()
-        except Exception as exc:  # noqa: BLE001 - la progression ne doit jamais faire echouer le job
+        except Exception as exc:  # noqa: BLE001 - progress must never make the job fail
             if not self._progress_warning_logged:
                 self._progress_warning_logged = True
                 logger.warning(

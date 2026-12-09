@@ -1,20 +1,20 @@
-"""Etat persistant d'une traduction de langue d'interface.
+"""Persistent state of a UI language translation.
 
-Le fichier `artifacts/i18n/<code>.state.json` est ecrit par la tache de fond
-lancée par `POST /api/locales`. Il est lu par l'endpoint d'avancement
-(`GET /api/locales/{code}/progress`) et par le bandeau temps reel
-(`GET /api/live`) : ce module est le point d'acces unique a ce format.
+The file `artifacts/i18n/<code>.state.json` is written by the background task
+launched by `POST /api/locales`. It is read by the progress endpoint
+(`GET /api/locales/{code}/progress`) and by the live banner
+(`GET /api/live`): this module is the single access point to this format.
 
-La lecture est **best-effort** : un fichier absent, illisible ou mal forme est
-ignore (l'appelant traite l'absence d'etat comme « inconnu »). Aucun contenu
-sensible n'y est stocke : code, avancement, modele et cout uniquement.
+Reading is **best-effort**: an absent, unreadable or malformed file is
+ignored (the caller treats the absence of state as "unknown"). No sensitive
+content is stored there: code, progress, model and cost only.
 
-Depuis la detection de couverture, l'etat porte aussi `source_digest`
-(empreinte de contenu du bundle source au lancement), `mode` (`full` ou
-`incremental`) et `missing` (nombre de cles manquantes traduites en mode
-incremental). `source_digest` sert de **baseline** : une langue sans empreinte
-(etat anterieur a cette evolution) n'est pas signalee comme perimee, et la
-premiere traduction lancee apres l'evolution etablit la reference.
+Since coverage detection, the state also carries `source_digest`
+(content fingerprint of the source bundle at launch), `mode` (`full` or
+`incremental`) and `missing` (number of missing keys translated in
+incremental mode). `source_digest` serves as a **baseline**: a language without a fingerprint
+(state prior to this evolution) is not signaled as stale, and the
+first translation launched after the evolution establishes the reference.
 """
 
 from __future__ import annotations
@@ -23,22 +23,22 @@ import json
 from pathlib import Path
 from typing import Any
 
-#: Suffixe des fichiers d'etat, sous `artifacts_dir/i18n/`.
+#: Suffix of the state files, under `artifacts_dir/i18n/`.
 STATE_SUFFIX = ".state.json"
 
 
 def state_dir(settings: Any) -> Path:
-    """Repertoire des etats de traduction de langues."""
+    """Directory of the language translation states."""
     return Path(settings.artifacts_dir) / "i18n"
 
 
 def state_path(settings: Any, code: str) -> Path:
-    """Chemin du fichier d'etat d'une langue."""
+    """Path of a language's state file."""
     return state_dir(settings) / f"{code}{STATE_SUFFIX}"
 
 
 def read_state(path: Path) -> dict[str, Any]:
-    """Lit un fichier d'etat ; retourne `{}` s'il est absent ou invalide."""
+    """Read a state file; return `{}` if it is absent or invalid."""
     if not path.is_file():
         return {}
     try:
@@ -49,7 +49,7 @@ def read_state(path: Path) -> dict[str, Any]:
 
 
 def iter_states(settings: Any) -> list[dict[str, Any]]:
-    """Etats connus, tries par code de langue (lecture best-effort)."""
+    """Known states, sorted by language code (best-effort reading)."""
     directory = state_dir(settings)
     if not directory.is_dir():
         return []

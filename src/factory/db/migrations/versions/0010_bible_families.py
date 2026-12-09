@@ -1,11 +1,11 @@
-"""W6 : édition complète de la bible + archivage d'œuvre (rapport de parité §4.3/§4.7).
+"""W6: full bible editing + work archiving (parity report section 4.3/4.7).
 
-- `aliases.version` / `aliases.auteur` : régime versionné partagé (invariants 2/6) ;
-  les lignes `human` survivent à la re-dérivation du pré-passe ;
-- `character_facts.auteur` + `character_facts.supersedes_id` : édition d'un fait =
-  nouvelle ligne qui en remplace une ancienne (append-only, jamais d'écrasement) ;
-- `style_guide.auteur` : provenance du guide de style (invariant 9) ;
-- `works.archived_at` : archivage d'œuvre depuis la webui (`archive_path` du rapport).
+- `aliases.version` / `aliases.auteur`: shared versioned regime (invariants 2/6);
+  the `human` rows survive the re-derivation of the pre-pass;
+- `character_facts.auteur` + `character_facts.supersedes_id`: edit of a fact =
+  new row that replaces an old one (append-only, never an overwrite);
+- `style_guide.auteur`: provenance of the style guide (invariant 9);
+- `works.archived_at`: work archiving from the webui (`archive_path` of the report).
 
 Revision ID: 0010
 Revises: 0009

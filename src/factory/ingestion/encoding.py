@@ -1,31 +1,30 @@
-"""Décodage déterministe des TXT bruts en texte unicode (E1 du plan ingestion TXT).
+"""Deterministic decoding of raw TXT into unicode text (E1 of the TXT ingestion plan).
 
-Règle : mêmes octets → même texte, quelle que soit la machine (invariants 6/9).
-Échelle fixe, indépendante de la locale :
+Rule: same bytes -> same text, whatever the machine (invariants 6/9).
+Fixed ladder, independent of the locale:
 
-1. BOM (UTF-8-sig / UTF-16 / UTF-32) — déclaratif, donc prioritaire ;
-2. UTF-8 strict ;
-3. candidats plausibles : charset-normalizer (chaos borné, **whitelist** de
-   codecs — ses exotica classés premiers sur petits échantillons sont écartés)
-   + échelle de repli déterministe — multi-octets en décodage **strict**
-   (gb18030, big5, shift_jis, euc_jp, euc_kr ; l'échec strict est un vrai
-   signal) puis mono-octets (cp1251, koi8_r, cp1256, tis_620, cp1252, cp1250),
-   qui décodent **toujours** et ne sont donc retenus que via la gate de
-   plausibilité. Le meilleur candidat est choisi par (cohérence de
-   charset-normalizer + bonus de famille de script, préférence fixe, nom de
-   codec) : le bonus décide quand la cohérence est nulle (cas CJK, où
-   charset-normalizer ne départage pas cp932 de cp949), la préférence casse les
-   égalités mono-octet (cp1252 avant cp1250). Aucun candidat « total »
-   (latin-1) dans la course : il gagnerait toujours et masquerait le vrai
-   encodage ;
-4. dernier recours : UTF-8 avec remplacement + avertissement ; si le texte
-   obtenu reste incohérent → ``IngestionError`` (« encodage indéchiffrable »),
-   jamais un chapitre de déchets.
+1. BOM (UTF-8-sig / UTF-16 / UTF-32) - declarative, therefore first priority;
+2. strict UTF-8;
+3. plausible candidates: charset-normalizer (bounded chaos, **whitelist** of
+   codecs - its exotica ranked first on small samples are discarded)
+   + deterministic fallback ladder - multi-byte in **strict** decoding
+   (gb18030, big5, shift_jis, euc_jp, euc_kr; a strict failure is a real
+   signal) then single-byte (cp1251, koi8_r, cp1256, tis_620, cp1252, cp1250),
+   which **always** decode and are therefore retained only via the plausibility
+   gate. The best candidate is chosen by (charset-normalizer coherence
+   + script family bonus, fixed preference, codec name): the bonus decides
+   when coherence is null (CJK case, where charset-normalizer does not separate
+   cp932 from cp949), the preference breaks single-byte ties (cp1252 before
+   cp1250). No "total" candidate (latin-1) in the race: it would always win
+   and mask the real encoding;
+4. last resort: UTF-8 with replacement + warning; if the resulting text
+   remains incoherent -> ``IngestionError`` ("undecipherable encoding"),
+   never a chapter of garbage.
 
-La gate de plausibilité rejette un texte incohérent : taux anormal de ``�`` ou
-de caractères de contrôle, trop peu de lettres, caractères exotiques en masse,
-ou mélange de scripts massif (signature d'un mauvais codec : ex. du français
-cp1252 décodé en gb18030 produit un mélange ASCII↔hanzi).
+The plausibility gate rejects an incoherent text: abnormal rate of replacement
+characters or control characters, too few letters, exotic characters in bulk,
+or a massive script mix (signature of a bad codec: e.g. French
+cp1252 decoded as gb18030 produces an ASCII<->hanzi mix).
 """
 
 from __future__ import annotations
@@ -38,21 +37,21 @@ from typing import Any
 from factory.ingestion.report import IngestionError
 from factory.languages import script_counts
 
-# Échantillon de détection : assez pour les statistiques, borné pour les gros fichiers.
+# Detection sample: enough for statistics, bounded for large files.
 _SAMPLE_BYTES = 262_144
 _SAMPLE_CHARS = 50_000
 
-# Seuils de la gate de plausibilité.
+# Thresholds of the plausibility gate.
 _MAX_REPLACEMENT_RATIO = 0.02
 _MAX_CONTROL_RATIO = 0.01
 _MIN_LETTER_RATIO = 0.25
 _MAX_EXOTIC_RATIO = 0.05
 _MAX_MIXED_SCRIPT_RATIO = 0.35
 
-# Chaos maximal accepté de charset-normalizer (0 = décodage parfait).
+# Maximum accepted charset-normalizer chaos (0 = perfect decoding).
 _MAX_NORMALIZER_CHAOS = 0.2
 
-# BOM : UTF-32 AVANT UTF-16 (le BOM UTF-32-LE commence par le BOM UTF-16-LE).
+# BOM: UTF-32 BEFORE UTF-16 (the UTF-32-LE BOM starts with the UTF-16-LE BOM).
 _BOM_CODECS: tuple[tuple[bytes, str], ...] = (
     (codecs.BOM_UTF32_LE, "utf-32"),
     (codecs.BOM_UTF32_BE, "utf-32"),
@@ -61,14 +60,14 @@ _BOM_CODECS: tuple[tuple[bytes, str], ...] = (
     (codecs.BOM_UTF16_BE, "utf-16"),
 )
 
-# Échelle de repli déterministe (ordre fixe).
+# Deterministic fallback ladder (fixed order).
 _MULTIBYTE_LADDER: tuple[str, ...] = ("gb18030", "big5", "shift_jis", "euc_jp", "euc_kr")
 _SINGLEBYTE_LADDER: tuple[str, ...] = ("cp1251", "koi8_r", "cp1256", "tis_620", "cp1252", "cp1250")
 
-# Whitelist de codecs plausibles (noms canoniques, `-` comme séparateur).
-# charset-normalizer propose aussi des exotica (hp_roman8, cp775…) qui peuvent
-# grimper dans ses classements sur petits échantillons et corrompre le texte :
-# hors liste = hors course.
+# Whitelist of plausible codecs (canonical names, `-` as separator).
+# charset-normalizer also offers exotica (hp_roman8, cp775...) that may
+# climb in its rankings on small samples and corrupt the text:
+# off-list = out of the race.
 _JA_CODECS = frozenset({"shift-jis", "cp932", "euc-jp", "iso2022-jp"})
 _ZH_CODECS = frozenset({"gb18030", "gbk", "big5", "big5hkscs", "hz"})
 _KO_CODECS = frozenset({"euc-kr", "cp949", "iso2022-kr"})
@@ -77,7 +76,7 @@ _ARABIC_CODECS = frozenset({"cp1256", "iso8859-6"})
 _LATIN_CODECS = frozenset(
     {"cp1252", "iso8859-1", "iso8859-15", "cp1250", "cp1257", "iso8859-2", "iso8859-9"}
 )
-_MISC_CODECS = frozenset({"tis-620", "cp874"})  # thaï (script non mesuré)
+_MISC_CODECS = frozenset({"tis-620", "cp874"})  # Thai (script not measured)
 _UTF_CODECS = frozenset({"utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32"})
 _ALLOWED_CODECS: frozenset[str] = (
     _JA_CODECS
@@ -90,10 +89,10 @@ _ALLOWED_CODECS: frozenset[str] = (
     | _UTF_CODECS
 )
 
-# Préférence déterministe entre candidats de même score : multi-octet avant
-# mono-octet (un codec mono-octet décodetoujours, donc « réussit » aussi sur du
-# bruit), puis cp1252 avant ses cousins européens (le texte latin occidental est
-# le cas le plus fréquent).
+# Deterministic preference between candidates of the same score: multi-byte before
+# single-byte (a single-byte codec always decodes, so it also "succeeds" on
+# noise), then cp1252 before its European cousins (Western Latin text is
+# the most frequent case).
 _CODEC_PREFERENCE: dict[str, int] = {
     "gb18030": 95,
     "big5": 94,
@@ -119,24 +118,24 @@ _CODEC_PREFERENCE: dict[str, int] = {
 }
 _DEFAULT_PREFERENCE = 50
 
-# Bonus de cohérence de famille de script : décisif quand la cohérence de
-# charset-normalizer est inexistante (cas CJK : tout est à 0.0). Un décodage
-# n'est bon que si le script du texte correspond à la famille du codec — un
-# japonais décodé en cp949 produit du hangul sans kana (bonus nul), un français
-# décodé en cp1251 produit des cyrilliques isolés (bonus nul).
+# Script family coherence bonus: decisive when charset-normalizer coherence
+# is non-existent (CJK case: everything is at 0.0). A decoding
+# is good only if the script of the text matches the family of the codec - a
+# Japanese text decoded as cp949 produces hangul without kana (zero bonus), a French
+# text decoded as cp1251 produces isolated Cyrillic (zero bonus).
 _FAMILY_BONUS = 0.25
 
-# Hangul (syllabes U+AC00–U+D7AF + jamo) : discriminant coréen, non mesuré par
-# ``languages.script_counts`` (qui ne compte que latin/CJK/kana/cyrillique/arabe).
-# Sans ce signal, un texte coréen EUC-KR/CP949 est décodé en gb18030 (les octets
-# doubles sont valides dans les deux codecs) et devient du hanzi plausible : le
-# bonus CJK + la préférence fixe faisaient gagner gb18030. Le bonus coréen et la
-# pénalité de chaos de charset-normalizer départagent les deux lectures.
+# Hangul (syllables U+AC00-U+D7AF + jamo): Korean discriminator, not measured by
+# ``languages.script_counts`` (which only counts latin/CJK/kana/cyrillic/arabic).
+# Without this signal, a Korean EUC-KR/CP949 text is decoded as gb18030 (the double
+# bytes are valid in both codecs) and becomes plausible hanzi: the
+# CJK bonus + the fixed preference made gb18030 win. The Korean bonus and the
+# charset-normalizer chaos penalty separate the two readings.
 _HANGUL_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
 _HANGUL_MIN_RATIO = 0.30
 
-# Caractères de ponctuation/typographie tolérés en plus des lettres, chiffres
-# et espaces (scripts latin, cyrillique, arabe, CJK, thaï…).
+# Punctuation/typography characters tolerated in addition to letters, digits
+# and spaces (latin, cyrillic, arabic, CJK, thai scripts...).
 _ALLOWED_PUNCT = frozenset(
     "\"'`.,;:!?()[]{}<>/\\@#%&*+=_~^|$-"
     "«»…—–·‘’“”‐‑〜～"
@@ -146,7 +145,7 @@ _ALLOWED_PUNCT = frozenset(
 
 @dataclass(frozen=True)
 class DecodingResult:
-    """Texte décodé + encodage retenu (provenance) + avertissements éventuels."""
+    """Decoded text + retained encoding (provenance) + possible warnings."""
 
     text: str
     encoding: str
@@ -154,10 +153,10 @@ class DecodingResult:
 
 
 def decode_text(raw: bytes) -> DecodingResult:
-    """Décode des octets bruts en texte selon l'échelle déterministe documentée.
+    """Decode raw bytes into text according to the documented deterministic ladder.
 
-    Lève ``IngestionError`` si aucun encodage connu ne produit un texte plausible
-    (cas des octets indéchiffrables) — jamais un succès à texte de déchets.
+    Raises ``IngestionError`` if no known encoding produces a plausible text
+    (case of undecipherable bytes) - never a success with garbage text.
     """
     if not raw:
         return DecodingResult(text="", encoding="utf-8")
@@ -195,19 +194,19 @@ def decode_text(raw: bytes) -> DecodingResult:
 
 
 def _best_candidate(raw: bytes) -> DecodingResult | None:
-    """Candidats (charset-normalizer + échelle) → meilleur score déterministe.
+    """Candidates (charset-normalizer + ladder) -> best deterministic score.
 
-    Score = cohérence (modèle de langue de charset-normalizer) − chaos + bonus
-    de famille de script, puis préférence fixe, puis nom de codec (égalités :
-    déterminisme total). La whitelist écarte les exotica parfois classés premiers
-    par charset-normalizer sur petits échantillons (hp_roman8, cp775…).
-    Le chaos compte : sur un texte coréen, gb18030 et cp949 décodent tous deux
-    en caractères plausibles ; le chaos (0.0 pour cp949, > 0 pour gb18030) et le
-    bonus hangul départagent. Résiduel documenté : un échantillon minuscule peut
-    rester ambigu entre deux codecs mono-octet frères (cp1250/cp1252) — la
-    préférence choisit alors cp1252.
+    Score = coherence (charset-normalizer language model) - chaos + script
+    family bonus, then fixed preference, then codec name (ties:
+    total determinism). The whitelist discards the exotica sometimes ranked first
+    by charset-normalizer on small samples (hp_roman8, cp775...).
+    Chaos counts: on a Korean text, gb18030 and cp949 both decode
+    into plausible characters; the chaos (0.0 for cp949, > 0 for gb18030) and the
+    hangul bonus separate them. Documented residual: a tiny sample may
+    remain ambiguous between two sibling single-byte codecs (cp1250/cp1252) - the
+    preference then chooses cp1252.
     """
-    quality_by_text: dict[str, tuple[float, float]] = {}  # texte → (cohérence, chaos)
+    quality_by_text: dict[str, tuple[float, float]] = {}  # text -> (coherence, chaos)
     candidates: dict[str, tuple[float, int, str]] = {}
 
     def add(codec: str, text: str, coherence: float, chaos: float = 0.0) -> None:
@@ -224,7 +223,7 @@ def _best_candidate(raw: bytes) -> DecodingResult | None:
 
     try:
         from charset_normalizer import from_bytes
-    except ImportError:  # pragma: no cover - dépendance obligatoire
+    except ImportError:  # pragma: no cover - mandatory dependency
         matches: list[Any] = []
     else:
         matches = [
@@ -245,7 +244,7 @@ def _best_candidate(raw: bytes) -> DecodingResult | None:
 
     for codec in _MULTIBYTE_LADDER:
         try:
-            text = raw.decode(codec)  # strict : l'échec est un signal
+            text = raw.decode(codec)  # strict: failure is a signal
         except UnicodeDecodeError:
             continue
         coherence, chaos = quality_by_text.get(text, (0.0, 0.0))
@@ -258,14 +257,14 @@ def _best_candidate(raw: bytes) -> DecodingResult | None:
     if not candidates:
         return None
 
-    # Vote kana : le kana n'apparaît QUE dans du vrai japonais (signal
-    # asymétrique). Si un candidat **japonais** en contient assez, les textes
-    # sans kana sont du mojibake (ex. décodage gb18030 d'un texte shift_jis) et
-    # sont pénalisés — décisif là où la cohérence est nulle des deux côtés (cas
-    # CJK). Le vote est borné aux codecs japonais, à un minimum de kana et à un
-    # ratio minimal : un décodage big5/euc-jp accidentel d'octets coréens ou
-    # chinois peut produire un kana isolé, qui ne doit pas disqualifier le
-    # hangul ou le hanzi exact.
+    # Kana vote: kana appears ONLY in real Japanese (asymmetric
+    # signal). If a **Japanese** candidate contains enough of it, the texts
+    # without kana are mojibake (e.g. gb18030 decoding of a shift_jis text) and
+    # are penalized - decisive where coherence is null on both sides (CJK
+    # case). The vote is bounded to Japanese codecs, to a minimum of kana and to a
+    # minimal ratio: an accidental big5/euc-jp decoding of Korean or
+    # Chinese bytes may produce an isolated kana, which must not disqualify the
+    # hangul or the exact hanzi.
     kana_seen = any(
         _family_key(codec) in _JA_CODECS
         and _kana_count(text) >= _KANA_MIN_COUNT
@@ -299,15 +298,15 @@ def _kana_ratio(text: str) -> float:
 
 
 def _family_key(codec: str) -> str:
-    """Clé de famille de codec, normalisée (``shift_jis`` → ``shift-jis``)."""
+    """Codec family key, normalized (``shift_jis`` -> ``shift-jis``)."""
     return codec.replace("_", "-").lower()
 
 
 def _family_bonus(codec: str, text: str) -> float:
-    """Bonus si le script du texte correspond à la famille du codec."""
-    # Même échantillon que ``script_counts`` : un hangul compté sur tout le
-    # texte alors que les lettres sont bornées aux 50 000 premiers caractères
-    # fausserait le ratio (et le bonus) sur les gros fichiers.
+    """Bonus if the script of the text matches the family of the codec."""
+    # Same sample as ``script_counts``: a hangul counted on the whole
+    # text while letters are bounded to the first 50,000 characters
+    # would skew the ratio (and the bonus) on large files.
     sample = text[:_SAMPLE_CHARS]
     counts = script_counts(sample)
     hangul = len(_HANGUL_RE.findall(sample))
@@ -332,15 +331,15 @@ def _family_bonus(codec: str, text: str) -> float:
 
 
 def _canonical_name(codec: str) -> str:
-    """Nom canonique du codec pour la provenance (``utf-8``, ``gb18030``…)."""
+    """Canonical name of the codec for provenance (``utf-8``, ``gb18030``...)."""
     try:
         return codecs.lookup(codec).name
-    except LookupError:  # pragma: no cover - codec déjà validé par le décodage
+    except LookupError:  # pragma: no cover - codec already validated by decoding
         return codec
 
 
 def _plausible(text: str) -> bool:
-    """Gate de plausibilité : le texte ressemble-t-il à de la prose décodée ?"""
+    """Plausibility gate: does the text look like decoded prose?"""
     sample = text[:_SAMPLE_CHARS]
     n = len(sample)
     if n == 0:
@@ -363,11 +362,11 @@ def _plausible(text: str) -> bool:
 
 
 def _script_mix_ok(sample: str) -> bool:
-    """Un mélange latin ↔ non-latin massif trahit un mauvais codec.
+    """A massive latin <-> non-latin mix betrays a bad codec.
 
-    Du français cp1252 décodé en gb18030 garde ses lettres ASCII et transforme
-    les accents en hanzi : ratio latin/CJK proche de 1. De la vraie prose n'est
-    jamais mélangée à ce point (quelques gloses étrangères restent marginales).
+    French cp1252 decoded as gb18030 keeps its ASCII letters and turns
+    the accents into hanzi: latin/CJK ratio close to 1. Real prose is
+    never mixed to this extent (a few foreign glosses remain marginal).
     """
     counts = script_counts(sample)
     latin = counts["latin"]

@@ -1,11 +1,11 @@
-"""Journal LLM : payloads de debug opt-in (reglage `llm_debug_payloads`).
+"""LLM log: opt-in debug payloads (setting `llm_debug_payloads`).
 
-Colonnes **nullables**, sans backfill : rien n'est ecrit tant que l'operateur
-n'active pas le reglage dans « Reglages ». On stocke le corps de requete
-effectivement envoye (JSON), le texte de reponse (ou le texte d'erreur), leurs
-tailles en octets UTF-8 et les leviers de raisonnement utilises.
+**Nullable** columns, no backfill: nothing is written as long as the operator
+does not enable the setting in "Settings". We store the request body
+actually sent (JSON), the response text (or the error text), their
+sizes in UTF-8 bytes and the reasoning levers used.
 
-Migration additive et reversible ; SQLite (mode dev) comme PostgreSQL.
+Additive and reversible migration; SQLite (dev mode) as PostgreSQL.
 
 Revision ID: 0031
 Revises: 0030

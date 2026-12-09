@@ -1,34 +1,34 @@
-"""Erreurs d'orchestration partagées (module autonome, sans dépendance).
+"""Shared orchestration errors (standalone module, no dependency).
 
-`JobCanceled` est levée par le checkpoint de pause/arrêt entre deux unités de
-travail. Elle vit ici (et non dans `manager`) pour être reconnue par les
-pipelines de phases (`prepass.map`, `translation.pipeline`) sans créer de cycle
-d'imports — une annulation n'est jamais un échec de chapitre.
+`JobCanceled` is raised by the pause/stop checkpoint between two work units. It
+lives here (and not in `manager`) so that the phase pipelines (`prepass.map`,
+`translation.pipeline`) recognize it without creating an import cycle -- a
+cancellation is never a chapter failure.
 """
 
 from __future__ import annotations
 
 
 class JobCanceled(Exception):
-    """Arrêt demandé : le job est annulé, l'unité en cours n'est pas coupée."""
+    """Stop requested: the job is canceled, the unit in progress is not cut."""
 
 
 class AuditIncomplete(Exception):
-    """Audit terminé mais des écarts `blocking` restent non résolus.
+    """Audit finished but `blocking` discrepancies remain unresolved.
 
-    Un job d'audit ne doit jamais être marqué `done` dans cet état (constat
-    w002 : 105 écarts `blocking` restants sur un job `done`). L'exception rend
-    l'état final explicite (`failed`) et empêche l'enchaînement silencieux vers
-    l'export.
+    An audit job must never be marked `done` in this state (finding
+    w002: 105 `blocking` discrepancies remaining on a `done` job). The exception
+    makes the final state explicit (`failed`) and prevents the silent chain into
+    export.
     """
 
 
 class NamingIncomplete(Exception):
-    """Des entités `delta` restent non décidées après le routage automatique.
+    """`delta` entities remain undecided after automatic routing.
 
-    Le namer (ou son repli) n'a pas tranché une partie du périmètre — forme
-    vide, collision ou réponse muette. L'état est rendu explicite au lieu de
-    laisser des entités silencieusement non décidées jusqu'à un job manuel.
+    The namer (or its fallback) did not decide part of the scope -- empty form,
+    collision, or silent response. The state is made explicit instead of leaving
+    entities silently undecided until a manual job.
     """
 
 

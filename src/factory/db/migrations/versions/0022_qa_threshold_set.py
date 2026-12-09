@@ -1,17 +1,17 @@
-"""`qa_results.threshold_set` — estampille du jeu de seuils (J2, plan §2.1).
+"""`qa_results.threshold_set` - stamp of the threshold set (J2, plan section 2.1).
 
-Colonne nullable, sans backfill : `NULL` = ligne écrite avant cette migration.
-Le `ThresholdSet` (`qa/thresholds.py`) est l'instantané publié des seuils qui
-décident du routage et du score (poids MQM, seuil d'échec, confiance, seuil de
-`minor`, unités de référence du score, seuils `generic_*`, seconde chance,
-passes du juge, désaccord inter-passes) ; son identifiant horodaté
-`ts-AAAA-MM-JJ-<empreinte>` est **la clé de comparaison**
-des résultats QA : jamais de delta entre deux jeux de seuils, comme jamais
-entre deux `score_version` (colonne voisine, migration 0021).
+Nullable column, no backfill: `NULL` = row written before this migration.
+The `ThresholdSet` (`qa/thresholds.py`) is the published snapshot of the thresholds that
+decide routing and score (MQM weights, failure threshold, confidence, `minor`
+threshold, score reference units, `generic_*` thresholds, second chance,
+judge passes, inter-pass disagreement); its timestamped identifier
+`ts-YYYY-MM-DD-<fingerprint>` is **the comparison key**
+of the QA results: never a delta between two threshold sets, as never
+between two `score_version` (neighboring column, migration 0021).
 
-Parité avec `orm.py` (`QaResult.threshold_set`) qui porte la colonne en dev
-SQLite (`create_all` + `SQLITE_COLUMN_PATCHES`) ; cette migration la crée sur
-les bases PostgreSQL existantes.
+Parity with `orm.py` (`QaResult.threshold_set`) which carries the column in SQLite
+dev (`create_all` + `SQLITE_COLUMN_PATCHES`); this migration creates it on
+the existing PostgreSQL databases.
 
 Revision ID: 0022
 Revises: 0021

@@ -1,1 +1,1 @@
-"""Modèles Pydantic : représentation intermédiaire (IR), bible, QA."""
+"""Pydantic models: intermediate representation (IR), bible, QA."""

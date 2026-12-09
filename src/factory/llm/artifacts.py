@@ -1,7 +1,7 @@
-"""Stockage d'artefacts content-addressed (SHA-256).
+"""Content-addressed artifact storage (SHA-256).
 
-Invariant 9 (provenance complète) : les brouillons intermédiaires (payloads LLM,
-extraction du pré-passe) sont conservés, adressés par leur empreinte, jamais modifiés.
+Invariant 9 (full provenance): intermediate drafts (LLM payloads, pre-pass
+extraction) are kept, addressed by their fingerprint, never modified.
 """
 
 from __future__ import annotations
@@ -14,11 +14,11 @@ from typing import Any
 
 
 def artifact_id(path: str | Path, artifacts_dir: str | Path) -> str:
-    """Identifiant d'artefact : chemin relatif au dépôt, encodé URL-safe.
+    """Artifact identifier: repository-relative path, URL-safe encoded.
 
-    Le téléchargement (`GET /api/artifacts/{id}`) décode puis vérifie que le
-    chemin reste **sous** `artifacts_dir` : jamais de lecture de fichier
-    arbitraire (§7 du plan webui).
+    The download (`GET /api/artifacts/{id}`) decodes then checks that the
+    path stays **under** `artifacts_dir`: never an arbitrary file
+    read (section 7 of the webui plan).
     """
     rel = Path(path).resolve().relative_to(Path(artifacts_dir).resolve())
     return base64.urlsafe_b64encode(str(rel).encode("utf-8")).decode("ascii")
@@ -30,12 +30,12 @@ class ArtifactStore:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, sha256: str) -> Path:
-        # Répartition sur sous-dossiers (2 premiers caractères) pour limiter la taille
-        # des répertoires sur les gros volumes.
+        # Shard into subdirectories (first 2 characters) to limit directory
+        # size on large volumes.
         return self.root / sha256[:2] / f"{sha256}.json"
 
     def store(self, obj: object) -> str:
-        """Sérialise `obj` (clé triée, UTF-8) et retourne son empreinte SHA-256."""
+        """Serialize `obj` (sorted keys, UTF-8) and return its SHA-256 fingerprint."""
         payload = json.dumps(obj, ensure_ascii=False, sort_keys=True)
         sha = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         path = self._path(sha)

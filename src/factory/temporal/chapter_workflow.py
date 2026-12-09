@@ -1,8 +1,8 @@
-"""ChapterWorkflow (M3) : enfant de l'arc, une fenêtre (chapitre) à la fois.
+"""ChapterWorkflow (M3): child of the arc, one window (chapter) at a time.
 
-Assemble le contexte, traduit, QA, réparation — via l'activité idempotente
-`translate_chapter_activity`. Historique borné par chapitre : reprise et
-re-exécution propres après crash (le chapitre finalisé est sauté).
+Assembles the context, translates, QA, repair -- via the idempotent activity
+`translate_chapter_activity`. History bounded per chapter: clean resume and
+re-execution after a crash (the finalized chapter is skipped).
 """
 
 from __future__ import annotations

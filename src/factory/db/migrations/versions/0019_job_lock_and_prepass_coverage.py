@@ -1,19 +1,19 @@
-"""`works.job_lock_seq` + `runs.coverage` — verrou de jobs et couverture de pré-passe.
+"""`works.job_lock_seq` + `runs.coverage` - job lock and pre-pass coverage.
 
-Deux colonnes de correction de bugs (rapport `docs/rapport-bug-fixes.md`) :
+Two bug-fix columns (report `docs/rapport-bug-fixes.md`):
 
-- `works.job_lock_seq` (BF-05) : compteur incrémenté **dans la transaction** de
-  création de chaque job. Le verrou de ligne qui en résulte atomise la section
-  critique « contrôle des conflits + insertion du job » entre processus, sur
-  PostgreSQL comme sur SQLite. Aucune logique métier ne lit cette valeur.
-- `runs.coverage` (BF-03) : couverture de chapitres du manifeste de pré-passe
-  (liste triée d'index). Un manifeste sans couverture (`NULL`, antérieur à cette
-  migration) n'est jamais pris pour une pré-passe complète : le « déjà fait »
-  exige une couverture qui suffit au run demandé.
+- `works.job_lock_seq` (BF-05): counter incremented **inside the transaction** of
+  each job creation. The resulting row lock atomizes the critical
+  section "conflict check + job insertion" between processes, on
+  PostgreSQL as on SQLite. No business logic reads this value.
+- `runs.coverage` (BF-03): chapter coverage of the pre-pass manifest
+  (sorted list of indexes). A manifest without coverage (`NULL`, predating this
+  migration) is never taken for a complete pre-pass: the "already done"
+  requires a coverage sufficient for the requested run.
 
-Parité avec `orm.py` (`Work.job_lock_seq`, `Run.coverage`) qui porte les
-colonnes en dev SQLite (`create_all`) ; cette migration les crée sur les bases
-PostgreSQL existantes.
+Parity with `orm.py` (`Work.job_lock_seq`, `Run.coverage`) which carries the
+columns in SQLite dev (`create_all`); this migration creates them on the existing
+PostgreSQL databases.
 
 Revision ID: 0019
 Revises: 0018

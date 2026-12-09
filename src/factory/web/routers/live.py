@@ -1,26 +1,26 @@
-"""Webui : compteurs temps reel du bandeau (`GET /api/live`) et detail LLM.
+"""Webui: real-time counters of the banner (`GET /api/live`) and LLM detail.
 
-Lecture seule, reservee aux comptes `reader`+. Quatre sources :
+Read-only, reserved for `reader`+ accounts. Four sources:
 
-- **Requetes LLM en vol** : registre process-local `factory.llm.inflight`. Le
-  processus web ne voit que les appels qu'il emet lui-meme ; les appels d'un
-  worker Temporal (autre processus) ne sont pas visibles - aucune agregation
-  inter-processus n'est inventee ici.
-- **Jobs actifs** : table `jobs`, statuts actifs du gestionnaire
-  (`ACTIVE_STATUSES`), jointure sur `works` pour le titre. Liste plafonnee a 50,
-  les plus recents d'abord ; `count` reste le total.
-- **Traductions de langues d'interface** : projetees depuis les fichiers
-  `artifacts/i18n/<code>.state.json` (aucune ligne `jobs`, aucune migration).
-  Seules les taches actives du **processus web courant** sont listees ; la
-  visibilite est donc limitee a la duree de vie du processus, comme l'etat
-  `interrupted` de l'endpoint d'avancement apres un redemarrage.
-- **Detail d'un appel** (`GET /api/live/llm/{call_id}`) : registre d'abord (en
-  vol ou cache borne des appels recemment termines), puis table `llm_calls` pour
-  un identifiant persiste. Le corps n'est present que si le debug opt-in etait
-  actif ; sinon la reponse est un 200 avec `available=false` et une raison.
+- **LLM requests in flight**: process-local registry `factory.llm.inflight`. The
+  web process only sees the calls it emits itself; the calls of a
+  Temporal worker (another process) are not visible - no inter-process
+  aggregation is invented here.
+- **Active jobs**: `jobs` table, active statuses of the manager
+  (`ACTIVE_STATUSES`), join on `works` for the title. List capped at 50,
+  the most recent first; `count` remains the total.
+- **Interface language translations**: projected from the files
+  `artifacts/i18n/<code>.state.json` (no `jobs` row, no migration).
+  Only the active tasks of the **current web process** are listed; visibility
+  is therefore limited to the lifetime of the process, like the `interrupted`
+  state of the progress endpoint after a restart.
+- **Detail of a call** (`GET /api/live/llm/{call_id}`): registry first (in
+  flight or bounded cache of recently finished calls), then `llm_calls` table for
+  a persisted identifier. The body is present only if the opt-in debug was
+  active; otherwise the response is a 200 with `available=false` and a reason.
 
-Aucun secret, aucun en-tete : uniquement les metadonnees de suivi et, en debug
-opt-in, le corps JSON assaini qui a ete emis.
+No secret, no header: only the tracking metadata and, in opt-in
+debug, the sanitized JSON body that was emitted.
 """
 
 from __future__ import annotations
@@ -61,16 +61,16 @@ router = APIRouter(prefix="/api", tags=["live"])
 Viewer = Annotated[AuthContext, Depends(require_role(Role.READER))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
-#: Borne des listes de detail : les compteurs restent les totaux.
+#: Bound of the detail lists: the counters remain the totals.
 LIVE_LIMIT = 50
 
 
 def _row_detail(row: LlmCall) -> dict[str, Any]:
-    """Detail d'une ligne persistee `llm_calls`.
+    """Detail of a persisted `llm_calls` row.
 
-    Le corps persiste est re-assaini ici : une ligne anterieure (ou ecrite par
-    un autre processus) ne doit jamais faire fuiter d'en-tete d'authentification
-    ni de cle, meme si le filtre n'existait pas au moment de l'ecriture.
+    The persisted body is re-sanitized here: an earlier row (or written by
+    another process) must never leak an authentication header or key,
+    even if the filter did not exist at write time.
     """
     payload_view = row_payload_view(row)
     available = payload_view["available"]
@@ -99,7 +99,7 @@ def _row_detail(row: LlmCall) -> dict[str, Any]:
 
 
 def _entry_detail(entry: dict[str, Any], row: LlmCall | None) -> dict[str, Any]:
-    """Detail d'une entree du registre, enrichi de la ligne persistee si connue."""
+    """Detail of a registry entry, enriched with the persisted row if known."""
     request_source = (
         entry.get("request_payload")
         if entry.get("request_payload") is not None
@@ -117,8 +117,8 @@ def _entry_detail(entry: dict[str, Any], row: LlmCall | None) -> dict[str, Any]:
     elif not entry.get("debug_payloads"):
         reason = "debug payloads disabled (llm_debug_payloads off)"
     elif entry.get("status") in inflight.INFLIGHT_PHASES:
-        # `queued`/`rate_limited`/`running` : l'appel est encore en vol, le corps
-        # n'est simplement pas encore attache (ou jamais, si la capture est off).
+        # `queued`/`rate_limited`/`running`: the call is still in flight, the body
+        # is simply not attached yet (or never, if capture is off).
         reason = "request not captured yet"
     else:
         reason = "no payload recorded"
@@ -181,10 +181,10 @@ def _text(value: Any) -> str:
 
 
 def _locale_jobs(settings: Any) -> list[LocaleJobOut]:
-    """Traductions de langues actives, projetees depuis les fichiers d'etat.
+    """Active language translations, projected from the state files.
 
-    Le registre des taches est process-local : un etat `running` laisse par un
-    processus precedent est ignore (l'avancement le signale comme interrompu).
+    The task registry is process-local: a `running` state left by a
+    previous process is ignored (progress reports it as interrupted).
     """
     active = locales_router.running_translation_codes()
     jobs: list[LocaleJobOut] = []
@@ -242,8 +242,8 @@ async def get_live(request: Request, auth: Viewer, session: DbSession) -> LiveOu
         )
         .all()
     )
-    # Commit explicite meme en lecture : evite un rollback implicite qui
-    # destructurerait les ecritures d'une autre session (SQLite StaticPool).
+    # Explicit commit even on read: avoids an implicit rollback that
+    # would destructure the writes of another session (SQLite StaticPool).
     await session.commit()
 
     jobs = LiveJobsOut(
@@ -269,11 +269,11 @@ async def get_live(request: Request, auth: Viewer, session: DbSession) -> LiveOu
 async def get_live_llm_call(
     call_id: str, request: Request, auth: Viewer, session: DbSession
 ) -> LiveLlmCallDetailOut:
-    """Vue de debug en lecture seule : requete emise, reponse, metadonnees.
+    """Read-only debug view: emitted request, response, metadata.
 
-    Le registre process-local est consulte en premier (appel en vol ou termine
-    depuis moins de 60 s) ; sinon la table `llm_calls` sert de repli pour un
-    identifiant persiste. Aucun secret ni en-tete n'est expose.
+    The process-local registry is consulted first (call in flight or finished
+    less than 60 s ago); otherwise the `llm_calls` table serves as a fallback for a
+    persisted identifier. No secret or header is exposed.
     """
     del auth, request
 

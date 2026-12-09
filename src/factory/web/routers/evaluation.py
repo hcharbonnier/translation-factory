@@ -1,10 +1,10 @@
-"""Webui : évaluation (W6.3, rapport de parité §4.2) — banc d'essai et calibration.
+"""Webui: evaluation (W6.3, parity report section 4.2) - benchmark and calibration.
 
-- `bench` : job `bench` (params `sample_size`, `is_witness`, `probe_size`) —
-  échantillon stratifié + sondes de contamination + extrapolation, résultat
-  persisté dans `jobs.result` (`BenchResult.as_dict`) ;
-- `calibrate` : upload d'un jeu annoté JSONL → accord juge/humain + seuil
-  suggéré (`evaluation/calibration.py`), hors LLM (règle opérationnelle rejouée).
+- `bench`: `bench` job (params `sample_size`, `is_witness`, `probe_size`) -
+  stratified sample + contamination probes + extrapolation, result
+  persisted in `jobs.result` (`BenchResult.as_dict`);
+- `calibrate`: upload of an annotated JSONL set -> judge/human agreement + suggested
+  threshold (`evaluation/calibration.py`), outside LLM (operational rule replayed).
 """
 
 from __future__ import annotations
@@ -45,12 +45,12 @@ PROBES_DEFAULT_LIMIT = 20
 
 
 def _supported_probe_report(payload: Any) -> bool:
-    """Rapport exploitable : schema et version connus, champs d'affichage presents.
+    """Usable report: known schema and version, display fields present.
 
-    Un rapport au schema inconnu (ou d'une version posterieure) est **ignore**
-    plutot que rendu: la webui ne devine pas les champs d'un contrat qu'elle ne
-    connait pas. Le CLI ecrit toujours le schema courant, un fichier etranger ne
-    doit jamais casser la liste.
+    A report with an unknown schema (or from a later version) is **ignored**
+    rather than rendered: the webui does not guess the fields of a contract it does
+    not know. The CLI always writes the current schema, a foreign file must
+    never break the list.
     """
     if not isinstance(payload, dict):
         return False
@@ -93,7 +93,7 @@ async def start_bench(
     auth: EditorUser,
     session: DbSession,
 ) -> JobOut:
-    """Lance le banc d'essai comme job (pause/reprise/reprise idempotente)."""
+    """Launch the benchmark as a job (pause/resume/idempotent resume)."""
     work = await session.get(WorkRow, work_id)
     if work is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
@@ -128,7 +128,7 @@ async def start_bench(
 
 @router.get("/works/{work_id}/bench", response_model=BenchResultOut)
 async def latest_bench(work_id: str, auth: Viewer, session: DbSession) -> BenchResultOut:
-    """Dernier résultat de banc d'essai terminé (BenchResult + ContaminationReport)."""
+    """Last finished benchmark result (BenchResult + ContaminationReport)."""
     del auth
     job = (
         (
@@ -155,16 +155,16 @@ async def list_probe_reports(
     auth: Viewer,
     limit: Annotated[int, Query(ge=1, le=PROBES_MAX_LIMIT)] = PROBES_DEFAULT_LIMIT,
 ) -> ProbeReportsOut:
-    """Rapports de sondes d'une oeuvre, du plus recent au plus ancien (V-10b).
+    """Probe reports of a work, from most recent to oldest (V-10b).
 
-    Lecture seule des fichiers ``artifacts/probes/<work>/<date>.json``. Sont
-    ignores, sans jamais produire d'erreur 500 : les fichiers non-UTF-8 ou non
-    JSON, les objets JSON sans les champs requis, les rapports dont le schema ou
-    la version ne sont pas ceux du contrat courant, les repertoires nommes
-    ``*.json`` et les liens sortant du repertoire de l'oeuvre. L'identifiant
-    d'oeuvre est valide puis les repertoires resolus sont verifies a l'interieur
-    de ``artifacts_dir/probes`` (aucune traversee ni echappement par symlink).
-    ``limit`` est borne par FastAPI (1 a 100) comme les autres listes de l'API.
+    Read-only of the files ``artifacts/probes/<work>/<date>.json``. Ignored,
+    without ever producing a 500 error: non-UTF-8 or non-JSON files, JSON
+    objects without the required fields, reports whose schema or
+    version are not those of the current contract, directories named
+    ``*.json`` and links leaving the work directory. The work identifier
+    is validated then the resolved directories are checked inside
+    ``artifacts_dir/probes`` (no traversal or symlink escape).
+    ``limit`` is bounded by FastAPI (1 to 100) like the other API lists.
     """
     del auth
     if WORK_ID_PATTERN.match(work_id) is None:
@@ -226,11 +226,11 @@ async def calibrate_judge(
     auth: EditorUser,
     session: DbSession,
 ) -> CalibrationOut:
-    """Calibration du juge : accord sur jeu annoté JSONL + seuil suggéré.
+    """Judge calibration: agreement on an annotated JSONL set + suggested threshold.
 
-    Aucun appel LLM : la règle opérationnelle (`qa/routing.route`, checks
-    déterministes puis juge) est rejouée sur le jeu annoté. Le recalibrage reste
-    manuel (report du seuil suggéré).
+    No LLM call: the operational rule (`qa/routing.route`, deterministic
+    checks then judge) is replayed on the annotated set. Recalibration stays
+    manual (report of the suggested threshold).
     """
     try:
         annotations = calibration_mod.loads_annotations(payload.annotations, source="upload")

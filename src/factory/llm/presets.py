@@ -1,47 +1,47 @@
-"""Presets de backends proposés par l'UI (D-M30).
+"""Backend presets offered by the UI (D-M30).
 
-La liste est **curée** à partir des clés de registre LiteLLM : l'admin choisit
-un backend connu dont la connexion est pré-configurée (provider, endpoint,
-protocole) ; la saisie custom (adresse libre, protocole, en-têtes, clé
-provider) n'est ouverte que sur le type « OpenAI Compatible ».
+The list is **curated** from LiteLLM registry keys: the admin picks
+a known backend whose connection is pre-configured (provider, endpoint,
+protocol); the custom entry (free address, protocol, headers, provider
+key) is only open on the "OpenAI Compatible" type.
 
-Les presets auto-hébergés (Ollama, vLLM, LM Studio) exposent leur **adresse de
-service** : c'est un paramètre de déploiement au même titre que la clé API,
-pas une configuration custom du backend.
+Self-hosted presets (Ollama, vLLM, LM Studio) expose their **service
+address**: it is a deployment parameter just like the API key,
+not a custom backend configuration.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-#: Seule entrée ouvrant la configuration libre (D-M30).
+#: The only entry opening the free configuration (D-M30).
 CUSTOM_PRESET_ID: str = "openai_compatible"
 
 
 @dataclass(frozen=True)
 class ProviderPreset:
-    """Un backend connu, proposé tel quel à l'écran « Modèles »."""
+    """A known backend, offered as is on the "Models" screen."""
 
     id: str
     label: str
-    #: `hosted` (connexion verrouillée) · `self_hosted` (adresse éditable) · `custom`.
+    #: `hosted` (locked connection) . `self_hosted` (editable address) . `custom`.
     kind: str
-    #: Clé de registre LiteLLM (`litellm_provider`) — sert au routage par préfixe de modèle.
+    #: LiteLLM registry key (`litellm_provider`) - used for routing by model prefix.
     provider: str
     base_url: str = ""
-    #: Protocoles publiés par ce backend ; le premier est le défaut.
+    #: Protocols published by this backend; the first is the default.
     protocols: tuple[str, ...] = ("openai_chat",)
     key_required: bool = True
     endpoint_editable: bool = False
 
     @property
     def protocol(self) -> str:
-        """Protocole par défaut (premier de la liste publiée)."""
+        """Default protocol (first of the published list)."""
         return self.protocols[0]
 
 
 PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
-    # ---------------------------------------------------------- hébergés
+    # ---------------------------------------------------------- hosted
     ProviderPreset(
         "openrouter", "OpenRouter", "hosted", "openrouter", "https://openrouter.ai/api/v1"
     ),
@@ -92,7 +92,7 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         "https://dashscope.aliyuncs.com/compatible-mode/v1",
     ),
     ProviderPreset("sambanova", "SambaNova", "hosted", "sambanova", "https://api.sambanova.ai/v1"),
-    # ------------------------------------------------------ auto-hébergés
+    # ------------------------------------------------------ self-hosted
     ProviderPreset(
         "ollama",
         "Ollama",
@@ -135,7 +135,7 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
 
 
 def preset_for_id(preset_id: str) -> ProviderPreset | None:
-    """Le preset d'`id` donné, ou `None` si inconnu."""
+    """The preset for the given `id`, or `None` if unknown."""
     for preset in PROVIDER_PRESETS:
         if preset.id == preset_id:
             return preset

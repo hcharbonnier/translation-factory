@@ -1,11 +1,11 @@
-"""Découpage en arcs : 50–100 chapitres, frontières naturelles d'abord.
+"""Arc splitting: 50-100 chapters, natural boundaries first.
 
-Une frontière naturelle est une **ouverture de volume** : le marqueur de la couche
-``volume_rules`` du profil (``第N卷``, ``Partie N``…), vu par le parser et porté par
-``volume_starts`` (index de chapitre → titre de volume). Ce chapitre OUVRE l'arc
-suivant, nommé d'après le volume. Une frontière est ignorée (fusion) si l'arc
-précédant serait trop court (< ``MERGE_THRESHOLD``). À défaut de frontière,
-découpage par taille fixe (``default_size``, dans l'intervalle 50–100).
+A natural boundary is a **volume opening**: the marker of the profile's
+``volume_rules`` layer (e.g. ``Part N``...), seen by the parser and carried by
+``volume_starts`` (chapter index -> volume title). This chapter OPENS the
+next arc, named after the volume. A boundary is ignored (merged) if the
+preceding arc would be too short (< ``MERGE_THRESHOLD``). Failing a boundary,
+fixed-size splitting (``default_size``, within the 50-100 range).
 """
 
 from __future__ import annotations
@@ -18,11 +18,11 @@ MERGE_THRESHOLD = 25
 
 
 def _chunk_span(start: int, end: int, size: int) -> list[tuple[int, int]]:
-    """Découpe un span trop long en tranches équilibrées proches de `size`.
+    """Split an overly long span into balanced chunks close to `size`.
 
-    MAX_ARC_SIZE est toujours tenu ; le reste de la division est réparti sur les
-    premières tranches (ex. 101 chapitres @ 80 → 51 + 50, jamais 80 + 21) pour
-    éviter les arcs-queues qui déforment les résumés d'arc (design 50–100).
+    MAX_ARC_SIZE is always held; the remainder of the division is spread over the
+    first chunks (e.g. 101 chapters @ 80 -> 51 + 50, never 80 + 21) to
+    avoid tail arcs that distort arc summaries (50-100 design).
     """
     length = end - start + 1
     n_chunks = max(1, -(-length // MAX_ARC_SIZE), int(length / size + 0.5))
@@ -63,8 +63,8 @@ def split_arcs(
             raw_spans.append((start, end))
             start = end + 1
 
-    # Frontière naturelle : le span ouvert reste soumis à MAX_ARC_SIZE (écart F) —
-    # un arc trop long est découpé en tranches de `default_size`.
+    # Natural boundary: the open span remains subject to MAX_ARC_SIZE (gap F) -
+    # an overly long arc is split into chunks of `default_size`.
     spans: list[tuple[int, int]] = []
     for span_start, span_end in raw_spans:
         if span_end - span_start + 1 <= MAX_ARC_SIZE:
@@ -76,9 +76,9 @@ def split_arcs(
     for arc_index, (span_start, span_end) in enumerate(spans, start=1):
         name = None
         opening = next((c for c in chapters if c.index == span_start), None)
-        # Seule une ouverture de volume nomme l'arc (y compris l'arc 1 si
-        # l'œuvre s'ouvre sur un volume) : le titre d'un chapitre ordinaire est
-        # trompeur pour une tranche découpée artificiellement (bloc ARC).
+        # Only a volume opening names the arc (including arc 1 if
+        # the work opens on a volume): the title of an ordinary chapter is
+        # misleading for an artificially split chunk (ARC block).
         if opening is not None and opening.index in starts:
             name = starts.get(opening.index) or None
         arcs.append(

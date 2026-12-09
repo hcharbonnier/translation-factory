@@ -1,10 +1,10 @@
-"""Webui : import d'une œuvre (W6.1, rapport de parité §4.1).
+"""Webui: import of a work (W6.1, parity report section 4.1).
 
-Upload multipart (TXT ou EPUB) → job `ingest` (orchestration, D-W3) : l'API
-répond 202 avec le job, la progression se lit sur `GET /api/works/{id}/jobs`
-(champ `progress`, flux SSE `/works/{id}/events`) et le rapport final sur
-`GET /api/works/{id}/ingestion-report`. L'ingestion reste déterministe (aucun
-appel LLM) ; seul son déroulement est asynchrone.
+Multipart upload (TXT or EPUB) -> `ingest` job (orchestration, D-W3): the API
+responds 202 with the job, progress is read on `GET /api/works/{id}/jobs`
+(`progress` field, SSE stream `/works/{id}/events`) and the final report on
+`GET /api/works/{id}/ingestion-report`. Ingestion stays deterministic (no
+LLM call); only its execution is asynchronous.
 """
 
 from __future__ import annotations
@@ -101,26 +101,26 @@ async def ingest_work(
         str | None, Form(description="ID de l'œuvre de référence (série littéraire)")
     ] = None,
 ) -> JobOut:
-    """Importe une œuvre depuis un fichier (dépôt de fichier de l'écran Import) — **asynchrone**.
+    """Import a work from a file (file drop of the Import screen) - **asynchronous**.
 
-    Dépose le fichier sous `artifacts/uploads`, crée un job `ingest` et répond
-    202 avec le job : la progression (`parsing` → `building` → `saving` → `done`)
-    se lit sur `GET /api/works/{work_id}/jobs` (champ `progress`, flux SSE
-    `/works/{work_id}/events`) ; le rapport final est sur
-    `GET /api/works/{work_id}/ingestion-report`. Une erreur d'ingestion
-    (trous, doublons, encodage) termine le job en `failed` avec le message.
+    Stores the file under `artifacts/uploads`, creates an `ingest` job and responds
+    202 with the job: progress (`parsing` -> `building` -> `saving` -> `done`)
+    is read on `GET /api/works/{work_id}/jobs` (`progress` field, SSE stream
+    `/works/{work_id}/events`); the final report is on
+    `GET /api/works/{work_id}/ingestion-report`. An ingestion error
+    (holes, duplicates, encoding) ends the job as `failed` with the message.
 
-    ``chapter_regex`` (échappatoire E3.5) : regex de titres fournie par
-    l'utilisateur — groupes ``(numéro, titre)`` — validée **à la réception**
-    (grammaire autorisée) puis compilée par le parser ; elle remplace les
-    patterns du profil et est reportée en provenance.
+    ``chapter_regex`` (escape hatch E3.5): title regex provided by
+    the user - groups ``(number, title)`` - validated **on receipt**
+    (allowed grammar) then compiled by the parser; it replaces the
+    profile patterns and is reported in provenance.
 
-    ``relation`` / ``related_work_id`` (série littéraire) : déclare l'œuvre
-    comme ``sequel`` / ``same_universe`` / ``prequel`` de l'œuvre de référence.
-    La déclaration est validée **à la réception** par la même autorité qu'à
-    l'exécution du job (`validate_relation` : existence, archive, langue cible,
-    auto-lien, prédécesseur `sequel` unique, cycle) puis re-vérifiée à
-    l'ingestion ; le pré-passe héritera du lexique.
+    ``relation`` / ``related_work_id`` (literary series): declares the work
+    as ``sequel`` / ``same_universe`` / ``prequel`` of the reference work.
+    The declaration is validated **on receipt** by the same authority as at
+    job execution (`validate_relation`: existence, archive, target language,
+    self-link, unique `sequel` predecessor, cycle) then re-checked at
+    ingestion; the pre-pass will inherit the lexicon.
     """
     settings = await effective_settings(session, request.app.state.orchestrator.settings)
     if work_id is not None and not WORK_ID_PATTERN.match(work_id):
@@ -159,12 +159,12 @@ async def ingest_work(
         existing = (await session.execute(select(WorkRow.id))).scalars().all()
         work_id = next_work_id(list(existing))
 
-    # Délégation à `validate_relation` — la même autorité qu'à l'exécution du
-    # job (re-vérifiée dans `ingest_file`) : la réception et l'ingestion doivent
-    # accepter et refuser les mêmes déclarations (auto-lien, prédécesseur
-    # `sequel` unique, cycle, langue cible — résolution identique à `ingest_file`
-    # via `resolve_target_lang`). La fiche enfant n'existe pas encore : langues
-    # passées explicitement.
+    # Delegation to `validate_relation` - the same authority as at job
+    # execution (re-checked in `ingest_file`): receipt and ingestion must
+    # accept and refuse the same declarations (self-link, unique
+    # `sequel` predecessor, cycle, target language - same resolution as `ingest_file`
+    # via `resolve_target_lang`). The child record does not exist yet: languages
+    # passed explicitly.
     if relation_kind is not None and related_work_id is not None:
         parent = await session.get(WorkRow, related_work_id)
         if parent is None:
@@ -202,16 +202,16 @@ async def ingest_work(
             detail=f"fichier trop volumineux (max {MAX_UPLOAD_BYTES // (1024 * 1024)} Mo)",
         )
 
-    # Dépôt du fichier sous `artifacts/uploads` : pas de chemin fourni par le
-    # client, nom régénéré (jamais d'écriture arbitraire sur le serveur).
+    # File storage under `artifacts/uploads`: no path provided by the
+    # client, regenerated name (never an arbitrary write on the server).
     uploads_dir = Path(settings.artifacts_dir) / "uploads"
     uploads_dir.mkdir(parents=True, exist_ok=True)
     stored = uploads_dir / f"{uuid.uuid4().hex[:12]}{suffix}"
     stored.write_bytes(raw)
 
-    # Fiche œuvre à la réception (FK `jobs.work_id`) : titre/langues provisoires,
-    # remplacés par `persist.save_work` à la fin de l'ingestion. Commise avant le
-    # job : le gestionnaire ouvre sa propre session.
+    # Work record on receipt (FK `jobs.work_id`): provisional title/languages,
+    # replaced by `persist.save_work` at the end of ingestion. Committed before the
+    # job: the manager opens its own session.
     if await session.get(WorkRow, work_id) is None:
         session.add(
             WorkRow(
@@ -268,16 +268,16 @@ async def suggest_chapter_regex_endpoint(
     session: DbSession,
     file: Annotated[UploadFile, File(description="fichier source TXT à analyser")],
 ) -> ChapterRuleSuggestionOut:
-    """Assistant E8 v1.1 : propose une règle de titres (regex) pour un TXT.
+    """E8 v1.1 assistant: propose a title rule (regex) for a TXT.
 
-    Un LLM rapide (rôle ``chapter_rule_generator``) reçoit un payload structuré
-    de candidats (jamais le texte brut en vrac) et propose une regex de titres ;
-    la règle est **validée** mécaniquement (grammaire autorisée, codes de rejet
-    typés) sur le texte complet avant d'être retournée, avec son aperçu
-    (coupures, candidats non couverts, trous, chapitres longs). À réutiliser
-    dans le champ « règle de titres » de l'import — l'ingestion elle-même reste
-    sans appel LLM. La route garde son nom historique ``suggest-chapter-regex``
-    (compat webui) alors que la CLI est ``suggest-chapter-rules``.
+    A fast LLM (``chapter_rule_generator`` role) receives a structured payload
+    of candidates (never the raw text in bulk) and proposes a title regex;
+    the rule is **validated** mechanically (allowed grammar, typed rejection
+    codes) on the full text before being returned, with its preview
+    (cuts, uncovered candidates, holes, long chapters). To be reused
+    in the "title rule" field of the import - ingestion itself stays
+    without LLM call. The route keeps its historical name ``suggest-chapter-regex``
+    (webui compat) while the CLI is ``suggest-chapter-rules``.
     """
     settings = await effective_settings(session, request.app.state.orchestrator.settings)
     filename = Path(file.filename or "upload.txt").name
@@ -358,7 +358,7 @@ async def suggest_chapter_regex_endpoint(
 async def ingestion_report(
     work_id: str, auth: Viewer, session: DbSession
 ) -> IngestionReportOut:
-    """Rapport d'ingestion reconstruit depuis l'IR persistée (ré-ingestion idempotente)."""
+    """Ingestion report rebuilt from the persisted IR (idempotent re-ingestion)."""
     del auth
     work_row = await session.get(WorkRow, work_id)
     if work_row is None:

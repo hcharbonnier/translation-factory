@@ -1,4 +1,4 @@
-"""Webui : schémas pydantic de l'API (contrat OpenAPI)."""
+"""Webui: pydantic schemas of the API (OpenAPI contract)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from factory.translation_policy import PolicyValue
 
 
 class Role(StrEnum):
-    """Rôles webui (§5 du plan) : croissance admin > editor > reader."""
+    """Webui roles (section 5 of the plan): increasing admin > editor > reader."""
 
     ADMIN = "admin"
     EDITOR = "editor"
@@ -24,11 +24,11 @@ ROLE_RANK: dict[Role, int] = {Role.READER: 0, Role.EDITOR: 1, Role.ADMIN: 2}
 
 
 class MeasurementPolicyIn(BaseModel):
-    """Conventions de mesures d'un PUT, une valeur par dimension.
+    """Measurement conventions of a PUT, one value per dimension.
 
-    Chaque dimension est optionnelle : un client qui n'en fournit qu'une partie
-    conserve les valeurs deja stockees (compatibilite ascendante). ``original``
-    conserve l'unite source sans conversion (li, chi, cun, jin, liang, du...).
+    Each dimension is optional: a client that provides only part of them
+    keeps the already stored values (backward compatibility). ``original``
+    keeps the source unit without conversion (li, chi, cun, jin, liang, du...).
     """
 
     distance: Literal["metric", "imperial", "original"] | None = None
@@ -40,7 +40,7 @@ class MeasurementPolicyIn(BaseModel):
 
 
 class MeasurementPolicyOut(BaseModel):
-    """Conventions de mesures effectives : toutes les dimensions presentes."""
+    """Effective measurement conventions: all dimensions present."""
 
     distance: Literal["metric", "imperial", "original"] = "original"
     weight: Literal["metric", "imperial", "original"] = "original"
@@ -51,11 +51,11 @@ class MeasurementPolicyOut(BaseModel):
 
 
 class TranslationPolicyIn(BaseModel):
-    """Politique de traduction en entree : sections optionnelles, fusionnees.
+    """Translation policy as input: optional sections, merged.
 
-    Un champ absent (ou ``null``) conserve la valeur stockee. Un client legacy
-    qui n'envoie que les noms ne remet donc pas les mesures a ``original`` ni la
-    convention horaire a ``auto``.
+    An absent field (or ``null``) keeps the stored value. A legacy client
+    that sends only the names therefore does not reset measurements to ``original``
+    nor the time convention to ``auto``.
     """
 
     characters: PolicyValue | None = None
@@ -66,24 +66,24 @@ class TranslationPolicyIn(BaseModel):
 
 
 class TranslationPolicyOut(BaseModel):
-    """Politique effective + provenance d'un eventuel heritage de serie."""
+    """Effective policy + provenance of a possible series inheritance."""
 
     characters: PolicyValue = PolicyValue.AUTO
     organizations: PolicyValue = PolicyValue.AUTO
     places: PolicyValue = PolicyValue.AUTO
     measurements: MeasurementPolicyOut = Field(default_factory=MeasurementPolicyOut)
-    #: Convention horaire effective (``auto`` = resolue par la langue cible).
+    #: Effective time convention (``auto`` = resolved by the target language).
     times: Literal["auto", "12h", "24h"] = "auto"
     origin: str | None = None
     origin_title: str | None = None
-    #: Horodatage UTC de la derniere confirmation explicite (PUT reussi).
-    #: ``None`` = jamais confirmee. Metadonnee, hors du JSON de politique et
-    #: de toute empreinte : n'invalide rien.
+    #: UTC timestamp of the last explicit confirmation (successful PUT).
+    #: ``None`` = never confirmed. Metadata, outside the policy JSON and
+    #: any fingerprint: invalidates nothing.
     confirmed_at: datetime | None = None
 
 
 def default_translation_policy_out() -> TranslationPolicyOut:
-    """Politique par defaut (``auto`` partout) pour les oeuvres sans colonne."""
+    """Default policy (``auto`` everywhere) for works without a column."""
     return TranslationPolicyOut()
 
 
@@ -116,7 +116,7 @@ class PasswordChangeRequest(BaseModel):
 
 
 class ThemeUpdateRequest(BaseModel):
-    """Préférence de thème webui : `dark`/`light`, ou `null` pour suivre le navigateur."""
+    """Webui theme preference: `dark`/`light`, or `null` to follow the browser."""
 
     theme: Literal["dark", "light"] | None = None
 
@@ -147,7 +147,7 @@ class AuditLogOut(BaseModel):
 
 
 class ConfigDriftOut(BaseModel):
-    """Corpus déprécié d'une œuvre (D-M24) : marquage visuel, relance facultative."""
+    """Deprecated corpus of a work (D-M24): visual marking, optional rerun."""
 
     deprecated: bool
     stale_segments: int
@@ -175,11 +175,11 @@ class JobOut(BaseModel):
 class JobCreateRequest(BaseModel):
     stage: str = Field(min_length=1, max_length=32)
     params: dict[str, Any] | None = None
-    # Arrêt explicite des jobs actifs conflictuels avant le lancement (confirmé
-    # par l'interface) — refus si l'un d'eux tourne dans un autre processus.
+    # Explicit stop of conflicting active jobs before launch (confirmed
+    # by the interface) - refused if one of them runs in another process.
     stop_active: bool = False
-    # Jobs **confirmés** par l'opérateur (l'ensemble des conflits affichés) :
-    # un conflit apparu entre-temps n'est jamais arrêté sans confirmation.
+    # Jobs **confirmed** by the operator (the set of displayed conflicts):
+    # a conflict that appeared in the meantime is never stopped without confirmation.
     stop_job_ids: list[int] | None = Field(default=None, max_length=50)
 
 
@@ -190,25 +190,25 @@ class RerunRequest(BaseModel):
 
 
 class StopRequest(BaseModel):
-    """Arrêt : `force` ferme une ligne `stopping` sans attendre l'exécutant."""
+    """Stop: `force` closes a `stopping` row without waiting for the executor."""
 
     force: bool = False
 
 
 class JobConflictOut(BaseModel):
-    """Job actif qui verrouille le lancement d'une étape (dialogue « arrêter et lancer »)."""
+    """Active job that locks the launch of a stage ("stop and launch" dialog)."""
 
     id: int
     stage: str
     status: str
     triggered_by: str | None = None
-    # Faux : exécuté par un autre processus — arrêt coopératif, jamais de
-    # reprise en force derrière (le verrou est conservé jusqu'à prise d'effet).
+    # False: executed by another process - cooperative stop, never a
+    # forced resume behind (the lock is kept until it takes effect).
     hard_stoppable: bool
 
 
 class WorkRelationOut(BaseModel):
-    """Relation de série déclarée par une œuvre (suite / même univers / préquelle)."""
+    """Series relation declared by a work (sequel / same universe / prequel)."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -225,7 +225,7 @@ class WorkRelationCreate(BaseModel):
 
 
 class InheritanceReportOut(BaseModel):
-    """Rapport d'héritage d'une relation (ce qui est copié, sauté, divergé)."""
+    """Inheritance report of a relation (what is copied, skipped, diverged)."""
 
     related_work_id: str
     kind: str  # sequel | same_universe | prequel
@@ -249,18 +249,18 @@ class InheritanceRefreshOut(BaseModel):
 
 
 class TranslationStatsOut(BaseModel):
-    """Statistiques de traduction publiée par œuvre (ablation, `docs/rapport.md` §6).
+    """Published translation statistics per work (ablation, `docs/rapport.md` section 6).
 
-    Périmètre : lignes **courantes** publiées (`accepted`/`flagged`, une par
-    segment). Le producteur d'une ligne est classé par spec : `second_chance`
-    (specs du rôle `second_chance_translator` réellement journalisées dans
-    `llm_calls` sur les runs de l'œuvre), `human` (édition manuelle), sinon
-    `translator` (les réparations portent la spec du traducteur : même rôle).
-    « Flaggés originaux » (`flagged_original`) = lignes traducteur encore
-    flaggées + segments publiés par la seconde chance (elle ne tourne que sur
-    des fenêtres flaggées) ; `second_chance_repair_pct` est le rapport
-    `second_chance_repaired / flagged_original`, servi tel quel pour que les
-    consommateurs n'en redéfinissent jamais le dénominateur.
+    Scope: **current** published rows (`accepted`/`flagged`, one per
+    segment). The producer of a row is classified by spec: `second_chance`
+    (specs of the `second_chance_translator` role actually logged in
+    `llm_calls` on the work's runs), `human` (manual edit), otherwise
+    `translator` (repairs carry the translator spec: same role).
+    "Flagged originals" (`flagged_original`) = translator rows still
+    flagged + segments published by the second chance (it only runs on
+    flagged windows); `second_chance_repair_pct` is the ratio
+    `second_chance_repaired / flagged_original`, served as is so that
+    consumers never redefine its denominator.
     """
 
     performed: int = 0
@@ -320,8 +320,8 @@ class DecisionVersionOut(BaseModel):
     valid_from_chapter: int | None = None
     valid_to_chapter: int | None = None
     auteur: str
-    #: Confiance déclarée par le namer (N5, migration `0020`) : `None` pour une
-    #: décision mécanique, une correction du conseil ou une édition humaine.
+    #: Confidence declared by the namer (N5, migration `0020`): `None` for a
+    #: mechanical decision, a council correction or a human edit.
     confidence: float | None = None
     created_at: datetime | None = None
 
@@ -339,7 +339,7 @@ class EntityOut(BaseModel):
     first_chapter: int | None = None
     revealed_at_chapter: int | None = None
     frequency: int = 0
-    # C-5 : genre éditable (régime courant) et rôle narratif (D-8).
+    # C-5: editable gender (current regime) and narrative role (D-8).
     gender: str | None = None
     gender_from_chapter: int | None = None
     role: str | None = None
@@ -355,10 +355,10 @@ class EntityDetailOut(EntityOut):
 
 
 class EntityOccurrenceOut(BaseModel):
-    """Une occurrence source d'une entité, ancrée dans un extrait (lecture seule).
+    """A source occurrence of an entity, anchored in an excerpt (read-only).
 
-    `excerpt[match_start:match_end] == form` : les ancres sont relatives à
-    l'extrait, pas au segment (le texte narratif reste borné).
+    `excerpt[match_start:match_end] == form`: the anchors are relative to
+    the excerpt, not to the segment (narrative text stays bounded).
     """
 
     segment_id: str
@@ -374,10 +374,10 @@ class EntityOccurrenceOut(BaseModel):
 
 
 class EntityOccurrencesOut(BaseModel):
-    """Page d'exemples d'usage source d'une entité (W3/W6, lecture seule).
+    """Page of source usage examples of an entity (W3/W6, read-only).
 
-    `total` est plafonné (`truncated` signale la borne atteinte) ; les résultats
-    sont paginés et plafonnés par chapitre.
+    `total` is capped (`truncated` signals the bound was reached); the results
+    are paginated and capped per chapter.
     """
 
     entity_id: str
@@ -390,11 +390,11 @@ class EntityOccurrencesOut(BaseModel):
 
 
 class BibleQualityIssueOut(BaseModel):
-    """Un défaut de donnée de bible (lecture seule, avertissement).
+    """A bible data defect (read-only, warning).
 
-    `sample_chapters` est un échantillon borné de chapitres (jamais une liste
-    complète), `occurrence_count` une mesure de la surface concernée. Aucun texte
-    source n'est transmis : seul le libellé court `message` l'est.
+    `sample_chapters` is a bounded sample of chapters (never a full
+    list), `occurrence_count` a measure of the affected surface. No source
+    text is transmitted: only the short `message` label is.
     """
 
     code: str
@@ -411,10 +411,10 @@ class BibleQualityIssueOut(BaseModel):
 
 
 class BibleQualityOut(BaseModel):
-    """Rapport borné de qualité des données de bible (lecture seule).
+    """Bounded bible data quality report (read-only).
 
-    `counts_by_code`/`counts_by_severity` portent sur les `issues` rendues (la
-    liste est plafonnée) ; `truncated` signale qu'une borne a été atteinte.
+    `counts_by_code`/`counts_by_severity` apply to the rendered `issues` (the
+    list is capped); `truncated` signals that a bound was reached.
     """
 
     work_id: str
@@ -425,13 +425,13 @@ class BibleQualityOut(BaseModel):
 
 
 class TermReviewRequest(BaseModel):
-    """Décision modifiée à soumettre au relecteur (aperçu, **sans écriture**).
+    """Modified decision to submit to the reviewer (preview, **without writing**).
 
-    Chaque champ absent garde la valeur de la décision courante. Le relecteur
-    (et le conseil) ne produisent qu'un avis : aucune décision n'est écrite
-    (D-N8, une édition humaine n'est pas re-décidée par la machine). Les dates
-    de validité ne sont pas relues : le verdict porte sur la forme, la stratégie
-    et la justification.
+    Each absent field keeps the value of the current decision. The reviewer
+    (and the council) only produce an opinion: no decision is written
+    (D-N8, a human edit is not re-decided by the machine). The validity
+    dates are not re-read: the verdict bears on the form, the strategy
+    and the justification.
     """
 
     target_form: str | None = Field(default=None, min_length=1, max_length=512)
@@ -440,11 +440,11 @@ class TermReviewRequest(BaseModel):
 
 
 class TermReviewOut(BaseModel):
-    """Verdict borné du relecteur sur une décision (rapport seul, D-N8).
+    """Bounded verdict of the reviewer on a decision (report only, D-N8).
 
-    `council_target_form`/`council_justification` ne sont renseignés que si le
-    conseil a été saisi et a tranché. `llm_call_id`/`reviewer_model` portent la
-    provenance de la relecture (invariant 9).
+    `council_target_form`/`council_justification` are set only if the
+    council was consulted and decided. `llm_call_id`/`reviewer_model` carry the
+    provenance of the review (invariant 9).
     """
 
     entity_id: str
@@ -467,7 +467,7 @@ class BibleOut(BaseModel):
     style_auteur: str | None = None
     address_rules: list[AddressRuleOut] = []
     relations: list[RelationOut] = []
-    # C-5 : entités sans genre décidé (jamais deviné) — indicateur webui.
+    # C-5: entities without a decided gender (never guessed) - webui indicator.
     unknown_gender_count: int = 0
 
 
@@ -548,21 +548,21 @@ class ImpactOut(BaseModel):
 
 
 class RenameEntityOut(BaseModel):
-    """Entité sélectionnée pour un re-nommage (N7 identité, N6 non décidées)."""
+    """Entity selected for renaming (N7 identity, N6 undecided)."""
 
     entity_id: str
     canonical_form: str
-    #: Forme cible courante (`identity`) ; `None` : l'entité n'a pas de décision
-    #: (`undecided`) — la future forme est inconnue avant le namer.
+    #: Current target form (`identity`); `None`: the entity has no decision
+    #: (`undecided`) - the future form is unknown before the namer.
     target_form: str | None = None
     version: int
 
 
 class RenamePreviewOut(BaseModel):
-    """Aperçu du re-nommage (N7/N6) : sélection + impact, **sans écriture**.
+    """Renaming preview (N7/N6): selection + impact, **without writing**.
 
-    La borne haute de l'impact simulé précède toute écriture ; le re-nommage
-    lui-même est le job `rename` (même file que les autres étapes).
+    The upper bound of the simulated impact precedes any write; the renaming
+    itself is the `rename` job (same queue as the other stages).
     """
 
     selected: int
@@ -573,15 +573,15 @@ class RenamePreviewOut(BaseModel):
 
 
 class ProposalsApplyRequest(BaseModel):
-    """Ratification en masse des propositions du namer (N6, écran Bible).
+    """Bulk ratification of the namer proposals (N6, Bible screen).
 
-    `entity_ids` : restreint le périmètre ; `None` = toutes les propositions
-    namer courantes de l'œuvre. `expected_versions` : versions **renvoyées
-    par l'aperçu** (`GET /bible/proposals`) — une proposition absente de la
-    carte ou dont la version a bougé depuis l'aperçu est écartée (`skipped`),
-    jamais ratifiée à l'insu du relecteur. Une carte **vide** (`{}`) écarte
-    tout ; l'omettre retombe sur le verrou du snapshot courant (appel
-    programmatique).
+    `entity_ids`: restricts the scope; `None` = all current namer
+    proposals of the work. `expected_versions`: versions **returned
+    by the preview** (`GET /bible/proposals`) - a proposal absent from the
+    card or whose version moved since the preview is discarded (`skipped`),
+    never ratified without the reviewer's knowledge. An **empty** card (`{}`) discards
+    everything; omitting it falls back to the lock of the current snapshot (programmatic
+    call).
     """
 
     entity_ids: list[str] | None = Field(default=None, max_length=1000)
@@ -591,7 +591,7 @@ class ProposalsApplyRequest(BaseModel):
 
 
 class ProposalsApplyOut(BaseModel):
-    """Bilan de la ratification : propositions ratifiées/écartées + impact."""
+    """Outcome of the ratification: ratified/discarded proposals + impact."""
 
     applied: int
     skipped: int
@@ -618,11 +618,11 @@ class SynonymsOut(BaseModel):
 
 
 class SynonymMultiRequest(BaseModel):
-    """Demande multi-modèles : contexte + sélection explicite optionnelle.
+    """Multi-model request: context + optional explicit selection.
 
-    Sans `model_ids`, chaque modèle actif sur un backend disponible est
-    interrogé. Une liste vide est une sélection explicite vide (refusée) — elle
-    ne vaut pas « tous ».
+    Without `model_ids`, every active model on an available backend is
+    queried. An empty list is an explicit empty selection (refused) - it
+    does not mean "all".
     """
 
     context: str = Field(default="", max_length=8000)
@@ -630,7 +630,7 @@ class SynonymMultiRequest(BaseModel):
 
 
 class SynonymProposalOut(BaseModel):
-    """Résultat d'un modèle : candidats, provenance et coût, ou erreur isolée."""
+    """Result of a model: candidates, provenance and cost, or isolated error."""
 
     model_id: int
     model_name: str
@@ -659,8 +659,8 @@ class TranslationOut(BaseModel):
     prompt_version: str | None = None
     bible_version: int | None = None
     created_at: datetime
-    # J4 (plan §2.3) : produite par une version antérieure du prompt —
-    # empreinte de contenu hors des empreintes effectives courantes.
+    # J4 (plan section 2.3): produced by an earlier version of the prompt -
+    # content fingerprint outside the current effective fingerprints.
     prompt_outdated: bool = False
 
 
@@ -670,10 +670,10 @@ class QaOut(BaseModel):
     kind: str
     checks: Any = None
     score: float | None = None
-    #: Version du protocole de score (`qa/routing.SCORE_VERSION`, migration
-    #: `0021`) : `None` = score historique. Les comparaisons (original vs
-    #: proposition) ne valent qu'à version identique — jamais de delta entre
-    #: deux protocoles de notation.
+    #: Score protocol version (`qa/routing.SCORE_VERSION`, migration
+    #: `0021`): `None` = historical score. Comparisons (original vs
+    #: proposal) are valid only at identical version - never a delta between
+    #: two scoring protocols.
     score_version: str | None = None
     verdict: str | None = None
     judge_model: str | None = None
@@ -681,19 +681,19 @@ class QaOut(BaseModel):
     @field_validator("checks", mode="before")
     @classmethod
     def _parse_checks(cls, value: Any) -> Any:
-        """`qa_results.checks` native JSON, ou texte historique : on renvoie objet."""
+        """`qa_results.checks` native JSON, or historical text: return an object."""
         return decode_qa_payload(value)
 
 
 class FlagReasonOut(BaseModel):
-    """Raison lisible d'un statut `flagged` (relecture).
+    """Readable reason for a `flagged` status (review).
 
-    `code` est stable et ASCII : l'interface le traduit, `detail` ne porte
-    qu'un nom de controle, une categorie MQM ou une valeur de seuil. `expected`
-    et `quote` portent de **courts extraits** de relecture (forme de bible
-    attendue, jeton parasite ou citation du juge) : jamais un prompt, un secret
-    ni le texte source/cible complet. Le helper `factory.web.flag_reasons` est la
-    seule source de ces lignes.
+    `code` is stable and ASCII: the interface translates it, `detail` carries
+    only a control name, an MQM category or a threshold value. `expected`
+    and `quote` carry **short review snippets** (expected bible form,
+    stray token or judge quote): never a prompt, a secret
+    nor the full source/target text. The `factory.web.flag_reasons` helper is the
+    only source of these rows.
     """
 
     source: Literal["status", "deterministic", "judge", "confidence", "minor_count"]
@@ -716,23 +716,23 @@ class SegmentOut(BaseModel):
     translation: TranslationOut | None = None
     history: list[TranslationOut] = []
     qa: list[QaOut] = []
-    #: QA de la traduction **remplacée** par une proposition en attente (ligne
-    #: finale précédente) : sert à la comparaison des scores en relecture.
+    #: QA of the translation **replaced** by a pending proposal (previous
+    #: final row): used for comparing scores in review.
     original_qa: list[QaOut] = []
-    #: Raisons du flag, deterministes et bornees (vide hors statut `flagged`).
+    #: Flag reasons, deterministic and bounded (empty outside `flagged` status).
     flag_reasons: list[FlagReasonOut] = []
-    #: Niveau derive du flag : `blocking` seulement si un controle deterministe
-    #: bloquant a echoue (reparation autorisee) ; `warning` sinon (juge
-    #: consultatif, controles non calibres). `None` hors statut `flagged` :
-    #: `translations.status` reste binaire (compatibilite).
+    #: Derived flag level: `blocking` only if a blocking deterministic check
+    #: failed (repair authorized); `warning` otherwise (advisory judge,
+    #: uncalibrated checks). `None` outside `flagged` status:
+    #: `translations.status` stays binary (compatibility).
     flag_severity: str | None = None
 
 
 class ProposalStatusOut(BaseModel):
-    """État d'une proposition (brouillon) : évaluée ou en attente du juge.
+    """Status of a proposal (draft): evaluated or awaiting the judge.
 
-    Sonde légère pour la relecture — la vue bilingue n'est pas rechargée en
-    boucle pendant l'évaluation hors requête.
+    Lightweight probe for review - the bilingual view is not reloaded in a
+    loop during out-of-request evaluation.
     """
 
     segment_id: str
@@ -740,19 +740,19 @@ class ProposalStatusOut(BaseModel):
 
 
 class AiProposalRequest(BaseModel):
-    """Modèle choisi pour une proposition IA d'un segment (instance active)."""
+    """Model chosen for an AI proposal of a segment (active instance)."""
 
     model: int = Field(gt=0)
 
 
 class AiProposalOut(BaseModel):
-    """Proposition IA non persistée : texte alternatif et provenance de l'appel.
+    """Non-persisted AI proposal: alternative text and call provenance.
 
-    `cached` signale une reprise du cache d'idempotence (aucune requête LLM
-    émise). `reasoning_fallback` signale que les leviers de raisonnement du
-    rôle traducteur n'étaient pas compatibles avec le profil publié du modèle
-    choisi : l'appel est parti **sans** raisonnement, jamais avec un levier
-    incompatible. Aucun prompt ni secret n'est exposé.
+    `cached` signals a reuse of the idempotency cache (no LLM request
+    emitted). `reasoning_fallback` signals that the reasoning levers of the
+    translator role were not compatible with the published profile of the chosen
+    model: the call went out **without** reasoning, never with an incompatible
+    lever. No prompt or secret is exposed.
     """
 
     text: str
@@ -778,7 +778,7 @@ class ChapterOut(BaseModel):
 
 
 class ExpressionOut(BaseModel):
-    """Expression (entité de la bible) détectée dans un segment source (W9)."""
+    """Expression (bible entity) detected in a source segment (W9)."""
 
     entity_id: str | None = None
     canonical_form: str | None = None
@@ -790,7 +790,7 @@ class ExpressionOut(BaseModel):
 
 
 class ExpressionUsageOut(BaseModel):
-    """Une occurrence de l'expression dans l'œuvre, avec sa traduction finale."""
+    """An occurrence of the expression in the work, with its final translation."""
 
     segment_id: str
     chapter_index: int
@@ -802,7 +802,7 @@ class ExpressionUsageOut(BaseModel):
 
 
 class ExpressionUsagesOut(BaseModel):
-    """Contexte d'utilisation d'une expression dans l'œuvre (relecture)."""
+    """Usage context of an expression in the work (review)."""
 
     expression: str
     entity: ExpressionOut | None = None
@@ -814,16 +814,16 @@ class ExpressionUsagesOut(BaseModel):
 
 class SegmentEditRequest(BaseModel):
     texte: str | None = Field(default=None, min_length=1)
-    #: `rejected` n'écarte qu'une proposition en attente (jamais de texte).
+    #: `rejected` only discards a pending proposal (never text).
     status: Literal["accepted", "flagged", "rejected"] | None = None
     reason: str | None = Field(default=None, max_length=512)
-    #: Relecture en deux temps : la proposition est créée en `draft` et soumise
-    #: au juge (déterministe + MQM) avant toute acceptation définitive.
+    #: Two-step review: the proposal is created as `draft` and submitted
+    #: to the judge (deterministic + MQM) before any definitive acceptance.
     evaluate: bool = False
-    #: Verrou optimiste (BF-12) : identifiant de la traduction affichée par
-    #: l'utilisateur. Fourni, il doit être celui de la ligne courante — sinon
-    #: conflit (409) **avant** toute supersession : jamais d'écrasement
-    #: silencieux d'une version plus récente (re-traduction, édition concurrente).
+    #: Optimistic lock (BF-12): identifier of the translation displayed by
+    #: the user. When provided, it must be that of the current row - otherwise
+    #: conflict (409) **before** any supersession: never a silent
+    #: overwrite of a newer version (re-translation, concurrent edit).
     expected_translation_id: int | None = None
 
 
@@ -833,7 +833,7 @@ class ChapterRetranslateRequest(BaseModel):
 
 class AuditFindingOut(BaseModel):
     kind: str
-    #: Gravité G-4 : seuls les `blocking` localisés rouvrent une traduction.
+    #: Severity G-4: only localized `blocking` findings reopen a translation.
     severity: str = "warning"
     entity_id: str | None = None
     segment_id: str | None = None
@@ -841,7 +841,7 @@ class AuditFindingOut(BaseModel):
 
 
 class AuditFindingRecordOut(BaseModel):
-    """Ronde d'audit persistée (G-1) — append-only, jamais réécrite."""
+    """Persisted audit round (G-1) - append-only, never rewritten."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -863,9 +863,9 @@ class InvalidateOut(BaseModel):
 
 class ExportRequest(BaseModel):
     glossary: bool = True
-    # Annexe « Notes » (E-5) : paratexte retiré à l'ingestion, non traduit.
+    # "Notes" appendix (E-5): paratext removed at ingestion, not translated.
     notes: bool = False
-    # Relatif au dépôt d'artefacts (jamais de chemin arbitraire, W6.4).
+    # Relative to the artifact store (never an arbitrary path, W6.4).
     output_dir: str | None = Field(default=None, max_length=256)
 
 
@@ -924,11 +924,11 @@ class LlmConfigOut(BaseModel):
     max_concurrency: int
     prompts_version: str
     models_version: str | None = None
-    # Configuration prête : les 9 rôles sont assignés en base (D-M29, plus de
-    # repli fichier) — bannière explicite côté UI sinon.
+    # Ready configuration: the 9 roles are assigned in the database (D-M29, no more
+    # file fallback) - explicit banner in the UI otherwise.
     config_ready: bool = False
-    # Mode dev/test actif (`dev_override_model` renseigné, D-M13) — bandeau
-    # « mode dev/test » sans exposer les réglages (admin).
+    # Dev/test mode active (`dev_override_model` set, D-M13) - "dev/test mode"
+    # banner without exposing the settings (admin).
     dev_mode: bool = False
     roles: list[RoleConfigOut]
 
@@ -947,14 +947,14 @@ class LlmTestOut(BaseModel):
     error: str | None = None
 
 
-# ------------------------------------------------- espace admin LLM (M3, §6)
+# ------------------------------------------------- LLM admin area (M3, section 6)
 
 
 class BackendOut(BaseModel):
-    """Backend LLM — **jamais** la clé (D-M11) : `key_set` + indice.
+    """LLM backend - **never** the key (D-M11): `key_set` + hint.
 
-    `extra_headers` suit le même régime : `{nom: indice}` — les valeurs sont
-    des credentials (D-M21), chiffrés au repos et jamais rendues.
+    `extra_headers` follows the same regime: `{name: hint}` - the values are
+    credentials (D-M21), encrypted at rest and never returned.
     """
 
     id: str
@@ -967,7 +967,7 @@ class BackendOut(BaseModel):
     extra_headers: dict[str, str] | None = None
     timeout_s: float
     max_concurrency: int
-    # Debit du backend (appels/s) : `None` = herite du reglage global, 0 = illimite.
+    # Backend rate (calls/s): `None` = inherit the global setting, 0 = unlimited.
     rate_limit_per_second: float | None = None
     enabled: bool
     created_at: datetime | None = None
@@ -1010,7 +1010,7 @@ class BackendTestOut(BaseModel):
 
 
 class ProviderPresetOut(BaseModel):
-    """Backend connu proposé par l'écran « Backends » (D-M30)."""
+    """Known backend offered by the "Backends" screen (D-M30)."""
 
     id: str
     label: str
@@ -1023,17 +1023,17 @@ class ProviderPresetOut(BaseModel):
 
 
 class ReasoningCompatibilityOut(BaseModel):
-    """Compatibilite d'un modele avec la garde de borne du raisonnement.
+    """Compatibility of a model with the reasoning bound guard.
 
-    `status` : `compatible` (borne dure ou bascule fiable), `indicative`
-    (effort seulement, borne douce) ou `incompatible` (profil inconnu ou
-    raisonnement impose). `reason` est une cle stable traduite par l'UI.
+    `status`: `compatible` (hard bound or reliable toggle), `indicative`
+    (effort only, soft bound) or `incompatible` (unknown profile or
+    reasoning forced). `reason` is a stable key translated by the UI.
 
-    `bound_kind` porte le vocabulaire commun backend/UI : `hard` (budget de
-    tokens, borne graduee), `indicative` (effort, borne douce), `on_off`
-    (bascule fiable : pensee activee **non plafonnee**, jamais « bornee ») ou
-    `none`. `can_bound_reasoning` n'est vrai que pour une borne graduee (`hard`) ;
-    `hard_bound` reste expose pour la retro-compatibilite.
+    `bound_kind` carries the common backend/UI vocabulary: `hard` (token budget,
+    graduated bound), `indicative` (effort, soft bound), `on_off`
+    (reliable toggle: reasoning enabled **unbounded**, never "bounded") or
+    `none`. `can_bound_reasoning` is true only for a graduated bound (`hard`);
+    `hard_bound` stays exposed for backward compatibility.
     """
 
     status: str
@@ -1049,32 +1049,32 @@ class ModelOut(BaseModel):
     backend_id: str
     model_name: str
     source: str
-    # Ajouté à l'instance (choix de l'admin) vs candidat découvert au relevé de
-    # catalogue — seuls les modèles `active` sont proposés aux rôles.
+    # Added to the instance (admin choice) vs candidate discovered at catalog
+    # listing - only `active` models are offered to the roles.
     active: bool = True
     context_window: int | None = None
     supports_structured_output: bool | None = None
-    # Profil de thinking **publié** par le provider : le mode actif
-    # (thinking / effort / budget) vit désormais sur le rôle.
+    # Thinking profile **published** by the provider: the active mode
+    # (thinking / effort / budget) now lives on the role.
     reasoning_options: dict[str, Any] | None = None
-    # Garde de borne : le modèle peut-il borner son raisonnement ?
+    # Bound guard: can the model bound its reasoning?
     reasoning_compatibility: ReasoningCompatibilityOut | None = None
     fetched_at: datetime | None = None
-    # Carte du SDK (registre `model_cost`, D-M6) : contexte et coûts **en lecture
-    # seule** — hors carte / local : `None` et coût 0 $ (D-M22).
+    # SDK card (`model_cost` registry, D-M6): context and costs **read
+    # only** - off-map / local: `None` and cost 0 $ (D-M22).
     sdk_card: dict[str, Any] | None = None
-    # Carte des métadonnées **publiées** par le provider (listing) : contexte et
-    # prix indicatifs affichés tels quels. Prix affiché ≠ coût compté : le
-    # budget reste sur la carte du SDK (D-M22).
+    # Metadata card **published** by the provider (listing): context and
+    # indicative prices displayed as is. Displayed price != counted cost: the
+    # budget stays on the SDK card (D-M22).
     published_card: dict[str, Any] | None = None
 
 
 class ModelUpsertRequest(BaseModel):
     model_name: str = Field(min_length=1, max_length=256)
     source: str = Field(default="manual", max_length=16)
-    # Présent dans la requête = changé ; absent = valeur conservée (création :
-    # ajout à l'instance, donc actif). `false` retire le modèle de la sélection
-    # des rôles sans l'effacer.
+    # Present in the request = changed; absent = kept value (creation:
+    # added to the instance, therefore active). `false` removes the model from the
+    # role selection without deleting it.
     active: bool = True
     context_window: int | None = Field(default=None, gt=0)
     supports_structured_output: bool | None = None
@@ -1082,10 +1082,10 @@ class ModelUpsertRequest(BaseModel):
 
 
 class ModelsRefreshOut(BaseModel):
-    """Relevé du catalogue fournisseur — enregistre des **candidats** inactifs.
+    """Provider catalog listing - records **inactive candidates**.
 
-    `discovered` compte les nouveaux candidats enregistrés ; ils ne rejoignent
-    l'instance (et la sélection des rôles) qu'après un ajout explicite.
+    `discovered` counts the new recorded candidates; they only join
+    the instance (and the role selection) after an explicit add.
     """
 
     backend_id: str
@@ -1095,11 +1095,11 @@ class ModelsRefreshOut(BaseModel):
 
 
 class ModelDeleteOut(BaseModel):
-    """Suppression d'un modèle — `unassigned_roles` liste les rôles désassignés.
+    """Deletion of a model - `unassigned_roles` lists the unassigned roles.
 
-    Avertissement : la suppression reste **autorisée** ; les affectations des
-    rôles concernés sont retirées avec le modèle (ils redeviennent « à
-    assigner ») et sont signalées ici, côté UI comme côté audit.
+    Warning: deletion stays **allowed**; the assignments of the affected
+    roles are removed with the model (they become "to assign" again) and are
+    reported here, in the UI as well as in the audit.
     """
 
     model_name: str
@@ -1107,7 +1107,7 @@ class ModelDeleteOut(BaseModel):
 
 
 class RoleAssignmentOut(BaseModel):
-    """Affectation d'un modèle à un rôle + carte-guide (annexe 2, §6.2)."""
+    """Assignment of a model to a role + guide card (appendix 2, section 6.2)."""
 
     role: str
     backend_id: str | None = None
@@ -1122,7 +1122,7 @@ class RoleAssignmentOut(BaseModel):
     output_mode: str = "tool_call"
     guide_key: str = ""
     assigned: bool = False
-    #: Rôle optionnel (`namer`) : repli affiché quand le rôle n'est pas affecté.
+    #: Optional role (`namer`): fallback displayed when the role is not assigned.
     fallback: str | None = None
 
 
@@ -1131,9 +1131,9 @@ class RoleSaveRequest(BaseModel):
     model: str = Field(min_length=1, max_length=256)
     max_token: int | None = Field(default=None, gt=0)
     temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False, strict=True)
-    # Leviers de raisonnement du **rôle** (migration 0030) : `None` = aucun
-    # réglage explicite (défaut du provider). Validation croisée avec le profil
-    # publié du modèle dans `config_store.save_role` (400 explicite).
+    # Reasoning levers of the **role** (migration 0030): `None` = no
+    # explicit setting (provider default). Cross-validated with the published
+    # profile of the model in `config_store.save_role` (explicit 400).
     thinking: bool | None = None
     reasoning_effort: str | None = Field(default=None, max_length=16)
     reasoning_budget: int | None = Field(default=None, gt=0)
@@ -1154,11 +1154,11 @@ class RoleImpactOut(BaseModel):
 
 
 class ModelPlanSelectionIn(BaseModel):
-    """Modele choisi pour un slot du plan (backend + identifiant fournisseur).
+    """Model chosen for a plan slot (backend + provider identifier).
 
-    `thinking` est tri-etat : `null`/observe = heriter (ne rien changer au role),
-    `true` = forcer la pensee, `false` = la couper (les leviers de raisonnement
-    du role sont alors effaces a l'application).
+    `thinking` is tri-state: `null`/observed = inherit (do not change the role),
+    `true` = force reasoning, `false` = cut it (the reasoning levers of the
+    role are then cleared on application).
     """
 
     backend_id: str = Field(min_length=1, max_length=64)
@@ -1167,11 +1167,11 @@ class ModelPlanSelectionIn(BaseModel):
 
 
 class ModelPlanSaveRequest(BaseModel):
-    """Corps de `PUT /api/llm/model-plan` — inerte (aucun role ecrit).
+    """Body of `PUT /api/llm/model-plan` - inert (no role written).
 
-    Le corps est autoritaire : un slot absent (ou `null`) efface sa selection,
-    et les surcharges omises sont levees. Un slot ou un role inconnu est refuse
-    (400), jamais ignore silencieusement.
+    The body is authoritative: an absent slot (or `null`) clears its selection,
+    and omitted overrides are lifted. An unknown slot or role is refused
+    (400), never silently ignored.
     """
 
     slots: dict[str, ModelPlanSelectionIn | None] = Field(default_factory=dict)
@@ -1181,16 +1181,16 @@ class ModelPlanSaveRequest(BaseModel):
 class ModelPlanSelectionOut(BaseModel):
     backend_id: str
     model: str
-    #: Tri-etat du slot : `None` = heriter, `True` = on, `False` = off.
+    #: Tri-state of the slot: `None` = inherit, `True` = on, `False` = off.
     thinking: bool | None = None
     family: str | None = None
-    #: Le modele est-il encore enregistre et ajoute a l'instance ?
+    #: Is the model still recorded and added to the instance?
     available: bool = True
     reasoning_options: dict[str, Any] | None = None
     reasoning_compatibility: ReasoningCompatibilityOut | None = None
-    #: Borne **graduee** du raisonnement (budget_tokens uniquement) ; faux pour
-    #: `toggle` (on/off seulement) et `effort` (indicative) — l'UI affiche
-    #: « on/off only » et ne dit jamais « borne » pour un toggle.
+    #: **Graduated** bound of reasoning (budget_tokens only); false for
+    #: `toggle` (on/off only) and `effort` (indicative) - the UI displays
+    #: "on/off only" and never says "bound" for a toggle.
     can_bound_reasoning: bool = False
 
 
@@ -1200,13 +1200,13 @@ class ModelPlanSlotOut(BaseModel):
     qualities: list[str] = []
     roles: list[str] = []
     optional: bool = False
-    #: Slot de repli (seconde chance non renseignee -> `main`).
+    #: Fallback slot (second chance not set -> `main`).
     fallback_slot: str | None = None
     selected: ModelPlanSelectionOut | None = None
 
 
 class ModelPlanWarningOut(BaseModel):
-    """Avertissement ou erreur de plan ; `code` est stable et traduit par l'UI."""
+    """Plan warning or error; `code` is stable and translated by the UI."""
 
     code: str
     severity: Literal["warning", "error"] = "warning"
@@ -1217,18 +1217,18 @@ class ModelPlanWarningOut(BaseModel):
 
 
 class ModelPlanRoleOut(BaseModel):
-    """Etat d'un role vis-a-vis du plan (lecture seule)."""
+    """State of a role with respect to the plan (read-only)."""
 
     role: str
     slot_id: str
     overridden: bool = False
     backend_id: str | None = None
     model: str | None = None
-    #: Thinking actuellement stocke sur le role (`None` = aucun reglage).
+    #: Thinking currently stored on the role (`None` = no setting).
     thinking: bool | None = None
     planned_backend_id: str | None = None
     planned_model: str | None = None
-    #: Thinking projete par le slot du plan (`None` = heriter/ne pas changer).
+    #: Thinking projected by the plan slot (`None` = inherit/do not change).
     planned_thinking: bool | None = None
     planned_slot_id: str | None = None
     matches_plan: bool = False
@@ -1250,7 +1250,7 @@ class ModelPlanApplyOut(BaseModel):
 
 
 class SettingSchemaOut(BaseModel):
-    """Métadonnées d'un réglage — le formulaire admin est généré depuis ça."""
+    """Metadata of a setting - the admin form is generated from this."""
 
     key: str
     kind: str
@@ -1274,20 +1274,20 @@ class SettingSaveRequest(BaseModel):
 
 
 class CatalogModelOut(BaseModel):
-    #: Clé stable de la ligne `llm_models` — cible des propositions IA.
+    #: Stable key of the `llm_models` row - target of AI proposals.
     id: int
     model_name: str
     source: str
     backend_id: str
     known: bool
-    # Disponibilité effective de la sortie structurée (publiée, sinon carte du
-    # SDK) — la page Rôles en dépend pour son défaut `json_schema` (D-M16).
+    # Effective availability of structured output (published, otherwise SDK
+    # card) - the Roles page depends on it for its `json_schema` default (D-M16).
     supports_structured_output: bool | None = None
-    # Profil publié (type, valeurs d'effort, bornes de budget) : la page Rôles
-    # y borne les leviers de raisonnement du rôle (migration 0030).
+    # Published profile (type, effort values, budget bounds): the Roles page
+    # bounds the role's reasoning levers on it (migration 0030).
     reasoning_options: dict[str, Any] | None = None
-    # Garde de borne : la page Rôles désactive la sauvegarde d'un rôle qui
-    # demanderait un raisonnement non bornable.
+    # Bound guard: the Roles page disables saving a role that
+    # would request unbounded reasoning.
     reasoning_compatibility: ReasoningCompatibilityOut | None = None
 
 
@@ -1303,12 +1303,12 @@ class ConfigExportOut(BaseModel):
 
 
 class SecretsStatusOut(BaseModel):
-    """État des secrets — l'UI doit distinguer « absente » de « invalide »."""
+    """Secrets state - the UI must distinguish "missing" from "invalid"."""
 
     master_key_set: bool
-    #: `ok` · `missing` · `placeholder` (valeur d'exemple) · `too_short`.
+    #: `ok` / `missing` / `placeholder` (example value) / `too_short`.
     master_key_state: str
-    #: Longueur minimale exigée de la clé maîtresse (paramètre des messages UI).
+    #: Minimum required length of the master key (parameter of UI messages).
     master_key_min_len: int
     cipher_id: str | None = None
 
@@ -1330,11 +1330,11 @@ class ConfigVersionsOut(BaseModel):
     versions: list[ConfigVersionOut]
 
 
-# ------------------------------------------------------------------ W6 : import
+# ------------------------------------------------------------------ W6: import
 
 
 class ParatextNoteOut(BaseModel):
-    """Paratexte retiré à l'ingestion (E-5b) : trace pour la revue humaine."""
+    """Paratext removed at ingestion (E-5b): trace for human review."""
 
     chapter_index: int
     text: str
@@ -1342,7 +1342,7 @@ class ParatextNoteOut(BaseModel):
 
 
 class AuthorNoteOut(BaseModel):
-    """Note d'auteur persistée (E-5) : affichée/éditée par la webui (relecture)."""
+    """Persisted author note (E-5): displayed/edited by the webui (review)."""
 
     id: int
     chapter_index: int
@@ -1351,7 +1351,7 @@ class AuthorNoteOut(BaseModel):
 
 
 class AuthorNoteEditRequest(BaseModel):
-    """Édition d'une note d'auteur : correction du texte (la cause est immuable)."""
+    """Edit of an author note: correction of the text (the cause is immutable)."""
 
     text: str = Field(min_length=1)
 
@@ -1377,7 +1377,7 @@ class IngestionReportOut(BaseModel):
 
 
 class ChapterCutOut(BaseModel):
-    """Coupure de l'aperçu (E8) : un titre matché et l'étendue du chapitre suivant."""
+    """Preview cut (E8): a matched title and the extent of the next chapter."""
 
     line: int
     number: int
@@ -1387,7 +1387,7 @@ class ChapterCutOut(BaseModel):
 
 
 class ChapterRuleSuggestionOut(BaseModel):
-    """Proposition de règle de titres (assistant E8) — validée ou motif de rejet typé."""
+    """Title rule proposal (E8 assistant) - validated or typed rejection reason."""
 
     pattern: str | None = None
     examples: list[str] = []
@@ -1404,7 +1404,7 @@ class ChapterRuleSuggestionOut(BaseModel):
     provenance: dict[str, str] = {}
 
 
-# ------------------------------------------------------- W6 : familles de bible
+# ------------------------------------------------------- W6: bible families
 
 
 class AliasCreateRequest(BaseModel):
@@ -1419,8 +1419,8 @@ class AliasCreateRequest(BaseModel):
 
 class AliasEditRequest(BaseModel):
     expected_version: int = Field(ge=1)
-    # Champ immuable : accepté pour refuser explicitement un renommage (400),
-    # jamais ignoré silencieusement.
+    # Immutable field: accepted to explicitly refuse a rename (400),
+    # never silently ignored.
     alias_form: str | None = Field(default=None, max_length=256)
     from_chapter: int | None = Field(default=None, ge=1)
     to_chapter: int | None = Field(default=None, ge=1)
@@ -1457,10 +1457,10 @@ class FactEditRequest(BaseModel):
 
 
 class GenderEditRequest(BaseModel):
-    """Édition du genre d'une entité (C-5) : décision humaine, jamais re-tranchée.
+    """Edit of an entity's gender (C-5): human decision, never re-decided.
 
-    `gender=None` efface le régime (non décidé — jamais deviné) ; `from_chapter`
-    date l'entrée du régime (défaut : première apparition de l'entité).
+    `gender=None` clears the regime (undecided - never guessed); `from_chapter`
+    dates the entry of the regime (default: first appearance of the entity).
     """
 
     gender: Literal["masculine", "feminine", "neuter", "plural"] | None = None
@@ -1476,7 +1476,7 @@ class AddressRuleOut(BaseModel):
     entity_a: str
     entity_b: str
     form: str
-    # P9 : niveau de registre de l'appel (`None` = non observé).
+    # P9: register level of the address (`None` = not observed).
     niveau: str | None = None
     from_chapter: int | None = None
     to_chapter: int | None = None
@@ -1531,8 +1531,8 @@ class RelationCreateRequest(BaseModel):
 
 class RelationEditRequest(BaseModel):
     expected_version: int = Field(ge=1)
-    # Libellé immuable sur une révision : accepté pour refuser explicitement un
-    # changement (400) — un libellé nouveau est une évolution (POST).
+    # Immutable label on a revision: accepted to explicitly refuse a
+    # change (400) - a new label is an evolution (POST).
     relation: str | None = Field(default=None, max_length=256)
     evidence: list[RelationEvidenceIn] | None = None
     from_chapter: int | None = Field(default=None, ge=1)
@@ -1548,14 +1548,14 @@ class StyleEditRequest(BaseModel):
 
 
 class BibleEditOut(BaseModel):
-    """Nouvelle ligne d'une famille + impact d'invalidation (invariant 6)."""
+    """New row of a family + invalidation impact (invariant 6)."""
 
     family: str
     row: dict[str, Any]
     impact: ImpactOut | None = None
 
 
-# ------------------------------------------------------------ W6 : évaluation
+# ------------------------------------------------------------ W6: evaluation
 
 
 class BenchRequest(BaseModel):
@@ -1619,10 +1619,10 @@ class CalibrationOut(BaseModel):
 
 
 class ProbeReportOut(BaseModel):
-    """Rapport de sonde (V-10a) tel qu'ecrit sur disque + sa date de fichier.
+    """Probe report (V-10a) as written on disk + its file date.
 
-    Le document ``report`` est le contrat stable du CLI (schema, versions,
-    verdict, resultat) : la webui l'affiche sans en redefinir les champs.
+    The ``report`` document is the stable contract of the CLI (schema, versions,
+    verdict, result): the webui displays it without redefining its fields.
     """
 
     date: str
@@ -1630,12 +1630,12 @@ class ProbeReportOut(BaseModel):
 
 
 class ProbeReportsOut(BaseModel):
-    """Rapports de sondes d'une oeuvre, du plus recent au plus ancien."""
+    """Probe reports of a work, from most recent to oldest."""
 
     items: list[ProbeReportOut] = Field(default_factory=list)
 
 
-# --------------------------------------------------------- W6 : provenance
+# --------------------------------------------------------- W6: provenance
 
 
 class LlmCallDetailOut(BaseModel):
@@ -1680,15 +1680,15 @@ class RunOut(BaseModel):
     status: str
 
 
-# ----------------------------------------------------------- W6 : budget / vie
+# ----------------------------------------------------------- W6: budget / life
 
 
 class BudgetOut(BaseModel):
     limit_usd: float
     spent_usd: float
     ratio: float
-    auto_status: str  # ok | pause | stop (seuils 90 % / 100 %)
-    operator_state: str  # running | paused | stopped (commandes de l'opérateur)
+    auto_status: str  # ok | pause | stop (thresholds 90 % / 100 %)
+    operator_state: str  # running | paused | stopped (operator commands)
     updated_at: datetime | None = None
 
 
@@ -1701,7 +1701,7 @@ class WorkArchiveOut(BaseModel):
 
 
 class WorkPurgeOut(BaseModel):
-    """Suppression définitive d'une œuvre **archivée** — volumes supprimés par table."""
+    """Permanent deletion of an **archived** work - volumes deleted per table."""
 
     work_id: str
     purged: bool
@@ -1709,11 +1709,11 @@ class WorkPurgeOut(BaseModel):
     kept: list[str] = []
 
 
-# -------------------------------------------------------------- W6 : système
+# -------------------------------------------------------------- W6: system
 
 
 class BackendHealthOut(BaseModel):
-    """Joignabilité d'un backend LLM (id/nom, état, HTTP, latence, erreur courte)."""
+    """Reachability of an LLM backend (id/name, state, HTTP, latency, short error)."""
 
     id: str
     name: str
@@ -1746,11 +1746,11 @@ class SessionOut(BaseModel):
     current: bool = False
 
 
-# --------------------------------------------------------------- HUD temps reel
+# --------------------------------------------------------------- real-time HUD
 
 
 class LiveLlmCallOut(BaseModel):
-    """Requete LLM en vol dans le processus web (jamais de prompt ni secret)."""
+    """LLM request in flight in the web process (never a prompt or secret)."""
 
     id: str
     role: str
@@ -1760,29 +1760,29 @@ class LiveLlmCallOut(BaseModel):
     started_at: datetime
     elapsed_ms: int
     thinking: bool | None = None
-    # Phase en vol (`queued`, `rate_limited`, `running`) ou statut terminal.
+    # Phase in flight (`queued`, `rate_limited`, `running`) or terminal status.
     status: str
-    #: Identifiant persiste `llm_calls.id` quand il est connu (termine, ou lie
-    #: apres `set_call`). Permet de rouvrir le detail via la table persistee une
-    #: fois l'entree evincee du cache process-local.
+    #: Persisted identifier `llm_calls.id` when known (finished, or linked
+    #: after `set_call`). Allows reopening the detail via the persisted table once
+    #: the entry is evicted from the process-local cache.
     llm_call_id: int | None = None
 
 
 class LiveLlmOut(BaseModel):
-    #: Requetes en vol uniquement : le compteur ne compte jamais les terminees.
+    #: Requests in flight only: the counter never counts finished ones.
     count: int
     calls: list[LiveLlmCallOut]
-    #: Appels recemment termines (cache borne du registre, statut final fige).
+    #: Recently finished calls (bounded cache of the registry, final status frozen).
     completed: list[LiveLlmCallOut] = Field(default_factory=list)
 
 
 class LiveLlmCallDetailOut(BaseModel):
-    """Vue de debug en lecture seule d'un appel LLM (requete et reponse reelles).
+    """Read-only debug view of an LLM call (actual request and response).
 
-    available=False (avec reason) signale que le corps n'a pas ete capture :
-    debug desactive (llm_debug_payloads), requete pas encore attachee, ou
-    appel inconnu du registre process-local et de la table llm_calls.
-    truncated=True signale que le payload depasse la borne de l'API.
+    available=False (with reason) signals that the body was not captured:
+    debug disabled (llm_debug_payloads), request not yet attached, or
+    call unknown to the process-local registry and to the llm_calls table.
+    truncated=True signals that the payload exceeds the API bound.
     """
 
     id: str
@@ -1808,7 +1808,7 @@ class LiveLlmCallDetailOut(BaseModel):
 
 
 class LiveJobOut(BaseModel):
-    """Job actif, joint a son oeuvre, avec sa progression courante."""
+    """Active job, joined to its work, with its current progress."""
 
     id: int
     work_id: str
@@ -1825,11 +1825,11 @@ class LiveJobsOut(BaseModel):
 
 
 class LocaleJobOut(BaseModel):
-    """Traduction de langue d'interface en cours, projetee depuis son etat.
+    """Interface language translation in progress, projected from its state.
 
-    Ces lignes ne sont pas des `jobs` : `POST /api/locales` n'ecrit aucune
-    ligne dans la table `jobs` et la visibilite est limitee a la duree de vie du
-    processus web (un etat `running` orphelin apres redemarrage est ignore).
+    These rows are not `jobs`: `POST /api/locales` writes no
+    row in the `jobs` table and visibility is limited to the lifetime of the
+    web process (an orphan `running` state after restart is ignored).
     """
 
     code: str
@@ -1845,15 +1845,15 @@ class LocaleJobOut(BaseModel):
 class LiveOut(BaseModel):
     llm: LiveLlmOut
     jobs: LiveJobsOut
-    #: Traductions de langues d'interface actives (registre process-local).
+    #: Active interface language translations (process-local registry).
     locale_jobs: list[LocaleJobOut] = Field(default_factory=list)
 
 
-# ------------------------------------------------------------- W7 : analytics
+# ------------------------------------------------------------- W7: analytics
 
 
 class AnalyticsWindowOut(BaseModel):
-    """Fenetre temporelle appliquee aux tables horodatees (`days=0` = tout)."""
+    """Time window applied to timestamped tables (`days=0` = all)."""
 
     days: int = 0
     all_time: bool = True
@@ -1896,7 +1896,7 @@ class AnalyticsEntityVolumesOut(BaseModel):
 
 
 class AnalyticsVolumesOut(BaseModel):
-    """Volumes **all-time** : jamais filtres par la fenetre `days`."""
+    """**All-time** volumes: never filtered by the `days` window."""
 
     scope: Literal["all-time"] = "all-time"
     works: AnalyticsWorkVolumesOut = Field(default_factory=AnalyticsWorkVolumesOut)
@@ -1929,7 +1929,7 @@ class AnalyticsSecondChanceOut(BaseModel):
 
 
 class AnalyticsQualityOut(BaseModel):
-    """Qualite des traductions et resultats QA dans la fenetre temporelle."""
+    """Translation quality and QA results in the time window."""
 
     scope: Literal["window"] = "window"
     translations: AnalyticsTranslationQualityOut = Field(
@@ -1954,7 +1954,7 @@ class AnalyticsCostTotalsOut(BaseModel):
 
 
 class AnalyticsCostBreakdownOut(BaseModel):
-    """Agregat d'usage LLM pour une cle (role, modele ou backend)."""
+    """LLM usage aggregate for a key (role, model or backend)."""
 
     key: str
     calls: int = 0
@@ -1998,7 +1998,7 @@ class AnalyticsModelSwitchOut(BaseModel):
 
 
 class AnalyticsRunOut(BaseModel):
-    """Manifeste de run (metadonnees seulement, aucun prompt ni texte)."""
+    """Run manifest (metadata only, no prompt or text)."""
 
     id: str
     started_at: datetime
@@ -2021,7 +2021,7 @@ class AnalyticsRunsOut(BaseModel):
 
 
 class AnalyticsFailedJobOut(BaseModel):
-    """Job en echec recent : message borne, jamais de prompt ni de secret."""
+    """Recent failed job: bounded message, never a prompt or secret."""
 
     id: int
     work_id: str

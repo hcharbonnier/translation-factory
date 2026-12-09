@@ -1,9 +1,9 @@
-"""Webui : configuration LLM — espace admin (§6 du plan de migration).
+"""Webui: LLM configuration - admin area (section 6 of the migration plan).
 
-La configuration LLM vit **en base** (D-M1) : cette API en est l'unique
-éditeur. Écriture réservée à `admin` (D-M10), tests à `editor`+, lecture à
-`reader` (§9). Les secrets ne sortent **jamais** (D-M11) : `key_set` + indice,
-jamais la clé — ni dans une réponse, ni dans un log, ni dans `audit_log`.
+The LLM configuration lives **in the database** (D-M1): this API is its only
+editor. Write reserved for `admin` (D-M10), tests for `editor`+, read for
+`reader` (section 9). Secrets **never** leave (D-M11): `key_set` + hint,
+never the key - neither in a response, nor in a log, nor in `audit_log`.
 """
 
 from __future__ import annotations
@@ -65,13 +65,13 @@ EditorUser = Annotated[AuthContext, Depends(require_role(Role.EDITOR))]
 AdminUser = Annotated[AuthContext, Depends(require_role(Role.ADMIN))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
-#: Rôles optionnels et leur repli (`cs.REQUIRED_ROLES` hors `namer`, D-N6) :
-#: exposés à l'UI pour afficher « repli analyst » au lieu du badge d'alerte.
+#: Optional roles and their fallback (`cs.REQUIRED_ROLES` outside `namer`, D-N6):
+#: exposed to the UI to display "analyst fallback" instead of the alert badge.
 _OPTIONAL_ROLE_FALLBACKS: dict[str, str] = {"namer": "analyst"}
 
 
 def _http_error(exc: cs.ConfigError) -> HTTPException:
-    """Traduit les erreurs de configuration en statut HTTP explicite."""
+    """Translate configuration errors into an explicit HTTP status."""
     if isinstance(exc, cs.NotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, cs.ConflictError):
@@ -88,8 +88,8 @@ def _backend_out(row: Any) -> BackendOut:
         base_url=row.base_url,
         key_set=row.api_key_enc is not None,
         key_hint=row.key_hint,
-        # Indices seuls (`…abcd`) : les valeurs d'en-têtes sont des credentials,
-        # jamais rendues (D-M11) — même régime que la clé API.
+        # Hints only (`...abcd`): header values are credentials,
+        # never returned (D-M11) - same regime as the API key.
         extra_headers=sec.header_hints(row.extra_headers),
         timeout_s=row.timeout_s,
         max_concurrency=row.max_concurrency,
@@ -107,11 +107,11 @@ async def _enrich_missing(
     existing: Any,
     provided: set[str],
 ) -> dict[str, Any]:
-    """Complète les métadonnées **absentes** depuis les sources publiées (D-M6).
+    """Fill the **missing** metadata from the published sources (D-M6).
 
-    Ne remplit que les champs non fournis par la requête **et** vides en base :
-    une valeur déjà connue n'est jamais écrasée (D-M7). Best effort — registre
-    injoignable → `{}`.
+    Only fills the fields not provided by the request **and** empty in the database:
+    an already known value is never overwritten (D-M7). Best effort - registry
+    unreachable -> `{}`.
     """
     def missing(field: str) -> bool:
         return field not in provided and getattr(existing, field, None) is None
@@ -133,8 +133,8 @@ async def _enrich_missing(
     for field in ("context_window", "supports_structured_output", "raw"):
         if missing(field) and enriched.get(field) is not None:
             updates[field] = enriched[field]
-    # `reasoning_options` porte le profil publié : seul le choix de l'admin sur
-    # ce profil est respecté — les leviers de raisonnement vivent sur le rôle.
+    # `reasoning_options` carries the published profile: only the admin's choice on
+    # this profile is respected - the reasoning levers live on the role.
     if missing("reasoning_options") and enriched.get("reasoning_options") is not None:
         updates["reasoning_options"] = enriched["reasoning_options"]
     return updates
@@ -159,12 +159,12 @@ def _model_out(row: Any) -> ModelOut:
 
 
 def _decrypt_key(row: Any) -> str | None:
-    """Clé du backend pour un appel sortant — jamais retournée, jamais loggée.
+    """Backend key for an outgoing call - never returned, never logged.
 
-    Une clé illisible (clé maîtresse absente ou rotée) propage `SecretError`
-    (même contrat que `LlmGateway.connection_for`) : jamais de requête
-    silencieusement non authentifiée. Les endpoints traduisent l'échec en
-    409 « clé illisible » (ressaisie / rotation).
+    An unreadable key (master key missing or rotated) propagates `SecretError`
+    (same contract as `LlmGateway.connection_for`): never a silently
+    unauthenticated request. The endpoints translate the failure into
+    409 "unreadable key" (re-entry / rotation).
     """
     if row.api_key_enc is None:
         return None
@@ -193,7 +193,7 @@ async def get_llm_config(request: Request, auth: Viewer, session: DbSession) -> 
         for name, cfg in sorted(models.roles.items())
     ]
     return LlmConfigOut(
-        # Jamais la clé API : seule l'adresse est montrée (elle est opérationnelle).
+        # Never the API key: only the address is shown (it is operational).
         base_url=str(settings.llm_base_url),
         timeout_s=float(settings.llm_timeout),
         max_concurrency=int(settings.llm_max_concurrency),
@@ -210,10 +210,10 @@ async def get_llm_config(request: Request, auth: Viewer, session: DbSession) -> 
 
 @router.get("/provider-presets", response_model=list[ProviderPresetOut])
 async def list_provider_presets(auth: Viewer) -> list[ProviderPresetOut]:
-    """Backends connus proposés à l'écran « Backends » (D-M30).
+    """Known backends offered to the "Backends" screen (D-M30).
 
-    Presets verrouillés (provider, endpoint, protocole) + « OpenAI Compatible »
-    qui ouvre seule la configuration custom. Lecture ouverte à `reader`.
+    Locked presets (provider, endpoint, protocol) + "OpenAI Compatible"
+    that alone opens the custom configuration. Read open to `reader`.
     """
     del auth
     return [
@@ -327,10 +327,10 @@ async def update_backend(
     dependencies=[Depends(require_csrf)],
 )
 async def delete_backend(backend_id: str, auth: AdminUser, session: DbSession) -> None:
-    """Suppression — refusée (409) tant que des **modèles** y sont enregistrés.
+    """Deletion - refused (409) while **models** are recorded on it.
 
-    Les affectations orphelines (modèle jamais enregistré) sont retirées avec
-    le backend et tracées au journal.
+    Orphan assignments (model never recorded) are removed with
+    the backend and traced in the log.
     """
     try:
         row = await cs.get_backend(session, backend_id)
@@ -355,7 +355,7 @@ async def delete_backend(backend_id: str, auth: AdminUser, session: DbSession) -
 async def test_backend(
     backend_id: str, auth: EditorUser, session: DbSession
 ) -> BackendTestOut:
-    """Test de connectivité + listing (journalisé) — jamais la clé ni les en-têtes."""
+    """Connectivity test + listing (logged) - never the key or the headers."""
     try:
         row = await cs.get_backend(session, backend_id)
     except cs.ConfigError as exc:
@@ -394,7 +394,7 @@ async def test_backend(
     )
 
 
-# ------------------------------------------------------------------ modèles
+# ------------------------------------------------------------------ models
 
 
 @router.get("/backends/{backend_id}/models", response_model=list[ModelOut])
@@ -417,18 +417,18 @@ async def list_backend_models(
 async def upsert_model(
     backend_id: str, payload: ModelUpsertRequest, auth: AdminUser, session: DbSession
 ) -> ModelOut:
-    """Ajoute **ou configure** un modèle (§0.2) — saisie libre toujours possible.
+    """Add **or configure** a model (section 0.2) - free entry always possible.
 
-    Les champs absents de la requête conservent leur valeur courante. Les
-    leviers de raisonnement ne sont plus des réglages du modèle : ils vivent sur
-    le rôle (migration `0030`).
+    Fields absent from the request keep their current value. The
+    reasoning levers are no longer model settings: they live on
+    the role (migration `0030`).
     """
     try:
         existing = await cs.get_model(session, backend_id, payload.model_name)
-        # Mise à jour partielle déléguée à `upsert_model` (contrat `_UNSET`) :
-        # ne transmettre que les champs **présents** dans la requête. Un merge
-        # ici dupliquerait la règle et régresserait silencieusement les champs
-        # d'une mise à jour concurrente non transmise (relecture avant écriture).
+        # Partial update delegated to `upsert_model` (`_UNSET` contract):
+        # transmit only the fields **present** in the request. A merge
+        # here would duplicate the rule and silently regress the fields
+        # of a concurrent update not transmitted (read before write).
         provided = payload.model_fields_set
         updates: dict[str, Any] = {
             field: getattr(payload, field)
@@ -478,11 +478,11 @@ async def upsert_model(
 async def delete_model(
     backend_id: str, model_name: str, auth: AdminUser, session: DbSession
 ) -> ModelDeleteOut:
-    """Suppression — **autorisée même assignée à des rôles** (avertissement).
+    """Deletion - **allowed even when assigned to roles** (warning).
 
-    Les affectations des rôles concernés sont retirées avec le modèle ;
-    `unassigned_roles` les liste (rôle à re-assigner, jamais une assignation
-    fantôme).
+    The assignments of the affected roles are removed with the model;
+    `unassigned_roles` lists them (role to reassign, never a ghost
+    assignment).
     """
     try:
         unassigned = await cs.delete_model(session, backend_id, model_name, user_id=auth.user.id)
@@ -500,23 +500,23 @@ async def delete_model(
 
 
 async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> ModelsRefreshOut:
-    """Relevé du catalogue fournisseur : enregistre des **candidats**, pas des ajouts.
+    """Provider catalog listing: records **candidates**, not additions.
 
-    Les modèles inconnus sont mémorisés inactifs (`active=False`, cache de
-    catalogue) — ils nourrissent l'écran « Modèles » sans rejoindre la sélection
-    des rôles tant que l'admin ne les a pas ajoutés (choix explicite, §7.2).
+    Unknown models are stored inactive (`active=False`, catalog cache) - they feed
+    the "Models" screen without joining the role selection until the admin
+    has added them (explicit choice, section 7.2).
     """
     listing = await catalog_mod.fetch_provider_models(
         row, api_key=_decrypt_key(row), timeout_s=min(row.timeout_s, 30.0)
     )
-    # Croisement registre (§14.1-4) : best effort — un registre injoignable
-    # laisse les métadonnées du listing seules, le refresh ne bloque jamais.
+    # Cross with the registry (section 14.1-4): best effort - an unreachable registry
+    # leaves the listing metadata alone, the refresh never blocks.
     dev_data = await catalog_mod.fetch_models_dev()
     bucket = catalog_mod.provider_of(row.base_url)
     details = listing.get("details") or {}
-    # Relevé diff **en masse** : une seule lecture de l'existant puis un seul
-    # flush — un listing en retourne facilement 300+, un upsert par modèle
-    # coûterait plusieurs requêtes chacun dans la même transaction.
+    # **Bulk** diff listing: a single read of the existing then a single
+    # flush - a listing easily returns 300+, an upsert per model
+    # would cost several requests each in the same transaction.
     known = {
         model.model_name: model
         for model in await cs.list_models(session, row.id)
@@ -533,15 +533,15 @@ async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> Mode
                 backend_id=row.id,
                 model_name=name,
                 source="provider",
-                # Candidat : découvert au relevé, pas encore ajouté à l'instance.
+                # Candidate: discovered at listing, not yet added to the instance.
                 active=False,
                 fetched_at=utcnow(),
                 **enriched,
             )
         )
-    # Complément des modèles déjà enregistrés : un refresh antérieur pouvait
-    # avoir ignoré les métadonnées (registre absent). Ne remplir que les cases
-    # **vides** — jamais les choix de l'admin (D-M7) ni une valeur connue.
+    # Complement of already recorded models: a previous refresh could
+    # have ignored the metadata (registry absent). Only fill the **empty**
+    # slots - never the admin's choices (D-M7) nor a known value.
     options_backfilled = False
     for name, model in known.items():
         enriched = catalog_mod.enrich_fields(
@@ -553,19 +553,19 @@ async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> Mode
             if getattr(model, field) is None and enriched.get(field) is not None:
                 setattr(model, field, enriched[field])
                 changed = True
-        # Le profil publie borne les leviers du role : le completer quand il
-        # manque. Les anciens choix de thinking du modele (colonnes legacy)
-        # n'entrent plus dans la condition : ils ne sont plus lus par la
-        # resolution des roles (migration `0030`).
+        # The published profile bounds the role's levers: complete it when it
+        # is missing. The old thinking choices of the model (legacy columns)
+        # no longer enter the condition: they are no longer read by the
+        # role resolution (migration `0030`).
         if model.reasoning_options is None:
             if enriched.get("reasoning_options") is not None:
                 model.reasoning_options = enriched["reasoning_options"]
                 options_backfilled = True
                 changed = True
         else:
-            # Profil `effort` sans valeurs : compléter par les paliers que
-            # le SDK connaît (D-M16) — case vide seulement, jamais une
-            # valeur connue ni un choix de l'admin.
+            # `effort` profile without values: complete with the tiers that
+            # the SDK knows (D-M16) - empty slot only, never a
+            # known value nor an admin choice.
             options = model.reasoning_options
             if (
                 isinstance(options, dict)
@@ -583,10 +583,10 @@ async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> Mode
             model.fetched_at = utcnow()
     await session.flush()
     discovered = len(added_names)
-    # Des candidats découverts ne changent pas la configuration en vigueur
-    # (aucun rôle n'y touche) ; seul un remplissage de `reasoning_options` le
-    # fait — il change la résolution des rôles (escalade, D-M20) et compte
-    # donc comme un changement de configuration (D-M4).
+    # Discovered candidates do not change the configuration in force
+    # (no role touches them); only a backfill of `reasoning_options` does -
+    # it changes the role resolution (escalation, D-M20) and therefore
+    # counts as a configuration change (D-M4).
     if options_backfilled:
         await cs.bump_config_version(
             session, changed_by=user_id, reason=f"catalog:refreshed:{row.id}"
@@ -607,10 +607,10 @@ async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> Mode
 async def refresh_backend_models(
     backend_id: str, auth: AdminUser, session: DbSession
 ) -> ModelsRefreshOut:
-    """Relevé du catalogue du backend — candidats enregistrés **inactifs**.
+    """Backend catalog listing - candidates recorded **inactive**.
 
-    Rien n'est ajouté à l'instance ici : l'ajout est un choix explicite de
-    l'admin (écran « Modèles »), seul chemin vers la sélection des rôles.
+    Nothing is added to the instance here: the addition is an explicit choice of
+    the admin ("Models" screen), the only path to role selection.
     """
     try:
         row = await cs.get_backend(session, backend_id)
@@ -626,16 +626,16 @@ async def refresh_backend_models(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
-# -------------------------------------------------------------------- rôles
+# -------------------------------------------------------------------- roles
 
 
 @router.get("/roles", response_model=list[RoleAssignmentOut])
 async def list_roles(auth: Viewer, session: DbSession) -> list[RoleAssignmentOut]:
-    """Rôles + affectation + `spec` + carte-guide (annexe 2) ; `assigned` dit
-    si la base porte déjà le rôle (D-M29 : la base est la seule source).
+    """Roles + assignment + `spec` + guide card (appendix 2); `assigned` says
+    whether the database already carries the role (D-M29: the database is the only source).
 
-    `fallback` : repli d'un rôle **optionnel** non affecté (`namer` →
-    `analyst`, D-N6) — l'UI l'affiche au lieu du badge « non affecté ».
+    `fallback`: fallback of an **optional** unassigned role (`namer` ->
+    `analyst`, D-N6) - the UI displays it instead of the "unassigned" badge.
     """
     del auth
     resolved = await effective_models(session)
@@ -673,10 +673,10 @@ async def list_roles(auth: Viewer, session: DbSession) -> list[RoleAssignmentOut
 async def save_role(
     role: str, payload: RoleSaveRequest, auth: AdminUser, session: DbSession
 ) -> RoleAssignmentOut:
-    """Affectation d'un modèle à un rôle — validation **structurelle** (D-M9).
+    """Assignment of a model to a role - **structural** validation (D-M9).
 
-    Refusée tant que la base n'a **aucun backend** (D-M29) : il faut d'abord
-    créer un backend (écran « Backends ») auquel rattacher le rôle.
+    Refused while the database has **no backend** (D-M29): a backend must first
+    be created ("Backends" screen) to which the role is attached.
     """
     backends = await cs.list_backends(session)
     if not backends:
@@ -756,13 +756,13 @@ async def role_impact(
     output_mode: str | None = Query(default=None),
     effort_ladder: str | None = Query(default=None),
 ) -> RoleImpactOut:
-    """Rayon d'invalidation du changement projeté (§7.4, D-M24) : `spec` identique
-    → « aucun effet » ; différent → volume de segments re-traités, comme dans un
-    build. Pour `translator`, l'impact est global → confirmation explicite.
-    Paramètres absents = valeurs conservées ; les drapeaux `clear_*` projettent
-    le retrait du réglage (comme la sauvegarde avec la valeur absente du corps).
-    Les leviers de raisonnement du rôle (`thinking` / `reasoning_effort` /
-    `reasoning_budget`) suivent le même contrat."""
+    """Invalidation radius of the projected change (section 7.4, D-M24): identical `spec`
+    -> "no effect"; different -> volume of re-processed segments, as in a
+    build. For `translator`, the impact is global -> explicit confirmation.
+    Absent parameters = kept values; the `clear_*` flags project
+    the removal of the setting (like saving with the value absent from the body).
+    The reasoning levers of the role (`thinking` / `reasoning_effort` /
+    `reasoning_budget`) follow the same contract."""
     del auth
     try:
         result = await cs.role_impact(
@@ -793,7 +793,7 @@ async def role_impact(
 
 
 async def _test_role(request: Request, session: AsyncSession, role: str, auth: AuthContext) -> LlmTestOut:
-    """Appel minimal journalisé (§7.3) : ok/ko, modèle, latence, coût, extrait."""
+    """Minimal logged call (section 7.3): ok/ko, model, latency, cost, snippet."""
     settings = request.app.state.orchestrator.settings
     models = await effective_models(session)
     if role not in models.roles:
@@ -816,7 +816,7 @@ async def _test_role(request: Request, session: AsyncSession, role: str, auth: A
             idempotency_key=f"llm-test:{trace}",
             prompt_version=settings.prompts_version,
         )
-    except Exception as exc:  # noqa: BLE001 — toute erreur de conf/réseau est affichée telle quelle
+    except Exception as exc:  # noqa: BLE001 - any conf/network error is displayed as is
         audit.record(
             session,
             action="llm.test_failed",
@@ -864,11 +864,11 @@ async def test_llm_role(
     auth: EditorUser,
     session: DbSession,
 ) -> LlmTestOut:
-    """Teste la conf (forme historique, corps `{role}`) — idem `/roles/{role}/test`."""
+    """Test the config (historical form, body `{role}`) - same as `/roles/{role}/test`."""
     return await _test_role(request, session, payload.role, auth)
 
 
-# ---------------------------------------------------------------- plan modeles
+# ---------------------------------------------------------------- model plan
 
 
 async def _plan_out(session: AsyncSession) -> ModelPlanOut:
@@ -894,12 +894,12 @@ def _plan_selections(
 
 @router.get("/model-plan", response_model=ModelPlanOut)
 async def get_model_plan(auth: Viewer, session: DbSession) -> ModelPlanOut:
-    """Plan guide par slots — **vide** tant que l'operateur n'a rien choisi.
+    """Slot guide plan - **empty** as long as the operator has chosen nothing.
 
-    Expose les slots (roles servis, qualites), la selection courante, l'etat de
-    chaque role, les surcharges et les avertissements recalcules (famille,
-    seconde chance, `toggle`, garde de raisonnement). Lecture seule : aucun role
-    n'est ecrit.
+    Exposes the slots (served roles, qualities), the current selection, the state of
+    each role, the overrides and the recomputed warnings (family,
+    second chance, `toggle`, reasoning guard). Read-only: no role
+    is written.
     """
     del auth
     return await _plan_out(session)
@@ -913,13 +913,13 @@ async def get_model_plan(auth: Viewer, session: DbSession) -> ModelPlanOut:
 async def preview_model_plan(
     payload: ModelPlanSaveRequest, auth: AdminUser, session: DbSession
 ) -> ModelPlanOut:
-    """Apercu **non persistant** du plan projete (meme corps que le PUT).
+    """**Non-persistent** preview of the projected plan (same body as the PUT).
 
-    Recalcule exactement la vue de sauvegarde (famille, seconde chance,
-    `toggle`, garde de raisonnement projetee) **sans ecrire** `app_settings`,
-    aucun role, ni `config_version` — et sans entree d'audit. C'est la source de
-    verite des avertissements « live » de l'UI : le navigateur peut la consulter
-    a chaque changement de selection avant tout Enregistrer.
+    Recomputes exactly the save view (family, second chance,
+    `toggle`, projected reasoning guard) **without writing** `app_settings`,
+    any role, or `config_version` - and without an audit entry. It is the source of
+    truth for the "live" warnings of the UI: the browser can consult it
+    on each selection change before any Save.
     """
     del auth
     try:
@@ -937,11 +937,11 @@ async def preview_model_plan(
 async def save_model_plan(
     payload: ModelPlanSaveRequest, auth: AdminUser, session: DbSession
 ) -> ModelPlanOut:
-    """Enregistre les selections **sans ecrire aucun role** (inerte).
+    """Record the selections **without writing any role** (inert).
 
-    Chaque selection est validee (backend connu, modele ajoute a l'instance) ;
-    aucun `config_version` n'est bumpe, donc aucune traduction invalidee. Le
-    corps remplace le plan entier (slot absent = efface, surcharges levees).
+    Each selection is validated (known backend, model added to the instance);
+    no `config_version` is bumped, so no translation invalidated. The
+    body replaces the whole plan (absent slot = cleared, overrides lifted).
     """
     selections = _plan_selections(payload)
     try:
@@ -973,14 +973,14 @@ async def save_model_plan(
     dependencies=[Depends(require_csrf)],
 )
 async def apply_model_plan(auth: AdminUser, session: DbSession) -> ModelPlanApplyOut:
-    """Ecrit les roles des slots selectionnes, en respectant les surcharges.
+    """Write the roles of the selected slots, respecting the overrides.
 
-    Pre-validation atomique : une garde de raisonnement (D-J35) ou un profil
-    incompatible sur un role non surcharge annule l'application (aucune ecriture
-    partielle). Le thinking du slot est ecrit tel quel (`null` = conserver le
-    thinking stocke ; `false` efface les leviers de raisonnement) ; les autres
-    parametres du role sont conserves. Retourne les roles appliques, ignores
-    (surcharges), le rayon d'invalidation et les avertissements recalcules.
+    Atomic pre-validation: a reasoning guard (D-J35) or an
+    incompatible profile on a non-overridden role cancels the application (no partial
+    write). The thinking of the slot is written as is (`null` = keep the
+    stored thinking; `false` clears the reasoning levers); the other
+    parameters of the role are kept. Returns the applied roles, skipped
+    (overrides), the invalidation radius and the recomputed warnings.
     """
     try:
         result = await model_plan_mod.apply_plan(session, user_id=auth.user.id)
@@ -1000,7 +1000,7 @@ async def apply_model_plan(auth: AdminUser, session: DbSession) -> ModelPlanAppl
     return ModelPlanApplyOut(**result)
 
 
-# ---------------------------------------------------------------- réglages
+# ---------------------------------------------------------------- settings
 
 
 @router.get("/settings", response_model=SettingsOut)
@@ -1063,18 +1063,18 @@ async def save_setting(
     )
 
 
-# ------------------------------------------------ catalogue, export, secrets
+# ------------------------------------------------ catalog, export, secrets
 
 
 @router.get("/catalog", response_model=CatalogOut)
 async def get_catalog(auth: Viewer, session: DbSession) -> CatalogOut:
-    """Modèles **ajoutés** à l'instance, tous backends — alimente le sélecteur
-    de la page Rôles. Un modèle jamais ajouté (simple candidat de catalogue)
-    n'y figure pas : la sélection ne choisit que parmi des choix de l'admin.
+    """Models **added** to the instance, all backends - feeds the selector
+    of the Roles page. A model never added (simple catalog candidate)
+    does not appear there: the selection only chooses among the admin's choices.
 
-    `supports_structured_output` porte la disponibilité **effective** de la
-    sortie structurée : publiée par le listing / le registre, sinon carte du
-    SDK (D-M16) — la page Rôles en dépend pour son défaut `json_schema`.
+    `supports_structured_output` carries the **effective** availability of
+    structured output: published by the listing / the registry, otherwise the SDK
+    card (D-M16) - the Roles page depends on it for its `json_schema` default.
     """
     del auth
     rows = await cs.list_models(session, active=True)
@@ -1106,7 +1106,7 @@ async def get_catalog(auth: Viewer, session: DbSession) -> CatalogOut:
     dependencies=[Depends(require_csrf)],
 )
 async def refresh_catalog(auth: AdminUser, session: DbSession) -> list[ModelsRefreshOut]:
-    """Rafraîchit le listing de chaque backend actif (cache de catalogue)."""
+    """Refresh the listing of each active backend (catalog cache)."""
     results: list[ModelsRefreshOut] = []
     for row in await cs.list_backends(session):
         if not row.enabled:
@@ -1120,13 +1120,13 @@ async def refresh_catalog(auth: AdminUser, session: DbSession) -> list[ModelsRef
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"{exc} — ressaisir la clé du backend",
             ) from exc
-        # Commit par backend : le releve du backend suivant est un appel reseau
-        # (HTTP). Les upserts du backend courant sont deja flushes ; les garder
-        # non committes ferait tenir le verrou d'ecriture SQLite pendant ce
-        # second releve (les autres ecrivains attendent puis echouent en
-        # `database is locked`). Le releve reseau precede toutes les ecritures
-        # d'un backend : un backend en echec ne committe rien, les backends
-        # precedents restent committes (progression partielle, releve idempotent).
+        # Commit per backend: the listing of the next backend is a network call
+        # (HTTP). The upserts of the current backend are already flushed; keeping them
+        # uncommitted would hold the SQLite write lock during that
+        # second listing (other writers wait then fail with
+        # `database is locked`). The network listing precedes all the writes
+        # of a backend: a failing backend commits nothing, the previous
+        # backends stay committed (partial progress, idempotent listing).
         await session.commit()
     audit.record(
         session,
@@ -1145,7 +1145,7 @@ async def export_config(auth: AdminUser, session: DbSession) -> ConfigExportOut:
 
 @router.get("/versions", response_model=ConfigVersionsOut)
 async def list_versions(auth: Viewer, session: DbSession) -> ConfigVersionsOut:
-    """Historique de configuration — consultation seule, **pas de restore** (D-M19)."""
+    """Configuration history - read only, **no restore** (D-M19)."""
     del auth
     rows = await cs.list_config_versions(session)
     return ConfigVersionsOut(
@@ -1180,8 +1180,8 @@ async def secrets_status(auth: AdminUser) -> SecretsStatusOut:
     dependencies=[Depends(require_csrf)],
 )
 async def rotate_secrets(auth: AdminUser, session: DbSession) -> SecretsRotateOut:
-    """Rechiffre les clés avec la clé maîtresse courante (§4.4) — sans changer la
-    `config_version` (D-M4) : aucune traduction invalidée."""
+    """Re-encrypt the keys with the current master key (section 4.4) - without changing
+    the `config_version` (D-M4): no translation invalidated."""
     state = sec.master_key_state()
     if state != sec.MASTER_KEY_OK:
         raise HTTPException(

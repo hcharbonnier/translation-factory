@@ -1,8 +1,8 @@
-"""Représentation intermédiaire (IR) : œuvre → arc → chapitre → segment.
+"""Intermediate representation (IR): work -> arc -> chapter -> segment.
 
-Invariant : tout segment est adressé par un ID stable généré à l'ingestion
-(`w{œuvre}.c{chapitre}.p{index}`) ; aucune requête ni clé de cache ne s'appuie
-sur du texte brut.
+Invariant: every segment is addressed by a stable ID generated at ingestion
+(`w{work}.c{chapter}.p{index}`); no query or cache key relies
+on raw text.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-#: Identifiant d'œuvre : 1–32 car. `[A-Za-z0-9_-]` — jamais de séparateur de
-#: chemin (les IDs composent des chemins de sortie et des clés de segments).
+#: Work identifier: 1-32 chars. `[A-Za-z0-9_-]` - never a path
+#: separator (IDs compose output paths and segment keys).
 WORK_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
@@ -25,7 +25,7 @@ class SegmentType(StrEnum):
     POEM = "poem"
     SYSTEM = "system"
     AUTHOR_NOTE = "author_note"
-    TITLE = "title"  # titre de chapitre traduisible (E-4)
+    TITLE = "title"  # translatable chapter title (E-4)
 
 
 def segment_id(work_id: str, chapter_index: int, segment_index: int) -> str:
@@ -37,7 +37,7 @@ def source_hash(text: str) -> str:
 
 
 def chapter_hash(chapter: Chapter) -> str:
-    """Empreinte d'un chapitre, calculée sur les hashes de ses segments (pas de texte brut)."""
+    """Fingerprint of a chapter, computed on the hashes of its segments (no raw text)."""
     h = hashlib.sha256()
     for seg in chapter.segments:
         h.update(seg.source_hash.encode("utf-8"))
@@ -45,10 +45,10 @@ def chapter_hash(chapter: Chapter) -> str:
 
 
 class AuthorNote(BaseModel):
-    """Paratexte retiré à l'ingestion, tracé (E-5b : rien supprimé sans trace).
+    """Paratext removed at ingestion, traced (E-5b: nothing removed without trace).
 
-    ``cause`` : ``rule`` (règle de profil) | ``repeated-header`` (repli
-    structurel) — persistée telle quelle dans ``chapter_author_notes``.
+    ``cause``: ``rule`` (profile rule) | ``repeated-header`` (structural
+    fallback) - persisted as is in ``chapter_author_notes``.
     """
 
     chapter_index: int
@@ -89,9 +89,9 @@ class Work(BaseModel):
     target_language: str = "fr"
     source_file: str | None = None
     source_sha256: str | None = None
-    #: Politique de traduction (noms propres + conventions de mesures).
-    #: ``None`` = ``auto`` sur les trois categories de noms et ``original`` sur
-    #: les six dimensions de mesures (oeuvre anterieure).
+    #: Translation policy (proper names + measurement conventions).
+    #: ``None`` = ``auto`` on the three name categories and ``original`` on
+    #: the six measurement dimensions (previous work).
     translation_policy: dict[str, Any] | None = None
     chapters: list[Chapter] = Field(default_factory=list)
     arcs: list[Arc] = Field(default_factory=list)

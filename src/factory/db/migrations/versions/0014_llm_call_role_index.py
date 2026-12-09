@@ -1,8 +1,8 @@
-"""Index de rôle sur `llm_calls` : filtre par rôle sans balayage séquentiel.
+"""Role index on `llm_calls`: filter by role without a sequential scan.
 
-`_translation_stats` filtre `role` (racines de spec de la seconde chance, par
-run d'œuvre) et `GET /api/llm-calls/detail` filtre également par rôle ; la
-colonne était sans index alors que la table croît à chaque appel LLM.
+`_translation_stats` filters `role` (second-chance spec roots, per
+work run) and `GET /api/llm-calls/detail` also filters by role; the
+column had no index while the table grows with each LLM call.
 
 Revision ID: 0014
 Revises: 0013

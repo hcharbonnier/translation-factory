@@ -1,9 +1,9 @@
-"""M7 : `llm_calls.bible_version` (invariant 2/9).
+"""M7: `llm_calls.bible_version` (invariant 2/9).
 
-Chaque appel LLM doit être journalisé avec la version de bible effective
-(rôle, modèle, version de prompt, **version de bible**, coût, latence). La
-colonne est nullable : les appels hors bible (pré-passe amont, calibrage,
-sondes) n'en portent pas.
+Each LLM call must be logged with the effective bible version
+(role, model, prompt version, **bible version**, cost, latency). The
+column is nullable: calls outside the bible (upstream pre-pass, calibration,
+probes) do not carry it.
 
 Revision ID: 0007
 Revises: 0006

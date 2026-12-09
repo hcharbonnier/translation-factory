@@ -1,25 +1,25 @@
-"""Limitation de debit des emissions LLM (appels par seconde, par backend).
+"""Rate limiting of LLM emissions (calls per second, per backend).
 
-Le plafond de concurrence (`affinity.py`) borne les requetes **en vol** ; il ne
-borne pas leur **frequence** : N appels peuvent partir au meme instant des que
-N places se liberent, ce qui sature la fenetre de debit d'un fournisseur. La
-porte ci-dessous impose un **intervalle minimal strict** entre deux emissions
-d'un meme seau (backend) : pas de seau a jetons avec rafale initiale, chaque
-emission ouvre la suivante d'exactement `1 / rate` seconde.
+The concurrency cap (`affinity.py`) bounds **in-flight** requests; it does not
+bound their **frequency**: N calls can leave at the same instant as soon as
+N slots free up, which saturates a provider's rate window. The
+gate below enforces a **strict minimum interval** between two emissions
+of the same bucket (backend): no token bucket with an initial burst, each
+emission opens the next one by exactly `1 / rate` second.
 
-La portee est **processus-local** : le registre est partage par toutes les
-passerelles d'un meme processus (worker Temporal, gestionnaire de jobs), jamais
-entre processus. Aucun limiteur distribue (base, Redis) n'est construit : le
-debit est une protection de l'instance courante, pas une garantie globale.
+The scope is **process-local**: the registry is shared by all
+gateways of the same process (Temporal worker, job manager), never
+across processes. No distributed limiter (database, Redis) is built: the
+rate is a protection of the current instance, not a global guarantee.
 
-Les retries sont **applicatifs** (D-M25 revise) : le SDK est emis avec
-`num_retries=0` et la passerelle rejoue les pannes transitoires. Chaque
-tentative, y compris dans le transport injecte et les replis de transport,
-franchit cette porte juste avant son emission : aucun retry ne contourne le
-debit.
+Retries are **application-level** (D-M25 revised): the SDK is emitted with
+`num_retries=0` and the gateway replays transient failures. Each
+attempt, including in the injected transport and the transport fallbacks,
+passes through this gate just before its emission: no retry bypasses the
+rate.
 
-Horloge et sommeil sont injectables : les tests verifient l'espacement strict
-sans attendre reellement.
+Clock and sleep are injectable: tests check the strict spacing
+without actually waiting.
 """
 
 from __future__ import annotations
@@ -34,14 +34,14 @@ Sleep = Callable[[float], Awaitable[None]]
 
 
 class RateGate:
-    """Intervalle minimal strict entre deux acquisitions (pas de rafale).
+    """Strict minimum interval between two acquisitions (no burst).
 
-    - `rate <= 0` (ou non fini) : illimite, `acquire()` rend la main
-      immediatement ;
-    - sinon `acquire()` attend `next_at`, puis repousse `next_at` a
-      `max(next_at, now) + 1 / rate` ;
-    - une annulation pendant l'attente libere le verrou et **ne consomme pas**
-      de creneau (`next_at` n'est avance qu'apres l'attente complete).
+    - `rate <= 0` (or not finite): unlimited, `acquire()` returns
+      immediately;
+    - otherwise `acquire()` waits for `next_at`, then pushes `next_at` to
+      `max(next_at, now) + 1 / rate`;
+    - a cancellation during the wait releases the lock and **does not consume**
+      a slot (`next_at` only advances after the full wait).
     """
 
     def __init__(
@@ -59,26 +59,26 @@ class RateGate:
 
     @property
     def rate(self) -> float:
-        """Debit courant (appels par seconde ; <= 0 = illimite)."""
+        """Current rate (calls per second; <= 0 = unlimited)."""
         return self._rate
 
     def set_rate(self, rate: float) -> None:
-        """Change le debit ; le prochain creneau suit la nouvelle valeur.
+        """Change the rate; the next slot follows the new value.
 
-        L'ecriture est atomique (un flottant) : aucune attente en cours ne lit
-        un etat intermediaire. Le creneau deja reserve reste honore, puis
-        l'intervalle applique est celui du nouveau debit. Un debit nul (ou non
-        fini) desactive la porte : une attente en cours se termine sans reserver
-        de creneau (jamais de division par zero).
+        The write is atomic (a float): no in-progress wait reads
+        an intermediate state. The already reserved slot stays honored, then
+        the applied interval is that of the new rate. A zero (or not
+        finite) rate disables the gate: an in-progress wait finishes without reserving
+        a slot (never a division by zero).
         """
         self._rate = float(rate)
 
     def _enabled(self) -> bool:
-        """Debit actif : strictement positif et fini."""
+        """Active rate: strictly positive and finite."""
         return self._rate > 0 and math.isfinite(self._rate)
 
     async def acquire(self) -> None:
-        """Attend le prochain creneau autorise, puis le reserve."""
+        """Wait for the next allowed slot, then reserve it."""
         if not self._enabled():
             return
         async with self._lock:
@@ -88,30 +88,30 @@ class RateGate:
             if now < self._next_at:
                 await self._sleep(self._next_at - now)
                 now = self._clock()
-            # Le debit a pu changer pendant l'attente (0, negatif, NaN/inf) :
-            # ne pas reserver de creneau et ne jamais diviser par zero.
+            # The rate may have changed during the wait (0, negative, NaN/inf):
+            # do not reserve a slot and never divide by zero.
             if not self._enabled():
                 return
             self._next_at = max(self._next_at, now) + 1.0 / self._rate
 
 
 class RateLimitRegistry:
-    """Registre processus-local des portes, indexe par seau (backend).
+    """Process-local registry of gates, indexed by bucket (backend).
 
-    Le registre est **conscient de la boucle** : une nouvelle boucle evenementielle
-    (tests, redemarrage du worker) reinitialise les portes, comme la condition de
-    `ModelAffinityGate._condition`. Les portes d'une boucle morte n'ont plus
-    d'attente a proteger.
+    The registry is **loop-aware**: a new event loop
+    (tests, worker restart) resets the gates, like the condition of
+    `ModelAffinityGate._condition`. The gates of a dead loop no longer have
+    a wait to protect.
 
-    `gate(bucket, rate)` renvoie la porte du seau (ou `None` quand le debit est
-    illimite) ; `acquire(bucket, rate)` est le raccourci utilise par la
-    passerelle. Un meme registre injecte dans plusieurs passerelles partage
-    donc l'espacement : c'est la portee attendue du plafond global.
+    `gate(bucket, rate)` returns the bucket's gate (or `None` when the rate is
+    unlimited); `acquire(bucket, rate)` is the shortcut used by the
+    gateway. The same registry injected into several gateways therefore shares
+    the spacing: that is the expected scope of the global cap.
 
-    Un debit nul/non fini **desactive** la porte du seau sans la detruire : une
-    attente en cours sur cette porte se termine sans reserver (voir `RateGate`),
-    et reactiver un debit reutilise la meme porte. Detruire la porte laisserait
-    un waiter orphelin reserver un creneau invisible du nouveau debit.
+    A zero/not finite rate **disables** the bucket's gate without destroying it: an
+    in-progress wait on that gate finishes without reserving (see `RateGate`),
+    and re-enabling a rate reuses the same gate. Destroying the gate would leave
+    an orphan waiter reserving a slot invisible to the new rate.
     """
 
     def __init__(self) -> None:
@@ -125,12 +125,12 @@ class RateLimitRegistry:
             self._loop = loop
 
     def gate(self, bucket: str, rate: float) -> RateGate | None:
-        """Porte du seau pour ce debit, ou `None` si le debit est illimite."""
+        """Bucket gate for this rate, or `None` if the rate is unlimited."""
         self._reset_if_new_loop()
         if rate <= 0 or not math.isfinite(rate):
-            # Desactiver la porte (sans la detruire) : les waiters deja engages
-            # verront le debit nul a leur reveil et ne reserveront pas. Un debit
-            # reactive reutilise la meme porte, donc le meme espacement.
+            # Disable the gate (without destroying it): waiters already engaged
+            # will see the zero rate on waking and will not reserve. A re-enabled
+            # rate reuses the same gate, hence the same spacing.
             gate = self._gates.get(bucket)
             if gate is not None:
                 gate.set_rate(0.0)
@@ -144,7 +144,7 @@ class RateLimitRegistry:
         return gate
 
     async def acquire(self, bucket: str, rate: float) -> None:
-        """Attend le creneau du seau (no-op si le debit est illimite)."""
+        """Wait for the bucket's slot (no-op if the rate is unlimited)."""
         gate = self.gate(bucket, rate)
         if gate is not None:
             await gate.acquire()

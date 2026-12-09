@@ -1,9 +1,9 @@
-"""Modèles ORM SQLAlchemy 2.0 (source de vérité : PostgreSQL + pgvector).
+"""SQLAlchemy 2.0 ORM models (source of truth: PostgreSQL + pgvector).
 
-Contraintes clés :
-- `translations.idempotency_key` UNIQUE ;
-- index sur `segment_terms(entity_id)` ;
-- `term_decisions` et `style_guide` en append-only (nouvelle version = nouvelle ligne).
+Key constraints:
+- `translations.idempotency_key` UNIQUE;
+- index on `segment_terms(entity_id)`;
+- `term_decisions` and `style_guide` append-only (new version = new row).
 """
 
 from __future__ import annotations
@@ -49,32 +49,32 @@ class Work(Base):
     source_file: Mapped[str | None] = mapped_column(String(1024))
     source_sha256: Mapped[str | None] = mapped_column(String(64))
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Archivage webui (W6) : marquage, pas de suppression — la provenance reste
-    # consultable (invariant 9). Un job actif interdit l'archivage.
+    # Webui archiving (W6): marking, no deletion - provenance stays
+    # consultable (invariant 9). An active job forbids archiving.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Verrou d'acquisition de jobs (BF-05) : chaque création de job incrémente
-    # cette colonne dans sa transaction — le verrou de ligne qui en résulte
-    # atomise la section critique « contrôle des conflits + insertion » entre
-    # processus. Aucune logique métier ne lit cette valeur.
+    # Job acquisition lock (BF-05): each job creation increments
+    # this column in its transaction - the resulting row lock
+    # atomizes the critical section "conflict check + insertion" between
+    # processes. No business logic reads this value.
     job_lock_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    # Politique de traduction : noms (personnages, organisations, lieux) et
-    # conventions de mesures (distance, poids, volume, surface, vitesse,
-    # temperature). `NULL` = `auto` sur les trois categories de noms et
-    # `original` sur les six mesures : comportement historique des oeuvres
-    # anterieures. Les valeurs sont validees a l'ecriture par l'API
+    # Translation policy: names (characters, organizations, places) and
+    # measurement conventions (distance, weight, volume, area, speed,
+    # temperature). `NULL` = `auto` on the three name categories and
+    # `original` on the six measures: historical behavior of earlier
+    # works. Values are validated on write by the API
     # (`factory.translation_policy`).
     translation_policy: Mapped[dict[str, Any] | None] = mapped_column(
         JsonType, nullable=True
     )
-    # Origine heritee d'une serie : id de l'oeuvre de reference dont la
-    # politique a ete copiee (jamais la provenance d'un choix local).
+    # Origin inherited from a series: id of the reference work whose
+    # policy was copied (never the provenance of a local choice).
     translation_policy_origin: Mapped[str | None] = mapped_column(
         String(64), nullable=True
     )
-    # Confirmation explicite de la politique (migration `0035`) : chaque PUT
-    # reussi pose la date courante. `NULL` = jamais confirmee (la pre-passe
-    # avertit sans bloquer). Metadonnee hors du JSON de politique et hors de
-    # toute empreinte : elle n'invalide rien. Jamais copiee par l'heritage.
+    # Explicit confirmation of the policy (migration `0035`): each successful
+    # PUT sets the current date. `NULL` = never confirmed (the pre-pass
+    # warns without blocking). Metadata outside the policy JSON and outside
+    # any fingerprint: it invalidates nothing. Never copied by inheritance.
     translation_policy_confirmed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -84,13 +84,13 @@ class Work(Base):
 
 
 class WorkRelation(Base):
-    """Relation entre œuvres (série littéraire) : suite, même univers, préquelle.
+    """Relation between works (literary series): sequel, same universe, prequel.
 
-    `work_id` déclare sa relation à `related_work_id` : `sequel` (suite directe),
-    `same_universe` (même univers, pas une suite) ou `prequel`. Une œuvre peut
-    porter plusieurs relations ; la chaîne des `sequel` ordonne une série
-    (tome 1 → tome 2 → …). Contraintes applicatives : jamais d'auto-lien,
-    acyclicité des `sequel` (`factory.bible.inherit`).
+    `work_id` declares its relation to `related_work_id`: `sequel` (direct sequel),
+    `same_universe` (same universe, not a sequel) or `prequel`. A work can
+    carry several relations; the chain of `sequel` orders a series
+    (volume 1 -> volume 2 -> ...). Application constraints: never a self-link,
+    acyclicity of `sequel` (`factory.bible.inherit`).
     """
 
     __tablename__ = "work_relations"
@@ -147,16 +147,16 @@ class Segment(Base):
     source_hash: Mapped[str] = mapped_column(String(64), index=True)
     char_count: Mapped[int] = mapped_column(Integer)
     type: Mapped[str] = mapped_column(String(16), default="narration")
-    inline_tags: Mapped[str | None] = mapped_column(Text)  # JSON list de jetons
+    inline_tags: Mapped[str | None] = mapped_column(Text)  # JSON list of tokens
 
     chapter: Mapped[Chapter] = relationship(back_populates="segments")
 
 
 class ChapterAuthorNote(Base):
-    """Paratexte retiré à l'ingestion, tracé (E-5/E-5b : rien sans trace).
+    """Paratext removed at ingestion, traced (E-5/E-5b: nothing without a trace).
 
-    ``cause`` : `rule` (règle de profil) | `repeated-header` (repli structurel).
-    Append-only par remplacement d'œuvre : `save_work` purge et recrée.
+    ``cause``: `rule` (profile rule) | `repeated-header` (structural fallback).
+    Append-only per work replacement: `save_work` purges and recreates.
     """
 
     __tablename__ = "chapter_author_notes"
@@ -170,11 +170,11 @@ class ChapterAuthorNote(Base):
 
 
 class WorkMetadata(Base):
-    """Traduction des métadonnées d'œuvre (E-4 : étape « métadonnées »).
+    """Translation of work metadata (E-4: "metadata" stage).
 
-    ``field`` : `title` | `author` — forme cible du titre et de l'auteur pour
-    l'export (DC). Append-only : la dernière ligne par champ fait foi
-    (invariant 9, provenance complète : modèle et version de prompt).
+    ``field``: `title` | `author` - target form of the title and the author for
+    the export (DC). Append-only: the last row per field prevails
+    (invariant 9, full provenance: model and prompt version).
     """
 
     __tablename__ = "work_metadata"
@@ -198,23 +198,23 @@ class Entity(Base):
     canonical_form: Mapped[str] = mapped_column(String(256))
     first_chapter: Mapped[int | None] = mapped_column(Integer)
     revealed_at_chapter: Mapped[int | None] = mapped_column(Integer)
-    # C-2 : genre réduit (vote majoritaire pondéré par les preuves) + régime
-    # courant (`gender_from_chapter` = chapitre d'entrée de la transition).
+    # C-2: reduced gender (majority vote weighted by evidence) + current
+    # regime (`gender_from_chapter` = chapter where the transition starts).
     gender: Mapped[str | None] = mapped_column(String(16), nullable=True)
     gender_from_chapter: Mapped[int | None] = mapped_column(Integer)
-    # D-8 : rôle narratif réduit (heuristique de priorité du noyau de bible).
+    # D-8: reduced narrative role (bible core priority heuristic).
     role: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    # D-4 : homonyme discriminé + lien d'alias daté (révélation d'identité).
-    # `alias_of` = ID de l'entité cible — intégrité portée par le code (comme
-    # `supersedes_id`), pas de FK : la cible peut être élaguée sans casser la
-    # source (append-only, jamais de suppression de ligne).
+    # D-4: disambiguated homonym + dated alias link (identity reveal).
+    # `alias_of` = ID of the target entity - integrity carried by the code (like
+    # `supersedes_id`), no FK: the target can be pruned without breaking the
+    # source (append-only, never a row deletion).
     disambiguator: Mapped[str | None] = mapped_column(String(128), nullable=True)
     alias_of: Mapped[str | None] = mapped_column(String(40), nullable=True)
     alias_of_from_chapter: Mapped[int | None] = mapped_column(Integer)
-    # Héritage inter-œuvres (série, WorkRelation) : ligne copiée depuis la bible
-    # d'une œuvre antérieure (`auteur="inherited"`). Pas de FK — comme
-    # `supersedes_id`, la provenance survit à la purge de la source ; l'intégrité
-    # est portée par le code (append-only, jamais de suppression de ligne).
+    # Inter-work inheritance (series, WorkRelation): row copied from the bible
+    # of an earlier work (`auteur="inherited"`). No FK - like
+    # `supersedes_id`, provenance survives the purge of the source; integrity
+    # is carried by the code (append-only, never a row deletion).
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
@@ -231,11 +231,11 @@ class Alias(Base):
     from_chapter: Mapped[int | None] = mapped_column(Integer)
     to_chapter: Mapped[int | None] = mapped_column(Integer)
     frequency: Mapped[int] = mapped_column(Integer, default=0)
-    # Régime versionné partagé (W6, invariants 2/6/9) : une édition crée une
-    # nouvelle ligne pour (entity_id, alias_form) — append-only.
+    # Shared versioned regime (W6, invariants 2/6/9): an edit creates a
+    # new row for (entity_id, alias_form) - append-only.
     version: Mapped[int] = mapped_column(Integer, default=1)
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
-    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    # Inter-work inheritance (series) - cf. `Entity.origin_work_id`.
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
@@ -257,13 +257,13 @@ class TermDecision(Base):
     valid_to_chapter: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
     auteur: Mapped[str] = mapped_column(String(32), default="nomenclature")
-    # Confiance déclarée par le namer **ou le conseil** (migration 0020, plan
-    # nommage N5) : `None` pour une décision mécanique ou une édition humaine —
-    # jamais pour une décision `council` (stratégie et confiance exigées par
+    # Confidence declared by the namer **or the council** (migration 0020, naming
+    # plan N5): `None` for a mechanical decision or a human edit -
+    # never for a `council` decision (strategy and confidence required by
     # `prepass.review.persist_corrections`).
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    # Inter-work inheritance (series) - cf. `Entity.origin_work_id`.
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
@@ -278,33 +278,33 @@ class CharacterFact(Base):
     fact: Mapped[str] = mapped_column(Text)
     revealed_at_chapter: Mapped[int] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
-    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    # Provenance: prepass (extraction) | human (webui). Append-only, invariant 9.
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
-    # Édition d'un fait (W6) : la nouvelle ligne **remplace** la ligne
-    # `supersedes_id` (jamais d'écrasement — l'historique reste consultable).
-    # Entier simple, pas de contrainte FK : la migration `0010` crée la colonne
-    # telle quelle, l'intégrité est portée par le code (append-only, jamais de
-    # suppression de ligne).
+    # Edit of a fact (W6): the new row **replaces** the
+    # `supersedes_id` row (never an overwrite - history stays consultable).
+    # Plain integer, no FK constraint: migration `0010` creates the column
+    # as is, integrity is carried by the code (append-only, never a
+    # row deletion).
     supersedes_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # D-5 : fold de faits — remplacement d'un **lot** (condensé pré-passe) et
-    # facettes structurées (statut / camp de l'entité à la date du fait).
+    # D-5: fact fold - replacement of a **batch** (pre-pass digest) and
+    # structured facets (statut / camp of the entity at the fact date).
     supersedes_ids: Mapped[list[int] | None] = mapped_column(JsonType, nullable=True)
     statut: Mapped[str | None] = mapped_column(String(64), nullable=True)
     camp: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    # Inter-work inheritance (series) - cf. `Entity.origin_work_id`.
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 def current_fact_rows(rows: Sequence[CharacterFact]) -> list[CharacterFact]:
-    """Faits courants d'une entité : les remplacés sortent de la vue (D-5).
+    """Current facts of an entity: replaced ones leave the view (D-5).
 
-    Une ligne remplacée par une édition (`supersedes_id`) ou par un fold de la
-    pré-passe (`supersedes_ids`) n'est plus servie ; l'historique reste en base
-    (append-only, invariant 9). Partagé par le fold pré-passe et le chargement
-    de la bible : une seule définition du « fait courant », pour que le plafond
-    de fiche et la fiche rendue ne divergent jamais.
+    A row replaced by an edit (`supersedes_id`) or by a pre-pass fold
+    (`supersedes_ids`) is no longer served; history stays in the database
+    (append-only, invariant 9). Shared by the pre-pass fold and the bible
+    loading: a single definition of the "current fact", so that the sheet
+    cap and the rendered sheet never diverge.
     """
     superseded: set[int] = set()
     for f in rows:
@@ -315,11 +315,11 @@ def current_fact_rows(rows: Sequence[CharacterFact]) -> list[CharacterFact]:
 
 
 class PersonMarker(Base):
-    """Marqueur de personne (C-2, append-only) : genre, auto-désignation, honorifique.
+    """Person marker (C-2, append-only): gender, self-reference, honorific.
 
-    Une ligne par observation datée — la matière du vote de genre
-    (`kind="gender"`), de l'auto-désignation (`kind="self_ref"`) et de
-    l'honorifique (`kind="honorific"`, `peer_entity_id` = locuteur).
+    One row per dated observation - the material for the gender vote
+    (`kind="gender"`), the self-reference (`kind="self_ref"`) and the
+    honorific (`kind="honorific"`, `peer_entity_id` = speaker).
     """
 
     __tablename__ = "person_markers"
@@ -339,10 +339,10 @@ class PersonMarker(Base):
     peer_entity_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     evidence: Mapped[str] = mapped_column(Text, default="")
     version: Mapped[int] = mapped_column(Integer, default=1)
-    # Provenance : prepass (extraction) | human (webui) | inherited. Invariant 9.
+    # Provenance: prepass (extraction) | human (webui) | inherited. Invariant 9.
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    # Inter-work inheritance (series) - cf. `Entity.origin_work_id`.
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
@@ -360,10 +360,10 @@ class EntityRelation(Base):
     evidence: Mapped[str | None] = mapped_column(Text)
     from_chapter: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
-    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    # Provenance: prepass (extraction) | human (webui). Append-only, invariant 9.
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    # Inter-work inheritance (series) - cf. `Entity.origin_work_id`.
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
@@ -379,7 +379,7 @@ class SegmentRisk(Base):
     note: Mapped[str] = mapped_column(Text)
     chapter_index: Mapped[int] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
-    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    # Provenance: prepass (extraction) | human (webui). Append-only, invariant 9.
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -394,16 +394,16 @@ class AddressRule(Base):
     entity_a: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
     entity_b: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
     form: Mapped[str] = mapped_column(String(8))
-    # P9 : niveau de registre de l'appel (familier | neutre | respectueux |
-    # honorifique) — `None` = non observé (ligne antérieure à la colonne).
+    # P9: register level of address (familier | neutre | respectueux |
+    # honorifique) - `None` = not observed (row predating the column).
     niveau: Mapped[str | None] = mapped_column(String(16), nullable=True)
     from_chapter: Mapped[int | None] = mapped_column(Integer)
     to_chapter: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
-    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    # Provenance: prepass (extraction) | human (webui). Append-only, invariant 9.
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    # Inter-work inheritance (series) - cf. `Entity.origin_work_id`.
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
@@ -416,10 +416,10 @@ class StyleGuide(Base):
     work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     content: Mapped[dict[str, Any]] = mapped_column(JsonType)
-    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    # Provenance: prepass (extraction) | human (webui). Append-only, invariant 9.
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    # Inter-work inheritance (series) - cf. `Entity.origin_work_id`.
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
@@ -463,13 +463,13 @@ class Translation(Base):
     texte: Mapped[str] = mapped_column(Text)
     context_hash: Mapped[str] = mapped_column(String(64), index=True)
     idempotency_key: Mapped[str] = mapped_column(String(128))
-    # Indexé : filtre/groupe des aperçus d'impact et du drift de config (§7.4,
-    # D-M24) — la plus grosse table, jamais de parcours complet en admin.
+    # Indexed: filter/group of impact previews and config drift (section 7.4,
+    # D-M24) - the largest table, never a full scan in admin.
     model: Mapped[str | None] = mapped_column(String(256), index=True)
     prompt_version: Mapped[str | None] = mapped_column(String(32))
-    # Empreinte de contenu du prompt effectif (invariant 6, plan §2.3) : un
-    # écart avec l'empreinte courante signale « produit par une version
-    # antérieure du prompt » (écran de relecture, J4). Nullable, sans backfill.
+    # Content fingerprint of the effective prompt (invariant 6, plan section 2.3): a
+    # gap with the current fingerprint signals "produced by an earlier
+    # version of the prompt" (review screen, J4). Nullable, no backfill.
     prompt_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     bible_version: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16), default="draft")
@@ -484,13 +484,13 @@ class QaResult(Base):
     kind: Mapped[str] = mapped_column(String(16))  # deterministic | judge
     checks: Mapped[Any | None] = mapped_column(JsonType)
     score: Mapped[float | None] = mapped_column(Float)
-    # Version du protocole de score (`qa/routing.SCORE_VERSION`, migration 0021) :
-    # `NULL` = score historique ; jamais de comparaison entre deux versions.
+    # Version of the scoring protocol (`qa/routing.SCORE_VERSION`, migration 0021):
+    # `NULL` = historical score; never a comparison between two versions.
     score_version: Mapped[str | None] = mapped_column(String(32))
-    # Jeu de seuils appliqué (`qa/thresholds.ThresholdSet.id`, migration 0022) :
-    # identifiant horodaté `ts-AAAA-MM-JJ-<empreinte>` ; `NULL` = ligne écrite
-    # avant cette migration. Jamais de comparaison entre deux jeux de seuils
-    # (plan §2.1) — le lecteur regroupe par `threshold_set`.
+    # Applied threshold set (`qa/thresholds.ThresholdSet.id`, migration 0022):
+    # timestamped identifier `ts-YYYY-MM-DD-<fingerprint>`; `NULL` = row written
+    # before this migration. Never a comparison between two threshold sets
+    # (plan section 2.1) - the reader groups by `threshold_set`.
     threshold_set: Mapped[str | None] = mapped_column(String(64))
     verdict: Mapped[str | None] = mapped_column(String(16))
     judge_model: Mapped[str | None] = mapped_column(String(256))
@@ -498,18 +498,18 @@ class QaResult(Base):
 
 
 class AuditFindingRow(Base):
-    """Signalement de l'audit de cohérence, **persisté par ronde** (G-1).
+    """Consistency audit finding, **persisted per round** (G-1).
 
-    Append-only (invariant 9) : une ronde d'audit n'écrase jamais la précédente.
-    `status` trace ce que la boucle fermée a fait du signalement :
-    `reported` (warning, jamais de réécriture, G-4), `repaired` (absent de la
-    ronde suivante), `remaining` (toujours présent à la fin de la boucle
-    bornée) ; `open` n'existe qu'entre la détection et la ronde suivante.
+    Append-only (invariant 9): an audit round never overwrites the previous one.
+    `status` traces what the closed loop did with the finding:
+    `reported` (warning, never rewritten, G-4), `repaired` (absent from the
+    next round), `remaining` (still present at the end of the bounded
+    loop); `open` only exists between detection and the next round.
     """
 
     __tablename__ = "audit_findings"
     __table_args__ = (
-        # Historique d'audit : filtre par œuvre + tri `round DESC, id`.
+        # Audit history: filter by work + sort `round DESC, id`.
         Index("ix_audit_findings_work_round", "work_id", "round", "id"),
     )
 
@@ -532,16 +532,16 @@ class LlmCall(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_id: Mapped[str | None] = mapped_column(String(64), index=True)
-    # Filtre par rôle (stats de traduction, journal de provenance) : indexé —
-    # la table croît à chaque appel LLM (migration 0014).
+    # Filter by role (translation stats, provenance log): indexed -
+    # the table grows with each LLM call (migration 0014).
     role: Mapped[str] = mapped_column(String(32), index=True)
     model: Mapped[str] = mapped_column(String(256))
-    # Backend ayant servi l'appel (`llm_backends.id`, migration 0016) :
-    # provenance multi-backend (D-M1/D-M8) — quel endpoint a produit quoi.
+    # Backend that served the call (`llm_backends.id`, migration 0016):
+    # multi-backend provenance (D-M1/D-M8) - which endpoint produced what.
     backend_id: Mapped[str | None] = mapped_column(String(64), index=True)
     prompt_version: Mapped[str | None] = mapped_column(String(32))
-    # Version de bible effective au moment de l'appel (invariant 2/9) ;
-    # None pour les appels hors bible (pré-passe amont, calibrage).
+    # Effective bible version at the time of the call (invariant 2/9);
+    # None for calls outside the bible (upstream pre-pass, calibration).
     bible_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -552,29 +552,29 @@ class LlmCall(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128), index=True)
     status: Mapped[str] = mapped_column(String(16), default="ok")
     payload_ref: Mapped[str | None] = mapped_column(String(1024))
-    # Debug opt-in (`llm_debug_payloads`, migration 0031) : corps de requete et
-    # texte de reponse effectivement echanges, tailles UTF-8 et leviers de
-    # raisonnement utilises. `NULL` quand le reglage est desactive (aucune
-    # ecriture, aucun cout). Ces colonnes ne sont jamais lues par les
-    # consommateur existants (telemetrie, provenance) : acces debug explicite.
+    # Opt-in debug (`llm_debug_payloads`, migration 0031): request body and
+    # response text actually exchanged, UTF-8 sizes and reasoning levers
+    # used. `NULL` when the setting is disabled (no
+    # write, no cost). These columns are never read by the
+    # existing consumers (telemetry, provenance): explicit debug access.
     request_payload: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
     response_payload: Mapped[str | None] = mapped_column(Text, nullable=True)
     request_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     response_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thinking: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
-    # Provenance d'unite de travail (migration 0033) : job, chapitre et fenetre
-    # quand l'appelant les connait. Nullables, sans backfill : un appel hors
-    # pipeline (calibrage, outil) reste explicitement sans provenance inventee.
+    # Provenance of the unit of work (migration 0033): job, chapter and window
+    # when the caller knows them. Nullable, no backfill: a call outside the
+    # pipeline (calibration, tool) stays explicitly without invented provenance.
     job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chapter_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     window_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # Provenance de passe du juge : index de passe, nombre total de passes et
-    # index de lot. `None` pour un appel qui n'est pas une passe de juge.
+    # Judge pass provenance: pass index, total number of passes and
+    # batch index. `None` for a call that is not a judge pass.
     pass_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     judge_passes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     batch_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # Raison du mode renforce d'une fenetre difficile (`hard_window`,
-    # `scene_risk`), pour attribuer un surcout de passes a sa cause.
+    # Reason for the reinforced mode of a hard window (`hard_window`,
+    # `scene_risk`), to attribute an extra pass cost to its cause.
     hard_window_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -589,20 +589,20 @@ class Run(Base):
     prompts_version: Mapped[str | None] = mapped_column(String(32))
     bible_version: Mapped[int | None] = mapped_column(Integer)
     config: Mapped[str | None] = mapped_column(JsonType)
-    # Version de configuration épinglée au run (D-M12, migration 0016) :
-    # compteur applicatif de `llm_config_versions` (D-M4), 0 = pré-migration.
+    # Configuration version pinned to the run (D-M12, migration 0016):
+    # application counter of `llm_config_versions` (D-M4), 0 = pre-migration.
     config_version: Mapped[int | None] = mapped_column(Integer)
     git_commit: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default="running")
-    # Couverture de chapitres du manifeste de pré-passe (BF-03, migration 0019) :
-    # liste triée des index de chapitres réellement couverts par le gel. `None` =
-    # manifeste ancien, couverture inconnue — jamais pris pour une pré-passe
-    # complète. Inerte pour les autres types de run.
+    # Chapter coverage of the pre-pass manifest (BF-03, migration 0019):
+    # sorted list of chapter indexes actually covered by the freeze. `None` =
+    # old manifest, unknown coverage - never taken for a complete
+    # pre-pass. Inert for the other run types.
     coverage: Mapped[list[int] | None] = mapped_column(JsonType, nullable=True)
 
 
 class User(Base):
-    """Compte de la webui (D-W2). Rôles : `admin` | `editor` | `reader`."""
+    """Webui account (D-W2). Roles: `admin` | `editor` | `reader`."""
 
     __tablename__ = "users"
 
@@ -611,17 +611,17 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16), default="reader")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    # Seed `admin`/`admin` : le changement de mot de passe est forcé à la 1re connexion.
+    # Seed `admin`/`admin`: password change is forced on first login.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Préférence de thème webui (`dark`/`light`) : suit le compte ; `None` =
-    # suivre le navigateur (`localStorage` puis `prefers-color-scheme`).
+    # Webui theme preference (`dark`/`light`): follows the account; `None` =
+    # follow the browser (`localStorage` then `prefers-color-scheme`).
     theme: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
 class UserSession(Base):
-    """Session serveur révocable (D-W2). Jamais le jeton en clair : `token_hash`."""
+    """Revocable server session (D-W2). Never the token in clear: `token_hash`."""
 
     __tablename__ = "sessions"
     __table_args__ = (Index("ix_sessions_token_hash", "token_hash", unique=True),)
@@ -637,7 +637,7 @@ class UserSession(Base):
 
 
 class Job(Base):
-    """Exécution d'une étape pilotable depuis la webui (D-W3)."""
+    """Execution of a step controllable from the webui (D-W3)."""
 
     __tablename__ = "jobs"
 
@@ -647,9 +647,9 @@ class Job(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")
     params: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     result: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
-    # Progression courante `{phase, current, total, message}` (W6) : les
-    # événements SSE `job.progress` sont éphémères, cette colonne survit au
-    # rechargement de la page.
+    # Current progress `{phase, current, total, message}` (W6): the
+    # SSE events `job.progress` are ephemeral, this column survives the
+    # page reload.
     progress: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     triggered_by: Mapped[str | None] = mapped_column(String(64))
     workflow_id: Mapped[str | None] = mapped_column(String(128))
@@ -660,7 +660,7 @@ class Job(Base):
 
 
 class AuditLog(Base):
-    """Journal des modifications humaines (invariant 9, D-W4)."""
+    """Log of human modifications (invariant 9, D-W4)."""
 
     __tablename__ = "audit_log"
 
@@ -676,11 +676,11 @@ class AuditLog(Base):
 
 
 class LlmBackend(Base):
-    """Backend LLM : provider + adresse + secret (migration de config, D-M1).
+    """LLM backend: provider + address + secret (config migration, D-M1).
 
-    L'id stable (`bk_` + 12 hex) entre dans le `spec` des rôles (D-M8) :
-    renommer un backend n'invalide aucune traduction. La clé API n'est jamais
-    stockée en clair (`api_key_enc`, D-M3) ni jamais renvoyée par l'API (D-M11).
+    The stable id (`bk_` + 12 hex) enters the `spec` of the roles (D-M8):
+    renaming a backend invalidates no translation. The API key is never
+    stored in clear (`api_key_enc`, D-M3) nor ever returned by the API (D-M11).
     """
 
     __tablename__ = "llm_backends"
@@ -696,8 +696,8 @@ class LlmBackend(Base):
     extra_headers: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     timeout_s: Mapped[float] = mapped_column(Float, default=600.0)
     max_concurrency: Mapped[int] = mapped_column(Integer, default=0)
-    # Debit d'emissions de ce backend (appels par seconde) : NULL = herite du
-    # reglage global `llm_rate_limit_per_second`, 0 = illimite. Processus-local.
+    # Emission rate of this backend (calls per second): NULL = inherits the
+    # global setting `llm_rate_limit_per_second`, 0 = unlimited. Process-local.
     rate_limit_per_second: Mapped[float | None] = mapped_column(Float, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -706,18 +706,18 @@ class LlmBackend(Base):
 
 
 class LlmModel(Base):
-    """Modèle enregistré sur un backend (choisi et configuré par l'admin, D-M6/D-M7).
+    """Model registered on a backend (chosen and configured by the admin, D-M6/D-M7).
 
-    `active` distingue le modèle **ajouté à l'instance** (choix de l'admin :
-    saisie manuelle ou ajout depuis le catalogue) du simple candidat découvert
-    par un relevé de catalogue — seul un modèle `active` est proposé aux rôles.
-    Le profil de thinking (`reasoning_options`, D-M16) reprend les options que le
-    provider publie ; le mode actif (`thinking` / `reasoning_effort` /
-    `reasoning_budget`) est desormais porte par le **role** (`llm_roles`), plus
-    par le modele. Les trois colonnes correspondantes restent ici en **legacy
-    deprecie** (migration additive reversible `0030`) : plus aucune resolution de
-    role ne les lit. Pas de colonne de prix (D-M22) : le cout vient de la carte
-    du SDK, hors carte / local = 0 $.
+    `active` distinguishes the model **added to the instance** (admin choice:
+    manual entry or addition from the catalog) from the mere candidate discovered
+    by a catalog scan - only an `active` model is offered to the roles.
+    The thinking profile (`reasoning_options`, D-M16) reuses the options that the
+    provider publishes; the active mode (`thinking` / `reasoning_effort` /
+    `reasoning_budget`) is now carried by the **role** (`llm_roles`), no longer
+    by the model. The three corresponding columns remain here in **legacy
+    deprecated** (reversible additive migration `0030`): no role resolution
+    reads them anymore. No price column (D-M22): the cost comes from the SDK
+    map, off-map / local = 0 $.
     """
 
     __tablename__ = "llm_models"
@@ -731,13 +731,13 @@ class LlmModel(Base):
     )
     model_name: Mapped[str] = mapped_column(String(256))
     source: Mapped[str] = mapped_column(String(16))  # provider | manual | catalog
-    #: Ajouté à l'instance (choix de l'admin) vs candidat découvert au relevé.
+    #: Added to the instance (admin choice) vs candidate discovered by the scan.
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
     supports_structured_output: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     reasoning_options: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
-    #: Legacy deprecie (migration `0030`) : le mode actif vit sur `llm_roles`.
-    #: Colonnes conservees (jamais supprimees) mais plus lues par la resolution.
+    #: Legacy deprecated (migration `0030`): the active mode lives on `llm_roles`.
+    #: Columns kept (never deleted) but no longer read by the resolution.
     thinking: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
     reasoning_budget: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -746,14 +746,14 @@ class LlmModel(Base):
 
 
 class LlmRole(Base):
-    """Affectation d'un modele a un role (D-M14 : ecran « Roles »).
+    """Assignment of a model to a role (D-M14: "Roles" screen).
 
-    Le thinking (`thinking` / `reasoning_effort` / `reasoning_budget`) est porte
-    par le **role** (decision operateur, migration `0030`) : deux roles partageant
-    le meme modele peuvent penser differemment. Le profil publie
-    (`llm_models.reasoning_options`) reste la source des valeurs autorisees et
-    borne le choix. `effort_ladder` pilote l'escalade des fenetres difficiles
-    (D-M20) et reste hors `spec`.
+    Thinking (`thinking` / `reasoning_effort` / `reasoning_budget`) is carried
+    by the **role** (operator decision, migration `0030`): two roles sharing
+    the same model can think differently. The published profile
+    (`llm_models.reasoning_options`) remains the source of allowed values and
+    bounds the choice. `effort_ladder` drives the escalation of hard windows
+    (D-M20) and stays outside `spec`.
     """
 
     __tablename__ = "llm_roles"
@@ -762,12 +762,12 @@ class LlmRole(Base):
     backend_id: Mapped[str] = mapped_column(ForeignKey("llm_backends.id"), index=True)
     model: Mapped[str] = mapped_column(String(256))
     max_token: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    #: Température du rôle (F-9, T11) : `NULL` = défaut du rôle
-    #: (`roles.DEFAULT_ROLE_TEMPERATURES`), jamais une valeur inventée.
+    #: Role temperature (F-9, T11): `NULL` = role default
+    #: (`roles.DEFAULT_ROLE_TEMPERATURES`), never an invented value.
     temperature: Mapped[float | None] = mapped_column(Float, nullable=True)
-    #: Leviers de raisonnement du rôle (migration `0030`) : `NULL` = aucun
-    #: reglage explicite (defaut du provider). `thinking: false` est le
-    #: kill-switch operateur ; il exclut effort et budget.
+    #: Reasoning levers of the role (migration `0030`): `NULL` = no
+    #: explicit setting (provider default). `thinking: false` is the
+    #: operator kill-switch; it excludes effort and budget.
     thinking: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
     reasoning_budget: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -778,10 +778,10 @@ class LlmRole(Base):
 
 
 class AppSetting(Base):
-    """Réglage d'application typé (ex-`.env`, D-M23/D-M26).
+    """Typed application setting (ex-`.env`, D-M23/D-M26).
 
-    La valeur est validée contre `SETTING_SCHEMAS` à l'écriture
-    (`factory.llm.config_store`) : jamais de valeur opaque.
+    The value is validated against `SETTING_SCHEMAS` on write
+    (`factory.llm.config_store`): never an opaque value.
     """
 
     __tablename__ = "app_settings"
@@ -793,11 +793,11 @@ class AppSetting(Base):
 
 
 class LlmConfigVersion(Base):
-    """Journal de configuration : audit + épinglage de run (D-M12).
+    """Configuration log: audit + run pinning (D-M12).
 
-    Instantané de la config effective (sans secret) à chaque changement ;
-    consultation seule — pas de restore (D-M19). Le compteur est applicatif
-    (D-M4) : rotation de clé ou migration sans invalidation de traduction.
+    Snapshot of the effective config (without secret) at each change;
+    read-only - no restore (D-M19). The counter is application-level
+    (D-M4): key rotation or migration without translation invalidation.
     """
 
     __tablename__ = "llm_config_versions"
