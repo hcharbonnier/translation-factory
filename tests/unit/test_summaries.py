@@ -55,7 +55,7 @@ async def _store_chapters(session: AsyncSession, work: Work, text: str = "Résum
 
 def _fold_handler(model: str, body: dict) -> str:
     system = body["messages"][0]["content"]
-    assert "résumé de synthèse" in system
+    assert "synthesis summary" in system
     return '{"summary": "Résumé de synthèse."}'
 
 
@@ -400,7 +400,7 @@ async def test_fold_repairs_a_summary_over_the_budget(
     )
     assert outcome.degraded == 0, "la réparation a produit un résumé dans le budget"
     assert len(bodies) == 2, "hors budget → un appel de réparation"
-    assert "caractères" in bodies[1]["messages"][1]["content"], "la correction est demandée"
+    assert "characters" in bodies[1]["messages"][1]["content"], "la correction est demandée"
     rows = (await session.execute(select(Summary))).scalars().all()
     assert [r.text for r in rows if r.scope == "arc"] == ["Résumé resserré."]
 
@@ -889,8 +889,8 @@ async def test_chapter_summary_regeneration_covers_the_last_segment(
     assert len(bodies) == 1
     system = bodies[0]["messages"][0]["content"]
     prompt = bodies[0]["messages"][1]["content"]
-    assert "langue source" in system
-    assert "ne le traduis pas" in system
+    assert "source language" in system
+    assert "do not translate it" in system
     assert fixture["last_segments"]["w006.c0002"] in prompt
     latest = (
         await session.execute(
@@ -1011,10 +1011,10 @@ async def test_chapter_and_fold_repairs_are_counted_separately(
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "Réécris le résumé du chapitre" in system:
+        if "Rewrite the chapter summary" in system:
             calls["chapter"] += 1
             return json.dumps({"summary": clean})
-        if "N'emploie aucun nom propre qui ne figure" in user:
+        if "Use no proper name that does not appear" in user:
             calls["fold_repair"] += 1
             return json.dumps({"summary": clean})
         calls["fold"] += 1

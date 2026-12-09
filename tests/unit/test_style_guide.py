@@ -66,8 +66,8 @@ def test_build_style_messages_uses_sample() -> None:
     work = Work(id="w1", title="T")
     messages = style_mod.build_style_messages(work, _extractions(30))
     user = messages[1]["content"]
-    assert "Chapitre 30" in user or "Chapitre 29" in user
-    assert user.count("Chapitre") > 3
+    assert "Chapter 30" in user or "Chapter 29" in user
+    assert user.count("Chapter") > 3
 
 
 # --- invariant 6: the input format enters the key ----------------------------
@@ -163,7 +163,7 @@ def test_build_style_messages_include_source_excerpts() -> None:
     )
     messages = style_mod.build_style_messages(work, _extractions(6))
     user = messages[1]["content"]
-    assert "Extraits source (segment_id)" in user
+    assert "Source excerpts (segment_id)" in user
     assert "[w1.c0001.p00001]" in user
 
 

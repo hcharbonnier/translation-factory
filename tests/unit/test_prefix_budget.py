@@ -191,8 +191,8 @@ def test_core_lines_carry_alias_and_strategy() -> None:
         Alias(entity_id="e1", alias_form="forme B", frequency=2),
     ]
     prefix = _assemble(bible).stable_prefix
-    assert "— alias : e1, forme B" in prefix
-    assert "— stratégie : translittération pinyin" in prefix
+    assert " - alias: e1, forme B" in prefix
+    assert " - strategy: translittération pinyin" in prefix
 
 
 def test_prefix_budget_drops_peripheral_core_and_says_so() -> None:
@@ -204,7 +204,7 @@ def test_prefix_budget_drops_peripheral_core_and_says_so() -> None:
     bible = _bible(decisions=decisions, guide_text="voix " + "posée " * 1000)
     ctx = _assemble(bible)
     assert "NOTE: bible core reduced" in ctx.stable_prefix
-    assert "budget de préfixe" in ctx.stable_prefix
+    assert "prefix budget" in ctx.stable_prefix
     kept = ctx.stable_prefix.count("→")
     assert 0 < kept < 50
     # Deterministic: the same budget yields the same core.

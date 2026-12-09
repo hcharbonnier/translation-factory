@@ -118,7 +118,7 @@ async def test_review_judge_agree_no_council(session, tmp_path) -> None:
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             calls["council"] += 1
             return (
                 '{"target_form": "X", "strategie": "translate", '
@@ -158,7 +158,7 @@ async def test_review_disagreement_routes_to_council(session, tmp_path) -> None:
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             return _council_stub(body, {eid: "Jia corrige"})
         return (
             '{"verdicts": [{"entity_id": "' + eid + '", "agree": false, '
@@ -315,7 +315,7 @@ async def test_review_idempotent_no_duplicate_correction(session, tmp_path) -> N
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             return _council_stub(body, {"w1.e1": "Jia corrige"}, "choix")
         return (
             '{"verdicts": [{"entity_id": "w1.e1", "agree": false, '
@@ -385,7 +385,7 @@ async def test_review_judge_chunked_and_progress_segments(
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        assert "relecteur" in system
+        assert "reviewer" in system
         calls["n"] += 1
         return '{"verdicts": [{"entity_id": "w1.e1", "agree": true}]}'
 
@@ -445,8 +445,8 @@ async def test_review_parallel_chunks_and_council_keep_order(
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
-            payload = json.loads(user.split("Points à trancher :\n")[1])
+        if "council" in system.lower():
+            payload = json.loads(user.split("Points to settle:\n")[1])
             return json.dumps(
                 {
                     "decisions": [
@@ -461,7 +461,7 @@ async def test_review_parallel_chunks_and_council_keep_order(
                     ]
                 }
             )
-        payload = json.loads(user.split("Décisions à relire :\n")[1])
+        payload = json.loads(user.split("Decisions to review:\n")[1])
         ent = payload[0]["entity_id"]
         return json.dumps(
             {
@@ -615,7 +615,7 @@ def test_policy_keep_routes_until_source_form_is_chosen() -> None:
             threshold=0.6,
             policy=policy,
         )
-        == ["politique de noms : conservation exigée"]
+        == ["name policy: keeping required"]
     )
     # Every other strategy contradicts the explicit keep.
     for strategie in ("translate", "transliterate", "hybrid"):
@@ -681,7 +681,7 @@ def test_policy_auto_adds_no_reason() -> None:
         reasons = _council_reasons(
             agree, decision, in_collision=False, threshold=0.6, policy=policy
         )
-        assert not any(reason.startswith("politique de noms") for reason in reasons)
+        assert not any(reason.startswith("name policy") for reason in reasons)
 
 
 def test_policy_meaningful_routes_ambiguous_strategies_to_council() -> None:
@@ -702,7 +702,7 @@ def test_policy_meaningful_routes_ambiguous_strategies_to_council() -> None:
             _council_reasons(
                 agree, decision, in_collision=False, threshold=0.6, policy=policy
             )
-            == ["politique de noms : sens du nom à arbitrer"]
+            == ["name policy: meaning of the name to arbitrate"]
         ), strategie
     # Bare strategy (outside the namer prefix): same rule.
     assert needs_council(
@@ -754,7 +754,7 @@ def test_policy_reasons_are_additive_and_after_existing_ones() -> None:
         threshold=0.6,
         policy=_policy(characters="translate"),
     )
-    assert reasons == ["désaccord du relecteur", "politique de noms : traduction exigée"]
+    assert reasons == ["reviewer disagreement", "name policy: translation required"]
 
 
 def test_policy_unknown_or_partial_value_falls_back_to_auto() -> None:
@@ -840,11 +840,11 @@ async def test_review_covers_all_decisions(session, tmp_path) -> None:
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             calls["council"] += 1
             return '{"decisions": []}'
         calls["reviewer"] += 1
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -880,7 +880,7 @@ async def test_review_max_decisions_caps_by_frequency(session, tmp_path) -> None
     reviewed: list[list[str]] = []
 
     def handler(model: str, body: dict) -> str:
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         reviewed.append([item["canonical_form"] for item in payload])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
@@ -925,10 +925,10 @@ async def test_review_keep_on_common_type_routes_even_when_agreed(session, tmp_p
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
             return _council_stub(body, {entity_id("w1", "Red Company"): "Compagnie Rouge"})
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -954,7 +954,7 @@ async def test_review_keep_on_common_type_routes_even_when_agreed(session, tmp_p
     assert outcome.corrections[0].entity_id == eid
     assert outcome.corrections[0].target_form == "Compagnie Rouge"
     assert outcome.corrections[0].auteur == "council"
-    assert council_payloads[0][0]["motifs"] == ["conservation non confirmée (keep)"]
+    assert council_payloads[0][0]["motifs"] == ["unconfirmed keeping (keep)"]
 
 
 async def test_review_policy_violation_routes_when_reviewer_agrees(session, tmp_path) -> None:
@@ -972,10 +972,10 @@ async def test_review_policy_violation_routes_when_reviewer_agrees(session, tmp_
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
             return _council_stub(body, {eid: "Jia traduit"})
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -999,7 +999,7 @@ async def test_review_policy_violation_routes_when_reviewer_agrees(session, tmp_
     )
     assert len(outcome.corrections) == 1
     assert outcome.corrections[0].target_form == "Jia traduit"
-    assert council_payloads[0][0]["motifs"] == ["politique de noms : traduction exigée"]
+    assert council_payloads[0][0]["motifs"] == ["name policy: translation required"]
 
 
 async def test_review_policy_and_disagreement_reasons_are_additive(session, tmp_path) -> None:
@@ -1013,10 +1013,10 @@ async def test_review_policy_and_disagreement_reasons_are_additive(session, tmp_
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
             return _council_stub(body, {eid: "Jia traduit"})
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {
                 "verdicts": [
@@ -1050,8 +1050,8 @@ async def test_review_policy_and_disagreement_reasons_are_additive(session, tmp_
     )
     assert len(outcome.corrections) == 1
     assert council_payloads[0][0]["motifs"] == [
-        "désaccord du relecteur",
-        "politique de noms : traduction exigée",
+        "reviewer disagreement",
+        "name policy: translation required",
     ]
 
 
@@ -1063,8 +1063,8 @@ async def test_review_confirmed_keep_skips_council(session, tmp_path) -> None:
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        assert "conseil" not in system.lower(), "le conseil ne doit pas être saisi"
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        assert "council" not in system.lower(), "le conseil ne doit pas être saisi"
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {
                 "verdicts": [
@@ -1101,9 +1101,9 @@ async def test_review_low_confidence_routes_to_council(session, tmp_path) -> Non
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             return _council_stub(body, {entity_id("w1", "Gareth"): "Gareth d'Aldervale"})
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -1138,12 +1138,12 @@ async def test_review_collision_resolved_by_council(session, tmp_path) -> None:
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
             return _council_stub(
                 body, {eid_jia: "Jia l'Ancien", eid_yi: "Jia le Jeune"}
             )
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -1167,7 +1167,7 @@ async def test_review_collision_resolved_by_council(session, tmp_path) -> None:
     assert forms == {eid_jia: "Jia l'Ancien", eid_yi: "Jia le Jeune"}
     items = {item["entity_id"]: item for item in council_payloads[0]}
     assert items[eid_jia]["collision_with"] == ["乙"], "contexte de collision transmis"
-    assert "collision de forme cible" in items[eid_jia]["motifs"]
+    assert "target form collision" in items[eid_jia]["motifs"]
 
 
 async def test_review_collision_left_identical_is_justified(session, tmp_path) -> None:
@@ -1183,7 +1183,7 @@ async def test_review_collision_left_identical_is_justified(session, tmp_path) -
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
             return json.dumps(
                 {
@@ -1199,7 +1199,7 @@ async def test_review_collision_left_identical_is_justified(session, tmp_path) -
                     ]
                 }
             )
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -1235,9 +1235,9 @@ async def test_review_routed_item_without_council_decision_stays(session, tmp_pa
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             return '{"decisions": []}'
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -1337,12 +1337,12 @@ async def test_review_composite_injected_and_routed(session, tmp_path) -> None:
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
             return _council_stub(body, {tavern_eid: "Taverne du Lac Rouillé"})
         user = body["messages"][1]["content"]
         reviewer_users.append(user)
-        payload = json.loads(user.split("Décisions à relire :\n")[1])
+        payload = json.loads(user.split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -1363,7 +1363,7 @@ async def test_review_composite_injected_and_routed(session, tmp_path) -> None:
     # Injection to the reviewer: dedicated section, stable IDs and target forms.
     composite_section = json.loads(
         reviewer_users[0]
-        .split("Incohérences d'entités composées détectées : ")[1]
+        .split("Detected composite entity inconsistencies: ")[1]
         .split("\n")[0]
     )
     assert composite_section == [
@@ -1380,7 +1380,7 @@ async def test_review_composite_injected_and_routed(session, tmp_path) -> None:
     assert len(council_payloads) == 1
     items = {item["entity_id"]: item for item in council_payloads[0]}
     assert set(items) == {tavern_eid}, "seule l'entité englobante est routée"
-    assert items[tavern_eid]["motifs"] == ["incohérence d'entité composée"]
+    assert items[tavern_eid]["motifs"] == ["composite entity inconsistency"]
     assert items[tavern_eid]["composite_with"] == [
         {
             "entity_id": lake_eid,
@@ -1409,10 +1409,10 @@ async def test_review_composite_left_unresolved_remains(session, tmp_path) -> No
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             return '{"decisions": []}'
         user = body["messages"][1]["content"]
-        payload = json.loads(user.split("Décisions à relire :\n")[1])
+        payload = json.loads(user.split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -1449,7 +1449,7 @@ async def test_review_decision_report_only_agrees_without_writing(session, tmp_p
     from tests.helpers import build_stub_gateway, make_transport
 
     def handler(model: str, body: dict) -> str:
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -1490,7 +1490,7 @@ async def test_review_decision_returns_council_but_never_persists(session, tmp_p
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
             return json.dumps(
                 {
@@ -1506,7 +1506,7 @@ async def test_review_decision_returns_council_but_never_persists(session, tmp_p
                     ]
                 }
             )
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {
                 "verdicts": [
@@ -1561,7 +1561,7 @@ async def test_review_decision_collision_uses_full_bible_table(session, tmp_path
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
             return json.dumps(
                 {
@@ -1577,7 +1577,7 @@ async def test_review_decision_collision_uses_full_bible_table(session, tmp_path
                     ]
                 }
             )
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -1625,12 +1625,12 @@ async def test_review_composite_consistent_not_routed(session, tmp_path) -> None
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             council_calls["n"] += 1
             return '{"decisions": []}'
         user = body["messages"][1]["content"]
         reviewer_users.append(user)
-        payload = json.loads(user.split("Décisions à relire :\n")[1])
+        payload = json.loads(user.split("Decisions to review:\n")[1])
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
         )
@@ -1654,7 +1654,7 @@ async def test_review_composite_consistent_not_routed(session, tmp_path) -> None
         reviewer_model="m",
         council_model="m",
     )
-    assert "Incohérences d'entités composées détectées" not in reviewer_users[0]
+    assert "Detected composite entity inconsistencies" not in reviewer_users[0]
     assert council_calls["n"] == 0, "composé cohérent : rien à arbitrer"
     assert outcome.corrections == []
     assert outcome.remaining_composite_issues == []

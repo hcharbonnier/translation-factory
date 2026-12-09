@@ -222,7 +222,7 @@ def test_prompt_observer_detects_clipped_prior_by_label() -> None:
                 "role": "user",
                 "content": (
                     "== SOURCE WINDOW ==\n"
-                    "PREVIOUS WORK SUMMARY\n"
+                    "RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE\n"
                     "CLIPPED MIDDLE EXCERPT"
                 ),
             }
@@ -278,7 +278,7 @@ def test_prior_probes_include_middle() -> None:
 def test_prior_label_selects_series_kind() -> None:
     runner = _load_runner()
     assert runner._prior_label("sequel") == runner._fold_for_match(
-        "PREVIOUS WORK SUMMARY"
+        "RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE"
     )
     assert runner._prior_label("same_universe") == runner._fold_for_match(
         "RÉSUMÉ DE L'UNIVERS PARTAGÉ"

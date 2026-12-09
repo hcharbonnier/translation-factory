@@ -75,7 +75,7 @@ def test_sequel_prompt_injects_summary_as_read_only_context() -> None:
     assert "__PRIOR_SERIES_CONTEXT__" not in prompt
     assert "PREVIOUS WORK SUMMARY" in prompt
     assert PARENT_SUMMARY in prompt
-    assert "lecture seule" in prompt
+    assert "read-only" in prompt
 
 
 def test_same_universe_prompt_uses_universe_label() -> None:
@@ -93,7 +93,7 @@ def test_no_series_leaves_no_series_section() -> None:
     assert text is not None
     prompt = map_mod.format_extract_prompt(text, "zh-s", "fr", series_context=None)
     assert "__PRIOR_SERIES_CONTEXT__" not in prompt
-    assert "Contexte de serie" not in prompt
+    assert "## Series context - " not in prompt
 
 
 def test_series_summary_is_truncated_by_head() -> None:
@@ -351,7 +351,7 @@ async def test_map_chapter_non_series_keeps_base_prompt_version(
     system, prompt_version = await _run_map_chapter(session, tmp_path, series=None, version=base)
     assert prompt_version == base, "hors serie : aucun label v6 ne fuit dans les appels"
     assert PARENT_SUMMARY not in system
-    assert "Contexte de serie" not in system
+    assert "## Series context - " not in system
 
 
 # --- Translation prompts unchanged ------------------------------------------

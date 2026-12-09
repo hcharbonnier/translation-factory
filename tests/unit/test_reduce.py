@@ -91,7 +91,7 @@ async def test_resolve_type_conflict_uses_llm(session: AsyncSession, tmp_path: P
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        assert "entité ambiguë" in system
+        assert "ambiguous entity" in system
         calls.append(model)
         return '{"type": "character", "reason": "personnage"}'
 
@@ -141,7 +141,7 @@ async def test_variant_merge_llm_confirmed(session: AsyncSession, tmp_path: Path
     """`黛玉` ⊂ `林黛玉`: merge only if the LLM confirms (same entity)."""
 
     def handler(model: str, body: dict) -> str:
-        assert "même entité" in body["messages"][0]["content"]
+        assert "same entity" in body["messages"][0]["content"]
         return alias_batch_response([("黛玉", "林黛玉", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
@@ -431,7 +431,7 @@ async def test_compact_type_conflict_split_when_not_same_entity(
 
     def handler(model: str, body: dict) -> str:
         user = body["messages"][1]["content"]
-        assert "Types observés" in user
+        assert "Observed types" in user
         return '{"same_entity": false, "type": "character", "reason": "entités distinctes"}'
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
@@ -581,7 +581,7 @@ async def test_resolve_progress_segments_by_request_type(
         system = body["messages"][0]["content"]
         if "ambigu" in system:
             return '{"type": "character", "reason": "personnage"}'
-        assert "m\u00eame entit\u00e9" in system
+        assert "same entity" in system
         return alias_batch_response([("han", "han solo", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
@@ -725,7 +725,7 @@ def test_alias_messages_carry_excerpts_and_extracted_context() -> None:
     )
     user = messages[1]["content"]
     assert "[w1.c0001.p00001]" in user, "extraits datés par segment_id"
-    assert "fait ch.1 : sœur cadette" in user, "contexte extrait déjà connu"
+    assert "fact ch.1: sœur cadette" in user, "contexte extrait déjà connu"
 
 
 async def test_variant_reliquat_counts_undecided_pairs(
@@ -792,7 +792,7 @@ async def test_homonym_split_when_disambiguators_diverge(
     """D-4: same form, diverging disambiguators -> validated split (LLM)."""
 
     def handler(model: str, body: dict) -> str:
-        assert "homonyme" in body["messages"][0]["content"]
+        assert "homonym" in body["messages"][0]["content"]
         return '{"split": true, "reason": "deux personnages distincts"}'
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)

@@ -196,12 +196,12 @@ class _Stubs:
                 },
                 ensure_ascii=False,
             )
-        if "Décisions à relire :\n" in user:
+        if "Decisions to review:\n" in user:
             self.calls["reviewer"] += 1
             return self._reviewer_verdicts
-        if "Points à trancher :\n" in user:
+        if "Points to settle:\n" in user:
             self.calls["council"] += 1
-            batch = json.loads(user.split("Points à trancher :\n", 1)[1])
+            batch = json.loads(user.split("Points to settle:\n", 1)[1])
             targets = self._council_targets or {}
             return json.dumps(
                 {
@@ -1115,9 +1115,9 @@ async def test_name_delta_entities_resolves_target_collision(
                 },
                 ensure_ascii=False,
             )
-        if "Décisions à relire :\n" in user:
+        if "Decisions to review:\n" in user:
             return '{"verdicts": []}'
-        if "Points à trancher :\n" in user:
+        if "Points to settle:\n" in user:
             calls["council"] += 1
             return '{"decisions": []}'
         raise AssertionError(f"appel LLM inattendu : {model}")
@@ -1187,9 +1187,9 @@ async def test_name_delta_entities_resolves_collision_across_batches(
                 },
                 ensure_ascii=False,
             )
-        if "Décisions à relire :\n" in user:
+        if "Decisions to review:\n" in user:
             return '{"verdicts": []}'
-        if "Points à trancher :\n" in user:
+        if "Points to settle:\n" in user:
             return '{"decisions": []}'
         raise AssertionError(f"appel LLM inattendu : {model}")
 
@@ -1244,9 +1244,9 @@ async def test_name_delta_entities_never_overwrites_existing_decision(
                 },
                 ensure_ascii=False,
             )
-        if "Décisions à relire :\n" in user:
+        if "Decisions to review:\n" in user:
             return '{"verdicts": []}'
-        if "Points à trancher :\n" in user:
+        if "Points to settle:\n" in user:
             return '{"decisions": []}'
         raise AssertionError(f"appel LLM inattendu : {model}")
 
