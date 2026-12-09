@@ -579,7 +579,7 @@ def _delta_handler(model: str, body: dict) -> str:
     system = body["messages"][0]["content"]
     assert "Delta sweep" in system
     user = body["messages"][1]["content"]
-    if "Chapitre 2" in user:
+    if "Chapter 2" in user:
         return json.dumps({"entities": [{"form": "洛阳城", "type": "place"}]})
     return json.dumps({"entities": []})
 

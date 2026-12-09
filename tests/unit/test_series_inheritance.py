@@ -648,8 +648,8 @@ def test_context_hash_tracks_prior_summary_version() -> None:
 #: Reference fingerprints of a work **without a series summary** (bible of
 #: `_bible_with_prior` emptied of its prior, prompt v4, model m/j): the
 #: `PRIOR_MIN_CHARS` floor must change nothing outside a series (invariant 6).
-_NO_PRIOR_CONTEXT_HASH = "802a5e2fb02e20d63ff456fb9eadedae876f8de1ba75a9d799a8f153a1d1dc52"
-_NO_PRIOR_SCENE_HASH = "266ab80dae939e4177e9e4f661953b478737f50f2c349a382302b751b2c48e9b"
+_NO_PRIOR_CONTEXT_HASH = "d12fdfe6ebf675eca1a6702e11336671e1a8ef83c2f0ea8d30393fb48e8985ec"
+_NO_PRIOR_SCENE_HASH = "1567d3907ff0c36a5e58646cc0036a7913759fbf453bec12ae638e44438d9739"
 
 
 def test_non_series_hashes_unchanged_by_prior_floor() -> None:

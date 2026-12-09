@@ -332,7 +332,7 @@ def test_repere_block_shows_relations_and_risks() -> None:
     assert "PRESENT ENTITIES" in block
     assert "TRANSLATION CUES" in block
     assert "林黛玉 → 洛阳城 : maître" in block
-    assert "(dès le chapitre 1)" in block
+    assert "(from chapter 1)" in block
     assert "son maître" in block
     assert "[w1.c0002.p00001] risque : jeu de mots" in block
     # Invariant 3: the chapter 7 quote does not enter the ch. 2 window.
@@ -350,7 +350,7 @@ def test_repere_block_empty_marker() -> None:
         translator_model="m/translator",
         prompt_version="v1",
     )
-    assert "(aucun repère)" in ctx.blocks[2]
+    assert "(no cue)" in ctx.blocks[2]
 
 
 def test_context_hash_changes_with_relation_version() -> None:
@@ -796,6 +796,6 @@ def test_style_guide_legacy_chengyu_rendered_neutral() -> None:
         prompt_version="v1",
     )
     block = ctx.blocks[0]
-    assert "expressions idiomatiques et figées : expressions de quatre caractères" in block
+    assert "idioms and fixed expressions : expressions de quatre caractères" in block
     assert "chengyu :" not in block
     assert "names and address forms : tutoiement, honorifiques -sama" in block

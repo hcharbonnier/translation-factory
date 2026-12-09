@@ -72,18 +72,18 @@ def test_style_guide_renders_register_dict_as_lines() -> None:
     assert "== STYLE GUIDE ==" in block
     assert "{'dialogue'" not in block
     assert '{"dialogue"' not in block
-    assert "registres par scène :" in block
+    assert "registers by scene :" in block
     assert "  - dialogue : vivant" in block
     assert "  - narration : soutenu" in block
     assert "voice : 3e personne" in block
-    assert "temps : passé" in block
+    assert "tense : passé" in block
 
 
 def test_style_guide_skips_empty_fields() -> None:
     ctx = _context(_bible(style={"voice": "voix", "chengyu": "", "poetry": ""}))
     assert "voice : voix" in ctx.style_guide
     assert "chengyu" not in ctx.style_guide
-    assert "poésie" not in ctx.style_guide
+    assert "poetry" not in ctx.style_guide
 
 
 def test_style_guide_without_guide() -> None:
@@ -134,7 +134,7 @@ def test_scene_prefix_carries_voice_tense_extract() -> None:
     ctx = _context(_bible(style={"voice": "3e personne", "tense": "passé", "poetry": "rime"}))
     assert "== NARRATIVE VOICE AND TENSE ==" in ctx.scene_prefix
     assert "voice : 3e personne" in ctx.scene_prefix
-    assert "temps : passé" in ctx.scene_prefix
+    assert "tense : passé" in ctx.scene_prefix
     assert "rime" not in ctx.scene_prefix, "les autres facettes restent hors du préfixe-scène"
     assert "rime" in ctx.style_guide, "le guide complet reste au traducteur et au juge"
 

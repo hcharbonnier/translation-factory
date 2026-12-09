@@ -111,7 +111,7 @@ def test_gender_line_rendered_from_markers_with_pronouns() -> None:
     )
     ctx = _assemble(bible, 2)
     block = ctx.blocks[2]
-    assert "genre : féminin — pronoms attendus : elle, la, lui" in block
+    assert "gender: féminin - expected pronouns: elle, la, lui" in block
 
 
 def test_gender_line_is_absent_before_the_regime_entry() -> None:
@@ -129,8 +129,8 @@ def test_gender_line_is_absent_before_the_regime_entry() -> None:
             ),
         )
     )
-    assert "genre :" not in _assemble(bible, 5).blocks[2]
-    assert "genre : féminin" in _assemble(bible, 10).blocks[2]
+    assert "gender:" not in _assemble(bible, 5).blocks[2]
+    assert "gender: féminin" in _assemble(bible, 10).blocks[2]
 
 
 def test_unknown_gender_renders_nothing() -> None:
@@ -147,14 +147,14 @@ def test_unknown_gender_renders_nothing() -> None:
             ),
         )
     )
-    assert "genre :" not in _assemble(bible, 2).blocks[2]
+    assert "gender:" not in _assemble(bible, 2).blocks[2]
 
 
 def test_gender_falls_back_to_the_entity_regime_without_markers() -> None:
     """Fallback (inheritance, direct constructions): the regime column, as of a date."""
     bible = _bible(gender="masculine", gender_from=3)
-    assert "genre :" not in _assemble(bible, 2).blocks[2]
-    assert "genre : masculin" in _assemble(bible, 3).blocks[2]
+    assert "gender:" not in _assemble(bible, 2).blocks[2]
+    assert "gender: masculin" in _assemble(bible, 3).blocks[2]
 
 
 def test_human_erase_suppresses_the_regime_despite_the_column() -> None:
@@ -185,8 +185,8 @@ def test_human_erase_suppresses_the_regime_despite_the_column() -> None:
             ),
         ),
     )
-    assert "genre : masculin" in _assemble(bible, 1).blocks[2]
-    assert "genre :" not in _assemble(bible, 2).blocks[2]
+    assert "gender: masculin" in _assemble(bible, 1).blocks[2]
+    assert "gender:" not in _assemble(bible, 2).blocks[2]
 
 
 def test_gender_version_ref_changes_with_the_rendered_line() -> None:
@@ -262,8 +262,8 @@ def test_identity_link_rendered_only_after_its_reveal() -> None:
     linked.entities[0].alias_of_from_chapter = 50
     before = _assemble(linked, 30, text="林黛玉 l'Empereur")
     after = _assemble(linked, 50, text="林黛玉 l'Empereur")
-    assert "identité" not in before.blocks[2]
-    assert "alias de l'Empereur" in after.blocks[2]
+    assert "identity:" not in before.blocks[2]
+    assert "alias of l'Empereur" in after.blocks[2]
     # The link is not yet consumed: the fingerprint is that of the linkless case.
     bare = _bible()
     assert before.context_hash == _assemble(bare, 30, text="林黛玉 l'Empereur").context_hash
@@ -283,7 +283,7 @@ def test_address_matrix_is_directed_with_level() -> None:
         ]
     )
     block = _assemble(bible, 2, text="林黛玉 l'Empereur").blocks[2]
-    assert "ADDRESS MATRIX (A → B" in block
+    assert "ADDRESS MATRIX (A -> B" in block
     assert "- 林黛玉 → l'Empereur : vous (respectueux)" in block
     assert "↔" not in block
 

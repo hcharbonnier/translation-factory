@@ -111,7 +111,7 @@ def test_end_of_arc_state_amorces_the_next_arc() -> None:
     block = ctx.blocks[1]
     assert "END STATE OF PREVIOUS ARC (through chapter 3)" in block
     assert "- 林黛玉 → Lin Daiyu (character)" in block
-    assert "genre : féminin" in block
+    assert "gender: féminin" in block
     assert "fact: héroïne" in block
     assert "fact: règne sur l'Empire" in block
     assert "Address matrix:" in block

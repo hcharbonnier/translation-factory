@@ -143,7 +143,7 @@ def test_identity_reveal_link_never_leaks_before_its_date(reveal: int, chapter: 
         assert "règne sur l'Empire" not in context.blocks[2], "faits de l'identité jamais attirés"
     else:
         # D-1: at the revelation, the link is consumed in the rendering.
-        assert "alias de l'Empereur" in context.blocks[2]
+        assert "alias of l'Empereur" in context.blocks[2]
         if chapter >= 5:
             # The Emperor's sheet joins the window (index) - its facts
             # remain bounded to their own reveal date.

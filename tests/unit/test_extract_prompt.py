@@ -20,14 +20,14 @@ def test_system_prompt_loaded_from_versioned_file() -> None:
 
 def test_extract_prompt_fr_declares_t_v_labels() -> None:
     prompt = map_mod.system_prompt_for(PROMPTS_DIR, "v3", "zh-s", "fr")
-    assert "« tu »" in prompt and "« vous »" in prompt
+    assert "`tu`" in prompt and "`vous`" in prompt
     assert "tutoiement ou vouvoiement" not in prompt, "formulation neutre, pas fr-only"
 
 
 def test_extract_prompt_en_without_politeness() -> None:
     prompt = map_mod.system_prompt_for(PROMPTS_DIR, "v3", "en", "en")
-    assert "n'en a pas" in prompt
-    assert "liste vide" in prompt
+    assert "has none" in prompt
+    assert "empty list" in prompt
 
 
 def test_version_without_prompt_file_falls_back_to_builtin(tmp_path: Path) -> None:
@@ -44,7 +44,7 @@ def test_build_map_messages_uses_provided_system_prompt() -> None:
     )
     assert messages[0] == {"role": "system", "content": "PROMPT TEST"}
     user = messages[1]["content"]
-    assert "Chapitre 1" in user
+    assert "Chapter 1" in user
     assert "Schéma JSON attendu" not in user, (
         "le schéma est porté par le tool extractor_output, pas inliné "
         "(dérive JSON + ~1k tokens de préfixe par chapitre)"
@@ -70,12 +70,12 @@ def test_extract_prompt_gender_placeholders_follow_profile_flags() -> None:
     assert "__HAS_GRAMMATICAL_GENDER__" in text
     zh_fr = map_mod.format_extract_prompt(text, "zh-s", "fr")
     assert "__GENDERED_SOURCE__" not in zh_fr
-    assert "marque le genre" in zh_fr, "gendered_source (zh-s) = True"
-    assert "accorde le genre" in zh_fr, "has_grammatical_gender (fr) = True"
+    assert "marks gender" in zh_fr, "gendered_source (zh-s) = True"
+    assert "agrees gender" in zh_fr, "has_grammatical_gender (fr) = True"
     zh_en = map_mod.format_extract_prompt(text, "zh-s", "en")
-    assert "n'accorde pas le genre grammatical" in zh_en
+    assert "does not agree grammatical gender" in zh_en
     sv_fr = map_mod.format_extract_prompt(text, "sv", "fr")
-    assert "ne marque pas le genre de façon fiable" in sv_fr, "repli `other` : ne pas deviner"
+    assert "does not mark gender reliably" in sv_fr, "repli `other` : ne pas deviner"
 
 
 def test_extract_json_mirrors_c1_d4_d5_fields() -> None:
