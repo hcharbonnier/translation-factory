@@ -1,107 +1,108 @@
-# Pre-enregistrement - revalidation du juge v9 (architecture un modele, correctifs recents)
+# Preregistration - judge v9 revalidation (single-model architecture, recent fixes)
 
-- Unite : `judge-revalidation`
-- Branche : `eval/judge-revalidation-v9`
-- Date de gel : 2026-12-08, avant le premier appel LLM de cette unite. L'heure
-  exacte de gel est celle du commit de ce document ; ce commit est enregistre
-  dans le rapport et dans les artefacts d'analyse.
-- Statut : revalidation descriptive seulement. Aucun changement de code juge,
-  de prompt, de configuration, de seuil, de modele, de routage ou de production.
-  Aucune promotion. J9/R1 restent ouverts.
-- Autorisation operateur : 2026-12-08, revalidation explicite du juge dans la
-  nouvelle architecture (un modele pour tous les roles) et apres les correctifs
-  recents, avec depense LLM dans le credit OpenRouter existant. Plafonds durs :
-  **300 appels de juge** et **10 USD au total**.
-- Interdiction : ne pas rejouer v8 ni v8.1 (experiences closes, D-J31/D-J32), ni
-  leurs variantes cosmetiques. Ne pas modifier le juge, son prompt, sa
-  configuration ou la production.
+- Unit: `judge-revalidation`
+- Branch: `eval/judge-revalidation-v9`
+- Freeze date: 2026-12-08, before the first LLM call of this unit. The exact
+  freeze time is that of the commit of this document; this commit is recorded
+  in the report and in the analysis artifacts.
+- Status: descriptive revalidation only. No change to judge code,
+  prompt, configuration, threshold, model, routing or production.
+  No promotion. J9/R1 remain open.
+- Operator authorization: 2026-12-08, explicit revalidation of the judge in the
+  new architecture (one model for all roles) and after the recent
+  fixes, with LLM spend within the existing OpenRouter credit. Hard caps:
+  **300 judge calls** and **10 USD total**.
+- Prohibition: do not replay v8 or v8.1 (closed experiments, D-J31/D-J32), nor
+  their cosmetic variants. Do not modify the judge, its prompt, its
+  configuration or production.
 
-## 0. Portee et regle de lecture
+## 0. Scope and reading rule
 
-Cette unite ne teste pas une nouvelle methode, ne cherche pas a promouvoir un
-juge et ne ferme pas J9/R1. Elle mesure, sur un echantillon borne et gele, si le
-juge courant reste utilisable en **avis consultatif** (D-J27/D-J30/D-J33) dans
-l'architecture "un modele pour tous les roles" et apres les correctifs recents
-(D-J34 a D-J37, et les correctifs de qualite de QA/audit qui ne changent pas le
-juge). Elle ne rejoue aucune experience close : les resultats v7/v8/v8.1 sont
-des entrees de contexte, pas des hypotheses a rejouer.
+This unit does not test a new method, does not seek to promote a
+judge and does not close J9/R1. It measures, on a bounded and frozen sample, whether the
+current judge remains usable as an **advisory opinion** (D-J27/D-J30/D-J33) in
+the "one model for all roles" architecture and after the recent fixes
+(D-J34 to D-J37, and the QA/audit quality fixes that do not change the
+judge). It replays no closed experiment: the v7/v8/v8.1 results are
+context inputs, not hypotheses to replay.
 
-## 1. Contexte d'execution et limite majeure
+## 1. Execution context and major limitation
 
-La machine distante `ai` (<ai-host>) est **injoignable** depuis cette
-session le 2026-12-08 a partir de 12:40 UTC : `ssh` expire et `ping` renvoie
-"hote de destination introuvable". La base de production et l'environnement
-d'execution habituel sont sur `ai`. Pour ne pas bloquer l'unite et sans toucher
-a la production, l'execution se fait sur une **copie locale en lecture seule**
-du dernier instantane pilote disponible :
+The remote machine `ai` (<ai-host>) is **unreachable** from this
+session on 2026-12-08 from 12:40 UTC: `ssh` times out and `ping` returns
+"destination host unreachable". The production database and the usual execution
+environment are on `ai`. To avoid blocking the unit and without touching
+production, execution takes place on a **local read-only copy**
+of the latest available pilot snapshot:
 
-- source : `<local-repo>/pilot.db` (2026-12-02) ;
-- copie de travail : fichier temporaire hors depot, jamais la base source ;
-- code : le code du depot (juge, QA deterministe, pipeline), prompt v5, pas de
-  modification ;
-- modele juge : `deepseek/deepseek-v4.1-flash-1017`, backend OpenRouter,
+- source: `<local-repo>/pilot.db` (2026-12-02);
+- working copy: temporary file outside the repository, never the source database;
+- code: the repository code (judge, deterministic QA, pipeline), prompt v5, no
+  modification;
+- judge model: `deepseek/deepseek-v4.1-flash-1017`, OpenRouter backend,
   `thinking:off`, `max_token=32768`, `output:json_schema`, temperature 0,
-  3 passes, concurrence de phase du depot ;
-- cle : celle du `.env` local, jamais affichee ni commitee.
+  3 passes, repository phase concurrency;
+- key: the one from the local `.env`, never displayed nor committed.
 
-Consequences figees et assumees :
+Consequences frozen and assumed:
 
-- cette execution n'est pas sur `ai` et ne lit pas la base de production ; c'est
-  une deviation d'environnement documentee, imposee par la panne ;
-- l'instantane local date du 2026-12-02 ; il ne prouve pas que la configuration
-  de production du 2026-12-08 est identique. La configuration du juge lue dans
-  la copie (modele, prompt v5, 3 passes) est la seule disponible et n'est pas
-  modifiee ;
-- les traductions de l'echantillon ont ete produites par des traducteurs
-  anterieurs (glm/gemini/mimo selon les lignes) et non par le modele unique
-  revendique par l'operateur. La revalidation mesure donc le juge sur un texte
-  **non auto-traduit** ; le biais d'auto-preference de l'architecture "un seul
-  modele" n'est pas entierement exerce. C'est une limite, pas un changement de
-  protocole.
+- this execution is not on `ai` and does not read the production database; it is
+  a documented environment deviation, imposed by the outage;
+- the local snapshot dates from 2026-12-02; it does not prove that the production
+  configuration of 2026-12-08 is identical. The judge configuration read in
+  the copy (model, prompt v5, 3 passes) is the only one available and is not
+  modified;
+- the sample translations were produced by earlier translators
+  (glm/gemini/mimo depending on the rows) and not by the single model
+  claimed by the operator. The revalidation therefore measures the judge on a text
+  **not self-translated**; the self-preference bias of the "single
+  model" architecture is not fully exercised. This is a limitation, not a change of
+  protocol.
 
-Si `ai` redevient joignable avant le premier appel, l'execution peut etre
-deplacee sur `ai` sans changer le protocole ; le rapport doit alors nommer la
-base et l'horodatage exacts.
+If `ai` becomes reachable again before the first call, execution can be
+moved to `ai` without changing the protocol; the report must then name the
+database and exact timestamp.
 
 ## 2. Hypotheses
 
-- **H1 - accord avec les controles deterministes.** Sur l'echantillon gele, le
-  verdict de fenetre du juge (repair / flagged / accepted) n'est pas en
-  contradiction systematique avec les controles deterministes bloquants : le
-  kappa fenetre "repair vs non-repair" est >= 0,30 et l'accord brut est >= 0,60.
-  Les controles deterministes ne sont pas une verite humaine ; c'est une
-  reference operationnelle.
-- **H2 - stabilite inter-passes.** Les trois passes sont stables : au moins
-  60 % des fenetres ont les trois passes unanimes sur la presence d'un defaut
-  `major+`, et l'etendue du nombre d'issues par fenetre reste bornee (au plus
-  2 entre le minimum et le maximum dans au moins 80 % des fenetres).
-- **H3 - pas de biais de longueur materiel.** Le score de fenetre du juge n'est
-  pas fortement associe au ratio de longueur cible/source : |rho de Spearman|
-  <= 0,30 sur les fenetres, et pas plus fort que le juge historique sur les
-  memes fenetres (delta |rho| <= 0,15). Un |rho| > 0,50 est un signal negatif.
-- **H4 - succes par passe et correctifs recents.** Le taux de succes par passe
-  est >= 95 % : aucune passe vide, aucune indisponibilite, aucun echec de
-  schema/troncature non recupere, aucun score fabrique. La couverture 3/3 des
-  fenetres est >= 95 %.
-- **H5 - pas de faux positifs massifs.** Le juge ne signale pas `repair` sur
-  toutes les fenetres deterministes non-repair, et ne rate pas toutes les
-  fenetres deterministes repair. Les faux positifs et faux negatifs sont
-  rapportes avec la matrice de confusion, sans les traiter comme une verite.
+- **H1 - agreement with the deterministic checks.** On the frozen sample, the
+  window verdict of the judge (repair / flagged / accepted) is not in
+  systematic contradiction with the blocking deterministic checks: the window
+  kappa "repair vs non-repair" is >= 0.30 and the raw agreement is >= 0.60.
+  The deterministic checks are not a human truth; it is an operational
+  reference.
+- **H2 - inter-pass stability.** The three passes are stable: at least
+  60 % of windows have the three passes unanimous on the presence of a
+  `major+` defect, and the range of the number of issues per window remains
+  bounded (at most 2 between the minimum and the maximum in at least 80 % of
+  windows).
+- **H3 - no material length bias.** The window score of the judge is not
+  strongly associated with the target/source length ratio: |Spearman rho|
+  <= 0.30 on the windows, and not stronger than the historical judge on the
+  same windows (delta |rho| <= 0.15). A |rho| > 0.50 is a negative signal.
+- **H4 - success per pass and recent fixes.** The success rate per pass
+  is >= 95 %: no empty pass, no unavailability, no unrecovered
+  schema/truncation failure, no fabricated score. The 3/3 coverage of the
+  windows is >= 95 %.
+- **H5 - no massive false positives.** The judge does not flag `repair` on
+  all non-repair deterministic windows, and does not miss all deterministic
+  repair windows. False positives and false negatives are
+  reported with the confusion matrix, without treating them as a truth.
 
-## 3. Corpus et echantillon gele
+## 3. Corpus and frozen sample
 
-- Source : copie en lecture seule de `pilot.db` (2026-12-02), qui contient
-  4 œuvres, 23 fenetres publiees (groupes de `context_hash`), 1 133 segments
-  publies (`accepted`/`flagged`) et 96 lignes `qa_results` (48 paires
-  deterministe + juge).
-- Regle de selection, figee avant tout appel : ranger les 20 chapitres de
-  `wpilot` par `sha256("judge-revalidation-v9|wpilot|<index>")` croissant,
-  prendre les 9 premiers, puis ajouter **tous** les chapitres de `wwitness`
-  (1, 2, 3). Aucune selection sur le verdict, le score, la longueur ou la
-  langue.
-- Fenetres retenues (12) et segments publies :
+- Source: read-only copy of `pilot.db` (2026-12-02), which contains
+  4 works, 23 published windows (groups of `context_hash`), 1 133 published
+  segments (`accepted`/`flagged`) and 96 `qa_results` rows (48 deterministic +
+  judge pairs).
+- Selection rule, frozen before any call: sort the 20 chapters of
+  `wpilot` by increasing `sha256("judge-revalidation-v9|wpilot|<index>")`,
+  take the first 9, then add **all** the chapters of `wwitness`
+  (1, 2, 3). No selection on verdict, score, length or
+  language.
+- Retained windows (12) and published segments:
 
-| Œuvre | Chapitre | Segments |
+| Work | Chapter | Segments |
 |---|---:|---:|
 | wpilot | 3 | 47 |
 | wpilot | 4 | 46 |
@@ -116,145 +117,145 @@ base et l'horodatage exacts.
 | wwitness | 2 | 15 |
 | wwitness | 3 | 36 |
 
-- Total : 12 fenetres, 564 segments. Estimation d'appels : 28 lots de 25
-  segments (au plus) x 3 passes = **84 appels de juge** ; le plan dynamique du
-  depot peut varier, la borne dure reste 300 appels.
-- Aucun texte brut d'histoire n'est commite. Les sorties et payloads restent
-  dans un repertoire d'artefacts ignore par git ; seuls des identifiants, des
-  compteurs, des metriques et des hashes figurent dans les documents.
+- Total: 12 windows, 564 segments. Call estimate: 28 batches of 25
+  segments (at most) x 3 passes = **84 judge calls**; the repository's dynamic
+  plan may vary, the hard bound remains 300 calls.
+- No raw story text is committed. The outputs and payloads remain
+  in an artifact directory ignored by git; only identifiers, counters,
+  metrics and hashes appear in the documents.
 
-## 4. Metriques
+## 4. Metrics
 
-Toutes les metriques sont descriptives et calculees separement sur
-l'echantillon gele. Aucune n'est utilisee pour regler un seuil, un prompt ou un
-modele.
+All metrics are descriptive and computed separately on the
+frozen sample. None is used to tune a threshold, a prompt or a
+model.
 
-1. **Succes par passe** (deterministe, sans LLM, sur la provenance existante) :
-   `llm_calls` du role `judge` par modele et par statut (`ok`, `error`,
-   `canceled`), et dans `qa_results.checks.passes` le nombre de passes
-   presentes, le nombre d'issues, la confiance et les cles d'issues.
-2. **Couverture** : fenetres avec 3/3 passes, 2/3, 1/3, 0/3 ; taux d'exclusion.
-3. **Accord avec les controles deterministes bloquants** :
-   - **metrique primaire : niveau segment**. L'univers est l'ensemble des
-     segments des 12 fenetres (564 segments). Reference = union des
-     `segment_ids` des checks deterministes **bloquants en echec** ; prediction
-     = union des `segment_id` des issues juge `major+` (et, en secondaire,
-     toutes severites). Matrice 2x2, precision, rappel, F1, faux positifs,
-     faux negatifs. Ce niveau est primaire parce que le niveau fenetre est
-     degenere sur cet echantillon (les 12 chapitres ont au moins un check
-     deterministe `repair` historique, donc aucune fenetre negative) ; le
-     niveau fenetre est rapporte a titre descriptif, avec kappa seulement si
-     au moins deux fenetres negatives existent.
-   - niveau fenetre (descriptif) : verdict deterministe agrege du chapitre
-     (`repair` = bloquant, sinon non) contre verdict juge agrege ; matrice 2x2,
-     sensibilite, specificite, PPV, NPV, kappa de Cohen, accord brut.
-4. **Faux positifs / faux negatifs** : par rapport au controle deterministe
-   bloquant, au niveau segment, avec la liste bornee des identifiants (pas de
-   texte).
-5. **Stabilite inter-passes** : unanimite des trois passes sur la presence d'un
-   defaut `major+` ; etendue du nombre d'issues par fenetre ; accord pairwise
-   des passes ; variance de la confiance.
-6. **Biais de longueur** : correlation de Spearman entre le score de fenetre du
-   juge et le ratio `longueur cible / longueur source` (caracteres), et
-   comparaison au juge historique de la meme fenetre. Analyse segmentaire
-   point-biseriale (presence d'issue juge contre ratio de longueur) si les
-   donnees le permettent.
-7. **Stabilite juge-historique** : comparaison des nouveaux verdicts aux
-   verdicts juge deja persistes sur les memes fenetres (accord, changements de
+1. **Success per pass** (deterministic, no LLM, on the existing provenance):
+   `llm_calls` of the `judge` role by model and by status (`ok`, `error`,
+   `canceled`), and in `qa_results.checks.passes` the number of passes
+   present, the number of issues, the confidence and the issue keys.
+2. **Coverage**: windows with 3/3 passes, 2/3, 1/3, 0/3; exclusion rate.
+3. **Agreement with the blocking deterministic checks**:
+   - **primary metric: segment level**. The universe is the set of
+     segments of the 12 windows (564 segments). Reference = union of the
+     `segment_ids` of the **blocking deterministic checks in failure**; prediction
+     = union of the `segment_id` of the judge `major+` issues (and, secondarily,
+     all severities). 2x2 matrix, precision, recall, F1, false positives,
+     false negatives. This level is primary because the window level is
+     degenerate on this sample (the 12 chapters have at least one historical
+     `repair` deterministic check, therefore no negative window); the window
+     level is reported descriptively, with kappa only if
+     at least two negative windows exist.
+   - window level (descriptive): aggregated deterministic verdict of the chapter
+     (`repair` = blocking, otherwise not) against aggregated judge verdict;
+     2x2 matrix, sensitivity, specificity, PPV, NPV, Cohen's kappa, raw agreement.
+4. **False positives / false negatives**: relative to the blocking deterministic
+   check, at segment level, with the bounded list of identifiers (no
+   text).
+5. **Inter-pass stability**: unanimity of the three passes on the presence of a
+   `major+` defect; range of the number of issues per window; pairwise
+   agreement of the passes; variance of the confidence.
+6. **Length bias**: Spearman correlation between the window score of the
+   judge and the `target length / source length` ratio (characters), and
+   comparison with the historical judge of the same window. Segmental
+   point-biserial analysis (presence of a judge issue against length ratio) if the
+   data allows.
+7. **Judge-historical stability**: comparison of the new verdicts with the
+   judge verdicts already persisted on the same windows (agreement, changes of
    verdict, score).
-8. **Cout et appels** : nombre d'appels de juge, tokens, cout USD cumule,
-   nombre de 402/erreurs, duree.
+8. **Cost and calls**: number of judge calls, tokens, cumulative USD cost,
+   number of 402s/errors, duration.
 
-## 5. Regle de decision (descriptive, figee avant appel)
+## 5. Decision rule (descriptive, frozen before call)
 
-Le verdict de l'unite est l'un de : **valide**, **non valide**, **inconclusif**.
+The verdict of the unit is one of: **valid**, **not valid**, **inconclusive**.
 
-- **Valide (avis consultatif maintenu)** si toutes les conditions suivantes
-  sont vraies :
-  - succes par passe >= 0,95 et couverture 3/3 >= 0,95 ;
-  - accord segmentaire `major+` contre deterministe bloquant : precision >=
-    0,30, rappel >= 0,30 et F1 >= 0,30 ; si le niveau fenetre a au moins deux
-    negatifs, kappa fenetre >= 0,30 et accord brut >= 0,60 ;
-  - unanimite `major+` >= 0,60 ;
-  - |rho longueur| <= 0,30 et delta |rho| contre l'historique <= 0,15 ;
-  - aucun 402, aucun arret de plafond, aucun echec de schema/troncature non
-    recupere.
-- **Non valide** si l'une des conditions suivantes est vraie :
-  - succes par passe < 0,90 ou couverture 3/3 < 0,90 ;
-  - accord segmentaire `major+` : F1 < 0,10 ou rappel < 0,10 ou precision <
-    0,10 ; si le niveau fenetre a au moins deux negatifs, kappa fenetre < 0,10
-    ou accord brut < 0,40 ;
-  - unanimite `major+` < 0,40 ;
-  - |rho longueur| > 0,50 ;
-  - 402 ou credit insuffisant, ou arret de plafond avant la fin ;
-  - contradiction systematique : le juge repare toutes les fenetres non-repair
-    et aucune fenetre repair.
-- **Inconclusif** dans tous les autres cas, et en particulier si l'echantillon
-  exploitable est < 8 fenetres, si `ai` reste injoignable et que la
-  configuration de production n'a pas pu etre verifiee, ou si les metriques
-  sont dans la zone grise.
+- **Valid (advisory opinion maintained)** if all of the following conditions
+  are true:
+  - success per pass >= 0.95 and 3/3 coverage >= 0.95;
+  - segmental agreement `major+` against blocking deterministic: precision >=
+    0.30, recall >= 0.30 and F1 >= 0.30; if the window level has at least two
+    negatives, window kappa >= 0.30 and raw agreement >= 0.60;
+  - `major+` unanimity >= 0.60;
+  - |length rho| <= 0.30 and delta |rho| against the historical <= 0.15;
+  - no 402, no cap stop, no unrecovered schema/truncation
+    failure.
+- **Not valid** if one of the following conditions is true:
+  - success per pass < 0.90 or 3/3 coverage < 0.90;
+  - segmental agreement `major+`: F1 < 0.10 or recall < 0.10 or precision <
+    0.10; if the window level has at least two negatives, window kappa < 0.10
+    or raw agreement < 0.40;
+  - `major+` unanimity < 0.40;
+  - |length rho| > 0.50;
+  - 402 or insufficient credit, or cap stop before the end;
+  - systematic contradiction: the judge repairs all non-repair windows
+    and no repair window.
+- **Inconclusive** in all other cases, and in particular if the usable
+  sample is < 8 windows, if `ai` remains unreachable and the
+  production configuration could not be verified, or if the metrics
+  are in the gray zone.
 
-Le passage de cette regle ne vaut pas promotion : le juge reste en avis
-consultatif, J9/R1 restent ouverts, et aucune modification de production n'est
-faite par cette unite.
+Passing this rule does not amount to promotion: the judge remains in advisory
+opinion, J9/R1 remain open, and no production modification is made by this
+unit.
 
-## 6. Plafonds, comptage et regles d'arret
+## 6. Caps, counting and stop rules
 
-- Plafond dur : **300 appels de juge** et **10 USD au total**. Le cout est lu
-  dans `llm_calls.cost_usd` apres chaque appel et dans le total de la copie.
-- Point de controle a **80 %** (240 appels ou 8 USD) : arret avant l'appel
-  suivant, rapport avec le cout et les appels restants.
-- Arret immediat et rapport **BLOCKED** sur un 402, un credit insuffisant, ou
-  une erreur d'authentification non recuperable. Aucun nouvel appel apres un
+- Hard cap: **300 judge calls** and **10 USD total**. The cost is read
+  in `llm_calls.cost_usd` after each call and in the total of the copy.
+- Checkpoint at **80 %** (240 calls or 8 USD): stop before the next
+  call, report with the cost and the remaining calls.
+- Immediate stop and **BLOCKED** report on a 402, insufficient credit, or
+  an unrecoverable authentication error. No new call after a
   402.
-- Arret si 10 echecs consecutifs de schema/troncature/transport : probleme de
-  harnais, pas resultat scientifique.
-- Arret si la couverture 3/3 tombe sous 0,90 sur l'echantillon : resultat
-  inconclusif de couverture, pas de relance selective.
-- Aucune reprise selective, aucun reglage, aucun changement de prompt, de
-  modele, de passe ou de seuil en cours de run. Un run interrompu est rapporte
-  tel quel.
-- Aucune ecriture dans la base de production ; la base source locale n'est
-  jamais modifiee ; seule la copie temporaire recoit les nouvelles lignes
-  `qa_results` et `llm_calls`.
+- Stop if 10 consecutive schema/truncation/transport failures: harness
+  problem, not a scientific result.
+- Stop if 3/3 coverage falls below 0.90 on the sample: inconclusive
+  coverage result, no selective re-run.
+- No selective resume, no tuning, no change of prompt, model,
+  pass or threshold during the run. An interrupted run is reported
+  as is.
+- No write to the production database; the local source database is
+  never modified; only the temporary copy receives the new
+  `qa_results` and `llm_calls` rows.
 
-## 7. Plan d'execution
+## 7. Execution plan
 
-1. Copier `pilot.db` vers un fichier temporaire hors depot (copie en lecture
-   seule pour la source).
-2. Exporter, sans LLM, les `qa_results` historiques des 12 fenetres et les
-   statistiques de provenance (`llm_calls`, passes, statuts).
-3. Lancer le re-jugement avec l'outil existant (`translate-factory rejudge`)
-   sur la copie, pour les chapitres geles de `wpilot` et de `wwitness`, avec la
-   configuration du juge lue dans la copie. Compter chaque appel et chaque
-   cout ; arreter aux plafonds.
-4. Exporter les nouveaux `qa_results` et les nouveaux `llm_calls` de la copie.
-5. Calculer les metriques de la section 4 avec un script d'analyse en lecture
-   seule (`scripts/eval/`), teste par pytest.
-6. Rapporter : verdict, metriques, matrice de confusion, stabilite, biais de
-   longueur, appels/cout, limites, prochaines etapes recommandees. Ne rien
-   corriger, ne rien regler.
+1. Copy `pilot.db` to a temporary file outside the repository (read-only
+   copy for the source).
+2. Export, without LLM, the historical `qa_results` of the 12 windows and the
+   provenance statistics (`llm_calls`, passes, statuses).
+3. Launch the re-judging with the existing tool (`translate-factory rejudge`)
+   on the copy, for the frozen chapters of `wpilot` and `wwitness`, with the
+   judge configuration read in the copy. Count each call and each
+   cost; stop at the caps.
+4. Export the new `qa_results` and the new `llm_calls` of the copy.
+5. Compute the metrics of section 4 with a read-only analysis script
+   (`scripts/eval/`), tested by pytest.
+6. Report: verdict, metrics, confusion matrix, stability, length
+   bias, calls/cost, limitations, recommended next steps. Correct nothing,
+   tune nothing.
 
-## 8. Integrite et non-actions
+## 8. Integrity and non-actions
 
-- Ce document est commite **avant** le premier appel LLM. Son hash et son
-  commit sont enregistres dans le rapport.
-- Ne sont pas modifies : `src/factory/qa/judge.py`, les prompts, la
-  configuration LLM, les seuils, le routage, les migrations, la production.
-- Ne sont pas rejouees : v8, v8.1, la rubrique v7, le panel, l'ablation des
-  passes, la calibration v1/v2.
-- Aucun modele n'est enregistre en base de production ; aucun secret, aucune
-  cle, aucun `Bearer`, aucun texte brut d'histoire n'est commite.
-- Aucun merge, aucun changement de branche, aucun contact en ecriture avec
-  `litellm`, `main` ou `master`.
+- This document is committed **before** the first LLM call. Its hash and its
+  commit are recorded in the report.
+- Not modified: `src/factory/qa/judge.py`, the prompts, the
+  LLM configuration, the thresholds, the routing, the migrations, production.
+- Not replayed: v8, v8.1, the v7 rubric, the panel, the ablation of
+  passes, the v1/v2 calibration.
+- No model is registered in the production database; no secret, no
+  key, no `Bearer`, no raw story text is committed.
+- No merge, no branch switch, no write contact with
+  `litellm`, `main` or `master`.
 
-## 9. Limites declarees avant resultat
+## 9. Limitations declared before result
 
-- Panne de `ai` : execution locale sur un instantane du 2026-12-02, pas sur la
-  production du 2026-12-08.
-- Echantillon petit (12 fenetres) et non auto-traduit par le modele unique ;
-  les IC seront larges et le resultat descriptif.
-- Les controles deterministes ne sont pas une verite humaine ; l'accord mesure
-  une coherence operationnelle, pas la qualite editoriale absolue.
-- Le juge reste consultatif ; aucun resultat de cette unite ne justifie une
-  porte autonome, une reparation automatique ou une promotion.
+- `ai` outage: local execution on a 2026-12-02 snapshot, not on
+  production of 2026-12-08.
+- Small sample (12 windows) and not self-translated by the single model;
+  the CIs will be wide and the result descriptive.
+- The deterministic checks are not a human truth; the agreement measures
+  operational coherence, not absolute editorial quality.
+- The judge remains advisory; no result of this unit justifies an
+  autonomous gate, an automatic repair or a promotion.

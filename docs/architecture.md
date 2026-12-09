@@ -19,9 +19,9 @@ Durable orchestration with Temporal (Python workers)
 LangGraph, Celery, home-grown scripts
 The problem is a batch workflow lasting several weeks: resume, retries, quotas, signals (pause, budget). An agent framework adds nothing here.
 D2
-PostgreSQL 16 + pgvector as the single source of truth
+PostgreSQL 16 as the single source of truth (pgvector optional, not enabled by default)
 Neo4j, Qdrant
-The useful relations (entities, aliases, dependencies) are relational. Proper names are found by exact matching, not by vector. pgvector is only a fallback (search for similar passages).
+The useful relations (entities, aliases, dependencies) are relational. Proper names are found by exact matching, not by vector. pgvector, not provisioned in the default image, would only serve as an optional fallback (search for similar passages).
 D3
 No GraphRAG
 Knowledge graph
@@ -85,9 +85,9 @@ Limits self-preference bias.
     └── 6. Export            → EPUB + typography per target language
     │
     ├──► Remote LLM API (OpenAI-compatible, outside project scope)
-    ├──► PostgreSQL (+ pgvector)
+    ├──► PostgreSQL 16 (pgvector optional)
     └──► Artifact volume (content-addressed)
-Docker Compose containers: temporal, temporal-ui, postgres (two databases: temporal and factory), worker (LLM activities, adjustable concurrency), cli, web. No LLM component: the services point to the remote OpenAI-compatible API defined in `.env`. Optional later: grafana. The web UI (service `web`, plan `docs/plan-webui.md`) includes the bilingual review view; its System page checks real reachability (DB `SELECT 1`, Temporal health RPC, one HTTP probe per configured LLM backend - not per model), distinguishes `not_configured` from `down` and reports a global `degraded` status (D-W5, `docs/plan-webui.md`).
+Docker Compose containers: temporal, temporal-ui, postgres (two databases: temporal and factory), worker (LLM activities, adjustable concurrency), cli, web. No LLM component: the connection to the model APIs is configured in the web UI (backends in the database, `docs/plan-migration-litellm.md`); `.env` only carries the default connection for calls without an attached backend. Optional later: grafana. The web UI (service `web`, plan `docs/plan-webui.md`) includes the bilingual review view; its System page checks real reachability (DB `SELECT 1`, Temporal health RPC, one HTTP probe per configured LLM backend - not per model), distinguishes `not_configured` from `down` and reports a global `degraded` status (D-W5, `docs/plan-webui.md`).
 4. Ingestion and intermediate representation
 Inputs: TXT (the common case for web-novels) and EPUB.
 Source cleanup, applied by deterministic rules then audited:
@@ -150,7 +150,7 @@ Outside entity naming: kinship and status forms of address (师兄, 大哥, 前�
 7.1 Deterministic context assembly
 For each translation window (a scene or 2,000 to 4,000 Chinese characters, split on paragraph boundaries), the activity builds the prompt as follows:
 
-**Implementation status (26/10)**: phase 3 currently uses a window = chapter; the 2,000-4,000 character target is therefore not a systematic split applied by the code. The dynamic batching of section 8.2 concerns the judge, not the IR segmentation or the translator. An analysis + translation fallback for a chapter that actually exceeds technical limits remains a separate project (full scene context, continuity per batch and per-segment invalidation).
+**Implementation status (09/12)**: the translator splits a chapter into windows according to the estimated output budget (`translation/translator.plan_translation_windows`: role and model cap, safety margin, continuity via `window_tail`); a short chapter therefore remains a single window, a long chapter is subdivided. The historical 2,000-4,000 character target is not a splitting constant: the split is driven by technical limits and quality bounds. The dynamic batching of section 8.2 remains specific to the judge, not to the IR segmentation.
 1. Stable prefix (identical for the whole work, placed at the top for prompt caching): instructions, style guide, work summary (fold of arc summaries, truncated to the prefix budget), bible core (main characters, naming rules).
 2. Arc block: arc summary and arc glossary (change little).
 3. Present entities: exact-match detection (Aho-Corasick) of aliases in the window; injection of translation decisions, dated sheets and relevant address_matrix rows.
@@ -249,13 +249,23 @@ Requirements
 extractor
 Reliable structured outputs, low cost, parallelizable (Batch)
 analyst
-Medium reasoning, scene analysis and bible decisions
+Medium reasoning, corpus analysis (aliases, types, groupings), `namer` fallback
+namer
+Editorial naming decisions (optional), family distinct from `reviewer` and `council`
+summarizer
+Chapter -> arc -> work summaries
 translator
 Best available model, long context, reasoning enabled
+second_chance_translator
+Re-translation of flagged windows (optional), strictly stronger than `translator`
 judge
-Different family from the translator, structured outputs
+Different family from the translator, structured outputs, MQM calibration
+reviewer
+Review of bible decisions, family distinct from `namer`
 council
 Strongest model, for rare arbitrations
+chapter_rule_generator
+Chapter-rule assistant (one-off call per work)
 Required provider capabilities: OpenAI-compatible API (chat completions or Responses), strict JSON schema, context of at least 200,000 tokens, prompt caching. Desired: Batch API, deterministic seed.
 OpenAI compatibility: calls go through the LiteLLM SDK, in chat completions (`litellm.acompletion`) or in the Responses protocol (`litellm.aresponses`) depending on the configured backend. No provider-specific call in the business code. The differences (cache, reasoning) are encapsulated in the gateway (`factory/llm/client.py`) and the adapter, tested by a contract suite.
 Reasoning per role: the model and role settings in the database (`llm_models`, `llm_roles`, edited in the web UI) drive the thinking of hybrid models - `thinking: true|false` (per-request thinking toggle) and `reasoning_effort: low|mid|high|xhigh` sent only if set (otherwise the backend chooses its level; "mid" normalized to "medium"). The toggle and the effort are emitted in **two vocabularies**, because backends do not speak the same language: `metadata.enable_thinking` (local inference: vLLM/SGLang/llama.cpp) and `reasoning` (unified OpenRouter object: `enabled` + `effort`). A backend that ignores an unknown field loses nothing; `thinking: false` is thus actually operative on both (measured: `metadata` alone is ignored by OpenRouter, which produced 122 reasoning tokens per judge call; with `reasoning`: 0). An endpoint that **requires** reasoning (OpenRouter: "Reasoning is mandatory") sees the request relaxed rather than the call failing - assumed delivery degradation, remembered per model. Synchronous and batch voices identical. The effective role identifier (model + reasoning) enters `context_hash`, the idempotency keys and the manifest: changing a setting reprocesses the role, as in a build (D8).

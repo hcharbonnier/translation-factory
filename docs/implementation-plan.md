@@ -36,15 +36,24 @@ translation-factory/
 │   ├── implementation-plan.md
 │   └── CHECKLIST.md
 ├── prompts/                  # prompts versionnés (un sous-dossier par version)
-│   └── v1/
+│   └── v5/                   # version active (v1-v4 figées)
 │       ├── extract.json      # JSON schema de l'extraction (pré-passe)
+│       ├── extract.md
 │       ├── scene.md
 │       ├── translate.md
+│       ├── translate-constraints.md
 │       ├── judge.md
-│       └── repair.md
+│       ├── judge_confirm.md
+│       ├── repair.md
+│       ├── namer.md
+│       ├── style_audit.md
+│       ├── synonyms.md
+│       ├── ui_locales.md
+│       └── chapter_rule.md
 ├── src/factory/
 │   ├── cli.py                # translate-factory ingest|prepass|translate|audit|export|status|cost
 │   ├── config.py             # pydantic-settings, .env
+│   ├── languages.py          # profils de langue (ingestion, QA, export)
 │   ├── models/               # Pydantic v2 : IR, bible, QA, sorties LLM
 │   │   ├── ir.py
 │   │   ├── bible.py
@@ -85,28 +94,30 @@ translation-factory/
 │   │   ├── typography.py     # typographie par profil de langue cible (fr = référence)
 │   │   └── epub.py           # reconstruction EPUB + JSONL bilingue
 │   ├── llm/
-│   │   ├── client.py         # enveloppe SDK LiteLLM (acompletion / aresponses)
+│   │   ├── client.py         # enveloppe SDK LiteLLM (acompletion / aresponses), écrit llm_calls
 │   │   ├── roles.py          # résolution des rôles (configuration en base)
 │   │   ├── adapter.py        # cache, raisonnement, Batch (drapeau)
 │   │   └── budget.py         # plafond de budget, pause/arrêt
+│   ├── orchestration/        # jobs, étapes, pont Temporal
 │   ├── temporal/
 │   │   ├── app.py            # worker + enregistrement des workflows
 │   │   ├── book_workflow.py
 │   │   ├── arc_workflow.py
 │   │   ├── chapter_workflow.py
 │   │   └── activities/
-│   │       ├── ingestion.py
-│   │       ├── prepass.py
 │   │       ├── translation.py
-│   │       ├── qa.py
 │   │       ├── audit.py
 │   │       └── export.py
-│   └── observability/
-│       └── llm_calls.py      # écriture llm_calls, requêtes SQL de coût
+│   ├── web/                  # FastAPI : auth, routers, schemas
+│   ├── evaluation/           # calibration, bancs, sondes, annotation
+│   └── locales/              # bundles d'interface (i18n)
 └── tests/
     ├── unit/                 # typographie, segmentation, invalidation, Aho-Corasick
-    ├── contract/             # jeu de contrats de la passerelle LLM
-    └── integration/          # ingestion→export sur corpus miniature
+    ├── integration/          # ingestion -> export sur corpus miniature
+    ├── web/                  # contrats API et statique
+    ├── orchestration/        # jobs, reprises, workflows
+    ├── qa/                   # contrats multilingues QA
+    └── eval/                 # bancs et calibration
 ```
 
 ## 2. Technical stack (target versions)
@@ -116,14 +127,14 @@ translation-factory/
 | Language | Python 3.12 | `uv` for the environment and the lockfile |
 | Orchestration | Temporal (Python SDK) | Python workers, `continue-as-new` |
 | LLM gateway | LiteLLM SDK (`factory/llm/client.py`) to a **remote** API | No LLM hosting in the project; config **in the database**, edited by the web UI (D-M29) |
-| Database | PostgreSQL 16 + pgvector | two databases: `temporal` and `factory` |
+| Database | PostgreSQL 16 (pgvector optional, not provisioned in the default image) | two databases: `temporal` and `factory` |
 | ORM / migrations | SQLAlchemy 2.0 (async) + Alembic | `psycopg` as driver |
 | Validation | Pydantic v2 | JSON schemas of LLM outputs |
 | Alias matching | `pyahocorasick` | Aho-Corasick, no vector |
 | Conversion | OpenCC (traditional->simplified) | via binary or `opencc-python-reimplemented` |
 | EPUB | `ebooklib` | reconstruction from the IR |
 | Typing / lint | mypy strict, ruff | local CI |
-| Tests | pytest + pytest-asyncio | unit / contract / integration |
+| Tests | pytest + pytest-asyncio | unit / integration / web / orchestration / qa / eval |
 | Observability | `llm_calls` table + Temporal UI | Grafana in phase 2 |
 
 ## 3. Data model (reference DDL)
@@ -131,12 +142,12 @@ translation-factory/
 Implemented via Alembic, one migration per milestone. Tables (see `architecture.md` section 5):
 
 - `works`, `arcs`, `chapters`, `segments` - IR, `source_hash`, `char_count`, `type`, ingestion status.
-- `entities` - `id`, `type`, `nom_canonique_zh`, `first_chapter`, `revealed_at_chapter`.
-- `aliases` - `entity_id`, `forme_zh`, `plage_chapitres`, `frequence`.
-- `term_decisions` - `entity_id`, `traduction_fr`, `strategie`, `justification`, `valid_from_chapter`, `valid_to_chapter`, `version`, `auteur`.
+- `entities` - `id`, `type`, `canonical_form`, `first_chapter`, `revealed_at_chapter`.
+- `aliases` - `entity_id`, `alias_form`, `from_chapter`/`to_chapter`, `frequency`.
+- `term_decisions` - `entity_id`, `target_form`, `strategie`, `justification`, `valid_from_chapter`, `valid_to_chapter`, `version`, `auteur`.
 - `character_facts`, `address_matrix`, `style_guide`, `summaries` - versioned, never modified in place.
 - `segment_terms` - segment <-> entity/decision dependency (feeds invalidation).
-- `translations` - `segment_id`, `attempt`, `texte`, `context_hash`, `idempotency_key`, `statut`.
+- `translations` - `segment_id`, `attempt`, `texte`, `context_hash`, `idempotency_key`, `status`.
 - `qa_results` - checks, MQM scores, verdict, judge.
 - `llm_calls` - role, model, `prompt_version`, tokens, latency, cost, `idempotency_key`, archived payload.
 - `runs` - manifest (models, prompts, bible, config, Git commit).
@@ -147,7 +158,7 @@ Implemented via Alembic, one migration per milestone. Tables (see `architecture.
 
 - `llm/client.py` wraps the **LiteLLM SDK** (`acompletion` / `aresponses`); no provider-specific call in the business code.
 - The configuration (backends, models, roles `extractor`, `analyst`, `translator`, `judge`, `council`...) lives **in the database**, edited by the web UI ("Models" screen); there is no longer a `models.yaml` or a `fallback` (D-M29).
-- `llm/adapter.py` encapsulates the differences (prompt caching, reasoning, seed) behind a single interface, covered by `tests/contract/`.
+- `llm/adapter.py` encapsulates the differences (prompt caching, reasoning, seed) behind a single interface, covered by `tests/unit/` (adapter, client, factory).
 - Robustness: **application-level** retries (D-M25 revise; SDK emitted with `num_retries=0`, each attempt gated); detection of empty / truncated / schema-non-conforming responses -> bounded new attempt, then flag (no role fallback).
 - `llm/budget.py`: dollar cap per run; Temporal signal `pause` at 90%, `stop` at 100%.
 
@@ -170,7 +181,7 @@ Implemented via Alembic, one migration per milestone. Tables (see `architecture.
 6. `report.py`: anomalies (duplicates, gaps, truncated, merged) -> report; **the pipeline stops on a gap**.
 
 ### 6.2 Pre-pass (M1)
-1. `map.py`: per chapter, structured extraction (JSON schema `prompts/v1/extract.json`): entities, aliases, relations, facts, register, 5-10 line summary. Independent -> parallelized, Batch-eligible. Each phase parallelizes its independent units via `fan_out` (`llm_phase_concurrency`, default 4, 0 = unlimited); the real bound remains `llm_max_concurrency` and the rate.
+1. `map.py`: per chapter, structured extraction (JSON schema `prompts/v5/extract.json`): entities, aliases, relations, facts, register, 5-10 line summary. Independent -> parallelized, Batch-eligible. Each phase parallelizes its independent units via `fan_out` (`llm_phase_concurrency`, default 4, 0 = unlimited); the real bound remains `llm_max_concurrency` and the rate.
 2. `reduce.py`: entity resolution (rules then LLM validation of ambiguous groupings), frequencies, first appearance.
 3. `nomenclature.py`: decisions in decreasing order of frequency, default rules (pinyin without tones, family name first; places pinyin + translated generic; sects/techniques stable semantics; forms of address via `address_matrix`; T/V distinction per pair + range; chengyu without gloss).
 4. `style_guide.py`: voice, tense, register per scene type, chengyu, poetry, onomatopoeia, system messages.
@@ -217,10 +228,10 @@ For each new language pair, a pilot on a little-distributed work (contamination 
 
 ## 9. Deployment
 
-- `docker-compose.yml`: `temporal`, `temporal-ui`, `postgres` (databases `temporal` + `factory`), `worker` (adjustable concurrency), `cli`. Optional: `grafana`. No LLM component (remote endpoint via `.env`).
+- `docker-compose.yml`: `temporal`, `temporal-ui`, `postgres` (databases `temporal` + `factory`), `worker` (adjustable concurrency), `cli`, `web`. Optional: `grafana`. No LLM component: the connection to the model APIs is configured in the web UI (backends in the database, D-M29); `.env` only carries the bootstrap (database and encryption key).
 - Images pinned by digest; `uv.lock`; Temporal version frozen during a run.
 - Volumes `pgdata`, `artifacts` (content-addressed SHA-256). Scheduled `pg_dump` + restore test before the pilot.
-- `.env` for variables; secrets outside the repository.
+- `.env` for the bootstrap (database URL, encryption key); secrets outside the repository.
 
 ## 10. Milestone mapping
 
