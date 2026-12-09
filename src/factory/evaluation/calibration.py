@@ -1,40 +1,40 @@
-"""Calibration du juge (C2.1, écart A1) : accord juge/humain et seuil de confiance.
+"""Judge calibration (C2.1, gap A1): judge/human agreement and confidence threshold.
 
-Protocole (critère : accord mesuré et documenté) :
+Protocol (criterion: measured and documented agreement):
 
-1. Échantillon stratifié (dialogues, action, poésie, lore dense — voir
-   `evaluation/bench.py` et le protocole `AGENTS.md`) ; inclure au moins une
-   œuvre témoin **peu diffusée** : les web-novels célèbres sont probablement
-   dans les données d'entraînement du modèle, sinon on mesure une
-   mémorisation, pas une traduction.
-2. Relecture en aveugle, grille MQM **identique** pour l'humain et la machine →
-   par segment : la décision humaine (`accepted` / `flagged` / `repair`), la
-   sortie agrégée du juge (`JudgeResult`) **et les contrôles déterministes du
-   segment**, consignés dans un JSONL (une ligne par segment, schéma ci-dessous).
-3. `suggest_confidence_threshold` balaie les seuils et retourne celui qui
-   maximise l'accord (kappa de Cohen) sur le jeu annoté. Le recalibrage est
-   **manuel** : l'opérateur reporte la valeur dans le reglage
-   `confidence_threshold` (admin, base) — pas de mutation automatique du code.
-4. V-8 (H9, H14) : `reliability_table` + `ece` mesurent la calibration de la
-   confiance **auto-déclarée** (une confiance honnête prédit sa propre
-   fiabilité) ; `compare_discriminants` confronte le désaccord inter-passes à
-   la confiance pour prédire ce que l'humain n'accepte pas — matière : les
-   votes par passe (`issue_keys`, V-8a), périmètre segment (B-3).
-5. **B-8** : `sweep_thresholds` rejoue les quatre décideurs — poids MQM,
-   `MQM_FAIL_THRESHOLD`, seuil de confiance, **mode de confirmation** — sur
-   **dev** et `replay_agreement` évalue le jeu retenu sur **test** ; le
-   résultat devient un `ThresholdSet` daté (`qa/thresholds.threshold_set_from_values`)
-   que l'opérateur applique (recalibrage **manuel** : report dans `Settings`,
-   jamais de mutation automatique). La décision de rejeu (`_replay_machine`)
-   est une règle MQM **paramétrée** — l'escalade `repair` est une pénalité
-   `poids ≥ seuil d'échec` — documentée contre la règle opérationnelle
-   (`routing.route` : coupes de sévérité), dont la règle de base reste
-   reproduite par `agreement` (les κ historiques ne bougent pas).
-   `confirmation_precision` mesure la précision de la confirmation (H15) ;
-   `capacity_verdict` applique la **garde de capacité** (kappa minimal par
-   paire : en dessous, le rôle `judge` n'est pas éligible à porter le routage).
+1. Stratified sample (dialogues, action, poetry, dense lore - see
+   `evaluation/bench.py` and the `AGENTS.md` protocol); include at least one
+   little-distributed witness work: famous web-novels are probably in the
+   model's training data, otherwise one measures memorization, not translation.
+2. Blind review, MQM grid **identical** for the human and the machine -> per
+   segment: the human decision (`accepted` / `flagged` / `repair`), the
+   aggregated judge output (`JudgeResult`) **and the segment's deterministic
+   checks**, recorded in a JSONL (one line per segment, schema below).
+3. `suggest_confidence_threshold` sweeps the thresholds and returns the one
+   that maximizes agreement (Cohen's kappa) on the annotated game. Recalibration
+   is **manual**: the operator reports the value into the
+   `confidence_threshold` setting (admin, database) - no automatic code
+   mutation.
+4. V-8 (H9, H14): `reliability_table` + `ece` measure the calibration of the
+   **self-declared** confidence (an honest confidence predicts its own
+   reliability); `compare_discriminants` confronts inter-pass disagreement with
+   confidence to predict what the human does not accept - material: the per-pass
+   votes (`issue_keys`, V-8a), segment scope (B-3).
+5. **B-8**: `sweep_thresholds` replays the four deciders - MQM weights,
+   `MQM_FAIL_THRESHOLD`, confidence threshold, **confirmation mode** - on
+   **dev** and `replay_agreement` evaluates the retained game on **test**; the
+   result becomes a dated `ThresholdSet`
+   (`qa/thresholds.threshold_set_from_values`) that the operator applies
+   (recalibration **manual**: report into `Settings`, never an automatic
+   mutation). The replay decision (`_replay_machine`) is a **parameterized** MQM
+   rule - the `repair` escalation is a `weight >= fail threshold` penalty -
+   documented against the operational rule (`routing.route`: severity cuts),
+   whose base rule is still reproduced by `agreement` (historical kappas do not
+   move). `confirmation_precision` measures the confirmation precision (H15);
+   `capacity_verdict` applies the **capacity guard** (minimum kappa per pair:
+   below it, the `judge` role is not eligible to carry the routing).
 
-Schéma JSONL (`load_annotations`) — une ligne par segment :
+JSONL schema (`load_annotations`) - one line per segment:
 
     {"segment_id": "w1.c0001.p00001", "human": "accepted|flagged|repair",
      "issues": [{"segment_id": "...", "category": "...", "severity": "...",
@@ -44,22 +44,22 @@ Schéma JSONL (`load_annotations`) — une ligne par segment :
                  "segment_ids": ["..."]}],
      "passes": [{"batch_index": 0, "issue_keys": [["seg", "cat", "sev"], ...]}]}
 
-`checks` (optionnel, défaut vide) porte les **contrôles déterministes** du
-segment (`models.qa.DeterministicCheck`) : la décision machine passe par
-`qa/routing.route`, qui renvoie `repair` sur le premier échec déterministe
-**avant** de consulter le juge — la calibration reproduit donc la règle
-opérationnelle complète, pas la seule règle du juge. Les lignes sans `checks`
-sont acceptées (calibration du juge seul). `passes` (optionnel, V-8) porte les
-votes par passe restreints au segment — `issue_keys` absent/`null` = passe
-antérieure à V-8a (inconnu) ; sans `passes`, `compare_discriminants` exclut la
-ligne (dénominateur explicite).
+`checks` (optional, empty by default) carries the segment's **deterministic
+checks** (`models.qa.DeterministicCheck`): the machine decision goes through
+`qa/routing.route`, which returns `repair` on the first deterministic failure
+**before** consulting the judge - calibration therefore reproduces the complete
+operational rule, not only the judge rule. Rows without `checks` are accepted
+(judge-only calibration). `passes` (optional, V-8) carries the per-pass votes
+restricted to the segment - `issue_keys` absent/`null` = pass prior to V-8a
+(unknown); without `passes`, `compare_discriminants` excludes the row (explicit
+denominator).
 
-Kappa de Cohen : `None` signifie « indéfini » (les deux évaluateurs n'utilisent
-qu'une seule et même classe, `pe == 1`) — conventionnellement non mesurable,
-jamais « parfait ». Rapporté comme « indéfini » par `format_report`.
+Cohen's kappa: `None` means "undefined" (both raters use one and the same class,
+`pe == 1`) - conventionally not measurable, never "perfect". Reported as
+"undefined" by `format_report`.
 
-≥ `MIN_ANNOTATED` segments annotés, sinon `CalibrationError` : en dessous,
-l'accord mesuré n'a aucune valeur statistique.
+>= `MIN_ANNOTATED` annotated segments, otherwise `CalibrationError`: below it,
+the measured agreement has no statistical value.
 """
 
 from __future__ import annotations
@@ -84,28 +84,29 @@ from factory.qa import routing
 MIN_ANNOTATED = 30
 CLASSES = (RoutingDecision.ACCEPTED, RoutingDecision.FLAGGED, RoutingDecision.REPAIR)
 
-#: Tranches de confiance auto-déclarée (V-8, H9) : `[0, 0.2) … [0.8, 1.0]`
-#: (borne droite de la dernière tranche fermée).
+#: Self-declared confidence bins (V-8, H9): `[0, 0.2) ... [0.8, 1.0]`
+#: (right bound of the last bin closed).
 CONFIDENCE_BINS: tuple[tuple[float, float], ...] = tuple(
     (round(0.2 * i, 1), round(0.2 * (i + 1), 1)) for i in range(5)
 )
 
-#: Seuil ECE pré-enregistré (§6.3, 27/10) : au-delà, la confiance auto-déclarée
-#: n'est pas calibrée — le juge n'est pas éligible à porter seul le routage.
+#: Preregistered ECE threshold (section 6.3, 27/10): beyond it, the self-declared
+#: confidence is not calibrated - the judge is not eligible to carry the routing
+#: alone.
 ECE_MAX = 0.10
 
 
 class CalibrationError(ValueError):
-    """Jeu annoté insuffisant ou illisible."""
+    """Insufficient or unreadable annotated game."""
 
 
 @dataclass(frozen=True)
 class PassVotes:
-    """Votes d'une passe de juge pour le segment (V-8a, périmètre B-3).
+    """Votes of one judge pass for the segment (V-8a, scope B-3).
 
-    `issue_keys` : clés `(segment_id, catégorie, sévérité)` restreintes au
-    segment (les clés sans segment — fenêtre entière — restent portées) ;
-    `None` = passe antérieure à V-8a (votes inconnus, jamais supposés).
+    `issue_keys`: `(segment_id, category, severity)` keys restricted to the
+    segment (keys without a segment - whole window - are still kept);
+    `None` = pass prior to V-8a (unknown votes, never assumed).
     """
 
     batch_index: int = 0
@@ -114,14 +115,14 @@ class PassVotes:
 
 @dataclass(frozen=True)
 class AnnotatedSegment:
-    """Segment annoté humainement + sortie du juge et checks déterministes.
+    """Segment annotated by a human + judge output and deterministic checks.
 
-    `judge` est la sortie agrégée du juge sur ce segment (issues + confiance) ;
-    `deterministic` porte ses contrôles déterministes (un échec y force
-    `repair`). La décision machine est rendue par `routing.route(deterministic,
-    judge, confidence_threshold=...)` avec le seuil balayé — exactement la
-    règle opérationnelle, pas une approximation. `passes` (V-8) porte les
-    votes par passe pour le désaccord inter-passes (H14).
+    `judge` is the aggregated judge output on this segment (issues + confidence);
+    `deterministic` carries its deterministic checks (a failure there forces
+    `repair`). The machine decision is returned by `routing.route(deterministic,
+    judge, confidence_threshold=...)` with the swept threshold - exactly the
+    operational rule, not an approximation. `passes` (V-8) carries the per-pass
+    votes for the inter-pass disagreement (H14).
     """
 
     segment_id: str
@@ -133,10 +134,10 @@ class AnnotatedSegment:
 
 @dataclass(frozen=True)
 class AgreementReport:
-    """Accord juge/humain sur le jeu annoté.
+    """Judge/human agreement on the annotated game.
 
-    `kappa` vaut `None` quand il est indéfini (classe unique des deux côtés,
-    `pe == 1`) — voir la docstring du module.
+    `kappa` is `None` when undefined (single class on both sides, `pe == 1`) -
+    see the module docstring.
     """
 
     n: int
@@ -154,16 +155,16 @@ class AgreementReport:
 
 
 def load_annotations(path: str | Path) -> list[AnnotatedSegment]:
-    """Charge un jeu annoté JSONL (schéma en docstring de module).
+    """Load an annotated JSONL game (schema in the module docstring).
 
-    Champs : `segment_id`, `human`, `issues`, `confidence`, `notes` optionnel,
-    `checks` optionnel (contrôles déterministes du segment).
+    Fields: `segment_id`, `human`, `issues`, `confidence`, optional `notes`,
+    optional `checks` (segment deterministic checks).
     """
     return loads_annotations(Path(path).read_text(encoding="utf-8"), source=str(path))
 
 
 def loads_annotations(text: str, *, source: str = "<texte>") -> list[AnnotatedSegment]:
-    """Parse un jeu annoté JSONL depuis une chaîne (upload webui)."""
+    """Parse an annotated JSONL game from a string (webui upload)."""
     items: list[AnnotatedSegment] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         line = line.strip()
@@ -214,10 +215,10 @@ def _check_size(annotations: list[AnnotatedSegment]) -> None:
 
 
 def _machine(item: AnnotatedSegment, threshold: float) -> RoutingDecision:
-    """Décision machine : règle opérationnelle complète (`qa/routing.route`).
+    """Machine decision: complete operational rule (`qa/routing.route`).
 
-    Les checks déterministes du segment entrent dans le routage : un échec y
-    force `repair` avant même la consultation du juge.
+    The segment's deterministic checks enter the routing: a failure there forces
+    `repair` even before consulting the judge.
     """
     return routing.route(
         list(item.deterministic), item.judge, confidence_threshold=threshold
@@ -225,14 +226,14 @@ def _machine(item: AnnotatedSegment, threshold: float) -> RoutingDecision:
 
 
 def _machine_major(item: AnnotatedSegment) -> RoutingDecision:
-    """Décision machine de la **barre majeure** (D-J8, 30/10).
+    """Machine decision of the **major bar** (D-J8, 30/10).
 
-    Uniquement l'axe majeur : échec déterministe **bloquant** ou défaut du juge
-    `critical`/`major` → `repair` ; sinon `accepted` — warnings, mineurs et
-    confiance relèvent de la barre E.6, pas de celle-ci. Même question que
-    `human_decision_major` du proxy : κ mesure « ce segment porte-t-il un
-    défaut majeur ? », la seule question que deux étiqueteurs peuvent partager
-    sans saturation (banc A/B : la règle E.6 refuse 90 %+ de tout).
+    Only the major axis: **blocking** deterministic failure or `critical`/`major`
+    judge defect -> `repair`; otherwise `accepted` - warnings, minors and
+    confidence belong to the E.6 bar, not this one. Same question as the proxy
+    `human_decision_major`: kappa measures "does this segment carry a major
+    defect?", the only question two labellers can share without saturation (A/B
+    bench: the E.6 rule rejects 90%+ of everything).
     """
     if any(
         not c.passed and c.severity == CheckSeverity.BLOCKING for c in item.deterministic
@@ -250,7 +251,7 @@ def _agreement_over(
     annotations: list[AnnotatedSegment],
     decide: Callable[[AnnotatedSegment], RoutingDecision],
 ) -> AgreementReport:
-    """Exactitude + kappa de Cohen d'une règle de décision vs humain."""
+    """Accuracy + Cohen's kappa of a decision rule vs human."""
     n = len(annotations)
     confusion: dict[str, dict[str, int]] = {c.value: {d.value: 0 for d in CLASSES} for c in CLASSES}
     hits = 0
@@ -275,14 +276,14 @@ def agreement(
     *,
     bar: str = "e6",
 ) -> AgreementReport:
-    """Exactitude + kappa de Cohen du juge vs humain à un seuil donné.
+    """Accuracy + Cohen's kappa of the judge vs human at a given threshold.
 
-    Règle opérationnelle (`qa/routing.route`) — les κ historiques (J1) se
-    reproduisent exactement par cette fonction. `bar="major"` (D-J8) mesure
-    sur la barre majeure : décision machine `_machine_major` (seuil non
-    consommé), face à des étiquettes `human_decision_major` — la question
-    unique « défaut majeur ? » qui ne sature pas. Kappa `None` si indéfini
-    (`pe == 1` : une seule classe des deux côtés).
+    Operational rule (`qa/routing.route`) - the historical kappas (J1) are
+    reproduced exactly by this function. `bar="major"` (D-J8) measures on the
+    major bar: `_machine_major` decision (threshold not consumed), against
+    `human_decision_major` labels - the single "major defect?" question that does
+    not saturate. Kappa `None` if undefined (`pe == 1`: a single class on both
+    sides).
     """
     _check_size(annotations)
     if bar == "major":
@@ -296,13 +297,12 @@ def suggest_confidence_threshold(
     *,
     operational_threshold: float | None = None,
 ) -> tuple[float, AgreementReport]:
-    """Seuil qui maximise l'accord (kappa) sur le jeu annoté.
+    """Threshold that maximizes agreement (kappa) on the annotated game.
 
-    Égalité de kappa : l'exactitude départage, puis la proximité avec le seuil
-    opérationnel courant (`operational_threshold` fourni par l'appelant, à
-    défaut la constante pré-enregistrée `routing.CONFIDENCE_THRESHOLD`) —
-    déterministe. Un kappa indéfini (`None`, classe unique) est classé comme 0
-    pour le balayage.
+    Kappa tie: accuracy breaks it, then proximity to the current operational
+    threshold (`operational_threshold` provided by the caller, defaulting to the
+    preregistered constant `routing.CONFIDENCE_THRESHOLD`) - deterministic. An
+    undefined kappa (`None`, single class) is ranked as 0 for the sweep.
     """
     _check_size(annotations)
     reference = (
@@ -327,11 +327,11 @@ def suggest_confidence_threshold(
 
 @dataclass(frozen=True)
 class ReliabilityBin:
-    """Une tranche de confiance auto-déclarée (V-8, H9).
+    """A self-declared confidence bin (V-8, H9).
 
-    `accepted_rate` = part des segments de la tranche que l'humain a réellement
-    acceptés : une confiance honnête prédit sa propre fiabilité ; l'écart entre
-    `mean_confidence` et `accepted_rate` est le résidu de calibration.
+    `accepted_rate` = share of the bin's segments the human actually accepted:
+    an honest confidence predicts its own reliability; the gap between
+    `mean_confidence` and `accepted_rate` is the calibration residual.
     """
 
     lo: float
@@ -351,7 +351,7 @@ class ReliabilityBin:
 
 @dataclass(frozen=True)
 class ReliabilityTable:
-    """Table de fiabilité de la confiance auto-déclarée + ECE (V-8, H9)."""
+    """Reliability table of self-declared confidence + ECE (V-8, H9)."""
 
     bins: tuple[ReliabilityBin, ...]
     n: int
@@ -368,14 +368,15 @@ class ReliabilityTable:
 
 
 def reliability_table(annotations: list[AnnotatedSegment]) -> ReliabilityTable:
-    """Tranches `[0,0.2) … [0.8,1]` de confiance → part réellement `accepted`
-    selon l'humain (H9) ; `ece` = erreur de calibration espérée, pondérée par
-    les effectifs des tranches, seuil pré-enregistré `ECE_MAX` (§6.3).
+    """Confidence bins `[0,0.2) ... [0.8,1]` -> share actually `accepted`
+    according to the human (H9); `ece` = expected calibration error, weighted by
+    the bin counts, preregistered threshold `ECE_MAX` (section 6.3).
 
-    Si ~90 % des segments tombent dans la dernière tranche avec un taux réellement
-    accepté bien moindre, la confiance auto-déclarée est décorative : l'ECE le
-    chiffre et le tranchera. Anti-faux-vert : une seule classe côté humain ne
-    rend pas l'ECE nul pour autant (l'écart au taux observé reste mesuré).
+    If ~90% of the segments fall in the last bin with a much lower actually
+    accepted rate, the self-declared confidence is decorative: the ECE
+    quantifies it and will decide. Anti-false-green: a single class on the human
+    side does not make the ECE zero for all that (the gap to the observed rate
+    remains measured).
     """
     _check_size(annotations)
     by_bin: list[list[tuple[float, bool]]] = [[] for _ in CONFIDENCE_BINS]
@@ -408,11 +409,11 @@ def reliability_table(annotations: list[AnnotatedSegment]) -> ReliabilityTable:
 
 @dataclass(frozen=True)
 class DiscriminantReport:
-    """Un discriminateur binaire (« ce segment pose problème ») face à l'humain.
+    """A binary discriminator ("does this segment pose a problem?") against the human.
 
-    Le signal attendu = « l'humain n'a **pas** accepté » (`flagged` ou `repair`).
-    `precision`/`recall`/`balanced_accuracy` sont `None` quand leur
-    dénominateur est nul (aucun signal, aucune vérité) — jamais 0 par magie.
+    The expected signal = "the human did **not** accept" (`flagged` or `repair`).
+    `precision`/`recall`/`balanced_accuracy` are `None` when their
+    denominator is zero (no signal, no truth) - never 0 by magic.
     """
 
     name: str
@@ -435,12 +436,12 @@ class DiscriminantReport:
 
 @dataclass(frozen=True)
 class DiscriminantComparison:
-    """H14 : désaccord inter-passes vs confiance auto-déclarée.
+    """H14: inter-pass disagreement vs self-declared confidence.
 
-    `n` = segments **avec votes V-8a** — les lignes sans `passes` sont exclues
-    du dénominateur (jamais supposées d'accord). Le verdict H14
-    (`disagreement_better`) compare les exactitudes balancées ; il est
-    `None` si l'une des deux n'est pas mesurable.
+    `n` = segments **with V-8a votes** - rows without `passes` are excluded
+    from the denominator (never assumed to agree). The H14 verdict
+    (`disagreement_better`) compares the balanced accuracies; it is
+    `None` if either one is not measurable.
     """
 
     n: int
@@ -458,10 +459,10 @@ class DiscriminantComparison:
 
 
 def _segment_disagreement(item: AnnotatedSegment) -> float | None:
-    """Désaccord inter-passes restreint au segment (V-8a, périmètre B-3).
+    """Inter-pass disagreement restricted to the segment (V-8a, scope B-3).
 
-    `None` = pas de votes exploitables (aucune passe, ou toutes antérieures
-    V-8a) : jamais supposé, la ligne sort du dénominateur.
+    `None` = no usable votes (no pass, or all prior to V-8a): never assumed,
+    the row leaves the denominator.
     """
     if not item.passes or all(p.issue_keys is None for p in item.passes):
         return None
@@ -486,19 +487,19 @@ def compare_discriminants(
     confidence_threshold: float = routing.CONFIDENCE_THRESHOLD,
     disagreement_threshold: float = judge_mod.JUDGE_DISAGREEMENT_REJUDGE_DEFAULT,
 ) -> DiscriminantComparison:
-    """H14 : le désaccord inter-passes discrimine-t-il mieux que la confiance
-    auto-déclarée les segments que l'humain n'accepte pas ?
+    """H14: does inter-pass disagreement discriminate better than self-declared
+    confidence the segments the human does not accept?
 
-    Deux signaux binaires face à la même vérité « humain n'a pas accepté » :
-    la confiance (signal = `confidence < seuil` — le seuil opérationnel balayé
-    par `suggest_confidence_threshold`), le désaccord inter-passes (signal =
-    désaccord du segment ≥ seuil de re-juge, fixé avant mesure le 29/10).
-    Périmètre : segments avec votes V-8a uniquement. Le comparatif documente
-    la précision, le rappel et l'exactitude balancée de chaque discriminateur —
-    trancher H14, pas excuser l'un par l'autre.
+    Two binary signals against the same truth "human did not accept":
+    confidence (signal = `confidence < threshold` - the operational threshold
+    swept by `suggest_confidence_threshold`), inter-pass disagreement (signal =
+    segment disagreement >= re-judge threshold, fixed before measurement on 29/10).
+    Scope: segments with V-8a votes only. The comparison documents
+    the precision, recall and balanced accuracy of each discriminator -
+    decide H14, not excuse one by the other.
     """
     _check_size(annotations)
-    # (signal confiance, signal désaccord, vérité « humain n'a pas accepté »)
+    # (confidence signal, disagreement signal, truth "human did not accept")
     scored: list[tuple[bool, bool, bool]] = []
     for item in annotations:
         item_disagreement = _segment_disagreement(item)
@@ -541,7 +542,7 @@ def compare_discriminants(
 
 
 def format_reliability(table: ReliabilityTable) -> str:
-    """Rend la table de fiabilité documentable (V-8, H9)."""
+    """Renders the reliability table documentable (V-8, H9)."""
     lines = [
         f"segments annotés : {table.n}",
         f"ece : {table.ece:.3f} (seuil pré-enregistré : {ECE_MAX:.2f} — "
@@ -561,7 +562,7 @@ def format_reliability(table: ReliabilityTable) -> str:
 
 
 def format_discriminants(comparison: DiscriminantComparison) -> str:
-    """Rend la comparaison H14 documentable (V-8)."""
+    """Renders the H14 comparison documentable (V-8)."""
     lines = [f"segments avec votes V-8a : {comparison.n}"]
 
     def describe(report: DiscriminantReport) -> str:
@@ -593,25 +594,25 @@ def format_discriminants(comparison: DiscriminantComparison) -> str:
 
 
 # ---------------------------------------------------------------------------
-# B-8 : balayage des quatre décideurs sur dev → évaluation sur test, H15,
-# garde de capacité du juge, ThresholdSet daté.
+# B-8: sweep of the four deciders on dev -> evaluation on test, H15,
+# judge capacity guard, dated ThresholdSet.
 # ---------------------------------------------------------------------------
 
-#: Modes de repli des issues pour le balayage (B-8) — reconstruits depuis les
-#: votes par passe (V-8a, périmètre segment) :
-#: - `actuel` : issues enregistrées (agrégation B-4 + confirmation repliée) ;
-#: - `plancher` : agrégation **sans** arbitrage de confirmation — les défauts
-#:   conservés hors majorité (plancher `critical`/escalade à minorité,
-#:   `needs_confirmation`) restent en l'état ;
-#: - `majorité` : majorité stricte sans plancher — sévérité = niveau soutenu
-#:   par la majorité (« agrégation sans perte »), les escalades à minorité
-#:   retombent.
+#: Issue fallback modes for the sweep (B-8) - rebuilt from the per-pass
+#: votes (V-8a, segment scope):
+#: - `actuel`: recorded issues (B-4 aggregation + folded confirmation);
+#: - `plancher`: aggregation **without** confirmation arbitration - defects
+#:   kept outside majority (floor `critical`/escalation to minority,
+#:   `needs_confirmation`) remain as is;
+#: - `majorité`: strict majority without floor - severity = level supported
+#:   by the majority ("aggregation without loss"), escalations to minority
+#:   fall back.
 CONFIRM_MODES: tuple[str, ...] = ("actuel", "plancher", "majorité")
 
-#: Grilles de balayage (pré-enregistrées 30/10, plan §2.1 : valeurs décidées
-#: **avant** mesure, tout candidat hors grille n'existe pas).
+#: Sweep grids (preregistered 30/10, plan section 2.1: values decided
+#: **before** measurement, any candidate outside the grid does not exist).
 SWEEP_WEIGHTS: tuple[tuple[float, float, float, float], ...] = (
-    (25.0, 5.0, 1.0, 0.0),  # poids MQM opérationnels (B-2)
+    (25.0, 5.0, 1.0, 0.0),  # operational MQM weights (B-2)
     (25.0, 10.0, 1.0, 0.0),
     (10.0, 3.0, 1.0, 0.0),
     (25.0, 5.0, 2.0, 0.0),
@@ -623,7 +624,7 @@ SWEEP_CONFIDENCE: tuple[float, ...] = tuple(round(i * 0.05, 2) for i in range(21
 
 @dataclass(frozen=True)
 class ThresholdParams:
-    """Paramètres candidats du balayage B-8 (règle de rejeu MQM)."""
+    """Candidate parameters of the B-8 sweep (MQM replay rule)."""
 
     weight_critical: float = 25.0
     weight_major: float = 5.0
@@ -657,7 +658,7 @@ class ThresholdParams:
         }
 
     def threshold_values(self) -> dict[str, object]:
-        """Clés `qa/thresholds.threshold_values` portées par ce candidat."""
+        """`qa/thresholds.threshold_values` keys carried by this candidate."""
         return {
             "mqm_weight_critical": self.weight_critical,
             "mqm_weight_major": self.weight_major,
@@ -669,10 +670,10 @@ class ThresholdParams:
 
 
 def _passes_judgments(item: AnnotatedSegment) -> list[JudgeResult] | None:
-    """Jugements par passe reconstruits depuis les votes V-8a ; `None` = pas de votes.
+    """Per-pass judgments rebuilt from the V-8a votes; `None` = no votes.
 
-    Les `issue_keys` n'ont pas de description (volume borné) — suffisant pour
-    l'agrégation et le routage, qui ne lisent ni description ni citation.
+    The `issue_keys` have no description (bounded volume) - sufficient for
+    the aggregation and routing, which read neither description nor quote.
     """
     if not item.passes or all(p.issue_keys is None for p in item.passes):
         return None
@@ -692,11 +693,11 @@ def _passes_judgments(item: AnnotatedSegment) -> list[JudgeResult] | None:
 
 
 def _mode_issues(item: AnnotatedSegment, mode: str) -> list[QaIssue]:
-    """Issues du segment sous un mode de confirmation (reconstruction V-8a).
+    """Segment issues under a confirmation mode (V-8a reconstruction).
 
-    Sans votes (`_passes_judgments` `None`), la reconstruction est impossible :
-    le mode retombe sur les issues enregistrées (jamais supposées), et la ligne
-    reste comptée par le balayage comme non différenciable.
+    Without votes (`_passes_judgments` `None`), the reconstruction is impossible:
+    the mode falls back to the recorded issues (never assumed), and the row
+    remains counted by the sweep as not differentiable.
     """
     if mode == "actuel":
         return list(item.judge.issues)
@@ -705,7 +706,7 @@ def _mode_issues(item: AnnotatedSegment, mode: str) -> list[QaIssue]:
         return list(item.judge.issues)
     if mode == "plancher":
         return list(judge_mod.aggregate_judge_results(passes).issues)
-    # « majorité » : majorité stricte, sévérité = niveau majoritaire cumulé.
+    # `majorité`: strict majority, severity = cumulative majority level.
     majority = len(passes) / 2
     rank = judge_mod._SEVERITY_RANK
     votes: dict[tuple[str, QaCategory], int] = {}
@@ -732,16 +733,16 @@ def _mode_issues(item: AnnotatedSegment, mode: str) -> list[QaIssue]:
 
 
 def _replay_machine(item: AnnotatedSegment, params: ThresholdParams) -> RoutingDecision:
-    """Décision machine de rejeu (B-8) : règle MQM **paramétrée**.
+    """Machine replay decision (B-8): **parameterized** MQM rule.
 
-    Documentée contre la règle opérationnelle (`routing.route` : coupes de
-    sévérité « tout `critical`/`major` → repair ») : pour que le balayage
-    « poids MQM → seuil d'échec » ait un sens, la décision de rejeu doit les
-    consommer — l'escalade `repair` est ici une **pénalité**
-    (`Σ poids ≥ seuil d'échec`). Le rejeu ne change pas la règle
-    opérationnelle : il produit le jeu daté que l'opérateur applique
-    (recalibrage manuel). Les autres branches reproduisent `route` (bloquant →
-    repair, warning → flagged, confiance, décompte `minor`).
+    Documented against the operational rule (`routing.route`: severity cuts
+    "any `critical`/`major` -> repair"): for the sweep
+    "MQM weights -> fail threshold" to make sense, the replay decision must
+    consume them - the `repair` escalation is here a **penalty**
+    (`sum of weights >= fail threshold`). The replay does not change the
+    operational rule: it produces the dated set that the operator applies
+    (manual recalibration). The other branches reproduce `route` (blocking ->
+    repair, warning -> flagged, confidence, `minor` count).
     """
     if any(
         not c.passed and c.severity == CheckSeverity.BLOCKING for c in item.deterministic
@@ -762,14 +763,14 @@ def _replay_machine(item: AnnotatedSegment, params: ThresholdParams) -> RoutingD
 def replay_agreement(
     annotations: list[AnnotatedSegment], params: ThresholdParams
 ) -> AgreementReport:
-    """Accord vs humain sous la règle de rejeu paramétrée (B-8)."""
+    """Agreement vs human under the parameterized replay rule (B-8)."""
     _check_size(annotations)
     return _agreement_over(annotations, lambda item: _replay_machine(item, params))
 
 
 @dataclass(frozen=True)
 class SweepCandidate:
-    """Un candidat du balayage : paramètres + accord sur dev."""
+    """One sweep candidate: parameters + agreement on dev."""
 
     params: ThresholdParams
     dev: AgreementReport
@@ -780,12 +781,12 @@ class SweepCandidate:
 
 @dataclass(frozen=True)
 class SweepReport:
-    """Balayage B-8 terminé : meilleur candidat, règle de base, volumes."""
+    """Completed B-8 sweep: best candidate, baseline rule, volumes."""
 
     n_dev: int
     tested: int
     best: SweepCandidate
-    #: Règle opérationnelle (`route`) sur le même dev — comparaison honnête.
+    #: Operational rule (`route`) on the same dev - honest comparison.
     baseline_dev: AgreementReport
 
     def to_dict(self) -> dict[str, object]:
@@ -798,9 +799,9 @@ class SweepReport:
 
 
 def _sweep_key(report: AgreementReport, params: ThresholdParams) -> tuple[float, ...]:
-    """Ordre de tri déterministe : κ → exactitude → proximité du jeu opérationnel
-    (§2.1 : à égalité, le moins d'écart aux valeurs courantes — déviation totale
-    des quatre décideurs, puis le mode `actuel` l'emporte)."""
+    """Deterministic sort order: kappa -> accuracy -> proximity to the operational set
+    (section 2.1: on a tie, the smallest gap to current values - total deviation
+    of the four deciders, then the `actuel` mode wins)."""
     return (
         report.kappa if report.kappa is not None else 0.0,
         report.accuracy,
@@ -816,13 +817,13 @@ def _sweep_key(report: AgreementReport, params: ThresholdParams) -> tuple[float,
 
 
 def sweep_thresholds(annotations: list[AnnotatedSegment]) -> SweepReport:
-    """Balayage B-8 **sur dev** (§2.1) : poids MQM → seuil d'échec → seuil de
-    confiance → mode de confirmation.
+    """B-8 sweep **on dev** (section 2.1): MQM weights -> fail threshold -> confidence
+    threshold -> confirmation mode.
 
-    Objectif : κ du rejeu vs humain. Le jeu retenu devient un `ThresholdSet`
-    daté (application **manuelle** par l'opérateur, jamais de mutation du code
-    opérationnel). Grilles pré-enregistrées (`SWEEP_*`) — le balayage est
-    exhaustif et déterministe.
+    Goal: replay kappa vs human. The retained set becomes a dated `ThresholdSet`
+    (**manual** application by the operator, never a mutation of the
+    operational code). Preregistered grids (`SWEEP_*`) - the sweep is
+    exhaustive and deterministic.
     """
     _check_size(annotations)
     baseline = _agreement_over(
@@ -843,7 +844,7 @@ def sweep_thresholds(annotations: list[AnnotatedSegment]) -> SweepReport:
                         best.dev, best.params
                     ):
                         best = SweepCandidate(params, report)
-    assert best is not None  # grilles non vides
+    assert best is not None  # non-empty grids
     return SweepReport(
         n_dev=len(annotations), tested=tested, best=best, baseline_dev=baseline
     )
@@ -851,16 +852,16 @@ def sweep_thresholds(annotations: list[AnnotatedSegment]) -> SweepReport:
 
 @dataclass(frozen=True)
 class ConfirmationReport:
-    """H15 : précision de la passe de confirmation (confirmés vs jugement humain).
+    """H15: confirmation pass precision (confirmed vs human judgment).
 
-    Mesure **au segment** (les étiquettes du jeu sont par segment) : les
-    défauts arbitrés sont ceux marqués `needs_confirmation` par l'agrégation
-    (plancher `critical`, escalade à minorité). Un défaut **confirmé** est
-    retrouvé enregistré au même niveau ; un défaut **infirmé** a disparu ou a
-    été dégradé à son `fallback_severity`. `confirmed_alignment` = part des
-    segments à ≥1 défaut confirmé que l'humain n'a **pas** acceptés ;
-    `infirmed_alignment` = part des segments à ≥1 défaut infirmé que l'humain
-    a acceptés (l'infirmation avait raison). `None` = dénominateur nul.
+    Measured **per segment** (the set's labels are per segment): the
+    arbitrated defects are those marked `needs_confirmation` by the aggregation
+    (`critical` floor, escalation to minority). A **confirmed** defect is
+    found recorded at the same level; an **infirmed** defect has disappeared or
+    was downgraded to its `fallback_severity`. `confirmed_alignment` = share of
+    segments with >=1 confirmed defect that the human did **not** accept;
+    `infirmed_alignment` = share of segments with >=1 infirmed defect that the human
+    accepted (the infirmation was right). `None` = zero denominator.
     """
 
     n_with_votes: int
@@ -888,7 +889,7 @@ class ConfirmationReport:
 
 
 def confirmation_precision(annotations: list[AnnotatedSegment]) -> ConfirmationReport:
-    """H15 : mesure la précision de l'arbitrage de confirmation (docstring ci-dessus)."""
+    """H15: measures the precision of the confirmation arbitration (docstring above)."""
     _check_size(annotations)
     with_votes = 0
     confirmed_defects = confirmed_segments = confirmed_aligned = 0
@@ -937,12 +938,12 @@ def confirmation_precision(annotations: list[AnnotatedSegment]) -> ConfirmationR
 
 @dataclass(frozen=True)
 class CapacityReport:
-    """Garde de capacité du juge (B-8) : kappa minimal **par paire**.
+    """Judge capacity guard (B-8): minimum kappa **per pair**.
 
-    En dessous du seuil (`Settings.judge_kappa_min`, pré-enregistré 30/10),
-    le rôle `judge` **n'est pas éligible à porter le routage seul** : ses
-    verdicts restent sous contrôle humain (§5 B-8). La mesure est toujours
-    celle du jeu annoté — jamais réputée.
+    Below the threshold (`Settings.judge_kappa_min`, preregistered 30/10),
+    the `judge` role **is not eligible to carry the routing alone**: its
+    verdicts remain under human control (section 5 B-8). The measurement is always
+    that of the annotated set - never presumed.
     """
 
     pair: str
@@ -964,7 +965,7 @@ class CapacityReport:
 def capacity_verdict(
     report: AgreementReport, *, pair: str, minimum: float
 ) -> CapacityReport:
-    """Éligibilité du rôle `judge` pour la paire : κ mesuré vs κ minimal."""
+    """Eligibility of the `judge` role for the pair: measured kappa vs minimum kappa."""
     kappa = report.kappa
     return CapacityReport(
         pair=pair,
@@ -976,7 +977,7 @@ def capacity_verdict(
 
 
 def format_sweep(sweep: SweepReport, test_report: AgreementReport) -> str:
-    """Rend le balayage documentable (B-8)."""
+    """Renders the sweep documentable (B-8)."""
     best = sweep.best
     kappa_text = (
         f"{best.dev.kappa:.3f}" if best.dev.kappa is not None else "indéfini"
@@ -1005,7 +1006,7 @@ def format_sweep(sweep: SweepReport, test_report: AgreementReport) -> str:
 
 
 def format_confirmation(report: ConfirmationReport) -> str:
-    """Rend la précision de la confirmation documentable (H15)."""
+    """Renders the confirmation precision documentable (H15)."""
 
     def num(value: float | None) -> str:
         return "indéfini" if value is None else f"{value:.3f}"
@@ -1024,7 +1025,7 @@ def format_confirmation(report: ConfirmationReport) -> str:
 
 
 def format_capacity(report: CapacityReport) -> str:
-    """Rend la garde de capacité documentable (B-8)."""
+    """Renders the capacity guard documentable (B-8)."""
     kappa_text = "indéfini" if report.kappa is None else f"{report.kappa:.3f}"
     verdict = "éligible à porter le routage" if report.eligible else "PAS éligible (contrôle humain requis)"
     return "\n".join(
@@ -1042,7 +1043,7 @@ def format_report(
     *,
     operational_threshold: float | None = None,
 ) -> str:
-    """Rend l'accord documentable (critère C2.1 : mesuré et documenté)."""
+    """Renders the agreement documentable (criterion C2.1: measured and documented)."""
     reference = (
         routing.CONFIDENCE_THRESHOLD
         if operational_threshold is None

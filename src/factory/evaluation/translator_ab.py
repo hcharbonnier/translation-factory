@@ -1,18 +1,18 @@
-"""Banc A/B de traducteurs (30/10, opérateur) : même source, deux modèles, même proxy.
+"""Translator A/B bench (30/10, operator): same source, two models, same proxy.
 
-Le rôle `translator` est le **pivot** (AGENTS.md) : changer son modèle invalide
-tout le corpus — la bascule se décide donc sur données, jamais sur prospectus.
-Chaque segment du jeu annoté est re-traduit par le candidat via la **route
-réelle** (`analyze_scene` + `translate_window`, contexte de fenêtre de
-production, clés d'idempotence spécifiques au candidat — aucune ligne publiée
-n'est touchée, aucune entrée de cache historique polluée), puis étiqueté par le
-proxy D-P2 (grille E.6, `fill_sheet_proxy`) **à l'aveugle** comme le jeu.
+The `translator` role is the **pivot** (AGENTS.md): changing its model invalidates
+the whole corpus - the switch is therefore decided on data, never on a brochure.
+Each segment of the annotated game is re-translated by the candidate through the
+**real route** (`analyze_scene` + `translate_window`, production window context,
+idempotency keys specific to the candidate - no published row is touched, no
+historical cache entry polluted), then labelled by the D-P2 proxy (E.6 grid,
+`fill_sheet_proxy`) **blindly** like the game.
 
-Le rapport compare **par segment** l'étiquette du candidat à celle de la
-traduction publiée (mêmes segments, mêmes strates) : taux de refus respectifs,
-table appariée, désaccord. Rejouable sans coût (clés dédiées `ab-…` rejouées
-du cache d'idempotence). Ne conclut que sur les segments du jeu présentés —
-jamais d'extrapolation au corpus entier.
+The report compares **per segment** the candidate label with that of the
+published translation (same segments, same strata): respective rejection rates,
+paired table, disagreement. Replayable at no cost (dedicated `ab-...` keys
+replayed from the idempotency cache). Concludes only on the game segments
+presented - never an extrapolation to the whole corpus.
 """
 
 from __future__ import annotations
@@ -41,21 +41,21 @@ from factory.translation import pipeline as translation_pipeline
 from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
 
-#: Rôle programmatique de l'annotateur proxy (D-P2/D-J4, E.17.4 quater).
+#: Programmatic role of the proxy annotator (D-P2/D-J4, E.17.4 quater).
 ANNOTATOR_MODEL = "anthropic/claude-sonnet-5.5"
 
-#: Étiquette « majeur » de la barre D-J8 (`repair` vs `accepted`) : l'axe de
-#: qualité du banc — le refus E.6 sature et ne mesure rien (handover §7).
+#: "Major" label of the D-J8 bar (`repair` vs `accepted`): the quality axis of
+#: the bench - the E.6 rejection saturates and measures nothing (handover section 7).
 MAJOR_LABEL = "repair"
 
 
 @dataclass(frozen=True)
 class AbPair:
-    """Paire appariée : même segment, deux traductions, deux étiquettes proxy.
+    """Paired pair: same segment, two translations, two proxy labels.
 
-    `judge_*` (optionnel) : notes 0-10 du juge, en relecture aveugle — indicateur
-    continu **exploratoire** (le critère de décision pré-enregistré reste la
-    barre majeure, D-J8).
+    `judge_*` (optional): judge 0-10 scores, in blind review - a continuous
+    **exploratory** indicator (the preregistered decision criterion remains the
+    major bar, D-J8).
     """
 
     segment_id: str
@@ -81,33 +81,33 @@ class AbPair:
 
 @dataclass(frozen=True)
 class AbReport:
-    """Résultat du banc A/B — comparaison appariée sur les segments du jeu.
+    """A/B bench result - paired comparison on the game segments.
 
-    Deux barres, jamais confondues (D-J8, handover §6-§7) : la **majeure**
-    (`repair` vs `accepted`, l'axe de qualité) et le refus E.6 (`!= accepted`,
-    saturant, informatif). `usage` agrège `llm_calls` par rôle pour le `run_id`
-    du banc (attribution de coût par config, pleine précision).
+    Two bars, never confused (D-J8, handover sections 6-7): the **major** one
+    (`repair` vs `accepted`, the quality axis) and the E.6 rejection
+    (`!= accepted`, saturating, informative). `usage` aggregates `llm_calls` per
+    role for the bench `run_id` (per-config cost attribution, full precision).
     """
 
     translator_model: str
     n: int
     published_rejected: int
     candidate_rejected: int
-    improved: int  # publiée refusée E.6, candidate acceptée
-    degraded: int  # publiée acceptée, candidate refusée E.6
+    improved: int  # published rejected by E.6, candidate accepted
+    degraded: int  # published accepted, candidate rejected by E.6
     pairs: tuple[AbPair, ...]
     published_majors: int = 0
     candidate_majors: int = 0
-    major_improved: int = 0  # publiée majeure, candidate sans majeur
-    major_degraded: int = 0  # publiée sans majeur, candidate majeure
+    major_improved: int = 0  # published major, candidate without major
+    major_degraded: int = 0  # published without major, candidate major
     config: dict[str, Any] = field(default_factory=dict)
     usage: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # Notation continue du juge (0-10, aveugle) — exploratoire, jamais décisif.
+    # Continuous judge scoring (0-10, blind) - exploratory, never decisive.
     judge_n: int = 0
     judge_published_mean: float = 0.0
     judge_candidate_mean: float = 0.0
     judge_delta_mean: float = 0.0
-    judge_wins: int = 0  # candidat mieux noté que publié
+    judge_wins: int = 0  # candidate scored higher than published
     judge_losses: int = 0
     judge_ties: int = 0
 
@@ -206,7 +206,7 @@ class AbReport:
 
 
 def game_rows_from_jsonl(paths: list[str]) -> list[dict[str, Any]]:
-    """Lignes du jeu annoté (une par segment) : segment_id, human, notes."""
+    """Annotated game rows (one per segment): segment_id, human, notes."""
     import json
 
     rows: list[dict[str, Any]] = []
@@ -221,12 +221,12 @@ def game_rows_from_jsonl(paths: list[str]) -> list[dict[str, Any]]:
 def load_variant_prompt(
     prompts_dir: str | Path, prompt_version: str, prompt_file: str | Path
 ) -> str:
-    """Variante de campagne hors `prompts/{version}/` (handover §6.1).
+    """Campaign variant outside `prompts/{version}/` (handover section 6.1).
 
-    Le jeton `__TRANSLATE_CONSTRAINTS__` est **obligatoire** (F2 : la comparaison
-    varie la stratégie, jamais les contraintes) ; il est développé avec le
-    fragment de la version de production. Retourne le prompt avant placeholders
-    de langue — `_format_prompts` les applique ensuite, comme en production.
+    The `__TRANSLATE_CONSTRAINTS__` token is **mandatory** (F2: the comparison
+    varies the strategy, never the constraints); it is expanded with the
+    production version fragment. Returns the prompt before language
+    placeholders - `_format_prompts` applies them afterwards, as in production.
     """
     path = Path(prompt_file)
     text = path.read_text(encoding="utf-8")
@@ -241,14 +241,13 @@ def load_variant_prompt(
 def candidate_translator_config(
     base: RoleConfig, model: str, thinking: bool | None
 ) -> RoleConfig:
-    """Config du rôle `translator` pour un candidat (D-M17 : le candidat **est** le rôle).
+    """Config of the `translator` role for a candidate (D-M17: the candidate **is** the role).
 
-    `thinking` force la bascule : `True` (pensée active, leviers du rôle
-    conservés), `False` (kill-switch — `without_thinking` retire aussi
-    effort/budget, la combinaison `thinking: false` + levier est refusée par la
-    validation de configuration), `None` (réglage du rôle tel quel). Le `spec`
-    change avec `thinking` : les clés d'idempotence des configs on/off sont
-    distinctes (invariant 6).
+    `thinking` forces the switch: `True` (thinking active, role levers kept),
+    `False` (kill-switch - `without_thinking` also removes effort/budget, the
+    `thinking: false` + lever combination is refused by the config validation),
+    `None` (role setting as is). The `spec` changes with `thinking`: the
+    idempotency keys of the on/off configs are distinct (invariant 6).
     """
     if thinking is None:
         return replace(base, model=model)
@@ -260,12 +259,11 @@ def candidate_translator_config(
 async def run_llm_usage(
     session: AsyncSession, run_id: str | None
 ) -> dict[str, dict[str, Any]]:
-    """Usage `llm_calls` du run, par rôle — coût attribuable par config (§6.3).
+    """`llm_calls` usage of the run, per role - per-config attributable cost (section 6.3).
 
-    Stockage pleine précision (`Float` IEEE754, aucun arrondi) : seuls les
-    affichages arrondissent (6 décimales, handover §5.5). Les appels rejoués du
-    cache ne journalisent aucune nouvelle ligne : les totaux d'une config sont
-    stables entre re-runs.
+    Full-precision storage (`Float` IEEE754, no rounding): only displays round
+    (6 decimals, handover section 5.5). Calls replayed from the cache log no new
+    row: a config's totals are stable across re-runs.
     """
     if not run_id:
         return {}
@@ -295,17 +293,16 @@ async def run_llm_usage(
     }
 
 
-#: Étiquette de version du prompt de notation (journal `llm_calls`, invariant 9).
+#: Version label of the scoring prompt (`llm_calls` log, invariant 9).
 SCORE_VERSION = "ab-judge-score-v2"
 
-#: Notation continue 0-10 du juge — relecture **aveugle** : aucune étiquette ni
-#: confiance machine, aucune mention de config. La **matière littéraire** est
-#: fournie comme au juge de production (D-J) : décisions de bible des entités
-#: présentes + voisinage (segment précédent/suivant avec sa traduction) — sans
-#: elle, ni les écarts de terminologie ni les ruptures de registre local ne sont
-#: visibles. Barème ancré pour des notes comparables entre appels. Indicateur
-#: exploratoire : le critère de décision pré-enregistré reste la barre majeure
-#: (D-J8).
+#: Continuous 0-10 judge scoring - **blind** review: no label or machine
+#: confidence, no config mention. The **literary material** is provided as to the
+#: production judge (D-J): bible decisions of the present entities + neighborhood
+#: (previous/next segment with its translation) - without it, neither terminology
+#: gaps nor local register breaks are visible. Anchored scale for scores
+#: comparable across calls. Exploratory indicator: the preregistered decision
+#: criterion remains the major bar (D-J8).
 SCORE_SYSTEM_PROMPT = """Tu es un expert en traduction littéraire, en évaluation \
 AVEUGLE. On te donne un segment SOURCE et sa TRADUCTION, pour la paire de langues \
 indiquée, et éventuellement un contexte de référence (décisions de bible, extraits \
@@ -329,7 +326,7 @@ Réponds UNIQUEMENT avec le JSON du schéma demandé, sans commentaire.
 
 
 class JudgeScore(BaseModel):
-    """Sortie structurée de la notation continue (0-10) par segment."""
+    """Structured output of the continuous (0-10) scoring per segment."""
 
     score: int = Field(ge=0, le=10)
     justification: str | None = None
@@ -343,18 +340,18 @@ def build_score_messages(
     *,
     context_block: str = "",
 ) -> list[dict[str, str]]:
-    """Messages du juge : la paire de langues, source et traduction — rien d'autre.
+    """Judge messages: the language pair, source and translation - nothing else.
 
-    Même discipline aveugle que la feuille proxy : aucune étiquette, aucune
-    confiance, aucune mention de config ne doit atteindre le juge. `context_block`
-    (optionnel) porte la matière littéraire légitime — décisions de bible et
-    voisinage (`score_context_block`) — jamais des verdicts.
+    Same blind discipline as the proxy sheet: no label, no confidence, no config
+    mention must reach the judge. `context_block` (optional) carries the
+    legitimate literary material - bible decisions and neighborhood
+    (`score_context_block`) - never verdicts.
     """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     system = f"Langue source : {src}. Langue cible : {tgt}.\n\n{SCORE_SYSTEM_PROMPT}"
     prefix = f"{context_block}\n\n" if context_block else ""
-    user = f"{prefix}== SOURCE ==\n{source}\n\n== TRADUCTION ==\n{target}"
+    user = f"{prefix}== SOURCE ==\n{source}\n\n== TRANSLATION ==\n{target}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
@@ -368,13 +365,13 @@ def score_context_block(
     neighbor_prev: tuple[str, str] | None = None,
     neighbor_next: tuple[str, str] | None = None,
 ) -> str:
-    """Contexte littéraire du juge : décisions de bible + voisinage noté à part.
+    """Judge literary context: bible decisions + neighborhood scored apart.
 
-    Le bloc d'entités est **le même** que celui du traducteur (décisions à date,
-    matrice d'appel, risques) — le juge de production le reçoit aussi (B-7) et
-    son axe `terminology` en dépend. Le voisinage (segment précédent/suivant,
-    source **et** traduction du côté évalué) éclaire cohérence et registre ; il
-    est marqué « ne pas noter » dans le prompt de notation.
+    The entity block is **the same** as the translator's (dated decisions,
+    address matrix, risks) - the production judge receives it too (B-7) and its
+    `terminology` axis depends on it. The neighborhood (previous/next segment,
+    source **and** translation of the evaluated side) informs coherence and
+    register; it is marked "do not score" in the scoring prompt.
     """
     from factory.context import assembler
 
@@ -389,7 +386,7 @@ def score_context_block(
     if entities_block:
         parts.append(entities_block)
     if neighbor_prev is not None or neighbor_next is not None:
-        lines = ["== CONTEXTE VOISIN (pour évaluer, ne pas noter) =="]
+        lines = ["== NEIGHBOR CONTEXT (for assessment, do not score) =="]
         if neighbor_prev is not None:
             lines.append(f"[précédent]\n{neighbor_prev[0]}\n{neighbor_prev[1]}")
         if neighbor_next is not None:
@@ -408,14 +405,13 @@ async def score_texts(
     concurrency: int = 4,
     contexts: dict[str, str] | None = None,
 ) -> dict[str, float]:
-    """Note 0-10 (rôle `judge`, aveugle) par `(segment_id, source, texte)` — idempotent.
+    """Score 0-10 (`judge` role, blind) per `(segment_id, source, text)` - idempotent.
 
-    La clé porte l'ID de segment, l'**empreinte du texte noté**, celle du
-    `context_block` (bible + voisinage), le spec du juge et celle du prompt
-    (invariant 6) : re-noter un même texte dans le même contexte est gratuit,
-    deux textes ou deux contextes différents ne partagent jamais leur note. Le
-    routage est par rôle (D-M17) : le modèle est celui du rôle `judge` du
-    gateway, jamais un swap.
+    The key carries the segment ID, the **fingerprint of the scored text**, that
+    of the `context_block` (bible + neighborhood), the judge spec and that of the
+    prompt (invariant 6): re-scoring the same text in the same context is free,
+    two different texts or contexts never share their score. Routing is by role
+    (D-M17): the model is that of the gateway `judge` role, never a swap.
     """
     if not items:
         return {}
@@ -487,20 +483,20 @@ async def run_translator_ab(
     label: str | None = None,
     with_judge_score: bool = False,
 ) -> AbReport:
-    """Traduit les segments du jeu avec le candidat (route réelle) et les fait
-    étiqueter par le proxy ; compare par segment à l'étiquette publiée.
+    """Translate the game segments with the candidate (real route) and have them
+    labelled by the proxy; compare per segment with the published label.
 
-    Le candidat est le rôle `translator` du **gateway** (D-M17 : le routage est
-    par rôle, jamais de bascule silencieuse) — le config passé par le CLI porte
-    déjà le candidat ; `translator_model` ne sert qu'au rapport et à la garde.
+    The candidate is the **gateway** `translator` role (D-M17: routing is by
+    role, never a silent switch) - the config passed by the CLI already carries
+    the candidate; `translator_model` is used only for the report and the guard.
 
-    `prompt_file` (handover §6.1) : variante de campagne hors `prompts/{version}/`
-    (jeton `__TRANSLATE_CONSTRAINTS__` obligatoire), journalisée en
-    `lab:<fichier>` — sauf ce prompt, tout est identique à la route de
-    production. `label` identifie la config dans `config`/le rapport ; le coût
-    s'attribue par `run_id` du gateway (`ab-<label>`, §6.3). `with_judge_score`
-    ajoute la notation continue 0-10 du juge (aveugle, appariée publiée/candidat)
-    — indicateur exploratoire sous la barre majeure.
+    `prompt_file` (handover section 6.1): campaign variant outside
+    `prompts/{version}/` (mandatory `__TRANSLATE_CONSTRAINTS__` token), logged as
+    `lab:<file>` - except for this prompt, everything is identical to the
+    production route. `label` identifies the config in `config`/the report; cost
+    is attributed by the gateway `run_id` (`ab-<label>`, section 6.3).
+    `with_judge_score` adds the continuous 0-10 judge scoring (blind, paired
+    published/candidate) - an exploratory indicator under the major bar.
     """
     candidate_cfg = models.get("translator")
     if candidate_cfg.model != translator_model:
@@ -533,14 +529,14 @@ async def run_translator_ab(
         work.target_language,
     )
     analyst_model = models.get("analyst").spec
-    analyst_model_plain = analyst_model  # repli identique : la clé du candidat est neuve
+    analyst_model_plain = analyst_model  # identical fallback: the candidate key is new
     wanted: dict[int, set[str]] = {}
     for row in game_rows:
         seg_id = str(row["segment_id"])
         chapter_index = int(seg_id.split(".c", 1)[1].split(".", 1)[0])
         wanted.setdefault(chapter_index, set()).add(seg_id)
     candidate_texts: dict[str, str] = {}
-    window_texts: dict[str, str] = {}  # traductions de toutes les fenêtres (voisinage)
+    window_texts: dict[str, str] = {}  # translations of all windows (neighborhood)
     for chapter in work.chapters:
         if chapter_indices is not None and chapter.index not in chapter_indices:
             continue
@@ -569,10 +565,10 @@ async def run_translator_ab(
             analyst_model_plain=analyst_model_plain,
             bible_version=bible.version,
         )
-        # L'analyse de scene a journalise sa ligne `llm_calls` (flush). La
-        # committer avant l'appel de traduction libere le verrou d'ecriture
-        # SQLite pendant cet appel HTTP (sinon `database is locked` pour les
-        # autres ecrivains). Le contexte et la scene sont en memoire.
+        # The scene analysis logged its `llm_calls` row (flush). Committing it
+        # before the translation call frees the SQLite write lock during this
+        # HTTP call (otherwise `database is locked` for the other writers).
+        # The context and the scene stay in memory.
         await session.commit()
         texts = await translator_mod.translate_window(
             gateway,
@@ -586,22 +582,21 @@ async def run_translator_ab(
             target_language=work.target_language,
             bible_version=bible.version,
         )
-        # Commit par chapitre : la traduction du chapitre est acquise avant le
-        # chapitre suivant. Une panne laisse les chapitres deja traduits
-        # committes (progression partielle documentee) ; la reprise reutilise
-        # leurs appels via le cache d'idempotence, sans re-generation.
+        # Commit per chapter: the chapter translation is secured before the
+        # next chapter. A failure leaves the already translated chapters
+        # committed (documented partial progress); the resume reuses their
+        # calls through the idempotency cache, without re-generation.
         await session.commit()
         window_texts.update(texts)
         for seg_id in wanted[chapter.index]:
             if seg_id in texts:
                 candidate_texts[seg_id] = texts[seg_id]
-    # Libère le verrou d'écriture de la session externe **avant** la phase
-    # d'étiquetage parallèle (SQLite : un writer non committé bloque les
-    # autres — « database is locked » après le délai d'attente) : les journaux
-    # des appels candidat sont persistés ici, les sessions de l'annotateur
-    # écrivent ensuite chacune la leur.
+    # Release the external session's write lock **before** the parallel
+    # labelling phase (SQLite: an uncommitted writer blocks the others -
+    # "database is locked" after the wait timeout): the candidate call logs are
+    # persisted here, the annotator sessions then each write their own.
     await session.commit()
-    # Feuille du candidat, étiquetée par le proxy comme le jeu (D-P2).
+    # Candidate sheet, labelled by the proxy like the game (D-P2).
     seg_types = {
         seg.id: seg.type.value for chapter in work.chapters for seg in chapter.segments
     }
@@ -703,9 +698,9 @@ async def run_translator_ab(
         contexts_cand = {
             seg_id: _context_for(seg_id, window_texts) for seg_id in candidate_labels
         }
-        # Les deux côtés partagent les IDs de segment : deux lots indépendants,
-        # lancés ensemble, la concurrence déclarée étant répartie entre eux.
-        # 0 = illimité : les deux côtés le restent.
+        # Both sides share the segment IDs: two independent batches, launched
+        # together, with the declared concurrency split between them.
+        # 0 = unlimited: both sides stay unlimited.
         side_concurrency = 0 if concurrency <= 0 else max(1, (concurrency + 1) // 2)
         judge_scores_pub, judge_scores_cand = await asyncio.gather(
             score_texts(

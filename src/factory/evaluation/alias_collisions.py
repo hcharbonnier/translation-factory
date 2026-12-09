@@ -1,22 +1,21 @@
-"""Mesure deterministe des collisions d'alias residuelles (aucun LLM).
+"""Deterministic measurement of residual alias collisions (no LLM).
 
-Definitions utilisees pour le comptage (figees avant la mesure) :
+Definitions used for the counting (frozen before the measurement):
 
-- **collision de table** : une meme forme d'alias *courante* (derniere version
-  par `(entity_id, alias_form)`, comme `factory.db.persist._latest_term_rows`)
-  est portee par deux IDs d'entite distincts ou plus dans la meme oeuvre ;
-- **collision d'etendue** : dans un segment source, l'etendue exacte
-  `[start, end)` est revendiquee par deux IDs d'entite distincts ou plus.
+- **table collision**: a same *current* alias form (latest version per
+  `(entity_id, alias_form)`, like `factory.db.persist._latest_term_rows`) is
+  carried by two or more distinct entity IDs in the same work;
+- **span collision**: in a source segment, the exact span `[start, end)` is
+  claimed by two or more distinct entity IDs.
 
-Une forme ambigue etant la seule maniere dont deux IDs peuvent revendiquer la
-meme etendue exacte, la collision d'etendue est un sous-ensemble observe dans
-le corpus de la collision de table. Les deux compteurs sont rapportes
-separement. Les formes sont appariees avec les regles de runtime
-(`factory.context.alias_index`) : frontieres de mots par profil source ou par
-script de la forme.
+Since an ambiguous form is the only way two IDs can claim the same exact span,
+the span collision is a subset, observed in the corpus, of the table collision.
+The two counters are reported separately. The forms are matched with the
+runtime rules (`factory.context.alias_index`): word boundaries per source
+profile or per script of the form.
 
-Le rapport ne conserve que des comptes, des IDs, des positions et des formes
-d'alias courtes ; aucun texte de segment n'est ecrit.
+The report keeps only counts, IDs, positions and short alias forms; no segment
+text is written.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ from factory.languages import alias_form_word_bounded, alias_match_word_bounded,
 
 @dataclass(frozen=True)
 class TableCollision:
-    """Une forme d'alias courante mappee sur plusieurs IDs d'entite."""
+    """A current alias form mapped to several entity IDs."""
 
     work_id: str
     form: str
@@ -41,7 +40,7 @@ class TableCollision:
 
 @dataclass(frozen=True)
 class SpanCollision:
-    """Une occurrence corpus ou l'etendue exacte est revendiquee par plusieurs IDs."""
+    """A corpus occurrence where the exact span is claimed by several IDs."""
 
     work_id: str
     segment_id: str
@@ -54,7 +53,7 @@ class SpanCollision:
 
 @dataclass(frozen=True)
 class WorkCollisionReport:
-    """Resultat de mesure pour une oeuvre."""
+    """Measurement result for one work."""
 
     work_id: str
     source_language: str
@@ -83,12 +82,12 @@ class WorkCollisionReport:
 def current_alias_rows(
     rows: Iterable[tuple[str, str, int, str, int]],
 ) -> list[tuple[str, str]]:
-    """Derniere version par `(entity_id, alias_form)` -> `(alias_form, entity_id)`.
+    """Latest version per `(entity_id, alias_form)` -> `(alias_form, entity_id)`.
 
-    `rows` porte `(entity_id, alias_form, version, auteur, id)`. L'ordre de
-    version suit `factory.db.persist._latest_term_rows` : version, puis auteur
-    `human`, puis id de ligne. Le resultat est trie par forme puis ID, ce qui
-    rend la mesure reproductible.
+    `rows` carries `(entity_id, alias_form, version, author, id)`. The version
+    order follows `factory.db.persist._latest_term_rows`: version, then `human`
+    author, then row id. The result is sorted by form then ID, which makes the
+    measurement reproducible.
     """
 
     latest: dict[tuple[str, str], tuple[tuple[int, bool, int], str]] = {}
@@ -107,7 +106,7 @@ def current_alias_rows(
 def find_table_collisions(
     work_id: str, pairs: Iterable[tuple[str, str]]
 ) -> list[TableCollision]:
-    """Formes courantes portees par au moins deux IDs d'entite distincts."""
+    """Current forms carried by at least two distinct entity IDs."""
 
     by_form: dict[str, set[str]] = {}
     for form, entity_id in pairs:
@@ -120,7 +119,7 @@ def find_table_collisions(
 
 
 def ambiguous_forms(pairs: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...]]:
-    """Forme -> IDs distincts, uniquement pour les formes ambigues."""
+    """Form -> distinct IDs, only for ambiguous forms."""
 
     by_form: dict[str, set[str]] = {}
     for form, entity_id in pairs:
@@ -138,12 +137,12 @@ def scan_span_collisions(
     segments: Iterable[tuple[str, int, str]],
     source_language: str,
 ) -> tuple[list[SpanCollision], dict[str, int]]:
-    """Occurrences corpus ou une forme ambigue revendique une etendue exacte.
+    """Corpus occurrences where an ambiguous form claims an exact span.
 
-    `segments` porte `(segment_id, chapter_index, source_text)`. Seules les
-    formes ambigues alimentent l'automate ; une forme non ambigue ne peut pas
-    produire de collision d'etendue. Retourne les collisions et le nombre
-    d'occurrences acceptees par forme ambigue.
+    `segments` carries `(segment_id, chapter_index, source_text)`. Only
+    ambiguous forms feed the automaton; a non-ambiguous form cannot produce a
+    span collision. Returns the collisions and the number of occurrences
+    accepted per ambiguous form.
     """
 
     forms = ambiguous_forms(pairs)
@@ -189,7 +188,7 @@ def measure_work(
     *,
     canonical_forms_not_in_aliases: int = 0,
 ) -> WorkCollisionReport:
-    """Mesure les collisions de table et d'etendue d'une oeuvre."""
+    """Measure the table and span collisions of a work."""
 
     segment_list = list(segments)
     pairs = current_alias_rows(alias_rows)

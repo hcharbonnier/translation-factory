@@ -1,19 +1,18 @@
-"""Metriques deterministes d'ablation, sans juge et sans appel LLM.
+"""Deterministic ablation metrics, without judge and without LLM call.
 
-Le module lit une base SQLite **en lecture seule** et fige les mesures deja
-persistees : volumes (oeuvres, chapitres, segments), traductions finales,
-ratios de longueur, resultats des controles deterministes, reprises et usage
-LLM (jetons, cout, latence) tel qu'enregistre dans ``llm_calls``.
+The module reads a SQLite database **read-only** and freezes the already
+persisted measurements: volumes (works, chapters, segments), final
+translations, length ratios, deterministic check results, retries and LLM
+usage (tokens, cost, latency) as recorded in ``llm_calls``.
 
-Aucune donnee n'est inventee. Un etat sans base archivee n'est pas mesure : le
-campagne marque la ligne ``NOT AVAILABLE`` avec la preuve consultee. Les runs
-d'une base peuvent avoir ete accumules sur plusieurs etats de code ; le module
-expose donc la provenance (``runs.git_commit``, versions de prompt et de
-bible) et ne pretend jamais qu'une base egale un SHA documente.
+No data is invented. A state without an archived database is not measured: the
+campaign marks the line ``NOT AVAILABLE`` with the evidence consulted. The runs
+of a database may have been accumulated over several code states; the module
+therefore exposes the provenance (``runs.git_commit``, prompt and bible
+versions) and never pretends that a database equals a documented SHA.
 
-Determinisme : toutes les agregations sont triees, les traductions finales
-choisies par ``attempt`` puis ``id`` decroissants, aucun horodatage courant
-n'entre dans le document.
+Determinism: all aggregations are sorted, the final translations chosen by
+``attempt`` then decreasing ``id``, no current timestamp enters the document.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ from factory.qa.deterministic import RATIO_BOUNDS
 SCHEMA = "ablation-deterministic"
 SCHEMA_VERSION = 1
 
-#: Bornes statiques du repli de ratio (meme valeur que ``qa.deterministic``).
+#: Static bounds of the ratio fallback (same value as ``qa.deterministic``).
 _DEFAULT_RATIO = (0.5, 3.0)
 
 
@@ -51,7 +50,7 @@ def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
 
 
 def _double_json(raw: Any) -> Any:
-    """Decode un document JSON eventuellement encode deux fois (``qa_results``)."""
+    """Decode a JSON document possibly encoded twice (``qa_results``)."""
     value = raw
     for _ in range(3):
         if not isinstance(value, str):
@@ -102,11 +101,11 @@ def _summary(values: list[float]) -> dict[str, Any]:
 def _ratio_bounds(
     source_language: str, target_language: str, segment_type: str
 ) -> tuple[float, float] | None:
-    """Bornes de ratio par type pour une paire **calibree**, sinon ``None``.
+    """Ratio bounds per type for a **calibrated** pair, otherwise ``None``.
 
-    Les paires non calibrees utilisent une borne robuste par mediane de fenetre
-    dans le controle QA ; elle n'est pas reproductible segment par segment sans
-    la fenetre. On ne pretend donc pas mesurer leur conformite ici.
+    Non-calibrated pairs use a robust window-median bound in the QA check; it
+    is not reproducible segment by segment without the window. Their compliance
+    is therefore not claimed to be measured here.
     """
     calibrated = RATIO_BOUNDS.get((source_language, target_language))
     if calibrated is None:
@@ -115,7 +114,7 @@ def _ratio_bounds(
 
 
 def _final_translations(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Derniere traduction par segment (``attempt`` puis ``id`` decroissants)."""
+    """Latest translation per segment (``attempt`` then decreasing ``id``)."""
     work_columns = _columns(conn, "works")
     work_source = "w.source_language" if "source_language" in work_columns else "'?'"
     work_target = "w.target_language" if "target_language" in work_columns else "'?'"
@@ -181,11 +180,10 @@ def _final_translations(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def _latest_qa(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Dernier resultat deterministe par traduction (append-only, ``id`` max).
+    """Latest deterministic result per translation (append-only, max ``id``).
 
-    Les bases anterieures a la migration 0021/0022 n'ont pas ``score_version``
-    ni ``threshold_set`` : la colonne absente vaut ``None``, jamais une valeur
-    inventee.
+    Databases prior to migration 0021/0022 have no ``score_version`` nor
+    ``threshold_set``: the absent column is ``None``, never an invented value.
     """
     columns = _columns(conn, "qa_results")
     selected = ["id", "translation_id", "verdict", "checks", "score"]
@@ -427,7 +425,7 @@ def _run_provenance(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 def collect_snapshot(
     db_path: Path, *, label: str, state_sha: str | None = None
 ) -> dict[str, Any]:
-    """Fige les metriques deterministes d'une base SQLite (lecture seule)."""
+    """Freeze the deterministic metrics of a SQLite database (read-only)."""
     path = Path(db_path)
     uri = "file:" + path.resolve().as_posix() + "?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
@@ -589,7 +587,7 @@ def collect_snapshot(
 
 
 def compare_snapshots(reference: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
-    """Comparaison appariee sur les segments presents dans les deux bases."""
+    """Paired comparison on the segments present in both databases."""
     reference_by_id = {row["segment_id"]: row for row in reference["segments"]}
     candidate_by_id = {row["segment_id"]: row for row in candidate["segments"]}
     common = sorted(set(reference_by_id) & set(candidate_by_id))

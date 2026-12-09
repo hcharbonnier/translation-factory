@@ -1,20 +1,20 @@
-"""Corpus parallèle (V-11) : appariement par chapitre de deux EPUB.
+"""Parallel corpus (V-11): chapter pairing of two EPUBs.
 
-Réutilise ``ingestion.parser.parse_epub`` — pas de second parseur. Le
-paratexte de crédits des traductions de fans (« Translator: … », « 翻译：… »)
-est retiré de façon **configurable** (motifs en paramètre, jamais une
-formulation unique codée en dur). L'appariement se fait par **index de
-chapitre** résolu par le parseur — jamais par l'ordre d'arrivée des fichiers ;
-un chapitre sans pendant de l'autre côté est ignoré (le décompte de lignes le
-rend visible). La sortie est un JSONL ``{chapter, source_chars, target_chars,
-source_paragraphs, target_paragraphs}`` — tout ce dont la sonde
-``ratio_calibration`` (V-7) a besoin au niveau chapitre, **sans aligneur**
-(V-12 différé : la décision se prend sur ces données, pas avant).
+Reuses ``ingestion.parser.parse_epub`` - no second parser. The credit paratext
+of fan translations ("Translator: ...", "翻译：...") is removed in a
+**configurable** way (patterns as parameters, never a single hard-coded
+formulation). Pairing is done by **chapter index** resolved by the parser -
+never by file arrival order; a chapter without a counterpart on the other side
+is ignored (the line count makes it visible). The output is a JSONL
+``{chapter, source_chars, target_chars, source_paragraphs, target_paragraphs}``
+- everything the ``ratio_calibration`` probe (V-7) needs at chapter level,
+**without an aligner** (V-12 deferred: the decision is made on this data, not
+before).
 
-Droits (plan validation §3.6) : le corpus ``example/`` est une œuvre protégée —
-mesure **locale**, jamais publiée ni envoyée à un tiers ; le dossier est ignoré
-par git, donc **aucun test n'en dépend** (la CI n'utilise que des extraits
-minimaux synthétiques, versionnés).
+Rights (validation plan section 3.6): the ``example/`` corpus is a protected
+work - **local** measurement, never published or sent to a third party; the
+folder is git-ignored, so **no test depends on it** (CI only uses minimal
+synthetic excerpts, versioned).
 """
 
 from __future__ import annotations
@@ -26,10 +26,10 @@ from typing import Any
 
 from factory.ingestion.parser import parse_epub
 
-#: Paratexte de crédits retiré par défaut : une ligne de générique de
-#: traduction de fans (en-tête de chapitre). Configurable via
-#: ``load_parallel(..., credit_patterns=...)`` — n'importe quel tuple de
-#: motifs compilés, une ligne est retirée si l'un d'eux la matche **entière**.
+#: Credit paratext removed by default: a fan-translation credit line (chapter
+#: header). Configurable via ``load_parallel(..., credit_patterns=...)`` - any
+#: tuple of compiled patterns; a line is removed if one of them matches it
+#: **entirely**.
 DEFAULT_CREDIT_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
@@ -52,10 +52,10 @@ DEFAULT_CREDIT_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
 def strip_paratext(
     text: str, patterns: tuple[re.Pattern[str], ...] = DEFAULT_CREDIT_PATTERNS
 ) -> str:
-    """Retire les lignes de crédits (paratexte) du texte d'un chapitre.
+    """Remove the credit lines (paratext) from a chapter text.
 
-    Le paratexte n'est pas du récit : compté dans les caractères, il ferait
-    dériver le ratio de longueur mesuré par la sonde (H5).
+    Paratext is not narrative: counted in characters, it would skew the length
+    ratio measured by the probe (H5).
     """
     kept = [
         line
@@ -66,7 +66,7 @@ def strip_paratext(
 
 
 def _stats(text: str) -> tuple[int, int]:
-    """(caractères, paragraphes non vides) du texte nettoyé."""
+    """(characters, non-empty paragraphs) of the cleaned text."""
     paragraphs = [line for line in text.split("\n") if line.strip()]
     return sum(len(line) for line in paragraphs), len(paragraphs)
 
@@ -78,13 +78,13 @@ def load_parallel(
     target_language: str | None = None,
     credit_patterns: tuple[re.Pattern[str], ...] = DEFAULT_CREDIT_PATTERNS,
 ) -> list[dict[str, Any]]:
-    """Apparie deux EPUB par index de chapitre et produit les lignes JSONL.
+    """Pair two EPUBs by chapter index and produce the JSONL rows.
 
-    ``target_language`` : langue de l'EPUB cible si sa métadonnée ne la résout
-    pas (un EPUB de traduction de fans la porte rarement) — ``None`` laisse le
-    parseur décider (déclaration vérifiée par le script réel). Chaque ligne
-    porte les langues résolues : la sonde groupe les ratios par famille de
-    scripts et un verdict sur une paire ne s'étend pas aux autres (§8).
+    ``target_language``: language of the target EPUB if its metadata does not
+    resolve it (a fan-translation EPUB rarely carries it) - ``None`` lets the
+    parser decide (declaration verified by the real script). Each row carries the
+    resolved languages: the probe groups the ratios by script family and a
+    verdict on one pair does not extend to the others (section 8).
     """
     source = parse_epub(str(source_path))
     target = parse_epub(str(target_path), language=target_language)
@@ -121,13 +121,13 @@ def parallel_chapter_texts(
     target_language: str | None = None,
     credit_patterns: tuple[re.Pattern[str], ...] = DEFAULT_CREDIT_PATTERNS,
 ) -> list[tuple[int, str, str, str]]:
-    """Textes réels des chapitres appariés — le banc V-13 en a besoin.
+    """Real texts of the paired chapters - the V-13 bench needs them.
 
-    Contrairement à ``load_parallel`` (compteurs pour la sonde ratio), le banc
-    ``copy-of-source`` fait tourner les **contrôles réels** sur les textes :
-    il lui faut le contenu, pas les longueurs. Même appariement par index de
-    chapitre, même retrait de paratexte ; retourne
-    ``(index, texte_source, texte_cible, langue cible résolue)``.
+    Unlike ``load_parallel`` (counters for the ratio probe), the
+    ``copy-of-source`` bench runs the **real checks** on the texts: it needs the
+    content, not the lengths. Same pairing by chapter index, same paratext
+    removal; returns ``(index, source_text, target_text, resolved target
+    language)``.
     """
     source = parse_epub(str(source_path))
     target = parse_epub(str(target_path), language=target_language)
@@ -150,7 +150,7 @@ def parallel_chapter_texts(
 
 
 def write_jsonl(rows: list[dict[str, Any]], path: str | Path) -> int:
-    """Écrit les lignes (une par chapitre apparié) ; retourne le nombre écrit."""
+    """Write the rows (one per paired chapter); return the number written."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w", encoding="utf-8") as fh:

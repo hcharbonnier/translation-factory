@@ -1,66 +1,64 @@
-"""M6 : accord inter-annotateurs et statistiques de scores MQM (sans LLM).
+"""M6: inter-annotator agreement and MQM score statistics (no LLM).
 
-Deux familles d'outils, toutes deux **deterministes** (aucun appel reseau, aucun
-LLM, aucun etat mute) :
+Two families of tools, both **deterministic** (no network call, no LLM, no
+mutated state):
 
-1. **Accord inter-annotateurs** sur des etiquettes discretes (grille MQM
-   `accepted` / `flagged` / `repair`, ou toute autre grille) :
-   - `cohen_kappa` pour exactement deux annotateurs ;
-   - `fleiss_kappa` pour plus de deux annotateurs sur des items **complets** ;
-   - `krippendorff_alpha_nominal` pour un nombre variable d'annotateurs et des
-     donnees manquantes (items notes par au moins deux annotateurs).
-   Chaque estimation porte un intervalle de confiance bootstrap par percentiles
-   (re-echantillonnage des items, graine fixe, replicats manquants comptes).
-   La stratification par `is_witness` (oeuvre temoin peu diffusee) est produite
-   pour l'accord global, chaque strate et chaque paire d'annotateurs.
+1. **Inter-annotator agreement** on discrete labels (MQM grid
+   `accepted` / `flagged` / `repair`, or any other grid):
+   - `cohen_kappa` for exactly two annotators;
+   - `fleiss_kappa` for more than two annotators on **complete** items;
+   - `krippendorff_alpha_nominal` for a variable number of annotators and
+     missing data (items rated by at least two annotators).
+   Each estimate carries a percentile bootstrap confidence interval
+   (resampling of items, fixed seed, missing replicates counted).
+   Stratification by `is_witness` (little-distributed witness work) is produced
+   for the overall agreement, each stratum and each annotator pair.
 
-2. **Statistiques de scores MQM** (comparaison de deux systemes, ou de deux
-   annotateurs, apparies par item) :
-   - intervalle de confiance bootstrap de la moyenne par systeme ;
-   - comparaison appariee de la difference `systeme_b - systeme_a` : IC
-     bootstrap, test du signe exact et test de permutation par retournement de
-     signe (graine fixe) ;
-   - tailles d'effet : `cohens_dz` (difference appariee) et correlation
-     rang-biseriale appariee ;
-   - stratification par `is_witness`.
+2. **MQM score statistics** (comparison of two systems, or two annotators,
+   paired by item):
+   - bootstrap confidence interval of the mean per system;
+   - paired comparison of the difference `system_b - system_a`: bootstrap
+     CI, exact sign test and sign-flip permutation test (fixed seed);
+   - effect sizes: `cohens_dz` (paired difference) and paired rank-biserial
+     correlation;
+   - stratification by `is_witness`.
 
-Formats d'entree (JSONL, UTF-8, une ligne par observation) :
+Input formats (JSONL, UTF-8, one line per observation):
 
-Etiquettes (format long) ::
+Labels (long format) ::
 
     {"item_id": "w1.c0001.p00001", "annotator": "alice",
      "label": "accepted", "is_witness": false}
 
-Scores MQM ::
+MQM scores ::
 
     {"item_id": "w1.c0001.p00001", "system": "translator-b",
      "score": 12.5, "is_witness": false}
 
-`item_id` et `annotator` / `system` sont des identifiants stables (invariant 1) ;
-le texte brut n'est jamais utilise comme cle. `is_witness` est optionnel
-(defaut `false`) et doit etre **coherent par item** : deux lignes du meme item
-ne peuvent pas le contredire. Toute colonne inconnue est refusee (schema
-minimal strict) et un couple `(item_id, annotator)` ou `(item_id, system)`
-duplique est une erreur.
+`item_id` and `annotator` / `system` are stable identifiers (invariant 1);
+raw text is never used as a key. `is_witness` is optional (default `false`) and
+must be **consistent per item**: two lines of the same item cannot contradict
+it. Any unknown column is rejected (strict minimal schema) and a duplicate
+`(item_id, annotator)` or `(item_id, system)` pair is an error.
 
-Branchement au format existant : `ratings_from_sheets` convertit plusieurs
-feuilles d'annotation aveugle (`evaluation/annotation.py`, une feuille remplie
-par annotateur) et `ratings_from_annotations` convertit un jeu `calibrate`
-(`evaluation/calibration.py`) en etiquettes inter-annotateurs.
+Wiring to the existing format: `ratings_from_sheets` converts several blind
+annotation sheets (`evaluation/annotation.py`, one sheet filled per annotator)
+and `ratings_from_annotations` converts a `calibrate` set
+(`evaluation/calibration.py`) into inter-annotator labels.
 
-Conventions statistiques :
+Statistical conventions:
 
-- Les IC sont des percentiles bootstrap bilateraux `alpha / 2` et
-  `1 - alpha / 2` ; la graine est derivee de la graine de base et de la
-  metrique, donc deux executions identiques donnent le meme document.
-- Un kappa / alpha **indefini** (une seule classe observee, `pe == 1` ou
-  `D_e == 0`) vaut `None`, jamais 1 : il est rapporte `n/a`, et les replicats
-  indefinis sont comptes separement.
-- Cohen exige deux annotateurs ; Fleiss exige des items complets avec le meme
-  nombre d'annotateurs ; Krippendorff accepte les donnees manquantes.
-- Pour plus de deux annotateurs, `interannotator_agreement` choisit
-  automatiquement Krippendorff (nominal) et rapporte aussi chaque paire de
-  Cohen a titre exploratoire.
+- The CIs are two-sided bootstrap percentiles `alpha / 2` and
+  `1 - alpha / 2`; the seed is derived from the base seed and the metric, so
+  two identical runs produce the same document.
+- An **undefined** kappa / alpha (a single observed class, `pe == 1` or
+  `D_e == 0`) is `None`, never 1: it is reported as `n/a`, and undefined
+  replicates are counted separately.
+- Cohen requires two annotators; Fleiss requires complete items with the same
+  number of annotators; Krippendorff accepts missing data.
+- For more than two annotators, `interannotator_agreement` automatically
+  chooses Krippendorff (nominal) and also reports each Cohen pair on an
+  exploratory basis.
 """
 
 from __future__ import annotations
@@ -103,16 +101,16 @@ SCORE_FIELDS: frozenset[str] = frozenset(
 
 
 class AgreementError(ValueError):
-    """Entree d'accord illisible, methode incompatible ou item incoherent."""
+    """Unreadable agreement input, incompatible method or inconsistent item."""
 
 
 class ScoreError(ValueError):
-    """Entree de scores MQM illisible ou comparaison impossible."""
+    """Unreadable MQM score input or impossible comparison."""
 
 
 @dataclass(frozen=True)
 class Rating:
-    """Une etiquette d'un annotateur sur un item (identifiants stables)."""
+    """A label from one annotator on one item (stable identifiers)."""
 
     item_id: str
     annotator: str
@@ -135,7 +133,7 @@ class Rating:
 
 @dataclass(frozen=True)
 class ScoreRow:
-    """Un score MQM d'un systeme (ou annotateur) sur un item."""
+    """An MQM score from one system (or annotator) on one item."""
 
     item_id: str
     system: str
@@ -161,7 +159,7 @@ class ScoreRow:
 
 @dataclass(frozen=True)
 class BootstrapInterval:
-    """Intervalle de confiance bootstrap par percentiles."""
+    """Percentile bootstrap confidence interval."""
 
     low: float | None
     high: float | None
@@ -185,7 +183,7 @@ class BootstrapInterval:
 
 @dataclass(frozen=True)
 class AgreementEstimate:
-    """Kappa / alpha d'un jeu d'etiquettes, avec IC bootstrap."""
+    """Kappa / alpha of a label set, with bootstrap CI."""
 
     method: str
     value: float | None
@@ -209,7 +207,7 @@ class AgreementEstimate:
 
 @dataclass(frozen=True)
 class PairwiseAgreement:
-    """Accord de Cohen entre deux annotateurs (items communs uniquement)."""
+    """Cohen agreement between two annotators (common items only)."""
 
     annotator_a: str
     annotator_b: str
@@ -225,7 +223,7 @@ class PairwiseAgreement:
 
 @dataclass(frozen=True)
 class InterAnnotatorReport:
-    """Rapport d'accord inter-annotateurs, global et stratifie."""
+    """Inter-annotator agreement report, overall and stratified."""
 
     method: str
     overall: AgreementEstimate
@@ -253,7 +251,7 @@ class InterAnnotatorReport:
 
 @dataclass(frozen=True)
 class MeanEstimate:
-    """Moyenne d'un systeme sur un ensemble d'items, avec IC bootstrap."""
+    """Mean of a system over a set of items, with bootstrap CI."""
 
     label: str
     n: int
@@ -275,11 +273,11 @@ class MeanEstimate:
 
 @dataclass(frozen=True)
 class PairedScoreComparison:
-    """Comparaison appariee de scores MQM (`system_b - system_a`).
+    """Paired comparison of MQM scores (`system_b - system_a`).
 
-    `missing_a` compte les items ou `system_a` manque (score de B seul) ;
-    `missing_b` compte les items ou `system_b` manque (score de A seul). Les
-    items sans les deux scores ne sont jamais remplaces par zero.
+    `missing_a` counts the items where `system_a` is missing (B score only);
+    `missing_b` counts the items where `system_b` is missing (A score only).
+    Items without both scores are never replaced by zero.
     """
 
     system_a: str
@@ -325,7 +323,7 @@ class PairedScoreComparison:
 
 @dataclass(frozen=True)
 class ScoreStratum:
-    """Un sous-ensemble de scores (global, temoin ou non temoin)."""
+    """A subset of scores (overall, witness or non-witness)."""
 
     label: str
     n_items: int
@@ -345,7 +343,7 @@ class ScoreStratum:
 
 @dataclass(frozen=True)
 class MqmScoreReport:
-    """Rapport de scores MQM : global et strates `is_witness`."""
+    """MQM score report: overall and `is_witness` strata."""
 
     system_a: str
     system_b: str
@@ -457,7 +455,7 @@ def _optional_bool(raw: Mapping[str, Any], key: str, context: str) -> bool:
 
 
 def loads_ratings(text: str, *, source: str = "<texte>") -> list[Rating]:
-    """Charge des etiquettes au format long JSONL (schema strict)."""
+    """Load labels in long JSONL format (strict schema)."""
     ratings: list[Rating] = []
     seen: set[tuple[str, str]] = set()
     for lineno, line in enumerate(text.splitlines(), 1):
@@ -506,7 +504,7 @@ def load_ratings(path: str | Path) -> list[Rating]:
 
 
 def loads_scores(text: str, *, source: str = "<texte>") -> list[ScoreRow]:
-    """Charge des scores MQM au format long JSONL (schema strict)."""
+    """Load MQM scores in long JSONL format (strict schema)."""
     rows: list[ScoreRow] = []
     seen: set[tuple[str, str]] = set()
     for lineno, line in enumerate(text.splitlines(), 1):
@@ -563,11 +561,11 @@ def ratings_from_sheets(
     is_witness: bool = False,
     witness_items: Collection[str] = (),
 ) -> list[Rating]:
-    """Convertit des feuilles aveugles remplies (une par annotateur).
+    """Convert filled blind sheets (one per annotator).
 
-    Chaque cle de `sheets` est le nom de l'annotateur ; les lignes sans
-    decision humaine (`human is None`) sont ignorees. `is_witness` marque tous
-    les items comme temoin ; `witness_items` ne marque que les IDs nommes.
+    Each key of `sheets` is the annotator name; lines without a human decision
+    (`human is None`) are ignored. `is_witness` marks all items as witness;
+    `witness_items` marks only the named IDs.
     """
     witness = set(witness_items)
     ratings: list[Rating] = []
@@ -602,7 +600,7 @@ def ratings_from_annotations(
     is_witness: bool = False,
     witness_items: Collection[str] = (),
 ) -> list[Rating]:
-    """Convertit un jeu `calibrate` (un annotateur) en etiquettes."""
+    """Convert a `calibrate` set (one annotator) into labels."""
     witness = set(witness_items)
     ratings: list[Rating] = []
     for item in annotations:
@@ -649,10 +647,10 @@ def _annotators(by_item: Mapping[str, Mapping[str, str]]) -> tuple[str, ...]:
 
 
 def cohen_kappa(pairs: Sequence[tuple[str, str]]) -> float | None:
-    """Kappa de Cohen sur des paires d'etiquettes (deux annotateurs).
+    """Cohen kappa on label pairs (two annotators).
 
-    `None` si le jeu est vide ou si l'accord attendu vaut 1 (classe unique des
-    deux cotes) : un kappa indefini n'est jamais rapporte comme parfait.
+    `None` if the set is empty or if the expected agreement equals 1 (single
+    class on both sides): an undefined kappa is never reported as perfect.
     """
     n = len(pairs)
     if n == 0:
@@ -671,11 +669,10 @@ def cohen_kappa(pairs: Sequence[tuple[str, str]]) -> float | None:
 
 
 def fleiss_kappa(units: Sequence[Sequence[str]]) -> float | None:
-    """Kappa de Fleiss sur des items complets (meme nombre d'annotateurs).
+    """Fleiss kappa on complete items (same number of annotators).
 
-    Chaque unite porte les etiquettes de tous les annotateurs (une par
-    annotateur, sans manquant). `None` si le jeu est vide ou si l'accord
-    attendu vaut 1.
+    Each unit carries the labels of all annotators (one per annotator, no
+    missing). `None` if the set is empty or if the expected agreement equals 1.
     """
     if not units:
         return None
@@ -707,11 +704,11 @@ def fleiss_kappa(units: Sequence[Sequence[str]]) -> float | None:
 
 
 def krippendorff_alpha_nominal(units: Sequence[Sequence[str]]) -> float | None:
-    """Alpha nominal de Krippendorff (nombre variable d'annotateurs).
+    """Nominal Krippendorff alpha (variable number of annotators).
 
-    Chaque unite porte les etiquettes disponibles pour l'item (au moins deux).
-    Les items a moins de deux etiquettes doivent etre filtres en amont ;
-    `None` si le jeu est vide ou si le desaccord attendu est nul.
+    Each unit carries the labels available for the item (at least two).
+    Items with fewer than two labels must be filtered upstream; `None` if the
+    set is empty or if the expected disagreement is zero.
     """
     if not units:
         return None
@@ -946,13 +943,13 @@ def interannotator_agreement(
     replicates: int = DEFAULT_REPLICATES,
     alpha: float = DEFAULT_ALPHA,
 ) -> InterAnnotatorReport:
-    """Accord inter-annotateurs global, par paire et par strate `is_witness`.
+    """Inter-annotator agreement overall, per pair and per `is_witness` stratum.
 
-    `method` : `auto` (Cohen pour deux annotateurs, Krippendorff sinon),
-    `cohen`, `fleiss` ou `krippendorff`. Les IC sont des bootstrap par
-    percentiles sur les items, graine fixe. Les strates non mesurables (moins
-    de deux annotateurs, ou contrainte de methode) sont listees dans
-    `unmeasured_strata` ; une strate sans aucun item est simplement omise.
+    `method`: `auto` (Cohen for two annotators, Krippendorff otherwise),
+    `cohen`, `fleiss` or `krippendorff`. The CIs are percentile bootstraps on
+    the items, fixed seed. Unmeasurable strata (fewer than two annotators, or a
+    method constraint) are listed in `unmeasured_strata`; a stratum with no
+    item is simply omitted.
     """
     _check_parameters(replicates, alpha)
     if not ratings:
@@ -990,8 +987,8 @@ def interannotator_agreement(
                 alpha=alpha,
             )
         except AgreementError:
-            # Contrainte de methode sur cette strate (ex. Fleiss incomplet) :
-            # la strate est signalee, le rapport global reste exploitable.
+            # Method constraint on this stratum (e.g. incomplete Fleiss):
+            # the stratum is reported, the overall report remains usable.
             unmeasured.append(key)
     pairwise: list[PairwiseAgreement] = []
     for index, first in enumerate(annotators):
@@ -1075,10 +1072,10 @@ def mean_estimate(
     replicates: int = DEFAULT_REPLICATES,
     alpha: float = DEFAULT_ALPHA,
 ) -> MeanEstimate:
-    """Moyenne, mediane, ecart-type et IC bootstrap d'un systeme.
+    """Mean, median, standard deviation and bootstrap CI of a system.
 
-    Toute valeur non finie est refusee : une moyenne ou un IC silencieusement
-    `nan` / `inf` serait pire qu'une erreur explicite.
+    Any non-finite value is rejected: a mean or CI silently `nan` / `inf`
+    would be worse than an explicit error.
     """
     _check_parameters(replicates, alpha)
     for value in values:
@@ -1100,7 +1097,7 @@ def mean_estimate(
 
 
 def _average_ranks(values: Sequence[float]) -> list[float]:
-    """Rangs moyens (ties partages) des valeurs absolues non nulles."""
+    """Average ranks (shared ties) of the non-zero absolute values."""
     indexed = sorted(
         ((abs(value), position) for position, value in enumerate(values) if value != 0.0),
         key=lambda pair: pair[0],
@@ -1136,7 +1133,7 @@ def _rank_biserial(deltas: Sequence[float]) -> float | None:
 
 
 def _sign_test_p_value(positive: int, negative: int) -> float:
-    """Test du signe bilateral exact (approximation normale au-dela de 200)."""
+    """Exact two-sided sign test (normal approximation beyond 200)."""
     n = positive + negative
     if n == 0:
         return 1.0
@@ -1154,7 +1151,7 @@ def _permutation_p_value(
     seed: int,
     permutations: int,
 ) -> float | None:
-    """Test de permutation par retournement de signe (bilateral, graine fixe)."""
+    """Sign-flip permutation test (two-sided, fixed seed)."""
     if not deltas:
         return None
     if permutations < 1:
@@ -1331,12 +1328,12 @@ def mqm_score_report(
     alpha: float = DEFAULT_ALPHA,
     permutations: int = DEFAULT_PERMUTATIONS,
 ) -> MqmScoreReport:
-    """Compare deux systemes de scores MQM, globalement et par `is_witness`.
+    """Compare two MQM score systems, overall and per `is_witness`.
 
-    Les items sont apparies sur `item_id` ; les manquants d'un cote sont
-    comptes, jamais remplaces par zero. `system_a` et `system_b` doivent
-    differer et chacun doit porter au moins un score. Les tests et IC sont
-    deterministes (graine derivee par strate et par metrique).
+    Items are paired on `item_id`; missing values on one side are counted,
+    never replaced by zero. `system_a` and `system_b` must differ and each must
+    carry at least one score. The tests and CIs are deterministic (seed derived
+    per stratum and per metric).
     """
     _check_parameters(replicates, alpha)
     if permutations < 1:
@@ -1409,7 +1406,7 @@ def _format_estimate(estimate: AgreementEstimate, alpha: float) -> str:
 
 
 def format_agreement(report: InterAnnotatorReport) -> str:
-    """Rend le rapport d'accord documentable (texte brut)."""
+    """Render the agreement report in a documentable form (plain text)."""
     alpha = report.overall.ci.alpha
     lines = [
         f"inter-annotator agreement: {report.method}",
@@ -1482,7 +1479,7 @@ def _format_stratum(stratum: ScoreStratum, alpha: float) -> list[str]:
 
 
 def format_scores(report: MqmScoreReport) -> str:
-    """Rend le rapport de scores MQM documentable (texte brut)."""
+    """Render the MQM score report in a documentable form (plain text)."""
     first_system = next(iter(report.overall.systems.values()))
     alpha = first_system.ci.alpha
     lines = [

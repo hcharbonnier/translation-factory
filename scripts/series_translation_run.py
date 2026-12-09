@@ -310,7 +310,9 @@ def _messages_text(messages: Any) -> str:
 def _is_translation_window(text: str) -> bool:
     """Translation windows carry the source-window block; metadata calls do not."""
     normalized = _normalize_for_match(text)
-    return "FEN" in normalized and "SOURCE" in normalized
+    english = "SOURCE" in normalized and "WINDOW" in normalized
+    legacy = "FEN" in normalized and "SOURCE" in normalized
+    return english or legacy
 
 
 def _cap_reason(calls: int, usd: float, max_calls: int, max_usd: float) -> str | None:

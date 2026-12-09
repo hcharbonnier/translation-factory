@@ -52,6 +52,7 @@ PRICE_CACHE_READ = 0.003 / 1_000_000
 DECISION_TYPES = ("dialogue", "action", "poetry", "dense_lore")
 CLASSES = ("accepted", "flagged", "repair")
 PASS_MARKER = "(passe 1/1)"
+PASS_MARKER_EN = "(pass 1/1)"
 
 
 class AblationError(RuntimeError):
@@ -132,7 +133,6 @@ def transform_messages(
     if pass_index >= len(seeds):
         raise AblationError("passe au-dela des amorces distinctes")
     base = str(seeds[0])
-    marker = f"(passe {pass_index + 1}/{passes})"
     out: list[dict[str, str]] = []
     changed = False
     for message in messages:
@@ -141,10 +141,16 @@ def transform_messages(
             content = item["content"]
             if content.count(base) != 1:
                 raise AblationError("amorce de passe absente ou ambigue")
-            if content.count(PASS_MARKER) != 1:
+            if content.count(PASS_MARKER) == 1:
+                current = PASS_MARKER
+                marker = f"(passe {pass_index + 1}/{passes})"
+            elif content.count(PASS_MARKER_EN) == 1:
+                current = PASS_MARKER_EN
+                marker = f"(pass {pass_index + 1}/{passes})"
+            else:
                 raise AblationError("libelle de passe absent ou ambigu")
             content = content.replace(base, str(seeds[pass_index]), 1)
-            content = content.replace(PASS_MARKER, marker, 1)
+            content = content.replace(current, marker, 1)
             item["content"] = content
             changed = True
         out.append(item)

@@ -1,16 +1,16 @@
-"""CLI d'ablation appariee deterministe (sans reseau, sans LLM).
+"""Deterministic paired ablation CLI (no network, no LLM).
 
-Compare deux etats archives JSON sur les memes IDs de segment et ecrit un
-rapport machine-readable (JSON) et un resume court (markdown).
+Compares two archived JSON states on the same segment IDs and writes a
+machine-readable report (JSON) and a short summary (markdown).
 
-Usage :
+Usage:
 
     uv run python scripts/eval/paired_ablation.py \
         --reference archive/j3.json --candidate archive/head.json \
         --output-dir artifacts/paired-ablation --name j3-vs-head
 
-Le format d'entree est decrit dans ``factory/evaluation/paired_ablation.py``.
-Aucun etat n'est modifie ; le script ne lit que les deux fichiers fournis.
+The input format is described in ``factory/evaluation/paired_ablation.py``.
+No state is modified; the script reads only the two provided files.
 """
 
 from __future__ import annotations

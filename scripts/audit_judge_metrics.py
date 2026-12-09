@@ -1,14 +1,14 @@
-"""Audit externe des metriques du panel de juges, sans LLM (lecture seule).
+"""External audit of the judge panel metrics, without LLM (read-only).
 
-Usage :
+Usage:
     python scripts/audit_judge_metrics.py
     python scripts/audit_judge_metrics.py --annotations artifacts/annotations \
         --thresholds artifacts/annotations/zh-fr.thresholds.json \
         --out-dir artifacts/audit --seed 20261203 --replicates 2000
 
-Le script ne modifie ni seuils, ni configuration du juge, ni donnees de
-production. Les sorties (JSON + Markdown) vont sous `artifacts/audit/` et ne
-contiennent que des compteurs, identifiants, SHAs et agregats.
+The script modifies neither thresholds, nor judge configuration, nor production
+data. The outputs (JSON + Markdown) go under `artifacts/audit/` and contain
+only counters, identifiers, SHAs and aggregates.
 """
 
 from __future__ import annotations

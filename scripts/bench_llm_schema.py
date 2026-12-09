@@ -1,23 +1,23 @@
-"""Banc d'essai A/B : effet du schéma JSON (function calling) sur la latence.
+"""A/B bench: effect of the JSON schema (function calling) on latency.
 
-Rapport : `docs/rapport.md` (§7).
+Report: `docs/rapport.md` (section 7).
 
-Trois variantes sur la **même** fenêtre, répétitions entrelacées
-(A, B, C, A, B, C…) pour neutraliser la dérive de charge du GPU :
+Three variants on the **same** window, interleaved repetitions
+(A, B, C, A, B, C...) to neutralize GPU load drift:
 
-  A = schéma strict complet (`strict_json_schema`) — état actuel du projet ;
-  B = schéma simplifié à la main (même information, forme minimale) ;
-  C = aucun schéma (`response_format: json_object`) — le prompt décrit la forme.
+  A = full strict schema (`strict_json_schema`) - current project state;
+  B = hand-simplified schema (same information, minimal shape);
+  C = no schema (`response_format: json_object`) - the prompt describes the shape.
 
-Ce que le banc mesure (et ce qu'il a donné le 21/10/2026, backend llama.cpp) :
-le coût **par token généré** est identique (~19,8 ms/token) dans les trois
-variantes ; le schéma réduit la **longueur de la sortie** de 36 % et la
-**latence totale** de 36 % — il n'est donc pas un facteur de ralentissement,
-mais un facteur de forme, de longueur et de fiabilité.
+What the bench measures (and what it gave on 21/10/2026, llama.cpp backend):
+the **per generated token** cost is identical (~19.8 ms/token) in the three
+variants; the schema reduces the **output length** by 36% and the
+**total latency** by 36% - it is therefore not a slowdown factor, but a shape,
+length and reliability factor.
 
-Usage :
+Usage:
     python scripts/bench_llm_schema.py --model gemma-4-26b-a4b-it --segments 5 --reps 3
-    python scripts/bench_llm_schema.py --text "une phrase à traduire"
+    python scripts/bench_llm_schema.py --text "a sentence to translate"
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ SYSTEM = (
 
 
 def env_value(key: str, default: str = "") -> str:
-    """Valeur d'une variable du `.env` du dépôt (jamais journalisée)."""
+    """Value of a repository `.env` variable (never logged)."""
     env = ROOT / ".env"
     if env.is_file():
         for line in env.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -82,7 +82,7 @@ def env_value(key: str, default: str = "") -> str:
 
 
 def sample_window(db_url: str, segments: int) -> str:
-    """Fenêtre source réelle : les N premiers segments du premier chapitre."""
+    """Real source window: the first N segments of the first chapter."""
     import sqlite3
 
     path = db_url.split("///")[-1]
@@ -112,8 +112,8 @@ def build_body(variant: str, model: str, user: str, tool: dict) -> dict:
         "model": model,
         "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
         "temperature": 0.2,
-        # Mêmes leviers que la production (`thinking_params`) : leviers natifs SDK,
-        # l'inférence locale, `reasoning` pour OpenRouter.
+        # Same levers as production (`thinking_params`): native SDK levers,
+        # local inference, `reasoning` for OpenRouter.
         **thinking_params(RoleConfig(model=model, thinking=False)),
     }
     if variant == "A":
@@ -136,7 +136,7 @@ def call(client: httpx.Client, variant: str, model: str, user: str, tool: dict) 
         resp = client.post(
             f"{base_url()}/chat/completions", json=build_body(variant, model, user, tool), timeout=900
         )
-    except Exception as exc:  # pragma: no cover - réseau
+    except Exception as exc:  # pragma: no cover - network
         return {"variant": variant, "ms": round((time.perf_counter() - t0) * 1000), "error": repr(exc)}
     ms = round((time.perf_counter() - t0) * 1000)
     if resp.status_code >= 400:
@@ -180,8 +180,8 @@ def main() -> int:
         return 2
 
     user = (
-        "== NOYAU DE LA BIBLE (terminologie obligatoire) ==\n- LiYao → LiYao (character)\n\n"
-        f"== FENÊTRE SOURCE (à traduire) ==\n{window}\n\n"
+        "== BIBLE CORE (mandatory terminology) ==\n- LiYao -> LiYao (character)\n\n"
+        f"== SOURCE WINDOW (to translate) ==\n{window}\n\n"
         "Traduis la fenêtre source. Réponds UNIQUEMENT en JSON de la forme :\n"
         '{ "translations": [ { "id": "<segment_id>", "target": "<traduction>" } ] }'
     )
@@ -190,7 +190,7 @@ def main() -> int:
     results: list[dict] = []
     headers = {"Authorization": f"Bearer {env_value('FACTORY_LLM_API_KEY')}"}
     with httpx.Client(headers=headers) as client:
-        call(client, "A", args.model, user, tool)  # préchauffage
+        call(client, "A", args.model, user, tool)  # prewarm
         for _ in range(args.reps):
             for variant in ("A", "B", "C"):
                 row = call(client, variant, args.model, user, tool)

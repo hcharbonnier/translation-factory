@@ -1,9 +1,9 @@
-"""Bilan du pilote (J1) : coûts par rôle, statuts, provenance V-8a — lecture seule.
+"""Pilot report (J1): costs per role, statuses, V-8a provenance - read-only.
 
-Usage :  uv run python scripts/pilot_report.py <work_id>
+Usage:  uv run python scripts/pilot_report.py <work_id>
 
-Lit `FACTORY_DB_URL` (comme l'application) et n'écrit rien. Les jetons sont la
-mesure fiable : un modèle hors carte du SDK ou local est facturé 0 $ (assumé).
+Reads `FACTORY_DB_URL` (like the application) and writes nothing. Tokens are the
+reliable measure: a model outside the SDK map or local is billed 0 $ (assumed).
 """
 
 from __future__ import annotations

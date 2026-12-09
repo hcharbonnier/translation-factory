@@ -1,21 +1,21 @@
-"""Alignement source-cible de la route « chapitre entier » (D-CH1).
+"""Source-target alignment of the "whole chapter" route (D-CH1).
 
-Classe d'outils type `bertalign`/Gale-Church : aligneur **monotone** à
-transitions m-n (1-1, 1-2, 2-1, 2-2, … bornées par `max_merge`). Le coût suit le
-modèle de Gale-Church (1993) : écart au ratio de longueur attendu, calibré sur
-le corpus, plus un prior `-ln(p(type))` par type de transition.
+Tool class in the `bertalign`/Gale-Church style: a **monotone** aligner with m-n
+transitions (1-1, 1-2, 2-1, 2-2, ... bounded by `max_merge`). The cost follows
+the Gale-Church (1993) model: deviation from the expected length ratio,
+calibrated on the corpus, plus a `-ln(p(type))` prior per transition type.
 
-Deux exigences du banc, structurelles ici :
+Two requirements of the bench, structural here:
 
-- **détecter les fusions** : deux paragraphes source traduits en un seul (2-1)
-  et l'inverse (1-2) sont des groupes, pas des erreurs ;
-- **ramener à 1-1** : les segments source d'un groupe sont **fusionnés** (même
-  jointure que la cible) pour former exactement une paire source↔traduction par
-  groupe — la notation et l'étiquetage travaillent sur des paires 1-1.
+- **detect merges**: two source paragraphs translated into one (2-1) and the
+  reverse (1-2) are groups, not errors;
+- **reduce to 1-1**: the source segments of a group are **merged** (same join
+  as the target) to form exactly one source<->translation pair per group -
+  scoring and labelling work on 1-1 pairs.
 
-`bertalign` (embeddings) n'est pas retenu comme dépendance (torch +
-sentence-transformers pour un module de banc) ; l'interface reste celle d'un
-aligneur interchangeable si un jour un score d'embedding devient nécessaire.
+`bertalign` (embeddings) is not kept as a dependency (torch +
+sentence-transformers for a bench module); the interface remains that of an
+interchangeable aligner if an embedding score ever becomes necessary.
 """
 
 from __future__ import annotations
@@ -25,11 +25,11 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-#: Jointure des unités fusionnées : identique côté source et cible.
+#: Join of merged units: identical on the source and target sides.
 MERGE_JOIN = "\n\n"
 
-#: Prior du type d'alignement (Gale-Church 1993) : 1-1 dominant, le reste
-#: décroît exponentiellement avec la taille du groupe.
+#: Alignment-type prior (Gale-Church 1993): 1-1 dominant, the rest decreases
+#: exponentially with the group size.
 _PRIOR_11 = 0.89
 
 
@@ -40,13 +40,13 @@ def _prior(ks: int, kt: int) -> float:
 
 
 def split_paragraphs(text: str) -> list[str]:
-    """Unités cible : paragraphes non vides (séparés par des lignes blanches)."""
+    """Target units: non-empty paragraphs (separated by blank lines)."""
     return [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
 
 
 @dataclass(frozen=True)
 class AlignGroup:
-    """Un groupe aligné : sources fusionnées ↔ cibles fusionnées, paire 1-1."""
+    """An aligned group: merged sources <-> merged targets, a 1-1 pair."""
 
     source_ids: tuple[str, ...]
     source_text: str
@@ -55,7 +55,7 @@ class AlignGroup:
 
     @property
     def kind(self) -> str:
-        """Type de transition observé : `"<k sources>-<l cibles>"` (2-1, 1-2…)."""
+        """Observed transition type: `"<k sources>-<l targets>"` (2-1, 1-2...)."""
         return f"{len(self.source_ids)}-{len(self.target_indices)}"
 
 
@@ -67,11 +67,11 @@ class AlignmentResult:
 
 @dataclass(frozen=True)
 class AlignmentValidation:
-    """Alignement d'un chapitre et son verdict, sans exception sur entree vide.
+    """Alignment of a chapter and its verdict, without raising on empty input.
 
-    ``degraded`` est vrai des qu'un cote n'est pas couvert ou que l'ordre cible
-    recule ; ``reason`` porte alors une explication stable. Le contrat est
-    deterministe et ne depend d'aucun etat externe (ni config, ni cache, ni DB).
+    ``degraded`` is true as soon as one side is not covered or the target order
+    goes backward; ``reason`` then carries a stable explanation. The contract is
+    deterministic and depends on no external state (no config, cache or DB).
     """
 
     groups: tuple[AlignGroup, ...]
@@ -86,17 +86,17 @@ class AlignmentValidation:
 
     @property
     def alignment_rate(self) -> float:
-        """Part des unites source couvertes par un groupe (1.0 si source vide)."""
+        """Share of source units covered by a group (1.0 if source empty)."""
         return self.aligned_source / self.source_units if self.source_units else 1.0
 
     @property
     def target_coverage(self) -> float:
-        """Part des paragraphes cible couverts (1.0 si cible vide)."""
+        """Share of target paragraphs covered (1.0 if target empty)."""
         return self.aligned_target / self.target_units if self.target_units else 1.0
 
 
 def _monotonicity_violations(groups: Sequence[AlignGroup]) -> int:
-    """Groupes dont le premier index cible ne suit pas le precedent."""
+    """Groups whose first target index does not follow the previous one."""
     violations = 0
     previous_last = -1
     for group in groups:
@@ -115,12 +115,12 @@ def validate_alignment(
     *,
     max_merge: int = 2,
 ) -> AlignmentValidation:
-    """Aligne puis valide un chapitre ; ne leve jamais sur une entree vide.
+    """Align then validate a chapter; never raises on empty input.
 
-    Degradation explicite, jamais silencieuse : une cible vide, un pavage
-    infaisable, une couverture partielle ou un ordre cible non monotone rendent
-    ``degraded=True`` avec une raison stable. Le repli ne modifie pas
-    l'aligneur : il expose seulement son resultat ou son echec.
+    Explicit degradation, never silent: an empty target, an infeasible tiling,
+    partial coverage or a non-monotone target order yield ``degraded=True`` with
+    a stable reason. The fallback does not modify the aligner: it only exposes
+    its result or its failure.
     """
     n, m = len(source_units), len(target_paragraphs)
     if n == 0 and m == 0:
@@ -169,16 +169,16 @@ def align_paragraphs(
     *,
     max_merge: int = 2,
 ) -> AlignmentResult:
-    """Aligne `(segment_id, texte)` source sur les paragraphes traduits.
+    """Align the source `(segment_id, text)` with the translated paragraphs.
 
-    Couverture **totale** des deux côtés : chaque segment et chaque paragraphe
-    entrent dans exactement un groupe (pavage exact garanti par la DP) — jamais
-    d'orphelin silencieux.
+    **Total** coverage of both sides: each segment and each paragraph falls into
+    exactly one group (exact tiling guaranteed by the DP) - never a silent
+    orphan.
 
-    `max_merge` borne la taille des transitions de part et d'autre ; il est
-    relevé automatiquement, sans plafond, selon le déséquilibre des effectifs
-    (ex. 2 segments traduits en 9 paragraphes) : aucun ratio ne rend la DP
-    infaisable.
+    `max_merge` bounds the size of transitions on both sides; it is raised
+    automatically, without a cap, according to the headcount imbalance
+    (e.g. 2 segments translated into 9 paragraphs): no ratio makes the DP
+    infeasible.
     """
     n, m = len(source_units), len(target_paragraphs)
     if n == 0:
@@ -189,15 +189,15 @@ def align_paragraphs(
     tgt_len = [max(1, len(text)) for text in target_paragraphs]
     ratio = sum(tgt_len) / sum(src_len)
 
-    # Relevé selon le déséquilibre des effectifs : avec
-    # `span >= ceil(max(n, m) / min(n, m))` un pavage exact existe toujours.
+    # Raised according to the headcount imbalance: with
+    # `span >= ceil(max(n, m) / min(n, m))` an exact tiling always exists.
     span = max(math.ceil(m / n), math.ceil(n / m), max_merge)
 
     def step_cost(i: int, ks: int, j: int, kt: int) -> float:
         expected = max(1.0, ratio * sum(src_len[i : i + ks]))
         delta = sum(tgt_len[j : j + kt]) - expected
-        # Variance proportionnelle à l'espérance (modèle de Gale-Church sur
-        # comptages de caractères, constante 2.25).
+        # Variance proportional to the expectation (Gale-Church model on
+        # character counts, constant 2.25).
         return delta * delta / (2.25 * expected) - math.log(_prior(ks, kt))
 
     inf = float("inf")

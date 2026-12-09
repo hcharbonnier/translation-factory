@@ -1,19 +1,19 @@
-"""Campagne d'ablation deterministe sur les etats documentes (sans juge, sans LLM).
+"""Deterministic ablation campaign on the documented states (no judge, no LLM).
 
-Les etats et SHAs viennent de ``docs/plan.md`` section 7. Le script ne lance
-aucun pipeline, aucun appel LLM et aucun juge : il lit uniquement des bases
-SQLite archivees en lecture seule, fige les metriques deterministes deja
-persistees, et compare les etats **sur les segments communs**.
+The states and SHAs come from ``docs/plan.md`` section 7. The script runs no
+pipeline, no LLM call and no judge: it reads only archived SQLite databases
+read-only, freezes the deterministic metrics already persisted, and compares
+the states **on the common segments**.
 
-Un etat sans base archivee est marque ``NOT AVAILABLE`` avec la preuve
-consultee. Une base dont les manifestes de run ne portent pas le SHA de l'etat
-est marquee ``PARTIAL`` : les mesures sont reelles, l'attribution au SHA n'est
-pas prouvee.
+A state without an archived database is marked ``NOT AVAILABLE`` with the
+evidence consulted. A database whose run manifests do not carry the state SHA
+is marked ``PARTIAL``: the measurements are real, the attribution to the SHA is
+not proven.
 
-Usage :
+Usage:
 
     uv run python scripts/eval_ablation_campaign.py \
-        --archive-dir /chemin/archive --head-db /chemin/pilot.db \
+        --archive-dir /path/archive --head-db /path/pilot.db \
         --output-dir artifacts/ablations --date 2026-12-02
 """
 
@@ -31,7 +31,7 @@ from factory.evaluation.ablation import collect_snapshot, compare_snapshots
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-#: Etats documentes (docs/plan.md section 7 "Etats compares").
+#: Documented states (docs/plan.md section 7 "Compared states").
 DOCUMENTED_STATES: tuple[dict[str, str], ...] = (
     {
         "state": "0",

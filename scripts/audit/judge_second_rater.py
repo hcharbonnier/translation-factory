@@ -1,20 +1,20 @@
-"""Audit externe a l'aveugle du juge : second rater Kimi K3.1 Pro (offline).
+"""External blind audit of the judge: second rater Kimi K3.1 Pro (offline).
 
-Le script lit une copie SQLite en lecture seule, construit des lots aveugles a
-partir du prompt MQM v5 de production, appelle le modele externe par le chemin
-LiteLLM du projet et journalise les appels cote audit. Aucune ecriture dans la
-base de production ni dans `llm_calls` de production ; les sorties brutes
-restent sous `artifacts/audit/` (gitignore).
+The script reads a read-only SQLite copy, builds blind batches from the
+production MQM v5 prompt, calls the external model through the project's
+LiteLLM path and logs the calls on the audit side. No write to the production
+database nor to the production `llm_calls`; the raw outputs
+stay under `artifacts/audit/` (gitignore).
 
-Commandes :
-- `prepare` : echantillon stratifie deterministe, contextes, charges utiles,
-  protocole pre-enregistre et projection de cout.
-- `run` : appels externes, plafond de budget strict, journal des couts/latences.
-- `score` : comparaisons juge/Kimi/proxy, IC bootstrap et desaccords.
-- `all` : prepare + run + score.
+Commands:
+- `prepare`: deterministic stratified sample, contexts, payloads,
+  pre-registered protocol and cost projection.
+- `run`: external calls, strict budget cap, cost/latency log.
+- `score`: judge/Kimi/proxy comparisons, bootstrap CI and disagreements.
+- `all`: prepare + run + score.
 
-Aucun import du paquet `factory` au chargement : les tests des fonctions pures
-tournent sans LiteLLM ni reseau.
+No import of the `factory` package at load time: the pure-function tests
+run without LiteLLM or network.
 """
 
 from __future__ import annotations
@@ -69,12 +69,12 @@ SEGMENT_ID_RE = re.compile(r"\b[A-Za-z0-9_-]+\.c\d{4}\.p\d{5}\b")
 
 
 class AuditError(RuntimeError):
-    """Erreur d'audit : jeu illisible, budget depasse, reponse inexploitable."""
+    """Audit error: unreadable set, budget exceeded, unusable response."""
 
 
 @dataclass
 class Pop:
-    """Un segment du jeu de reference de 100, avec verdicts juge et proxy."""
+    """A segment of the 100-case reference set, with judge and proxy verdicts."""
 
     segment_id: str
     work_id: str
@@ -97,7 +97,7 @@ class Pop:
 
 @dataclass(frozen=True)
 class CallResult:
-    """Resultat d'un appel externe, cote audit."""
+    """Result of an external call, on the audit side."""
 
     audit_id: str
     status: str
@@ -169,7 +169,7 @@ def _severity_weight(severity: str) -> int:
 def major_verdict(
     issues: Sequence[Mapping[str, Any]], checks: Sequence[Mapping[str, Any]] = ()
 ) -> str:
-    """Barre majeure : un controle bloquant ou une issue critical/major = repair."""
+    """Major bar: a blocking check or a critical/major issue = repair."""
     if any(not c.get("passed") and c.get("severity") == "blocking" for c in checks):
         return "repair"
     if any(_severity_weight(str(i.get("severity"))) >= 2 for i in issues):
@@ -185,7 +185,7 @@ def e6_verdict(
     threshold: float = CONFIDENCE_THRESHOLD,
     minor_limit: int = MINOR_ISSUE_THRESHOLD,
 ) -> str:
-    """Regle E.6 de production : repair > flagged > accepted."""
+    """Production rule E.6: repair > flagged > accepted."""
     if any(not c.get("passed") and c.get("severity") == "blocking" for c in checks):
         return "repair"
     if any(_severity_weight(str(i.get("severity"))) >= 2 for i in issues):
@@ -205,7 +205,7 @@ def classify_decision_type(
     dense_lore_threshold: int,
     risk_notes: Sequence[str] = (),
 ) -> str:
-    """Quatre strates : dialogue, action, poesie, lore dense (system exclu)."""
+    """Four strata: dialogue, action, poetry, dense lore (system excluded)."""
     if segment_type == "dialogue":
         return "dialogue"
     if segment_type == "poem":
@@ -218,7 +218,7 @@ def classify_decision_type(
 
 
 def _allocate(total: int, weights: Mapping[str, int]) -> dict[str, int]:
-    """Repartition entiere deterministe (plus forts restes, ties par cle)."""
+    """Deterministic integer allocation (largest remainders, ties by key)."""
     if total <= 0 or not weights:
         return {key: 0 for key in weights}
     keys = sorted(weights)
@@ -235,12 +235,12 @@ def _allocate(total: int, weights: Mapping[str, int]) -> dict[str, int]:
 
 
 def select_sample(items: Sequence[Pop], n: int, seed: int = SEED) -> list[Pop]:
-    """Echantillon stratifie deterministe : tous les positifs proxy, puis negatifs.
+    """Deterministic stratified sample: all proxy positives, then negatives.
 
-    Strates : type de decision x decision du juge. Tous les positifs proxy
-    (`human_major == "repair"`) sont inclus ; le reste est reparti au prorata
-    des negatifs, avec au moins un segment par type et par decision du juge
-    quand la place le permet. Tirage par rang `sha256(seed:segment_id)`.
+    Strata: decision type x judge decision. All proxy positives
+    (`human_major == "repair"`) are included; the rest is allocated pro rata
+    among the negatives, with at least one segment per type and per judge
+    decision when room allows. Drawn by rank `sha256(seed:segment_id)`.
     """
     eligible = [item for item in items if item.decision_type in DECISION_TYPES]
     target = min(n, len(eligible))
@@ -310,7 +310,7 @@ def _stratified_negatives(negatives: Sequence[Pop], k: int, seed: int) -> list[P
 
 
 def make_opaque_ids(ids: Sequence[str], seed: int = SEED) -> dict[str, str]:
-    """Mapping deterministe ID production -> ID audit opaque (ordre melange)."""
+    """Deterministic mapping production ID -> opaque audit ID (shuffled order)."""
     unique = sorted(set(ids))
     random.Random(seed).shuffle(unique)
     return {segment_id: f"S{index:04d}" for index, segment_id in enumerate(unique, 1)}
@@ -322,7 +322,7 @@ def blind_messages(
     id_map: Mapping[str, str],
     titles: Sequence[str] = (),
 ) -> list[dict[str, str]]:
-    """Retire IDs production, titres et identites des messages du rater."""
+    """Remove production IDs, titles and identities from the rater messages."""
     replacements = {segment_id: opaque for segment_id, opaque in id_map.items()}
     for index, title in enumerate(titles, 1):
         if title and len(title) >= 4:
@@ -344,7 +344,7 @@ def blind_messages(
 def confusion_matrix(
     pairs: Sequence[tuple[str, str]], classes: Sequence[str] = CLASSES
 ) -> dict[str, dict[str, int]]:
-    """Matrice gold x pred (lignes = reference, colonnes = prediction)."""
+    """Gold x pred matrix (rows = reference, columns = prediction)."""
     matrix = {gold: {pred: 0 for pred in classes} for gold in classes}
     for gold, pred in pairs:
         if gold in matrix and pred in matrix[gold]:
@@ -353,7 +353,7 @@ def confusion_matrix(
 
 
 def cohen_kappa(pairs: Sequence[tuple[str, str]], classes: Sequence[str] = CLASSES) -> float | None:
-    """Kappa de Cohen ; `None` si indefini (une seule classe des deux cotes)."""
+    """Cohen kappa; `None` if undefined (a single class on both sides)."""
     n = len(pairs)
     if n == 0:
         return None
@@ -369,7 +369,7 @@ def cohen_kappa(pairs: Sequence[tuple[str, str]], classes: Sequence[str] = CLASS
 
 
 def binary_metrics(pairs: Sequence[tuple[str, str]], positive: str = "repair") -> dict[str, Any]:
-    """Sensibilite/specificite/PPV/NPV/prevalence sur une barre binaire."""
+    """Sensitivity/specificity/PPV/NPV/prevalence on a binary bar."""
     tp = sum(1 for gold, pred in pairs if gold == positive and pred == positive)
     fn = sum(1 for gold, pred in pairs if gold == positive and pred != positive)
     fp = sum(1 for gold, pred in pairs if gold != positive and pred == positive)
@@ -414,7 +414,7 @@ def localization_scores(
     *,
     exact: bool,
 ) -> dict[str, float | int | None]:
-    """Precision/rappel/F1 de localisation (exact = segment+categorie+severite)."""
+    """Localization precision/recall/F1 (exact = segment+category+severity)."""
     gold_keys = {key for issue in gold if (key := _issue_key(issue, exact=exact)) is not None}
     pred_keys = {key for issue in pred if (key := _issue_key(issue, exact=exact)) is not None}
     intersection = gold_keys & pred_keys
@@ -478,7 +478,7 @@ def bootstrap_ci(
     resamples: int = 1000,
     stratify_by: str = "split",
 ) -> dict[str, Any]:
-    """IC percentile bootstrap stratifie (seedee)."""
+    """Stratified (seeded) percentile bootstrap CI."""
     if not records:
         return {"low": None, "high": None, "n_valid": 0, "resamples": resamples}
     rng = random.Random(seed)
@@ -505,7 +505,7 @@ def bootstrap_ci(
 
 
 def parse_json_object(text: str) -> dict[str, Any]:
-    """Extrait le premier objet JSON equilibre (tolerant au raisonnement autour)."""
+    """Extract the first balanced JSON object (tolerant to reasoning around it)."""
     stripped = text.strip()
     candidates = [stripped]
     fenced = re.search(r"```(?:json)?\s*(.*?)```", stripped, flags=re.DOTALL)
@@ -554,7 +554,7 @@ def estimate_cost(input_tokens: int, output_tokens: int) -> float:
 
 
 def load_population(annotations_dir: str | Path) -> list[Pop]:
-    """Charge les 100 segments de reference (feuilles + labels majeurs)."""
+    """Load the 100 reference segments (sheets + major labels)."""
     root = Path(annotations_dir)
     population: list[Pop] = []
     for work_id in ("wpilot", "wwitness"):
@@ -605,7 +605,7 @@ def _load_threshold(population: Sequence[Pop]) -> int:
 
 
 def enrich_population(population: Sequence[Pop], db_path: str | Path) -> None:
-    """Complete densite, notes de risque, hash de contexte et type de decision."""
+    """Fill density, risk notes, context hash and decision type."""
     path = Path(db_path)
     connection = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
     try:
@@ -640,7 +640,7 @@ def enrich_population(population: Sequence[Pop], db_path: str | Path) -> None:
 
 
 def build_windows(population: Sequence[Pop]) -> list[dict[str, Any]]:
-    """Verdict de fenetre de production (saturation), sans texte brut."""
+    """Production window verdict (saturation), without raw text."""
     by_window: dict[tuple[str, str], list[Pop]] = defaultdict(list)
     for item in population:
         if item.context_hash:
@@ -685,7 +685,7 @@ async def build_payloads(
     prompts_dir: str,
     seed: int,
 ) -> list[dict[str, Any]]:
-    """Assemble les contextes de production et rend les lots aveugles."""
+    """Assemble the production contexts and produce the blind batches."""
     from sqlalchemy import select
 
     from factory.audit.invalidation import rebuild_window_context
@@ -896,7 +896,7 @@ def write_protocol(path: str | Path, *, n_max: int, n_sample: int, projected: fl
 
 
 async def prepare(args: argparse.Namespace) -> dict[str, Any]:
-    """Echantillon, charges utiles, protocole et projection."""
+    """Sample, payloads, protocol and projection."""
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     population = load_population(args.annotations)
@@ -1047,7 +1047,7 @@ def _load_env(path: str | None) -> dict[str, str]:
 
 
 def _backend_credentials(db_path: str, env: Mapping[str, str]) -> tuple[str, str]:
-    """Lit le backend et dechiffre sa cle en memoire (jamais journalisee)."""
+    """Read the backend and decrypt its key in memory (never logged)."""
     from factory.llm.secrets import decrypt
 
     connection = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True)
@@ -1084,7 +1084,7 @@ def _usage_int(usage: Any, name: str) -> int:
 
 
 def _call_log_row(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Vue journal d'appel : jamais le contenu brut ni le mapping d'identites."""
+    """Call log view: never the raw content nor the identity mapping."""
     keys = (
         "audit_id",
         "role",
@@ -1198,7 +1198,7 @@ async def _call_model(payload: Mapping[str, Any], api_key: str, base_url: str) -
                 latency_ms=latency_ms,
                 attempts=attempt,
             )
-        except Exception as exc:  # transport ou schema : retry court, jamais de swap
+        except Exception as exc:  # transport or schema: short retry, never a swap
             last_error = f"{type(exc).__name__}: {str(exc)[:240]}"
     return CallResult(
         audit_id=str(payload["audit_id"]),
@@ -1217,7 +1217,7 @@ async def _call_model(payload: Mapping[str, Any], api_key: str, base_url: str) -
 
 
 async def run(args: argparse.Namespace) -> dict[str, Any]:
-    """Execute les appels externes avec plafond de budget strict et reprise."""
+    """Run the external calls with a strict budget cap and resume."""
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     payloads = read_jsonl(args.payloads)
@@ -1297,7 +1297,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
 def _collect_raw(
     raw_rows: Sequence[Mapping[str, Any]]
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """Mappe les issues Kimi (IDs opaques) vers les IDs production, par segment."""
+    """Map the Kimi issues (opaque IDs) to the production IDs, per segment."""
     by_segment: dict[str, dict[str, Any]] = {}
     window_wide_total = 0
     for raw in raw_rows:
@@ -1636,7 +1636,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
 
 
 def score(args: argparse.Namespace) -> dict[str, Any]:
-    """Calcule les comparaisons, IC, saturation, ECE et les desaccords."""
+    """Compute the comparisons, CI, saturation, ECE and the disagreements."""
     out_dir = Path(args.out)
     sample_rows = read_jsonl(args.sample)
     raw_rows = read_jsonl(args.raw)

@@ -1,33 +1,32 @@
-"""V-16 — constitution du jeu annoté (J1, plan Annexe E.6) : feuille aveugle + fusion.
+"""V-16 - construction of the annotated game (J1, plan Appendix E.6): blind sheet + merge.
 
-Deux temps, **jamais mélangeés** (relecture en aveugle, plan §2.1) :
+Two stages, **never mixed** (blind review, plan section 2.1):
 
-1. `export_sheet` — feuille d'annotation **aveugle** : échantillon stratifié par
-   type de segment (`dialogue` / `narration` / `poem` / `system`), découpage
-   **dev/test fixé à l'export** (`sha256(chapter_id) mod 2`, avant de regarder
-   aucune sortie du juge), source + traduction publiée et **rien d'autre** :
-   aucune issue du juge, aucun contrôle, aucun verdict machine — l'annotateur ne
-   peut pas être biaisé. Échantillonnage déterministe (rang par
-   `sha256(segment_id)`), reproductible d'un export à l'autre.
-2. `merge_annotations` — fusion des décisions humaines (feuille remplie) avec la
-   sortie machine **réellement persistée** (issues/confiance du juge, contrôles
-   déterministes de la ligne publiée) au format exact de
-   `calibration.load_annotations`, en deux fichiers `dev` / `test` — la
-   séparation est celle de l'export, jamais re-décidée à la fusion.
+1. `export_sheet` - **blind** annotation sheet: sample stratified by segment type
+   (`dialogue` / `narration` / `poem` / `system`), **dev/test split fixed at
+   export** (`sha256(chapter_id) mod 2`, before looking at any judge output),
+   source + published translation and **nothing else**: no judge issue, no check,
+   no machine verdict - the annotator cannot be biased. Deterministic sampling
+   (rank by `sha256(segment_id)`), reproducible from one export to the next.
+2. `merge_annotations` - merge of the human decisions (filled sheet) with the
+   **actually persisted** machine output (judge issues/confidence, deterministic
+   checks of the published row) in the exact format of
+   `calibration.load_annotations`, in two files `dev` / `test` - the separation
+   is that of the export, never re-decided at merge.
 
-Schéma de la feuille (JSONL, une ligne par segment) :
+Sheet schema (JSONL, one line per segment):
 
     {"segment_id": "w1.c0001.p00001", "split": "dev", "segment_type": "dialogue",
      "source": "...", "target": "...", "human": null, "notes": null}
 
-`human` (à remplir par l'annotateur) = `accepted` / `flagged` / `repair` — la
-décision humaine par segment, même grille que le juge (MQM). `notes` est libre
-(aide de travail) : il n'a pas de place dans le schéma de `calibrate` et n'est
-**pas** fusionné. Toute colonne inconnue est **refusée** à la fusion : jamais de
-verdict machine glissé dans une feuille censée être aveugle.
+`human` (to be filled by the annotator) = `accepted` / `flagged` / `repair` - the
+human decision per segment, same grid as the judge (MQM). `notes` is free
+(working aid): it has no place in the `calibrate` schema and is **not** merged.
+Any unknown column is **refused** at merge: never a machine verdict slipped into
+a sheet supposed to be blind.
 
-Seules les lignes **publiées** (`accepted` / `flagged`, `persist.FINAL_STATUSES`)
-sont annotables ; un segment sans ligne publiée n'entre jamais dans la feuille.
+Only **published** rows (`accepted` / `flagged`, `persist.FINAL_STATUSES`) are
+annotatable; a segment without a published row never enters the sheet.
 """
 
 from __future__ import annotations
@@ -45,43 +44,43 @@ from factory.db import persist
 from factory.db.orm import Chapter, Segment, Translation
 from factory.db.qa_payload import decode_qa_payload
 
-#: Types annotables : les strates de l'échantillonnage (AGENTS.md : dialogues,
-#: narration (action/lore), poésie, messages système) — `author_note` exclue.
+#: Annotatable types: the sampling strata (AGENTS.md: dialogues, narration
+#: (action/lore), poetry, system messages) - `author_note` excluded.
 ANNOTATABLE_TYPES: tuple[str, ...] = ("dialogue", "narration", "poem", "system")
 
-#: Colonnes autorisées dans la feuille : toute autre clé est refusée (garde
-#: d'aveuglement — jamais un signal machine dans la feuille).
+#: Allowed columns in the sheet: any other key is refused (blinding guard -
+#: never a machine signal in the sheet).
 SHEET_FIELDS: frozenset[str] = frozenset(
     {"segment_id", "split", "segment_type", "source", "target", "human", "notes"}
 )
 
-#: Décisions humaines acceptées (grille commune humain/machine, plan §7).
+#: Accepted human decisions (common human/machine grid, plan section 7).
 HUMAN_DECISIONS: frozenset[str] = frozenset({"accepted", "flagged", "repair"})
 
 
 class AnnotationError(ValueError):
-    """Feuille illisible, décision humaine invalide ou ligne non annotable."""
+    """Unreadable sheet, invalid human decision or non-annotatable row."""
 
 
 def split_for(chapter_id: str) -> Literal["dev", "test"]:
-    """Découpage dev/test **par chapitre**, fixé avant toute annotation.
+    """Dev/test split **per chapter**, fixed before any annotation.
 
-    `sha256(chapter_id) mod 2` : déterministe, indépendant de toute sortie du
-    juge, et uniforme sur les chapitres. Les segments d'un même chapitre vont
-    au même pli (jamais de fuite intra-chapitre entre dev et test).
+    `sha256(chapter_id) mod 2`: deterministic, independent of any judge output,
+    and uniform over chapters. The segments of a chapter go to the same fold
+    (never an intra-chapter leak between dev and test).
     """
     digest = hashlib.sha256(chapter_id.encode("utf-8")).hexdigest()
     return "dev" if int(digest, 16) % 2 == 0 else "test"
 
 
 def _rank(segment_id: str) -> str:
-    """Ordre d'échantillonnage déterministe (jamais de RNG : reproductible)."""
+    """Deterministic sampling order (never an RNG: reproducible)."""
     return hashlib.sha256(segment_id.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
 class SheetRow:
-    """Ligne de la feuille d'annotation (aveugle : aucun signal machine)."""
+    """Row of the annotation sheet (blind: no machine signal)."""
 
     segment_id: str
     split: Literal["dev", "test"]
@@ -104,7 +103,7 @@ class SheetRow:
 
 
 def write_sheet(rows: list[SheetRow], path: str | Path) -> Path:
-    """Écrit la feuille en JSONL (UTF-8, une ligne par segment, LF)."""
+    """Write the sheet as JSONL (UTF-8, one line per segment, LF)."""
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     text = "".join(json.dumps(r.to_dict(), ensure_ascii=False) + "\n" for r in rows)
@@ -113,7 +112,7 @@ def write_sheet(rows: list[SheetRow], path: str | Path) -> Path:
 
 
 def loads_sheet(text: str, *, source: str = "<texte>") -> list[SheetRow]:
-    """Parse une feuille JSONL — **stricte** : toute colonne inconnue est refusée."""
+    """Parse a JSONL sheet - **strict**: any unknown column is refused."""
     rows: list[SheetRow] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         line = line.strip()
@@ -167,12 +166,12 @@ def load_sheet(path: str | Path) -> list[SheetRow]:
 async def export_sheet(
     session: AsyncSession, work_id: str, sample_size: int = 60
 ) -> list[SheetRow]:
-    """Feuille aveugle : échantillon stratifié déterministe depuis les lignes publiées.
+    """Blind sheet: deterministic stratified sample from the published rows.
 
-    Strates = types annotables présents ; tirage **tour par tour** dans chaque
-    strate (ordre des types fixé, rang par `sha256(segment_id)`) jusqu'à
-    `sample_size` — chaque strate reste représentée. Le découpage dev/test est
-    fixé ici (`split_for`), jamais re-décidé plus tard.
+    Strata = annotatable types present; draw **round by round** in each stratum
+    (fixed type order, rank by `sha256(segment_id)`) until `sample_size` - each
+    stratum stays represented. The dev/test split is fixed here (`split_for`),
+    never re-decided later.
     """
     if sample_size < 1:
         raise AnnotationError(f"sample_size doit être >= 1 (reçu {sample_size})")
@@ -190,7 +189,7 @@ async def export_sheet(
         )
         .all()
     )
-    # Une seule ligne publiée par segment (invariant 9) ; au doute, la dernière l'emporte.
+    # A single published row per segment (invariant 9); when in doubt, the last wins.
     published: dict[str, tuple[Segment, Translation, Chapter]] = {
         seg.id: (seg, tr, ch) for seg, tr, ch in rows
     }
@@ -231,24 +230,23 @@ async def export_sheet(
 async def merge_annotations(
     session: AsyncSession, work_id: str, rows: list[SheetRow]
 ) -> dict[str, list[dict[str, Any]]]:
-    """Fusionne la feuille remplie avec la sortie machine persistée → format `calibrate`.
+    """Merge the filled sheet with the persisted machine output -> `calibrate` format.
 
-    Retourne les lignes JSONL par pli (`dev` / `test`) :
-    `{"segment_id", "human", "issues", "confidence", "notes", "checks"}` — le
-    schéma exact de `calibration.load_annotations`. La QA est résolue par
-    `persist.qa_rows_for_translation` (BF-10 : une paire par fenêtre, ancrée sur
-    la première ligne publiée, résolue par `context_hash`), puis restreinte au
-    **segment** (B-3) : ses propres issues du juge, les contrôles qui le
-    concernent (suspects nommés ou fenêtre entière), la confiance et les notes
-    de l'enveloppe partagée, et — V-8 — ses votes par passe (`issue_keys`
-    restreints au segment, `None` pour une passe pré-V-8a : jamais supposée).
-    Les lignes sans `human` sont ignorées (comptées par
-    l'appelant via `len`); une décision hors grille, un pli contredit par
-    `sha256(chapter_id) mod 2` ou un texte publié différent de la feuille
-    (republication entre export et fusion) est refusé (jamais de re-découpage ni
-    de ré-appariement à la fusion). Le champ `notes` de la feuille (aide humaine)
-    n'a pas de place dans le schéma et n'est pas fusionné — c'est le `notes` du
-    **juge** qui porte ce champ.
+    Returns the JSONL rows per fold (`dev` / `test`):
+    `{"segment_id", "human", "issues", "confidence", "notes", "checks"}` - the
+    exact schema of `calibration.load_annotations`. QA is resolved by
+    `persist.qa_rows_for_translation` (BF-10: one pair per window, anchored on
+    the first published row, resolved by `context_hash`), then restricted to the
+    **segment** (B-3): its own judge issues, the checks that concern it (named
+    suspects or whole window), the confidence and notes of the shared envelope,
+    and - V-8 - its per-pass votes (`issue_keys` restricted to the segment,
+    `None` for a pre-V-8a pass: never assumed).
+    Rows without `human` are ignored (counted by the caller via `len`); an
+    out-of-grid decision, a fold contradicted by `sha256(chapter_id) mod 2` or a
+    published text different from the sheet (republication between export and
+    merge) is refused (never a re-split or re-pairing at merge). The sheet
+    `notes` field (human aid) has no place in the schema and is not merged - it
+    is the **judge** `notes` that carries this field.
     """
     segment_ids = [r.segment_id for r in rows if r.human]
     by_id = {r.segment_id: r for r in rows if r.human}
@@ -306,11 +304,11 @@ async def merge_annotations(
         for qa in qa_rows:
             payload = decode_qa_payload(qa.checks)
             if qa.kind == "judge" and isinstance(payload, dict):
-                # B-3 : les issues de l'enveloppe de fenêtre sont restreintes à
-                # celles localisées sur ce segment — « ses propres issues ». Une
-                # issue sans `segment_id` (payload ancien) vaut pour la fenêtre
-                # entière et reste portée, comme un contrôle sans suspect nommé.
-                # La confiance et les notes restent celles de l'enveloppe.
+                # B-3: the issues of the window envelope are restricted to those
+                # localized on this segment - "its own issues". An issue without
+                # `segment_id` (old payload) applies to the whole window and is
+                # kept, like a check without a named suspect.
+                # Confidence and notes remain those of the envelope.
                 issues = [
                     issue
                     for issue in (payload.get("issues") or [])
@@ -319,10 +317,10 @@ async def merge_annotations(
                 ]
                 confidence = float(payload.get("confidence") or 0.0)
                 judge_notes = payload.get("notes")
-                # V-8 (H14) : votes par passe, restreints au segment (même
-                # périmètre B-3 : une clé sans `segment_id` vaut pour la
-                # fenêtre entière). `issue_keys` absent = passe pré-V-8a :
-                # `None` explicite, jamais supposée.
+                # V-8 (H14): per-pass votes, restricted to the segment (same B-3
+                # scope: a key without `segment_id` applies to the whole window).
+                # `issue_keys` absent = pre-V-8a pass: explicit `None`, never
+                # assumed.
                 passes = [
                     {
                         "batch_index": int(p.get("batch_index") or 0),
@@ -339,9 +337,9 @@ async def merge_annotations(
                     for p in (payload.get("passes") or [])
                 ]
             elif qa.kind == "deterministic" and isinstance(payload, list):
-                # Périmètre du segment (B-3) : un contrôle qui ne suspecte que
-                # d'autres segments ne doute pas de celui-ci ; un contrôle sans
-                # suspect nommé flagge la fenêtre entière et reste porté.
+                # Segment scope (B-3): a check that only suspects other segments
+                # does not doubt this one; a check without a named suspect flags
+                # the whole window and is kept.
                 checks = [
                     check
                     for check in payload
@@ -365,7 +363,7 @@ async def merge_annotations(
 def write_calibrate(
     merged: dict[str, list[dict[str, Any]]], output_dir: str | Path, name: str
 ) -> tuple[Path, Path]:
-    """Écrit `<name>.dev.jsonl` et `<name>.test.jsonl` (format `calibrate`)."""
+    """Write `<name>.dev.jsonl` and `<name>.test.jsonl` (`calibrate` format)."""
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []

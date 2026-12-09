@@ -1,20 +1,20 @@
-"""Reproduction du plantage du juge et validation du correctif R0.
+"""Reproduction of the judge crash and validation of the R0 fix.
 
-Rapport : `docs/rapport.md` (§7, F13).
+Report: `docs/rapport.md` (section 7, F13).
 
-Constat mesuré : sur ce backend, le modèle juge (`lfm2.5-8b-a1b`) **ne produit
-pas de `tool_call`**. Il écrit l'appel d'outil en texte brut, en boucle, et ne
-produit jamais de token d'arrêt. Sans `max_tokens`, la génération déroule jusqu'à
-saturer le contexte (131 072 tokens) et le serveur répond :
+Measured finding: on this backend, the judge model (`lfm2.5-8b-a1b`) **does not
+produce a `tool_call`**. It writes the tool call as plain text, in a loop, and
+never produces a stop token. Without `max_tokens`, the generation runs until it
+saturates the context (131 072 tokens) and the server responds:
 
-    HTTP 500 — "rpc error: ... Context size has been exceeded."
+    HTTP 500 - "rpc error: ... Context size has been exceeded."
 
-Le correctif : transporter le **même schéma strict** par
-`response_format: {"type": "json_schema", "json_schema": {...}}` au lieu de
-`tools` + `tool_choice` — le décodeur guidé du backend impose alors le schéma
-et le modèle s'arrête de lui-même.
+The fix: carry the **same strict schema** through
+`response_format: {"type": "json_schema", "json_schema": {...}}` instead of
+`tools` + `tool_choice` - the backend guided decoder then imposes the schema
+and the model stops by itself.
 
-Usage :
+Usage:
     python scripts/bench_judge_output.py --model lfm2.5-8b-a1b --segments 10
     python scripts/bench_judge_output.py --model gemma-4-26b-a4b-it --segments 88
 """
@@ -95,12 +95,12 @@ def main() -> int:
     )
     window = "\n".join(f"[{sid}] {txt}" for sid, txt in srcs)
     user = (
-        "== ENTITÉS PRÉSENTES (terminologie obligatoire) ==\n- LiYao → LiYao (character)\n\n"
-        f"== FENÊTRE SOURCE (à traduire) ==\n{window}\n\n"
-        f"== TRADUCTION CANDIDATE ==\n{window}\n\n"
+        "== PRESENT ENTITIES (mandatory terminology) ==\n- LiYao -> LiYao (character)\n\n"
+        f"== SOURCE WINDOW (to translate) ==\n{window}\n\n"
+        f"== CANDIDATE TRANSLATION ==\n{window}\n\n"
         "Angle d'abord l'exactitude du sens (omissions, ajouts, contresens), "
-        "puis les autres axes. (passe 1/3)\n\n"
-        "Langue de sortie : français.\n\n"
+        "puis les autres axes. (pass 1/3)\n\n"
+        "Output language: français.\n\n"
         "Évalue la traduction candidate avec la grille MQM et réponds en JSON."
     )
     tool = build_tool(JudgeResult, "judge")
@@ -109,8 +109,8 @@ def main() -> int:
         "model": args.model,
         "messages": [{"role": "system", "content": judge_prompt}, {"role": "user", "content": user}],
         "temperature": 0.0,
-        # Mêmes leviers que la production (`thinking_params`) : leviers natifs SDK,
-        # l'inférence locale, `reasoning` pour OpenRouter.
+        # Same levers as production (`thinking_params`): native SDK levers,
+        # local inference, `reasoning` for OpenRouter.
         **thinking_params(RoleConfig(model=args.model, thinking=False)),
     }
     cases = {
