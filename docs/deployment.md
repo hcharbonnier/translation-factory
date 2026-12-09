@@ -32,7 +32,7 @@ Division of responsibilities (web UI plan section 7):
   docker compose up -d postgres
   uv run translate-factory migrate    # migrations PostgreSQL (idempotent)
   docker compose up -d web
-  uv run translate-factory web-user admin --role admin --password <new>
+  uv run translate-factory web-user admin --role admin --password <nouveau>
   ```
 
 The `admin`/`admin` seed is created only on the very first startup (no other default
