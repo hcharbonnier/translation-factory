@@ -303,25 +303,26 @@ SCORE_VERSION = "ab-judge-score-v2"
 #: gaps nor local register breaks are visible. Anchored scale for scores
 #: comparable across calls. Exploratory indicator: the preregistered decision
 #: criterion remains the major bar (D-J8).
-SCORE_SYSTEM_PROMPT = """Tu es un expert en traduction littéraire, en évaluation \
-AVEUGLE. On te donne un segment SOURCE et sa TRADUCTION, pour la paire de langues \
-indiquée, et éventuellement un contexte de référence (décisions de bible, extraits \
-voisins). Aucun verdict automatique ne t'est fourni et tu ne dois en présumer \
-aucun : juge uniquement ce que tu lis. Le contexte éclaire le sens et la \
-terminologie ; **seuls la SOURCE et sa TRADUCTION sont notés** — les extraits \
-voisins ne sont pas notés, ils servent à juger la cohérence et le registre.
+SCORE_SYSTEM_PROMPT = """You are an expert in literary translation, in BLIND \
+evaluation. You are given a SOURCE segment and its TRANSLATION, for the indicated \
+language pair, and optionally a reference context (bible decisions, neighboring \
+excerpts). No automatic verdict is provided and you must not presume any: judge \
+only what you read. The context informs meaning and terminology; **only the \
+SOURCE and its TRANSLATION are scored** - neighboring excerpts are not scored, \
+they serve to judge coherence and register.
 
-Note la qualité de la traduction sur une échelle entière de 0 à 10 :
-- 10 : publiable en l'état, aucune retouche nécessaire ;
-- 8–9 : défauts mineurs de formulation, sens et style intacts ;
-- 6–7 : défauts réels mais locaux (maladresse, registre, ponctuation), sens intact ;
-- 4–5 : au moins un défaut majeur (sens altéré, omission, ajout, terminologie \
-fausse), traduction globalement exploitable ;
-- 2–3 : défauts majeurs nombreux ou sens fragilisé dans une part importante ;
-- 0–1 : sens détruit, non exploitable.
+Score the translation quality on an integer scale from 0 to 10:
+- 10: publishable as is, no touch-up needed;
+- 8-9: minor wording defects, meaning and style intact;
+- 6-7: real but local defects (awkwardness, register, punctuation), meaning intact;
+- 4-5: at least one major defect (altered meaning, omission, addition, wrong \
+terminology), translation globally usable;
+- 2-3: many major defects or meaning weakened in a significant part;
+- 0-1: meaning destroyed, unusable.
 
-`score` : la note entière. `justification` : une phrase courte en français, ou null.
-Réponds UNIQUEMENT avec le JSON du schéma demandé, sans commentaire.
+`score`: the integer score. `justification`: a short sentence in the target \
+language, or null.
+Answer ONLY with the JSON of the requested schema, without commentary.
 """
 
 
@@ -349,7 +350,7 @@ def build_score_messages(
     """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
-    system = f"Langue source : {src}. Langue cible : {tgt}.\n\n{SCORE_SYSTEM_PROMPT}"
+    system = f"Source language: {src}. Target language: {tgt}.\n\n{SCORE_SYSTEM_PROMPT}"
     prefix = f"{context_block}\n\n" if context_block else ""
     user = f"{prefix}== SOURCE ==\n{source}\n\n== TRANSLATION ==\n{target}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -388,9 +389,9 @@ def score_context_block(
     if neighbor_prev is not None or neighbor_next is not None:
         lines = ["== NEIGHBOR CONTEXT (for assessment, do not score) =="]
         if neighbor_prev is not None:
-            lines.append(f"[précédent]\n{neighbor_prev[0]}\n{neighbor_prev[1]}")
+            lines.append(f"[previous]\n{neighbor_prev[0]}\n{neighbor_prev[1]}")
         if neighbor_next is not None:
-            lines.append(f"[suivant]\n{neighbor_next[0]}\n{neighbor_next[1]}")
+            lines.append(f"[next]\n{neighbor_next[0]}\n{neighbor_next[1]}")
         parts.append("\n".join(lines))
     return "\n\n".join(parts)
 

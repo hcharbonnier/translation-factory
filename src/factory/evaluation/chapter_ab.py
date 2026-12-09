@@ -240,8 +240,8 @@ def build_chapter_messages(
         f"{context.blocks[1]}\n\n{context.blocks[2]}\n\n{context.blocks[3]}\n\n"
         f"{scene_mod.scene_to_text(scene)}\n\n"
         f"Output language: {tgt}.\n"
-        "Traduis l'intégralité du texte source (SOURCE TEXT block), dans l'ordre, "
-        "paragraphe par paragraphe. Réponds UNIQUEMENT avec la traduction."
+        "Translate the entire source text (SOURCE TEXT block), in order, "
+        "paragraph by paragraph. Answer ONLY with the translation."
         f"\n\n{source_block}"
     )
     return [{"role": "system", "content": chapter_prompt}, {"role": "user", "content": user}]
@@ -371,9 +371,9 @@ async def run_chapter_ab(
             retry_messages = messages + [
                 {
                     "role": "user",
-                    "content": "Ta réponse précédente ne contenait pas la traduction "
-                    "complète du chapitre. Traduis l'intégralité du texte source, "
-                    "paragraphe par paragraphe, sans commentaire ni JSON.",
+                    "content": "Your previous answer did not contain the complete "
+                    "translation of the chapter. Translate the entire source text, "
+                    "paragraph by paragraph, without commentary or JSON.",
                 }
             ]
             translated, _call = await gateway.complete_text(

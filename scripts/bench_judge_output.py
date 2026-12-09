@@ -98,10 +98,10 @@ def main() -> int:
         "== PRESENT ENTITIES (mandatory terminology) ==\n- LiYao -> LiYao (character)\n\n"
         f"== SOURCE WINDOW (to translate) ==\n{window}\n\n"
         f"== CANDIDATE TRANSLATION ==\n{window}\n\n"
-        "Angle d'abord l'exactitude du sens (omissions, ajouts, contresens), "
-        "puis les autres axes. (pass 1/3)\n\n"
-        "Output language: français.\n\n"
-        "Évalue la traduction candidate avec la grille MQM et réponds en JSON."
+        "First assess meaning accuracy (omissions, additions, misinterpretations), "
+        "then the other axes. (pass 1/3)\n\n"
+        "Output language: French.\n\n"
+        "Evaluate the candidate translation with the MQM grid and answer in JSON."
     )
     tool = build_tool(JudgeResult, "judge")
     schema = strict_json_schema(JudgeResult)

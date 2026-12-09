@@ -153,158 +153,158 @@ def _packet_text(
     windows: Sequence[Sequence[tuple[str, dict[str, Any]]]],
 ) -> str:
     lines = [
-        "# Packet d'arbitrage aveugle - cas retenus (MQM v5)",
+        "# Blind adjudication packet - retained cases (MQM v5)",
         "",
-        "- Version : 1.0",
-        f"- Date de generation : {utcnow()}",
+        "- Version: 1.0",
+        f"- Generation date: {utcnow()}",
         (
-            f"- Cas a arbitrer : {sum(len(window) for window in windows)} segments, "
-            f"regroupes en {len(windows)} lots de contexte"
+            f"- Cases to adjudicate: {sum(len(window) for window in windows)} segments, "
+            f"grouped into {len(windows)} context batches"
         ),
         "",
-        "> **Aveuglement.** Ce packet ne contient aucun verdict automatique, aucun label",
-        "> de reference, aucune identite de modele, aucun titre d'oeuvre ou de chapitre,",
-        "> ni aucune reponse attendue. Ne pas ouvrir la cle de correction avant la fin.",
+        "> **Blinding.** This packet contains no automatic verdict, no reference",
+        "> label, no model identity, no work or chapter title,",
+        "> and no expected answer. Do not open the correction key before the end.",
         "",
-        "## 1. Objet",
+        "## 1. Purpose",
         "",
-        "Vous arbitrez des segments traduits du chinois simplifie vers le francais.",
-        "Chaque case `Hxxx` est un segment a arbitrer. Les cases sont regroupees en",
-        "petits lots ; evaluez chaque case independamment des autres cases du lot.",
+        "You are adjudicating segments translated from simplified Chinese into French.",
+        "Each case `Hxxx` is a segment to adjudicate. The cases are grouped into",
+        "small batches; evaluate each case independently of the other cases in the batch.",
         "",
-        "Certains textes contiennent `TITRE_03` ou `TITRE_OEUVRE` : ce sont des titres",
-        "masques pour l'aveuglement. Ne les traitez pas comme des erreurs de traduction ;",
-        "jugez le reste du segment.",
+        "Some texts contain `TITRE_03` or `TITRE_OEUVRE`: these are titles",
+        "masked for blinding. Do not treat them as translation errors;",
+        "judge the rest of the segment.",
         "",
-        "Pour chaque case `Hxxx`, repondez aux cinq points du formulaire :",
+        "For each case `Hxxx`, answer the five points of the form:",
         "",
-        "1. **Defaut majeur present ?** oui / non.",
-        "2. **Severite la plus haute** : critical / major / minor / cosmetic / none.",
-        "3. **Localisation** : le segment est la case elle-meme ; indiquez la categorie",
-        "   MQM (accuracy, terminology, fluency, style, locale_convention, audience).",
-        "4. **Decision** : accept / flag / repair.",
-        "5. **Commentaire** (optionnel) : justification courte, en francais.",
+        "1. **Major defect present?** yes / no.",
+        "2. **Highest severity**: critical / major / minor / cosmetic / none.",
+        "3. **Localization**: the segment is the case itself; indicate the MQM",
+        "   category (accuracy, terminology, fluency, style, locale_convention, audience).",
+        "4. **Decision**: accept / flag / repair.",
+        "5. **Comment** (optional): short justification, in the target language.",
         "",
-        "Regle de decision :",
+        "Decision rule:",
         "",
-        "- `repair` : au moins un defaut `critical` ou `major`.",
-        "- `flag` : pas de defaut majeur, mais au moins un defaut `minor` utile a signaler.",
-        "- `accept` : aucun defaut, ou seulement du `cosmetic`.",
+        "- `repair`: at least one `critical` or `major` defect.",
+        "- `flag`: no major defect, but at least one `minor` defect worth reporting.",
+        "- `accept`: no defect, or `cosmetic` only.",
         "",
-        "## 2. Grille MQM v5 - definitions operationnelles",
+        "## 2. MQM v5 grid - operational definitions",
         "",
-        "- `accuracy` (fidelite du sens) : contresens ou sens inverse ; information de la",
-        "  source **omise** ; information **ajoutee** absente de la source ; reference",
-        "  fausse (personnage, lieu ou objet confondus) ; temporalite ou causalite",
-        "  deplacees.",
-        "- `terminology` (decisions de la bible) : terme dont la traduction est **decidee**",
-        "  dans la bible et non respectee ; nom propre divergent de la decision retenue ;",
-        "  variante d'alias non autorisee. Ni le registre ni les marques d'adresse",
-        "  n'appartiennent a cet axe (voir `style`).",
-        "- `fluency` (qualite de la langue cible) : calque syntaxique du chinois ; phrase",
-        "  maladroite, ambigue ou inachevee ; rythme casse ; repetition involontaire ;",
-        "  faute de langue.",
-        "- `style` (voix, ton, registre) : registre inadapte au contexte ou au guide de",
-        "  style ; marques d'adresse (tutoiement, vouvoiement, honorifiques) contraires a",
-        "  la matrice d'appel ou a la scene ; voix incoherente d'un segment a l'autre ;",
-        "  ton decale.",
-        "- `locale_convention` (conventions du francais) : ponctuation des dialogues,",
-        "  guillemets, formats de nombres et de dates, majuscules - les conventions de la",
-        "  langue cible, pas celles de la source.",
-        "- `audience` (adequation au lecteur vise) : passage rendu opaque pour le lecteur",
-        "  cible (reference culturelle laissee sans traitement) ; explicitation poussee a",
-        "  l'exces ; ton adresse au mauvais public.",
+        "- `accuracy` (meaning fidelity): misinterpretation or inverted meaning; information from the",
+        "  source **omitted**; **added** information absent from the source; wrong",
+        "  reference (character, place or object confused); temporality or causality",
+        "  shifted.",
+        "- `terminology` (bible decisions): term whose translation is **decided**",
+        "  in the bible and not respected; proper name diverging from the retained decision;",
+        "  unauthorized alias variant. Neither register nor forms of address",
+        "  belong to this axis (see `style`).",
+        "- `fluency` (target language quality): syntactic calque of Chinese; sentence",
+        "  awkward, ambiguous or unfinished; broken rhythm; involuntary repetition;",
+        "  language error.",
+        "- `style` (voice, tone, register): register unsuitable for the context or the style",
+        "  guide; forms of address (tu/vous, honorifics) contrary to",
+        "  the address matrix or the scene; inconsistent voice from one segment to the next;",
+        "  misplaced tone.",
+        "- `locale_convention` (French conventions): dialogue punctuation,",
+        "  quotation marks, number and date formats, capitalization - the conventions of the",
+        "  target language, not those of the source.",
+        "- `audience` (fit for the intended reader): passage made opaque for the target",
+        "  reader (cultural reference left unprocessed); over-explanation;",
+        "  tone addressed to the wrong audience.",
         "",
-        "## 3. Bareme de severite",
+        "## 3. Severity scale",
         "",
-        "Le niveau suit l'**effet sur le lecteur cible**, pas l'effort de correction.",
+        "The level follows the **effect on the target reader**, not the correction effort.",
         "",
-        "- `critical` : le sens est faux ou l'information est fausse. Exemples :",
-        "  contresens net ; information inventee absente de la source ; phrase entiere",
-        "  omise qui change la comprehension de la scene.",
-        "- `major` : defaut manifeste qui degrade la lecture sans renverser le sens.",
-        "  Exemples : terme de bible viole sur un nom central ; proposition entiere omise ;",
-        "  ajout d'une information non presente ; reference a la mauvaise personne ;",
-        "  idiome rendu litteralement quand le sens en souffre ; relation entre personnages",
-        "  ou temporalite deplacee.",
-        "- `minor` : defaut leger et localise. Exemples : calque syntaxique genant ;",
-        "  maladresse ou repetition ; marques d'adresse legerement decalees ; ponctuation",
-        "  de dialogue incoherente.",
-        "- `cosmetic` : negligeable, sans effet sur la lecture. Exemples : variante",
-        "  stylistique equivalente ; choix de ponctuation interchangeable ; typographie",
-        "  imparfaite sans ambiguite.",
+        "- `critical`: the meaning is wrong or the information is false. Examples:",
+        "  clear misinterpretation; invented information absent from the source; whole sentence",
+        "  omitted that changes the understanding of the scene.",
+        "- `major`: manifest defect that degrades reading without reversing the meaning.",
+        "  Examples: bible term violated on a central name; whole clause omitted;",
+        "  addition of information not present; reference to the wrong person;",
+        "  idiom rendered literally when the meaning suffers; relation between characters",
+        "  or shifted temporality.",
+        "- `minor`: light and localized defect. Examples: awkward syntactic calque;",
+        "  awkwardness or repetition; slightly shifted forms of address; inconsistent",
+        "  dialogue punctuation.",
+        "- `cosmetic`: negligible, no effect on reading. Examples: equivalent stylistic",
+        "  variant; interchangeable punctuation choice; imperfect typography",
+        "  without ambiguity.",
         "",
-        "## 4. Ne pas signaler",
+        "## 4. Do not report",
         "",
-        "- l'adaptation idiomatique justifiee (expression figee rendue par son equivalent",
-        "  cible, meme si les mots different) ;",
-        "- la variation de registre voulue par le guide de style ou par la scene ;",
-        "- l'explicitation legitime (sous-entendu rendu lisible, sans ajout d'information) ;",
-        "- le deplacement de ponctuation ou la reorganisation de phrase propre au francais,",
-        "  quand le sens est preserve ;",
-        "- les choix deja tranches par la bible (forme conservee assumee, translitteration).",
+        "- justified idiomatic adaptation (fixed expression rendered by its target",
+        "  equivalent, even if the words differ);",
+        "- register variation intended by the style guide or the scene;",
+        "- legitimate explicitation (implicitness made readable, without adding information);",
+        "- punctuation shifts or sentence reorganization specific to French,",
+        "  when the meaning is preserved;",
+        "- choices already settled by the bible (assumed kept form, transliteration).",
         "",
-        "Un doute sincere sur un point de ce type : ne le signalez pas.",
+        "A sincere doubt about such a point: do not report it.",
         "",
-        "## 5. Localisation",
+        "## 5. Localization",
         "",
-        "- Un defaut = une case `Hxxx` et une seule categorie MQM.",
-        "- Le segment est deja identifie par la case ; ne creez pas d'identifiant.",
+        "- One defect = one case `Hxxx` and a single MQM category.",
+        "- The segment is already identified by the case; do not create an identifier.",
         "",
-        "## 6. Comment remplir",
+        "## 6. How to fill in",
         "",
-        "Valeurs autorisees :",
+        "Allowed values:",
         "",
-        "- `major_defect` : `yes` ou `no`.",
-        "- `severity` : `critical`, `major`, `minor`, `cosmetic`, `none`.",
-        "- `category` : `accuracy`, `terminology`, `fluency`, `style`,",
+        "- `major_defect`: `yes` or `no`.",
+        "- `severity`: `critical`, `major`, `minor`, `cosmetic`, `none`.",
+        "- `category`: `accuracy`, `terminology`, `fluency`, `style`,",
         "  `locale_convention`, `audience`, `none`.",
-        "- `decision` : `accept`, `flag`, `repair`.",
+        "- `decision`: `accept`, `flag`, `repair`.",
         "",
-        "Ne laissez aucune case vide. Si vous hesitez, choisissez la severite la plus",
-        "basse qui vous parait defendable et expliquez le doute dans le commentaire.",
+        "Do not leave any case empty. If you hesitate, choose the lowest severity",
+        "you find defensible and explain the doubt in the comment.",
         "",
         "---",
         "",
     ]
     for index, window in enumerate(windows, start=1):
         ids = [case_id for case_id, _case in window]
-        lines.append(f"## Fenetre W{index:02d}")
+        lines.append(f"## Window W{index:02d}")
         lines.append("")
-        lines.append("Cases a arbitrer dans cette fenetre : " + ", ".join(f"`{x}`" for x in ids))
+        lines.append("Cases to adjudicate in this window: " + ", ".join(f"`{x}`" for x in ids))
         lines.append("")
-        lines.append("### Source (fenetre)")
+        lines.append("### Source (window)")
         lines.append("")
         lines.append("````text")
         for case_id, case in window:
-            segment_type = str(case.get("segment_type") or "contexte")
+            segment_type = str(case.get("segment_type") or "context")
             lines.append(f"[{case_id}|{segment_type}] {case['source']}")
         lines.append("````")
         lines.append("")
-        lines.append("### Traduction candidate (fenetre)")
+        lines.append("### Candidate translation (window)")
         lines.append("")
         lines.append("````text")
         for case_id, case in window:
             lines.append(f"[{case_id}] {case['target']}")
         lines.append("````")
         lines.append("")
-        lines.append("### Formulaires")
+        lines.append("### Forms")
         lines.append("")
         for case_id, _case in window:
             lines.append(f"#### {case_id}")
             lines.append("")
-            lines.append("- Defaut majeur present ? `[ ] oui` `[ ] non`")
+            lines.append("- Major defect present? `[ ] yes` `[ ] no`")
             lines.append(
-                "- Severite la plus haute : `[ ] critical` `[ ] major` `[ ] minor` `[ ] cosmetic` `[ ] none`"
+                "- Highest severity: `[ ] critical` `[ ] major` `[ ] minor` `[ ] cosmetic` `[ ] none`"
             )
             lines.append(
-                "- Localisation : segment "
+                "- Localization: segment "
                 + f"`{case_id}`"
-                + " ; categorie : `[ ] accuracy` `[ ] terminology` `[ ] fluency` "
+                + " ; category: `[ ] accuracy` `[ ] terminology` `[ ] fluency` "
                 "`[ ] style` `[ ] locale_convention` `[ ] audience` `[ ] none`"
             )
-            lines.append("- Decision : `[ ] accept` `[ ] flag` `[ ] repair`")
-            lines.append("- Commentaire (optionnel) :")
+            lines.append("- Decision: `[ ] accept` `[ ] flag` `[ ] repair`")
+            lines.append("- Comment (optional):")
             lines.append("")
         lines.append("---")
         lines.append("")
@@ -312,63 +312,63 @@ def _packet_text(
 
 
 def _instructions_text(n_cases: int, n_windows: int) -> str:
-    return f"""# Instructions d'arbitrage aveugle - cas retenus
+    return f"""# Blind adjudication instructions - retained cases
 
-- Unite : eval-judge-opus-enrichment
-- Packet : `packet.md`
-- Cle de correction : `heldout-answer-key.json` (confidentielle, ne pas montrer a l'annotateur)
-- Reponses : formulaire du packet ou CSV `responses-template.csv`
+- Unit: eval-judge-opus-enrichment
+- Packet: `packet.md`
+- Correction key: `heldout-answer-key.json` (confidential, do not show to the annotator)
+- Answers: packet form or CSV `responses-template.csv`
 
-## Pre-enregistrement
+## Pre-registration
 
-- Population : 40 segments retenus du panel de 100 du 2026-12-03, hors echantillon
-  de 60 deja arbitre.
-- Selection : tous les cas retenus, sans sous-echantillonnage.
-- Aveuglement : aucun verdict automatique, aucun label de reference, aucune
-  identite de modele, aucun titre d'oeuvre ou de chapitre, aucune reponse
-  attendue ne figure dans `packet.md`.
-- Unite d'arbitrage : le segment. Chaque case `Hxxx` correspond a un segment.
-- Passe unique : une seule annotation par cas.
-- Perimetre : arbitrage aveugle ; aucune modification du code, de la base ou de
-  la production.
-- Date de gel : {utcnow()}. Toute modification ulterieure du packet doit etre
-  versionnee et signalee.
+- Population: 40 retained segments from the 100 panel of 2026-12-03, excluding the sample
+  of 60 already adjudicated.
+- Selection: all retained cases, without subsampling.
+- Blinding: no automatic verdict, no reference label, no
+  model identity, no work or chapter title, no expected answer
+  appears in `packet.md`.
+- Adjudication unit: the segment. Each case `Hxxx` corresponds to a segment.
+- Single pass: one annotation per case.
+- Scope: blind adjudication; no modification of code, database or
+  production.
+- Freeze date: {utcnow()}. Any later modification of the packet must be
+  versioned and reported.
 
 ## Procedure
 
-1. Lire `packet.md` sections 1 a 5.
-2. Pour chaque lot, lire la source et la traduction candidate.
-3. Pour chaque case `Hxxx`, remplir les cinq champs du formulaire.
-4. Ne pas ouvrir `heldout-answer-key.json` avant la fin.
-5. Enregistrer les reponses sans changer les identifiants.
+1. Read `packet.md` sections 1 to 5.
+2. For each batch, read the source and the candidate translation.
+3. For each case `Hxxx`, fill the five fields of the form.
+4. Do not open `heldout-answer-key.json` before the end.
+5. Save the answers without changing the identifiers.
 
-## Format de reponses
+## Answer format
 
 ```csv
 audit_id,major_defect,severity,category,decision,comment
-H061,yes,major,accuracy,repair,"Exemple de commentaire"
+H061,yes,major,accuracy,repair,"Example comment"
 ```
 
-Valeurs autorisees :
+Allowed values:
 
-- `major_defect` : `yes`, `no`
-- `severity` : `critical`, `major`, `minor`, `cosmetic`, `none`
-- `category` : `accuracy`, `terminology`, `fluency`, `style`,
+- `major_defect`: `yes`, `no`
+- `severity`: `critical`, `major`, `minor`, `cosmetic`, `none`
+- `category`: `accuracy`, `terminology`, `fluency`, `style`,
   `locale_convention`, `audience`, `none`
-- `decision` : `accept`, `flag`, `repair`
+- `decision`: `accept`, `flag`, `repair`
 
-Regle de decision :
+Decision rule:
 
-- `repair` si `major_defect=yes` ou `severity` dans `critical`/`major`.
-- `flag` si pas de defaut majeur mais au moins un `minor`.
-- `accept` si `none` ou `cosmetic` seulement.
+- `repair` if `major_defect=yes` or `severity` in `critical`/`major`.
+- `flag` if no major defect but at least one `minor`.
+- `accept` if `none` or `cosmetic` only.
 
-## Limites
+## Limits
 
-- L'arbitre n'est pas une verite absolue ; c'est la reference de ce lot.
-- Le packet ne montre que le segment cible, sans fenetre de contexte elargie.
-- Aucun texte brut ne doit etre copie dans un fichier versionne.
-- Nombre de cas : {n_cases} ; nombre de lots : {n_windows}.
+- The adjudicator is not an absolute truth; it is the reference for this batch.
+- The packet shows only the target segment, without an extended context window.
+- No raw text must be copied into a versioned file.
+- Number of cases: {n_cases} ; number of batches: {n_windows}.
 """
 
 
@@ -418,7 +418,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
         key_cases[case_id]["held_out"] = True
     key = {
         "CONFIDENTIAL": True,
-        "warning": "Ne pas montrer a l'annotateur. Ne pas ouvrir avant la fin des reponses.",
+        "warning": "Do not show to the annotator. Do not open before the answers are complete.",
         "created_at": utcnow(),
         "seed": SEED,
         "n_cases": len(key_cases),

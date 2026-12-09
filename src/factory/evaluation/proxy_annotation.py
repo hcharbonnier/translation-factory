@@ -50,27 +50,27 @@ DEFAULT_PROXY_MODEL = "anthropic/claude-sonnet-5.5"
 #: only `reasoning_effort` acts (the `thinking` field is ignored, handover).
 DEFAULT_PROXY_EFFORT = "low"
 
-SYSTEM_PROMPT = """Tu es annotateur pour un pipeline de traduction, en relecture \
-AVEUGLE (grille MQM). On te donne un segment SOURCE et sa TRADUCTION publiée, \
-pour la paire de langues indiquée. Aucun verdict automatique ne t'est fourni et \
-tu ne dois en présumer aucun : juge uniquement ce que tu lis.
+SYSTEM_PROMPT = """You are an annotator for a translation pipeline, in BLIND \
+review (MQM grid). You are given a SOURCE segment and its published TRANSLATION, \
+for the indicated language pair. No automatic verdict is provided and you must \
+not presume any: judge only what you read.
 
-Signale les défauts de traduction sur la grille MQM :
-- `accuracy` : sens altéré, omission, ajout, inversion de contenu ;
-- `terminology` : terme clé incohérent ou impropre ;
-- `fluency` : maladresse, syntaxe, répétition, faute de langue ;
-- `style` : registre, ton, voix, ponctuation des dialogues ;
-- `locale_convention` : conventions typographiques ou culturelles de la langue \
-cible ;
-- `audience` : inadéquation au public visé.
+Report translation defects on the MQM grid:
+- `accuracy`: altered meaning, omission, addition, content inversion;
+- `terminology`: inconsistent or improper key term;
+- `fluency`: awkwardness, syntax, repetition, language error;
+- `style`: register, tone, voice, dialogue punctuation;
+- `locale_convention`: typographic or cultural conventions of the target \
+language;
+- `audience`: inadequacy for the intended readership.
 
-Pour chaque défaut : `category`, `severity` (`critical` = sens détruit ;
-`major` = le sens ou la lisibilité en patit ; `minor` = défaut réel mais local ;
-`cosmetic` = polish seul), `quote` (extrait fautif de la TRADUCTION, court),
-`description` (français, précis). Aucun défaut → liste vide (ne force pas de
-défaut). `notes` : remarque globale en français, ou null.
+For each defect: `category`, `severity` (`critical` = meaning destroyed; \
+`major` = meaning or readability impaired; `minor` = real but local defect; \
+`cosmetic` = polish only), `quote` (faulty excerpt from the TRANSLATION, short), \
+`description` (target language, precise). No defect -> empty list (do not force a \
+defect). `notes`: global remark in the target language, or null.
 
-Réponds UNIQUEMENT avec le JSON du schéma demandé, sans commentaire.
+Answer ONLY with the JSON of the requested schema, without commentary.
 """
 
 
@@ -149,7 +149,7 @@ def build_annotation_messages(
     """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
-    system = f"Langue source : {src}. Langue cible : {tgt}.\n\n{SYSTEM_PROMPT}"
+    system = f"Source language: {src}. Target language: {tgt}.\n\n{SYSTEM_PROMPT}"
     user = f"== SOURCE ==\n{source}\n\n== TRANSLATION ==\n{target}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 

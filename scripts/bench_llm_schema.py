@@ -65,9 +65,9 @@ SIMPLE_TOOL: dict = {
 }
 
 SYSTEM = (
-    "Tu es un traducteur littéraire. Traduis la fenêtre source en français.\n"
-    "Les termes de la bible sont OBLIGATOIRES. Pas de texte hors JSON.\n"
-    "Sortie : { \"translations\": [ { \"id\": \"<segment_id>\", \"target\": \"<traduction>\" } ] }"
+    "You are a literary translator. Translate the source window into French.\n"
+    "Bible terms are MANDATORY. No text outside JSON.\n"
+    "Output: { \"translations\": [ { \"id\": \"<segment_id>\", \"target\": \"<traduction>\" } ] }"
 )
 
 
@@ -182,7 +182,7 @@ def main() -> int:
     user = (
         "== BIBLE CORE (mandatory terminology) ==\n- LiYao -> LiYao (character)\n\n"
         f"== SOURCE WINDOW (to translate) ==\n{window}\n\n"
-        "Traduis la fenêtre source. Réponds UNIQUEMENT en JSON de la forme :\n"
+        "Translate the source window. Answer ONLY in JSON of the form:\n"
         '{ "translations": [ { "id": "<segment_id>", "target": "<traduction>" } ] }'
     )
     tool = build_tool(TranslationOutput, "translator")

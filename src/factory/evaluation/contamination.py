@@ -175,11 +175,11 @@ def _probe_translate_messages(
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     system = (
-        f"Tu es un traducteur littéraire professionnel de {src} vers {tgt}, sans "
-        "contexte d'œuvre ni bible. Traduis le texte fourni en "
-        f"{tgt}, en conservant le registre. "
+        f"You are a professional literary translator from {src} to {tgt}, without "
+        "work context or bible. Translate the provided text into "
+        f"{tgt}, preserving the register. "
         f"Output language: the translation is entirely in {tgt}. "
-        "Réponds uniquement avec la traduction, sans commentaire."
+        "Answer only with the translation, without commentary."
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": source}]
 
@@ -191,10 +191,10 @@ def _probe_judge_messages(
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     system = (
-        f"Tu es un correcteur bilingue {src}–{tgt}, sans contexte d'œuvre : grille "
-        "MQM (accuracy, terminology, fluency, style ; severities critical, major, "
-        f"minor, cosmetic). Évalue la traduction vers {tgt} et réponds en JSON avec "
-        "les champs `issues`, `confidence` (0–1) et `notes`. "
+        f"You are a bilingual {src}-{tgt} proofreader, without work context: MQM "
+        "grid (accuracy, terminology, fluency, style; severities critical, major, "
+        f"minor, cosmetic). Evaluate the translation into {tgt} and answer in JSON "
+        "with the fields `issues`, `confidence` (0-1) and `notes`. "
         f"Output language: `description` and `notes` are written in {tgt}."
     )
     user = f"== SOURCE ==\n{source}\n\n== CANDIDATE TRANSLATION ==\n{target}"
