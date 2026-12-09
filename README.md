@@ -63,6 +63,42 @@ The first start seeds an `admin`/`admin` account and forces a password change at
 For a Docker Compose deployment (`temporal`, `postgres`, `worker`, `cli`, `web`), see
 [docs/deployment.md](docs/deployment.md).
 
+## Docker
+
+The image is published as `sharky172/translation-factory` with tags `v0.1` and `latest` (same
+image, digest `sha256:be7aa0a0399380332fbaa4a236a6222950df08908a22f47cfd2bbfbc8afea461`). It is a
+multi-stage build that bundles the built React web UI with the Python CLI, and its entrypoint is
+`uv run`.
+
+The recommended path is `docker compose up` from the repository root. The bundled
+`docker-compose.yml` starts `postgres`, `temporal` (with a `temporal-ui`), `worker`, `cli` and
+`web`. A host `.env` next
+to the compose file must supply at least `FACTORY_SECRET_KEY` (the master key used to encrypt API
+keys). LLM backends, models and roles are not configured through environment variables: they live
+in the database and are edited in the web UI ("Models" screen).
+
+Standalone web UI:
+
+```bash
+docker run -d --name translation-factory-web \
+  -p 8000:8000 \
+  -v tf_artifacts:/data/artifacts \
+  -e FACTORY_DB_URL='postgresql+psycopg://factory:factory@<postgres-host>:5432/factory' \
+  -e FACTORY_TEMPORAL_ADDRESS='<temporal-host>:7233' \
+  -e FACTORY_SECRET_KEY='<master-encryption-key>' \
+  sharky172/translation-factory:v0.1 translate-factory web --host 0.0.0.0 --port 8000
+```
+
+Runtime prerequisites:
+
+- PostgreSQL 16 with two databases, `factory` and `temporal`.
+- A Temporal server reachable at `FACTORY_TEMPORAL_ADDRESS`.
+- `FACTORY_SECRET_KEY` set to a stable master key; it is mandatory and never baked into the image.
+- A persistent volume mounted at `/data/artifacts`.
+
+See [docs/deployment.md](docs/deployment.md) for the full deployment, hardening, backup and
+restore, and [docs/technical-overview.md](docs/technical-overview.md) for the pipeline view.
+
 ## Configuration
 
 LLM backends, models and roles live in the database and are edited only from the web UI admin
