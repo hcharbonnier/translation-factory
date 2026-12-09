@@ -1,4 +1,4 @@
-"""Unit tests : découverte delta d'entités (D-9, append-only)."""
+"""Unit tests: delta entity discovery (D-9, append-only)."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ async def _setup(session_factory) -> Work:
     return work
 
 
-# --- filtres et agrégation (purs) -------------------------------------------
+# --- filters and aggregation (pure) -------------------------------------------
 
 
 def test_clean_form_filters_noise() -> None:
@@ -88,11 +88,11 @@ def test_clean_form_filters_noise() -> None:
     "raw", ["他", "她", "我", "你", "he", "elle", "they", "Ich", "私", "彼"]
 )
 def test_clean_form_rejects_pronouns_and_single_char_surfaces(raw: str) -> None:
-    """F-2 : une surface pronominale n'est jamais un candidat delta.
+    """F-2: a pronominal surface is never a delta candidate.
 
-    Sans ce garde, `他` (sous-chaîne pour les scripts sans espaces) matcherait
-    presque tout le corpus : entité parasite et invalidation de tous les
-    chapitres via `new_entity_chapters`.
+    Without this guard, `他` (substring for spaceless scripts) would match
+    almost the whole corpus: parasitic entity and invalidation of all
+    chapters via `new_entity_chapters`.
     """
     assert delta_mod.clean_form(raw) is None
 
@@ -122,7 +122,7 @@ def test_speaker_observations_collects_non_trivial_forms() -> None:
 
 
 def test_speaker_observations_rejects_surface_absent_from_source() -> None:
-    """Defense en profondeur : une surface cible n'est pas une sous-chaine source."""
+    """Defense in depth: a target surface is not a source substring."""
     scene = SceneAnalysis(
         speakers=[
             Speaker(segment_id="s1", entity="Li Yao"),
@@ -139,7 +139,7 @@ def test_speaker_observations_rejects_surface_absent_from_source() -> None:
 
 
 def test_speaker_observations_rejects_foreign_script_even_if_present() -> None:
-    """Une surface latine dans une source han reste une reponse cible."""
+    """A Latin surface in a Han source stays a target answer."""
     scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="Li Yao")])
     obs = delta_mod.speaker_observations(
         scene,
@@ -151,7 +151,7 @@ def test_speaker_observations_rejects_foreign_script_even_if_present() -> None:
 
 
 def test_speaker_observations_keeps_mixed_script_surface() -> None:
-    """Une forme mixte (han + latin) n'est pas clairement cible : conservee."""
+    """A mixed form (Han + Latin) is not clearly a target: kept."""
     scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="Li耀")])
     obs = delta_mod.speaker_observations(
         scene,
@@ -163,7 +163,7 @@ def test_speaker_observations_keeps_mixed_script_surface() -> None:
 
 
 def test_speaker_observations_empty_source_drops_all() -> None:
-    """Une source vide ne produit aucune observation (garde conservatrice)."""
+    """An empty source produces no observation (conservative guard)."""
     scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="王林")])
     obs = delta_mod.speaker_observations(
         scene,
@@ -175,7 +175,7 @@ def test_speaker_observations_empty_source_drops_all() -> None:
 
 
 def test_speaker_observations_unknown_profile_is_inert() -> None:
-    """Un profil source sans script declare ne rejette rien d'office."""
+    """A source profile without a declared script rejects nothing by default."""
     scene = SceneAnalysis(speakers=[Speaker(segment_id="s1", entity="Li Yao")])
     obs = delta_mod.speaker_observations(
         scene,
@@ -247,7 +247,7 @@ def test_form_usage_dates_by_text_occurrences() -> None:
     assert usage["forme absente"] == []
 
 
-# --- persistance (append-only, non décidé) ----------------------------------
+# --- persistence (append-only, undecided) ----------------------------------
 
 
 async def test_persist_delta_entities_append_only_undecided(session_factory) -> None:
@@ -285,7 +285,7 @@ async def test_persist_delta_entities_append_only_undecided(session_factory) -> 
         )
         assert decisions == [], "non décidée jusqu'au namer (invariant 2)"
 
-    # Idempotence : un second passage ne redécouvre rien.
+    # Idempotence: a second pass rediscovers nothing.
     async with session_factory() as session:
         again = await delta_mod.persist_delta_entities(session, work, obs)
         await session.commit()
@@ -293,11 +293,11 @@ async def test_persist_delta_entities_append_only_undecided(session_factory) -> 
 
 
 async def test_persist_delta_dating_prefers_text_over_observation(session_factory) -> None:
-    """Anti-spoiler exact : la date suit les occurrences du texte source.
+    """Exact anti-spoiler: the date follows the source text occurrences.
 
-    Une forme observée par la scène au chapitre 3 mais présente dans le texte
-    dès le chapitre 1 est datée du texte — la fiche entre au premier emploi
-    réel, jamais avant, jamais après.
+    A form observed by the scene at chapter 3 but present in the text
+    from chapter 1 is dated from the text - the sheet enters at the first real
+    use, never before, never after.
     """
     work = await _setup(session_factory)
     work.chapters[0].segments.append(_seg("林平之走了。", 1, part=2))
@@ -321,10 +321,10 @@ async def test_persist_delta_dating_prefers_text_over_observation(session_factor
 async def test_persist_delta_drops_candidate_absent_from_source(
     session_factory, caplog
 ) -> None:
-    """Une surface cible absente de la source n'ecrit ni entite ni alias.
+    """A target surface absent from the source writes neither entity nor alias.
 
-    Garde source : la corruption mesuree venait de candidats dont toutes les
-    formes avaient `from_chapter=None`. Le rejet est journalise et compte.
+    Source guard: the measured corruption came from candidates whose every
+    form had `from_chapter=None`. The rejection is logged and counted.
     """
     work = await _setup(session_factory)
     obs = [delta_mod.DeltaObservation(form="Li Yao", chapter=3)]
@@ -354,7 +354,7 @@ async def test_persist_delta_drops_candidate_absent_from_source(
         decisions = (await session.execute(select(DecisionRow))).scalars().all()
         assert decisions == [], "aucune decision pour un candidat rejete"
 
-    # Rejeu : le rejet reste idempotent, aucune entite n'apparait.
+    # Replay: the rejection stays idempotent, no entity appears.
     async with session_factory() as session:
         again = await delta_mod.persist_delta_entities(session, work, obs)
         await session.commit()
@@ -365,10 +365,10 @@ async def test_persist_delta_drops_candidate_absent_from_source(
 async def test_persist_delta_keeps_candidate_with_one_source_form(
     session_factory,
 ) -> None:
-    """Un candidat n'est rejete que si TOUTES ses formes sont absentes.
+    """A candidate is rejected only if ALL its forms are absent.
 
-    Deux graphies de la meme cle compacte, une seule presente dans la source :
-    l'entite est creee et la forme presente garde ses dates de texte.
+    Two spellings of the same compact key, only one present in the source:
+    the entity is created and the present form keeps its text dates.
     """
     work = Work(
         id="w1",
@@ -404,7 +404,7 @@ async def test_persist_delta_keeps_candidate_with_one_source_form(
         dates = {row.alias_form: (row.from_chapter, row.to_chapter) for row in aliases}
         assert dates == {"Wang Lin": (1, 1), "wang lin": (None, None)}
 
-    # Rejeu : idempotent, pas de doublon d'entite ni d'alias.
+    # Replay: idempotent, no duplicate entity or alias.
     async with session_factory() as session:
         again = await delta_mod.persist_delta_entities(session, work, obs)
         await session.commit()
@@ -417,7 +417,7 @@ async def test_persist_delta_keeps_candidate_with_one_source_form(
 
 
 async def test_rederivation_never_deletes_delta_rows(session_factory) -> None:
-    """La re-dérivation du pré-passe préserve les découvertes delta (append-only)."""
+    """Prepass re-derivation preserves the delta discoveries (append-only)."""
     work = await _setup(session_factory)
     obs = [delta_mod.DeltaObservation(form="洛阳城", chapter=2, type="place")]
     async with session_factory() as session:
@@ -425,7 +425,7 @@ async def test_rederivation_never_deletes_delta_rows(session_factory) -> None:
         await session.commit()
     eid = result.new_entity_ids[0]
 
-    # Re-dérivation SANS la forme delta : l'entité et son alias survivent.
+    # Re-derivation WITHOUT the delta form: the entity and its alias survive.
     async with session_factory() as session:
         await persist_entities(
             session,
@@ -452,8 +452,8 @@ async def test_rederivation_never_deletes_delta_rows(session_factory) -> None:
         )
         assert [(r.alias_form, r.auteur) for r in rows] == [("洛阳城", "delta")]
 
-    # Re-dérivation AVEC la forme comme alias d'un groupe : la ligne `delta`
-    # survit à la reconstruction de la projection (protected_forms).
+    # Re-derivation WITH the form as an alias of a group: the `delta` row
+    # survives the projection rebuild (protected_forms).
     async with session_factory() as session:
         await persist_entities(
             session,
@@ -481,15 +481,15 @@ async def test_rederivation_never_deletes_delta_rows(session_factory) -> None:
         assert await session.get(EntityRow, eid) is not None
 
 
-# --- invalidation ciblée ----------------------------------------------------
+# --- targeted invalidation ----------------------------------------------------
 
 
 async def _translate_with_bible(session_factory, work, translator_cfg, prompt_version="v1"):
-    """Traduit les fenêtres 1-3 avec la bible courante (hash réels stockés).
+    """Translates windows 1-3 with the current bible (real hashes stored).
 
-    Même chemin d'assemblage que l'invalidation (`rebuild_window_context`) :
-    chaque chapitre est construit avec la continuité réellement persistée par
-    les précédents — sinon le hash stocké diverge et tout paraît stale.
+    Same assembly path as invalidation (`rebuild_window_context`):
+    each chapter is built with the continuity actually persisted by the
+    previous ones - otherwise the stored hash diverges and everything looks stale.
     """
     from factory.audit.invalidation import rebuild_window_context
     from factory.db.orm import Translation
@@ -526,7 +526,7 @@ async def _translate_with_bible(session_factory, work, translator_cfg, prompt_ve
 
 
 async def test_delta_marks_only_windows_containing_new_form(session_factory) -> None:
-    """Promesse D-9 : l'invalidation ne touche que les fenêtres contenant la forme."""
+    """D-9 promise: invalidation touches only the windows containing the form."""
     work = await _setup(session_factory)
     cfg = RoleConfig(model="model-x")
     await _translate_with_bible(session_factory, work, cfg)
@@ -548,7 +548,7 @@ async def test_delta_marks_only_windows_containing_new_form(session_factory) -> 
 
 
 async def test_no_false_stale_when_delta_finds_nothing(session_factory) -> None:
-    """Aucune découverte → aucune marque : pas de stale fantôme."""
+    """No discovery -> no mark: no phantom stale."""
     work = await _setup(session_factory)
     cfg = RoleConfig(model="model-x")
     await _translate_with_bible(session_factory, work, cfg)
@@ -570,14 +570,14 @@ async def test_no_false_stale_when_delta_finds_nothing(session_factory) -> None:
     assert stale == []
 
 
-# --- phase complète (balayage stub + persistance) ---------------------------
+# --- full phase (stub sweep + persistence) ---------------------------
 
 
 def _delta_handler(model: str, body: dict) -> str:
     import json
 
     system = body["messages"][0]["content"]
-    assert "Balayage delta" in system
+    assert "Delta sweep" in system
     user = body["messages"][1]["content"]
     if "Chapitre 2" in user:
         return json.dumps({"entities": [{"form": "洛阳城", "type": "place"}]})
@@ -621,7 +621,7 @@ async def test_run_delta_phase_sweep_failure_is_announced_not_blocking(
     from factory.config import Settings
 
     def handler(model: str, body: dict) -> str:
-        if "Balayage delta" in body["messages"][0]["content"]:
+        if "Delta sweep" in body["messages"][0]["content"]:
             raise RuntimeError("backend en panne")
         return "{}"
 
@@ -650,7 +650,7 @@ async def test_run_delta_phase_sweep_failure_is_announced_not_blocking(
 
 
 async def test_persist_delta_links_exact_variant_to_known_entity(session_factory) -> None:
-    """Une graphie exacte nouvelle (même clé compacte) devient un alias `delta`."""
+    """A new exact spelling (same compact key) becomes a `delta` alias."""
     work = Work(
         id="w1",
         title="Test",
@@ -702,7 +702,7 @@ async def test_persist_delta_links_exact_variant_to_known_entity(session_factory
 
 
 async def test_find_stale_chapters_can_be_scoped(session_factory) -> None:
-    """D-9 : l'invalidation ciblée ne rejoue que les chapitres du périmètre."""
+    """D-9: targeted invalidation replays only the chapters in scope."""
     work = await _setup(session_factory)
     cfg = RoleConfig(model="model-x")
     await _translate_with_bible(session_factory, work, cfg)
@@ -732,7 +732,7 @@ async def test_find_stale_chapters_can_be_scoped(session_factory) -> None:
 async def test_sweep_budget_exceeded_propagates(
     session_factory, tmp_path, monkeypatch
 ) -> None:
-    """Un plafond de budget n'est jamais converti en échec de chapitre best-effort."""
+    """A budget cap is never converted into a best-effort chapter failure."""
     from factory.config import Settings
     from factory.llm.budget import BudgetExceeded
 
@@ -753,24 +753,24 @@ async def test_sweep_budget_exceeded_propagates(
                 work,
                 list(work.chapters),
                 speaker_observations=[],
-                gateway=None,  # jamais atteint : balayage monkeypatché
+                gateway=None,  # never reached: sweep monkeypatched
                 settings=settings,
                 models=default_models(),
             )
 
 
-# --- quasi-doublons w003 : décorations et formes quantifiées -----------------
+# --- w003 near-duplicates: decorations and quantified forms -----------------
 
 
 def test_clean_form_normalizes_decorated_title() -> None:
-    """w003 (a) : `《X》` et `X` sont la même surface dans le chemin delta."""
+    """w003 (a): `《X》` and `X` are the same surface in the delta path."""
     assert delta_mod.clean_form("《修真40000年》") == "修真40000年"
     assert delta_mod.clean_form("「修真40000年」") == "修真40000年"
     assert delta_mod.clean_form("[w001.c0001.p00001] 《修真40000年》") == "修真40000年"
 
 
 def test_clean_form_is_idempotent_and_keeps_embedded_delimiters() -> None:
-    """Seuls les délimiteurs **appariés aux deux bornes** sont retirés."""
+    """Only delimiters **paired at both ends** are removed."""
     for raw in (
         "《修真40000年》",
         "「修真40000年」",
@@ -786,7 +786,7 @@ def test_clean_form_is_idempotent_and_keeps_embedded_delimiters() -> None:
 
 
 def test_sweep_observations_merges_decorated_and_bare_forms() -> None:
-    """w003 (a) : une forme décorée ne crée plus une entité distincte."""
+    """w003 (a): a decorated form no longer creates a distinct entity."""
     extraction = DeltaExtraction(
         entities=[
             DeltaEntity(form="《修真40000年》", type=EntityType.TITLE),
@@ -820,18 +820,18 @@ def test_quantified_variant_accepts_year_edges(short: str, long: str) -> None:
 @pytest.mark.parametrize(
     "short,long",
     [
-        ("野马gt", "福特野马gt"),  # marque, pas un millésime
-        ("野马gt", "野马gt赛车"),  # modèle distinct
-        ("野马gt", "野马gt2赛车"),  # bord non purement quantifié
-        ("野马gt", "野马2gt"),  # nombre au milieu, pas un bord
-        ("王林", "王林剑"),  # objet possédé, jamais une variante de nom
-        ("han", "hannah"),  # pas de frontière de mot
-        ("gt", "gt11"),  # bord chiffré collé : pas un mot entier
-        ("11", "11款野马gt"),  # une forme purement numérique n'est pas un nom
-        ("gt", "款gt"),  # classificateur isolé, sans nombre
-        ("野马gt", "第野马gt"),  # ordinal sans nombre
-        ("g", "11gt"),  # forme nue trop courte
-        ("款", "11款"),  # forme nue trop courte (un caractère han)
+        ("野马gt", "福特野马gt"),  # brand, not a model year
+        ("野马gt", "野马gt赛车"),  # distinct model
+        ("野马gt", "野马gt2赛车"),  # not a purely quantified edge
+        ("野马gt", "野马2gt"),  # number in the middle, not an edge
+        ("王林", "王林剑"),  # owned object, never a name variant
+        ("han", "hannah"),  # no word boundary
+        ("gt", "gt11"),  # attached numeric edge: not a whole word
+        ("11", "11款野马gt"),  # a purely numeric form is not a name
+        ("gt", "款gt"),  # isolated classifier, without number
+        ("野马gt", "第野马gt"),  # ordinal without number
+        ("g", "11gt"),  # bare form too short
+        ("款", "11款"),  # bare form too short (one Han character)
     ],
 )
 def test_quantified_variant_rejects_distinct_entities(short: str, long: str) -> None:
@@ -839,7 +839,7 @@ def test_quantified_variant_rejects_distinct_entities(short: str, long: str) -> 
 
 
 def test_candidate_entities_merges_quantified_variants() -> None:
-    """w003 (b) : la forme nue rejoint le candidat millésimé, alias unique."""
+    """w003 (b): the bare form joins the model-year candidate, single alias."""
     obs = [
         delta_mod.DeltaObservation(form="野马GT", chapter=1),
         delta_mod.DeltaObservation(form="11款野马GT", chapter=2),
@@ -851,7 +851,7 @@ def test_candidate_entities_merges_quantified_variants() -> None:
 
 
 def test_candidate_entities_keeps_distinct_quantified_lookalikes() -> None:
-    """Non-fusion : une marque ou un modèle distinct ne sont pas des alias."""
+    """No merge: a brand or a distinct model are not aliases."""
     obs = [
         delta_mod.DeltaObservation(form="野马GT", chapter=1),
         delta_mod.DeltaObservation(form="福特野马GT", chapter=2),
@@ -897,7 +897,7 @@ async def _all_entities(session_factory) -> list[EntityRow]:
 async def test_persist_decorated_and_bare_form_create_one_entity(
     session_factory,
 ) -> None:
-    """w003 (a) : une seule entité pour `《修真40000年》` et `修真40000年`."""
+    """w003 (a): a single entity for `《修真40000年》` and `修真40000年`."""
     work = _work_with_text("《修真40000年》很好看，修真40000年也是。")
     await _save_work(session_factory, work)
     obs = [
@@ -915,7 +915,7 @@ async def test_persist_decorated_and_bare_form_create_one_entity(
     aliases = await _aliases_of(session_factory, result.new_entity_ids[0])
     assert sorted(a.alias_form for a in aliases) == ["修真40000年"]
 
-    # Re-jeu : aucune entité ni alias supplémentaire.
+    # Replay: no additional entity or alias.
     async with session_factory() as session:
         again = await delta_mod.persist_delta_entities(session, work, obs)
         await session.commit()
@@ -926,7 +926,7 @@ async def test_persist_decorated_and_bare_form_create_one_entity(
 async def test_persist_decorated_known_entity_becomes_alias_not_duplicate(
     session_factory,
 ) -> None:
-    """w003 (a), bible créée avant correctif : la mention nue rejoint l'entité décorée."""
+    """w003 (a), bible created before the fix: the bare mention joins the decorated entity."""
     work = _work_with_text("《修真40000年》很好看，修真40000年也是。")
     await _save_work(session_factory, work)
     decorated = "《修真40000年》"
@@ -970,7 +970,7 @@ async def test_persist_decorated_known_entity_becomes_alias_not_duplicate(
 async def test_known_form_targets_keeps_two_distinct_entities_ambiguous(
     session_factory,
 ) -> None:
-    """Deux entités existantes `《X》` et `X` ne fusionnent jamais silencieusement."""
+    """Two existing entities `《X》` and `X` never merge silently."""
     work = _work_with_text("《修真40000年》很好看，修真40000年也是。")
     await _save_work(session_factory, work)
     decorated = "《修真40000年》"
@@ -1007,7 +1007,7 @@ async def test_known_form_targets_keeps_two_distinct_entities_ambiguous(
         "la clé normalisée reste ambiguë : deux IDs, jamais une fusion"
     )
 
-    # Aucune troisième entité, aucun alias rattaché à tort.
+    # No third entity, no alias attached by mistake.
     async with session_factory() as session:
         result = await delta_mod.persist_delta_entities(
             session,
@@ -1021,7 +1021,7 @@ async def test_known_form_targets_keeps_two_distinct_entities_ambiguous(
 
 
 async def test_persist_quantified_variant_creates_one_entity(session_factory) -> None:
-    """w003 (b) : `野马GT` et `11款野马GT` forment une seule entité, deux alias."""
+    """w003 (b): `野马GT` and `11款野马GT` form a single entity, two aliases."""
     work = _work_with_text("他开着野马GT，也想买11款野马GT。")
     await _save_work(session_factory, work)
     obs = [
@@ -1037,7 +1037,7 @@ async def test_persist_quantified_variant_creates_one_entity(session_factory) ->
     aliases = await _aliases_of(session_factory, result.new_entity_ids[0])
     assert sorted(a.alias_form for a in aliases) == ["11款野马GT", "野马GT"]
 
-    # Idempotence du routage : un re-jeu ne recrée rien.
+    # Routing idempotence: a replay recreates nothing.
     async with session_factory() as session:
         again = await delta_mod.persist_delta_entities(session, work, obs)
         await session.commit()
@@ -1047,7 +1047,7 @@ async def test_persist_quantified_variant_creates_one_entity(session_factory) ->
 
 
 async def test_persist_quantified_variant_links_known_entity(session_factory) -> None:
-    """w003 (b), bible existante : la forme nue devient alias, jamais un doublon."""
+    """w003 (b), existing bible: the bare form becomes an alias, never a duplicate."""
     work = _work_with_text("他开着野马GT，也想买11款野马GT。")
     await _save_work(session_factory, work)
     specific = "11款野马GT"
@@ -1089,7 +1089,7 @@ async def test_persist_quantified_variant_links_known_entity(session_factory) ->
 
 
 async def test_persist_keeps_quantified_lookalikes_distinct(session_factory) -> None:
-    """Non-fusion : `野马GT` et `福特野马GT` restent deux entités."""
+    """No merge: `野马GT` and `福特野马GT` stay two entities."""
     work = _work_with_text("他开着野马GT，旁边是福特野马GT。")
     await _save_work(session_factory, work)
     obs = [

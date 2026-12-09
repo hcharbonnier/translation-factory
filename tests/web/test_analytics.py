@@ -1,4 +1,4 @@
-"""W7 : agregats de `GET /api/analytics` sur donnees semees."""
+"""W7: aggregates of `GET /api/analytics` on seeded data."""
 
 from __future__ import annotations
 
@@ -383,10 +383,10 @@ async def test_analytics_volumes_cost_quality_and_jobs(client: httpx.AsyncClient
 async def test_analytics_qa_excludes_stale_and_superseded(
     client: httpx.AsyncClient, app
 ) -> None:
-    """Les QA de lignes non finales ne gonflent jamais le rapport qualite.
+    """QA from non-final rows never inflates the quality report.
 
-    Constat w007 : les verdicts d'anciennes tentatives (`stale` / `superseded`)
-    etaient agreges avec ceux de la traduction finale courante.
+    Finding w007: the verdicts of old attempts (`stale` / `superseded`)
+    were aggregated with those of the current final translation.
     """
     async with app.state.session_factory() as session:
         session.add(

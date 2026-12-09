@@ -1,4 +1,4 @@
-"""Banc de cas à verdict connu pour check_tu_vous (V-6/H6, B-9)."""
+"""Bench of cases with known verdicts for check_tu_vous (V-6/H6, B-9)."""
 
 from __future__ import annotations
 

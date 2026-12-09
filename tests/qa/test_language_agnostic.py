@@ -1,10 +1,10 @@
-"""QA déterministe agnostique en langue : paires synthétiques et non-régression.
+"""Language-agnostic deterministic QA: synthetic pairs and non-regression.
 
-Chaque contrôle est exercé sur des paires qui ne sont pas le couple de référence
-`zh->fr` : `en->fr`, `es->de`, `ja->fr`, `ar->en`. Les cas de non-régression
-`zh->fr` figent le comportement historique (bornes de paire calibrées, résiduel
-CJK, numéraux chinois, guillemets). Les contrôles restent purs, déterministes et
-idempotents : aucune LLM, aucune mutation de profil.
+Each check is exercised on pairs that are not the reference pair
+`zh->fr`: `en->fr`, `es->de`, `ja->fr`, `ar->en`. The `zh->fr` non-regression
+cases freeze the historical behavior (calibrated pair bounds, residual
+CJK, Chinese numerals, quotes). The checks stay pure, deterministic and
+idempotent: no LLM, no profile mutation.
 """
 
 from __future__ import annotations
@@ -37,9 +37,9 @@ def _window(*segments: Segment) -> Window:
     return Window(work_id="w1", chapter_index=1, segments=tuple(segments))
 
 
-#: Paires propres : (source, cible, texte source, texte cible). Aucun contrôle
-#: de script, de ratio, de nombre ni d'alignement ne doit signaler un faux
-#: positif sur une traduction saine.
+#: Clean pairs: (source, target, source text, target text). No script,
+#: ratio, number or alignment check must flag a false
+#: positive on a healthy translation.
 _CLEAN_PAIRS = [
     (
         "en",
@@ -78,7 +78,7 @@ _CLEAN_PAIRS = [
 def test_clean_text_has_no_false_positive(
     source: str, target: str, source_text: str, target_text: str
 ) -> None:
-    """Texte sain : alignement, résiduel, ratio et nombres passent pour chaque paire."""
+    """Healthy text: alignment, residual, ratio and numbers pass for each pair."""
     window = _window(_seg("s1", source_text))
     translations = {"s1": target_text}
     assert det.check_alignment(window, translations).passed
@@ -100,25 +100,25 @@ def test_clean_text_has_no_false_positive(
 def test_residual_comes_from_source_profile(
     source: str, target: str, source_text: str, target_text: str
 ) -> None:
-    """Le script résiduel est celui du profil source (kana/arabe/han)."""
+    """The residual script is that of the source profile (kana/arabic/han)."""
     check = det.check_cjk_residual(_window(_seg("s1", source_text)), {"s1": target_text}, source, target)
     assert not check.passed
     assert check.segment_ids == ["s1"]
 
 
 def test_residual_is_inert_for_latin_source() -> None:
-    """Source latine sans `residual_re` (en/es) : le contrôle est inerte, jamais inventé."""
+    """Latin source without `residual_re` (en/es): the check is inert, never invented."""
     window = _window(_seg("s1", "The knight walked into the garden."))
-    # Même une sortie contenant un caractère CJK n'est pas un résidu de *source*
-    # latine : `target_script` couvre le mauvais script de sortie.
+    # Even an output containing a CJK character is not a residual of a Latin
+    # *source*: `target_script` covers the wrong output script.
     assert det.check_cjk_residual(window, {"s1": "Le chevalier 剑."}, "en", "fr").passed
 
 
 def test_residual_is_target_aware() -> None:
-    """Les caractères partagés par les deux scripts ne sont pas des résidus.
+    """Characters shared by both scripts are not residuals.
 
-    `zh->ja` : les kanji sont légitimes en japonais ; `ja->zh` : seuls les kana
-    restent résiduels, les kanji sont légitimes en chinois.
+    `zh->ja`: kanji are legitimate in Japanese; `ja->zh`: only kana
+    remain residual, kanji are legitimate in Chinese.
     """
     zh_source = _window(_seg("s1", "艾琳走进花园。"))
     assert det.check_cjk_residual(
@@ -134,20 +134,20 @@ def test_residual_is_target_aware() -> None:
 
 
 def test_residual_unknown_target_is_inert() -> None:
-    """Cible de script inconnu : aucun caractère ne peut être déclaré résiduel."""
+    """Unknown target script: no character can be declared residual."""
     window = _window(_seg("s1", "مشى الفارس في الحديقة."))
     assert det.check_cjk_residual(window, {"s1": "текст"}, "ar", "xx").passed
 
 
 def test_ratio_bounds_are_configurable() -> None:
-    """Un registre injecté remplace `RATIO_BOUNDS` sans mutation globale."""
+    """An injected registry replaces `RATIO_BOUNDS` without global mutation."""
     assert set(det.RATIO_BOUNDS) == {("zh-s", "fr"), ("zh-t", "fr")}, (
         "le registre par défaut ne contient que la paire de référence calibrée"
     )
     registry_before = dict(det.RATIO_BOUNDS)
     segments = [_seg(f"s{i}", "x" * 100) for i in range(3)]
     window = _window(*segments)
-    translations = {f"s{i}": "y" * 350 for i in range(3)}  # ratio 3,5
+    translations = {f"s{i}": "y" * 350 for i in range(3)}  # ratio 3.5
 
     defaulted = det.check_ratio(window, translations, "en", "fr")
     assert not defaulted.passed
@@ -168,13 +168,13 @@ def test_ratio_bounds_are_configurable() -> None:
     assert injected.calibration.bounds == {"narration": [0.1, 4.0]}
     assert dict(det.RATIO_BOUNDS) == registry_before, "aucune mutation du registre global"
 
-    # Le registre injecté ne fuit pas vers l'appel suivant.
+    # The injected registry does not leak to the next call.
     after = det.check_ratio(window, translations, "en", "fr")
     assert not after.passed
     assert after.calibration is not None
     assert after.calibration.state == "default"
 
-    # Le registre injecté traverse aussi l'exécution complète des contrôles.
+    # The injected registry also goes through the full run of the checks.
     checks = det.run_deterministic_checks(
         window,
         translations,
@@ -191,7 +191,7 @@ def test_ratio_bounds_are_configurable() -> None:
 
 
 def test_ratio_unknown_pair_falls_back_safely() -> None:
-    """Paire inconnue : défauts de la famille `other`, `warning`, aucun échec."""
+    """Unknown pair: `other` family defaults, `warning`, no failure."""
     segments = [_seg(f"s{i}", "a" * 100) for i in range(3)]
     window = _window(*segments)
     translations = {f"s{i}": "b" * 100 for i in range(3)}
@@ -205,7 +205,7 @@ def test_ratio_unknown_pair_falls_back_safely() -> None:
 
 
 def test_ratio_unknown_target_falls_back_safely() -> None:
-    """Cible inconnue depuis une source connue : même repli, jamais une exception."""
+    """Unknown target from a known source: same fallback, never an exception."""
     window = _window(_seg("s1", "a" * 100))
     check = det.check_ratio(window, {"s1": "b" * 100}, "en", "yy")
     assert check.passed
@@ -214,7 +214,7 @@ def test_ratio_unknown_target_falls_back_safely() -> None:
 
 
 def test_ratio_unknown_pair_reaches_online_state() -> None:
-    """Paire inconnue au seuil en ligne : bornes raffinées par la médiane, sans corpus."""
+    """Unknown pair at the online threshold: bounds refined by the median, without corpus."""
     segments = [
         _seg(f"s{i}", "a" * 100)
         for i in range(det.RATIO_ONLINE_MIN_SAMPLES + 1)
@@ -233,30 +233,30 @@ def test_ratio_unknown_pair_reaches_online_state() -> None:
 
 
 def test_numbers_cross_script_pairs() -> None:
-    """Nombres : chiffres, romains latins, groupement arabe et numéraux japonais."""
-    # en->fr : chiffres arabes.
+    """Numbers: digits, Latin numerals, Arabic grouping and Japanese numerals."""
+    # en->fr: Arabic digits.
     window = _window(_seg("s1", "There were 12 soldiers at the gate."))
     assert det.check_numbers(window, {"s1": "Il y avait 12 soldats à la porte."}, "en", "fr").passed
 
-    # es->de : la cible allemande n'a pas de table « nombre en lettres », mais
-    # les romains canoniques restent une convention latine acceptée.
+    # es->de: the German target has no "number in letters" table, but
+    # canonical Roman numerals remain an accepted Latin convention.
     window = _window(_seg("s1", "Capítulo 12 de la historia."))
     assert det.check_numbers(window, {"s1": "Kapitel XII der Geschichte."}, "es", "de").passed
 
-    # ar->en : chiffres arabes-indiens groupés par U+066C.
+    # ar->en: Arabic-Indic digits grouped by U+066C.
     window = _window(_seg("s1", "كان هناك ١٢٬٣٤٥ جنديًا."))
     assert det.check_numbers(window, {"s1": "There were 12,345 soldiers."}, "ar", "en").passed
 
-    # ja->fr : numéraux kanji structurés lus côté source, mots composés côté cible.
+    # ja->fr: structured kanji numerals read on the source side, compound words on the target side.
     window = _window(_seg("s1", "三百人の兵士が来た。"))
     assert det.check_numbers(window, {"s1": "Trois cents soldats arrivèrent."}, "ja", "fr").passed
 
-    # Cible CJK : ses propres numéraux restent lus (comportement inchangé).
+    # CJK target: its own numerals are still read (behavior unchanged).
     window = _window(_seg("s1", "三百人の兵士が来た。"))
     assert det.check_numbers(window, {"s1": "三百人の兵士が来た。"}, "ja", "ja").passed
 
-    # Romains réservés aux cibles de script latin : en cyrillique, « XII » n'est
-    # pas une convention de numérotation et ne satisfait pas 12.
+    # Roman numerals reserved for Latin-script targets: in Cyrillic, "XII" is
+    # not a numbering convention and does not satisfy 12.
     window = _window(_seg("s1", "第12章"))
     assert not det.check_numbers(window, {"s1": "Глава XII"}, "zh-s", "ru").passed
 
@@ -267,7 +267,7 @@ def test_numbers_clean_text_has_no_false_positive() -> None:
 
 
 def test_dialogue_punctuation_uses_source_and_target_profiles() -> None:
-    """Guillemets source lus du profil + typographie ; sortie attendue par la cible."""
+    """Source quotes read from the profile + typography; output expected by the target."""
     es_source = _window(_seg("s1", "«Hola, dijo.»", SegmentType.DIALOGUE))
     assert det.check_dialogue_punctuation(
         es_source, {"s1": "„Hallo“, sagte er."}, "es", "de"
@@ -293,7 +293,7 @@ def test_dialogue_punctuation_uses_source_and_target_profiles() -> None:
 
 
 def test_zh_fr_reference_behaviour_unchanged() -> None:
-    """Non-régression du couple de référence : bornes de paire et contrôles."""
+    """Non-regression of the reference pair: pair bounds and checks."""
     window = _window(_seg("s1", "艾琳走进花园，向老园丁微笑。"))
     ratio = det.check_ratio(
         window,
@@ -326,14 +326,14 @@ def test_zh_fr_reference_behaviour_unchanged() -> None:
         dialogue, {"s1": "« Bonjour », dit-il."}, "zh-s", "fr"
     ).passed
 
-    # Jeu historique zh : le guillemet droit n'est pas reconnu côté source, donc
-    # ce segment reste inerte — comportement figé (aucune régression).
+    # zh historical set: the straight quote is not recognized on the source side, so
+    # this segment stays inert - frozen behavior (no regression).
     straight = _window(_seg("s1", '"你好。"他说。', SegmentType.DIALOGUE))
     assert det.check_dialogue_punctuation(
         straight, {"s1": "Bonjour, dit-il."}, "zh-s", "fr"
     ).passed
 
-    # Le jeu historique s'applique aussi à un code chinois non normalisé.
+    # The historical set also applies to a non-normalized Chinese code.
     assert source_dialogue_quotes("ZH-S") == source_dialogue_quotes("zh-s")
     assert source_dialogue_quotes("zh-Hans") == source_dialogue_quotes("zh-s")
     upper = _window(_seg("s1", '"你好。"他说。', SegmentType.DIALOGUE))
@@ -343,7 +343,7 @@ def test_zh_fr_reference_behaviour_unchanged() -> None:
 
 
 def test_names_and_alignment_are_language_agnostic() -> None:
-    """Noms de bible et alignement ne dépendent d'aucune paire de langues."""
+    """Bible names and alignment do not depend on any language pair."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -381,7 +381,7 @@ def test_names_and_alignment_are_language_agnostic() -> None:
 
 
 def test_checks_are_deterministic_and_idempotent() -> None:
-    """Deux exécutions identiques produisent exactement le même verdict."""
+    """Two identical runs produce exactly the same verdict."""
     bible = Bible(work_id="w1", version=1)
     index = AliasIndex([])
     window = _window(

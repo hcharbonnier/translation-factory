@@ -1,9 +1,9 @@
-"""Tests du modèle de rôles LLM (config en mémoire) et de la gestion du raisonnement.
+"""Tests for the LLM roles model (in-memory config) and reasoning management.
 
-La validation des entrées de configuration (types, bornes, `effort_ladder`,
-`thinking: false` + levier…) vit du côté écriture base (`config_store`) et est
-testée dans `tests/unit/test_config_store.py` — il n'y a plus de chargement
-fichier (D-M29).
+The validation of configuration entries (types, bounds, `effort_ladder`,
+`thinking: false` + lever...) lives on the database write side (`config_store`) and is
+tested in `tests/unit/test_config_store.py` - there is no more file
+loading (D-M29).
 """
 
 import pytest
@@ -23,8 +23,8 @@ from factory.llm.roles import (
 
 
 def test_spec_embeds_reasoning() -> None:
-    """Invariant 6 : l'identifiant effectif (clés d'idempotence, provenance)
-    change avec les réglages de raisonnement — sans réglage il vaut `model`."""
+    """Invariant 6: the effective identifier (idempotency keys, provenance)
+    changes with the reasoning settings - without a setting it equals `model`."""
     assert RoleConfig(model="m/x").spec == "m/x"
     assert RoleConfig(model="m/x", thinking=False).spec == "m/x|thinking:off"
     assert RoleConfig(model="m/x", thinking=True).spec == "m/x|thinking:on"
@@ -38,15 +38,15 @@ def test_spec_embeds_reasoning() -> None:
 
 
 def test_effort_implies_thinking_in_spec() -> None:
-    """`reasoning_effort` posé sans `thinking` vaut `thinking: on` dans le spec."""
+    """`reasoning_effort` set without `thinking` equals `thinking: on` in the spec."""
     rc = RoleConfig(model="m/x", reasoning_effort="xhigh")
     assert rc.thinking is None
     assert rc.spec == "m/x|thinking:on|effort:xhigh"
 
 
 def test_spec_embeds_max_token_or_omits_it() -> None:
-    """`max_token` figure dans le spec quand posé ; un rôle sans réglage de
-    raisonnement n'en invente pas dans le spec."""
+    """`max_token` appears in the spec when set; a role without a reasoning
+    setting does not invent one in the spec."""
     assert RoleConfig(model="m/t", max_token=4096).spec == "m/t|max_token:4096"
     assert RoleConfig(model="m/j").spec == "m/j"
 
@@ -58,7 +58,7 @@ def test_get_unknown_role() -> None:
 
 
 def test_without_thinking_strips_levers() -> None:
-    """La variante « sans trace » coupe pensée, effort et budget (spec dédié)."""
+    """The "no trace" variant cuts thinking, effort and budget (dedicated spec)."""
     base = RoleConfig(model="m/x", thinking=True, reasoning_effort="high", reasoning_budget=100)
     stripped = without_thinking(base)
     assert stripped.thinking is False
@@ -67,7 +67,7 @@ def test_without_thinking_strips_levers() -> None:
 
 
 def test_escalate_effort_scale() -> None:
-    """C2.2 : échelle d'escalade None/low/mid → high, high → xhigh, xhigh inchangé."""
+    """C2.2: escalation scale None/low/mid -> high, high -> xhigh, xhigh unchanged."""
     for current in (None, "low", "mid"):
         cfg = RoleConfig(model="m/x", thinking=True, reasoning_effort=current)
         escalated, effort = escalate_effort(cfg)
@@ -82,7 +82,7 @@ def test_escalate_effort_scale() -> None:
 
 
 def test_escalate_effort_changes_spec() -> None:
-    """Invariant 6 : le spec escaladé diffère de la passe basse → clé différente."""
+    """Invariant 6: the escalated spec differs from the low pass -> different key."""
     base = RoleConfig(model="m/x")
     escalated, effort = escalate_effort(base)
     assert effort == "high"
@@ -91,7 +91,7 @@ def test_escalate_effort_changes_spec() -> None:
 
 
 def test_escalate_effort_steps_are_proportional() -> None:
-    """F-9 : `steps=2` vise le sommet de l'échelle, un cran à la fois sinon."""
+    """F-9: `steps=2` targets the top of the scale, one notch at a time otherwise."""
     base = RoleConfig(model="m/x")
     escalated, effort = escalate_effort(base, steps=2)
     assert effort == "xhigh"
@@ -114,28 +114,28 @@ def test_escalate_effort_steps_are_proportional() -> None:
 
 
 def test_escalate_effort_respects_thinking_kill_switch() -> None:
-    """`thinking: false` explicite : kill-switch opérateur, jamais outrepassé."""
+    """Explicit `thinking: false`: operator kill-switch, never overridden."""
     off = RoleConfig(model="m/x", thinking=False)
     assert escalate_effort(off) == (off, None)
     assert escalate_effort(off)[0].spec == "m/x|thinking:off"
 
 
 def test_effort_ladder_default_is_historical_scale() -> None:
-    """Défaut `[low, mid, high, xhigh]` (échelle historique)."""
+    """Default `[low, mid, high, xhigh]` (historical scale)."""
     assert RoleConfig(model="m/t").effort_ladder == DEFAULT_EFFORT_LADDER
 
 
 def test_effort_ladder_accepts_provider_vocabulary() -> None:
-    """D-M21 : le vocabulaire est celui du provider — pas de liste maison ;
-    la monotonie stricte reste exigée (`ensure_effort_ladder_ordered`)."""
+    """D-M21: the vocabulary is the provider's - no homegrown list;
+    strict monotonicity is still required (`ensure_effort_ladder_ordered`)."""
     ensure_effort_ladder_ordered("translator", ["thinking-a", "thinking-b"])
     with pytest.raises(RoleConfigError, match="strictement croissant"):
         ensure_effort_ladder_ordered("translator", ["xhigh", "low"])
 
 
 def test_escalate_effort_qwen_ladder_skips_high() -> None:
-    """Ladder Qwen3 `[low, mid, xhigh]` : « high » (parfois refusé par les chat
-    templates) n'est jamais ciblé — chaîne low → mid → xhigh."""
+    """Qwen3 ladder `[low, mid, xhigh]`: "high" (sometimes refused by the chat
+    templates) is never targeted - chain low -> mid -> xhigh."""
     ladder = ("low", "mid", "xhigh")
     expectations: dict[str | None, str | None] = {
         None: "mid",
@@ -156,8 +156,8 @@ def test_escalate_effort_qwen_ladder_skips_high() -> None:
 
 
 def test_effort_ladder_default_ladder_targets_high() -> None:
-    """Ladder par défaut : fenêtre difficile → `high`, puis `xhigh` (échelle
-    historique préservée)."""
+    """Default ladder: hard window -> `high`, then `xhigh` (historical
+    scale preserved)."""
     expectations: dict[str | None, str | None] = {
         None: "high",
         "low": "high",
@@ -171,7 +171,7 @@ def test_effort_ladder_default_ladder_targets_high() -> None:
 
 
 def test_output_mode_in_spec() -> None:
-    """Invariant 6 : changer le transport de sortie change le spec -> clé différente."""
+    """Invariant 6: changing the output transport changes the spec -> different key."""
     assert RoleConfig(model="m/x").spec == "m/x"
     assert RoleConfig(model="m/x", output_mode="tool_call").spec == "m/x"
     assert RoleConfig(model="m/x", output_mode="json_schema").spec == "m/x|output:json_schema"
@@ -179,14 +179,14 @@ def test_output_mode_in_spec() -> None:
 
 
 def test_temperature_in_spec_only_when_set() -> None:
-    """F-9 : une température réglée change la requête, donc le spec (invariant 6)."""
+    """F-9: a set temperature changes the request, hence the spec (invariant 6)."""
     assert RoleConfig(model="m/x").spec == "m/x"
     assert RoleConfig(model="m/x", temperature=0.2).spec == "m/x|temp:0.2"
     assert RoleConfig(model="m/x", temperature=1.0).spec == "m/x|temp:1"
 
 
 def test_effort_ladder_not_in_spec() -> None:
-    """Le ladder ne change pas la requête : absent du spec (invariant 6)."""
+    """The ladder does not change the request: absent from the spec (invariant 6)."""
     plain = RoleConfig(model="m/x", thinking=True, reasoning_effort="mid")
     qwen = RoleConfig(
         model="m/x", thinking=True, reasoning_effort="mid", effort_ladder=("low", "mid", "xhigh")
@@ -195,7 +195,7 @@ def test_effort_ladder_not_in_spec() -> None:
 
 
 def test_reasoning_compatibility_classification() -> None:
-    """Budget dur, effort indicatif, toggle fiable, impose/inconnu incompatible."""
+    """Hard budget, indicative effort, reliable toggle, imposed/unknown incompatible."""
     budget = reasoning_compatibility({"type": "budget_tokens", "min": 1024})
     assert budget.status == "compatible" and budget.hard_bound is True
     assert budget.can_disable is True
@@ -210,7 +210,7 @@ def test_reasoning_compatibility_classification() -> None:
     assert effort.bound_kind == "indicative"
     assert effort.can_bound_reasoning is False
 
-    # Un profil borne mais non desactivable reste borne ; `can_disable` le dit.
+    # A bounded but non-disableable profile stays bounded; `can_disable` says so.
     mandatory_budget = reasoning_compatibility(
         {"type": "budget_tokens", "mandatory": True}
     )
@@ -223,8 +223,8 @@ def test_reasoning_compatibility_classification() -> None:
     assert mandatory_effort.can_disable is False
     assert mandatory_effort.bound_kind == "indicative"
 
-    # Un toggle est `on_off` : le kill-switch existe, mais la pensee activee
-    # n'est pas plafonnee — le modele n'est jamais qualifie de « borne ».
+    # A toggle is `on_off`: the kill-switch exists, but activated thinking
+    # is not bounded - the model is never described as "bounded".
     toggle = reasoning_compatibility({"type": "toggle"})
     assert toggle.status == "compatible"
     assert toggle.bound_kind == "on_off"
@@ -236,7 +236,7 @@ def test_reasoning_compatibility_classification() -> None:
         {"type": "toggle", "mandatory": "true"},
         {"type": "toggle", "can_disable": False},
         {"type": "toggle", "disable": False},
-        # Contradictions : tout refus publie gagne, jamais un faux compatible.
+        # Contradictions: any published refusal wins, never a false compatible.
         {"type": "toggle", "mandatory": True, "can_disable": True},
         {"type": "toggle", "mandatory": False, "can_disable": False},
     ):
@@ -253,13 +253,13 @@ def test_reasoning_compatibility_classification() -> None:
 
 
 def test_reasoning_guard_policy() -> None:
-    """Politique : demande explicite bloquee sur profil inconnu, heritage tolere.
+    """Policy: explicit request blocked on unknown profile, inheritance tolerated.
 
-    `thinking=None` n'envoie aucun levier : c'est un heritage du provider, pas
-    une demande explicite. Le bloquer refuserait toutes les affectations
-    existantes sur un modele sans metadonnees (modele manuel/local). Le garde
-    bloque donc des qu'un raisonnement est reellement demande, et toujours un
-    raisonnement impose.
+    `thinking=None` sends no lever: it is a provider inheritance, not
+    an explicit request. Blocking it would refuse all existing
+    assignments on a model without metadata (manual/local model). The guard
+    therefore blocks as soon as reasoning is really requested, and always an
+    imposed reasoning.
     """
     unknown = reasoning_compatibility(None)
     mandatory = reasoning_compatibility({"type": "toggle", "mandatory": True})

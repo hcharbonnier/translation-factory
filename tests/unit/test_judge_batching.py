@@ -1,11 +1,11 @@
-"""Tests du lotissement du juge et du refus des sorties structurées tronquées.
+"""Tests for judge batching and refusal of truncated structured outputs.
 
-La sortie du juge croît **linéairement** avec la fenêtre (39 000 tokens et 645
-issues mesurés sur 88 segments) et le décodeur du backend n'applique ni
-`maxItems` ni `maxLength` : la seule borne possible est la taille de la fenêtre.
-D'où le lotissement dynamique par budgets de tokens (le mode fixe 25 reste couvert
-pour compatibilité) et le refus d'une sortie tronquée — une sortie tronquée
-« sauvée » produirait un verdict faux, silencieusement accepté.
+The judge output grows **linearly** with the window (39,000 tokens and 645
+issues measured on 88 segments) and the backend decoder applies neither
+`maxItems` nor `maxLength`: the only possible bound is the window size.
+Hence dynamic batching by token budgets (the fixed mode 25 stays covered
+for compatibility) and the refusal of a truncated output - a "saved"
+truncated output would produce a false verdict, silently accepted.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ def _plan(
     )
 
 
-# --- lotissement ---------------------------------------------------------------
+# --- batching ------------------------------------------------------------------
 
 
 def test_judge_batches_splits_preserving_order() -> None:
@@ -106,7 +106,7 @@ def test_judge_batches_rejects_invalid_size() -> None:
 
 
 def test_slice_context_restricts_source_block() -> None:
-    """Le lot ne voit que ses segments : le bloc source est restreint, le reste est kept."""
+    """The batch only sees its segments: the source block is restricted, the rest is kept."""
     ctx = _context(5)
     sliced = slice_context(ctx, [ctx.window.segments[1].id, ctx.window.segments[3].id])
     assert len(sliced.window.segments) == 2
@@ -114,11 +114,11 @@ def test_slice_context_restricts_source_block() -> None:
     assert "[w1.c0002.p00001|narration]" in sliced.blocks[4]
     assert "[w1.c0002.p00003|narration]" in sliced.blocks[4]
     assert sliced.blocks[0] == ctx.blocks[0], "le préfixe stable est conservé"
-    assert sliced.blocks[2] == ctx.blocks[2], "les entités présentes sont conservées"
+    assert sliced.blocks[2] == ctx.blocks[2], "the present entities are preserved"
     assert sliced.context_hash == ctx.context_hash, "le hash couvre la fenêtre complète"
 
 
-# --- fenêtrage dynamique -------------------------------------------------------
+# --- dynamic windowing -------------------------------------------------------
 
 
 def test_dynamic_batches_manual_output_cap_takes_priority() -> None:
@@ -130,7 +130,7 @@ def test_dynamic_batches_manual_output_cap_takes_priority() -> None:
         role=RoleConfig(model="m/judge", max_token=4096),
         limits=ModelWindowLimits(context_window=65_536, max_output_tokens=16_384),
     )
-    # 4096 × 80 % = 3276 tokens : socle 512 + 5 × 512 par lot.
+    # 4096 x 80 % = 3276 tokens: 512 base + 5 x 512 per batch.
     assert [len(batch) for batch in plan.batches] == [5, 5, 2]
     assert plan.output_cap == 4096
     assert [sid for batch in plan.batches for sid in batch] == ctx.window.segment_ids
@@ -152,7 +152,7 @@ def test_dynamic_batches_unknown_limits_have_conservative_defaults() -> None:
     ctx = _context(88)
     translations = {s.id: "trad" for s in ctx.window.segments}
     plan = _plan(ctx, translations)
-    # Le défaut 16 384 tokens ≈ l'ancien lot de 25, jamais une capacité infinie.
+    # The 16,384-token default is about the old batch of 25, never an infinite capacity.
     assert [len(batch) for batch in plan.batches] == [24, 24, 24, 16]
 
 
@@ -164,7 +164,7 @@ def test_dynamic_batches_larger_model_reduces_call_count_within_quality_cap() ->
         translations,
         limits=ModelWindowLimits(context_window=200_000, max_output_tokens=65_536),
     )
-    # La borne qualité de sortie reste 32 768 même si le modèle accepte davantage.
+    # The output quality bound stays 32,768 even if the model accepts more.
     assert [len(batch) for batch in plan.batches] == [50, 38]
 
 
@@ -276,12 +276,12 @@ def test_dynamic_batch_keys_survive_partition_changes_elsewhere() -> None:
 
 
 async def test_judge_window_batches_calls(session: AsyncSession, tmp_path: Path) -> None:
-    """La fenêtre est lotie : un appel par (lot × passe), issues agrégées par lot.
+    """The window is batched: one call per (batch x pass), issues aggregated per batch.
 
-    Une issue n'est émise que par les passes du lot qui contient son segment : la
-    majorité doit se décider sur les P passes de ce lot, pas sur le total B×P — sinon,
-    dès qu'il y a plus d'un lot, aucune issue ne peut atteindre la majorité et le
-    juge se tait (bug d'agrégation).
+    An issue is emitted only by the passes of the batch containing its segment:
+    the majority must be decided over the P passes of that batch, not over the
+    total B x P - otherwise, as soon as there is more than one batch, no issue
+    can reach the majority and the judge stays silent (aggregation bug).
     """
     target = "w1.c0002.p00000"
     bodies: list[dict] = []
@@ -316,12 +316,12 @@ async def test_judge_window_batches_calls(session: AsyncSession, tmp_path: Path)
         passes=3,
         batch_size=2,
     )
-    # 5 segments / lot de 2 = 3 lots × 3 passes = 9 appels.
+    # 5 segments / batch of 2 = 3 batches x 3 passes = 9 calls.
     assert len(bodies) == 9
     assert len(outcome.passes) == 9
     assert {p.batch_index for p in outcome.passes} == {0, 1, 2}
-    # L'issue n'est signalée que par les 3 passes du lot 0 (le seul contenant
-    # `target`) : la majorité se calcule sur ces 3 passes, elle survit donc.
+    # The issue is flagged only by the 3 passes of batch 0 (the only one containing
+    # `target`): the majority is computed over these 3 passes, so it survives.
     assert len(outcome.result.issues) == 1
     assert outcome.result.issues[0].segment_id == target
 
@@ -329,7 +329,7 @@ async def test_judge_window_batches_calls(session: AsyncSession, tmp_path: Path)
 async def test_judge_window_single_batch_keeps_one_call_per_pass(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une fenêtre plus courte qu'un lot : comportement historique (1 appel par passe)."""
+    """A window shorter than one batch: historical behavior (1 call per pass)."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -358,12 +358,12 @@ async def test_judge_window_single_batch_keeps_one_call_per_pass(
 async def test_rejudge_after_repair_reuses_cached_unchanged_batches(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Après une réparation, seuls les lots touchés sont re-jugés (N4).
+    """After a repair, only the affected batches are re-judged (N4).
 
-    La clé d'une passe inclut l'empreinte des traductions **du lot** : un lot
-    inchangé partage sa clé avec la passe précédente et est servi depuis le cache
-    d'idempotence, sans appel LLM — le re-sweep complet du chapitre ne re-paie
-    que les lots réellement modifiés.
+    A pass key includes the fingerprint of the translations **of the batch**: an
+    unchanged batch shares its key with the previous pass and is served from the
+    idempotence cache, without an LLM call - the full re-sweep of the chapter
+    only re-pays for the batches actually modified.
     """
     bodies: list[dict] = []
 
@@ -386,11 +386,11 @@ async def test_rejudge_after_repair_reuses_cached_unchanged_batches(
         passes=3,
         batch_size=2,
     )
-    # 5 segments / lot de 2 = 3 lots × 3 passes = 9 appels.
+    # 5 segments / batch of 2 = 3 batches x 3 passes = 9 calls.
     assert len(bodies) == 9
 
-    # Réparation d'un segment du premier lot → re-sweep complet de la fenêtre,
-    # mais seul le lot 0 (3 passes) doit re-payer un appel LLM.
+    # Repair of a segment of the first batch -> full re-sweep of the window,
+    # but only batch 0 (3 passes) must pay for an LLM call again.
     repaired = dict(translations)
     repaired["w1.c0002.p00000"] = "trad corrigé"
     outcome = await judge_mod.judge_window(
@@ -409,7 +409,7 @@ async def test_rejudge_after_repair_reuses_cached_unchanged_batches(
     assert len(outcome.passes) == 9, "l'agrégation couvre toujours toute la fenêtre"
 
 
-# --- B-7 : le contexte étendu compte au budget ----------------------------------
+# --- B-7: extended context counts toward the budget ----------------------------------
 
 
 def _scene_with_speakers(ctx: AssembledContext, long_entity: str) -> SceneAnalysis:
@@ -428,7 +428,7 @@ def _scene_with_speakers(ctx: AssembledContext, long_entity: str) -> SceneAnalys
 
 
 def test_plan_counts_scene_speakers_in_weights() -> None:
-    """B-7 : les locuteurs de la scène gonflent le poids des segments → lots plus petits."""
+    """B-7: the scene speakers inflate the segment weight -> smaller batches."""
     ctx = _context(40)
     translations = {s.id: "trad" for s in ctx.window.segments}
     limits = ModelWindowLimits(context_window=8000, max_output_tokens=65_536)
@@ -451,7 +451,7 @@ def test_plan_counts_scene_speakers_in_weights() -> None:
 
 
 def test_plan_keys_track_scene_and_mute_scene_is_none() -> None:
-    """Deux scènes différentes ne partagent jamais un plan ; muette ≡ absente."""
+    """Two different scenes never share a plan; silent is identical to absent."""
     ctx = _context(6)
     translations = {s.id: "trad" for s in ctx.window.segments}
     plan_none = _plan(ctx, translations)
@@ -477,12 +477,12 @@ def test_plan_keys_track_scene_and_mute_scene_is_none() -> None:
     ).key != plan_none.key, "une scène qui parle change la clé du plan"
 
 
-# --- sortie tronquée -----------------------------------------------------------
+# --- truncated output -----------------------------------------------------------
 
 
 def _candidate_block(body: dict) -> str:
     user = body["messages"][1]["content"]
-    return user.split("== TRADUCTION CANDIDATE ==\n", 1)[1].split("\n\n", 1)[0]
+    return user.split("== CANDIDATE TRANSLATION ==\n", 1)[1].split("\n\n", 1)[0]
 
 
 def _candidate_batch_size(body: dict) -> int:
@@ -496,10 +496,10 @@ def _candidate_ids(body: dict) -> tuple[str, ...]:
 async def test_truncated_batch_retries_once_without_thinking_without_split(
     session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Troncature : **un** repli « pensée coupée », même lot, clé dérivée.
+    """Truncation: **one** "cut thinking" fallback, same batch, derived key.
 
-    Aucune division de lot n'est déclenchée ; la passe retenue porte la
-    provenance du spec `without_thinking` et la clé du repli.
+    No batch split is triggered; the retained pass carries the provenance of
+    the `without_thinking` spec and the fallback key.
     """
     attempted_sizes: list[int] = []
     keys: list[tuple[str, bool | None]] = []
@@ -548,10 +548,10 @@ async def test_truncated_batch_retries_once_without_thinking_without_split(
 async def test_schema_error_batch_is_split_into_new_idempotent_calls(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """D-J16 : une erreur de parsing/schéma (issues stringifyé sur les longs
-    lots — modèles flash) déclenche la **division** du lot ; le lot réduit rend
-    une sortie exploitable, et les clés sont celles des nouveaux lots. Un
-    singleton qui la reproduit rend le juge indisponible (jamais bloquant)."""
+    """D-J16: a parsing/schema error (stringified issues on long
+    batches - flash models) triggers the **split** of the batch; the reduced
+    batch yields a usable output, and the keys are those of the new batches. A
+    singleton that reproduces it makes the judge unavailable (never blocking)."""
     attempted_sizes: list[int] = []
 
     def handler(model: str, body: dict) -> str:
@@ -585,8 +585,8 @@ async def test_schema_error_batch_is_split_into_new_idempotent_calls(
 async def test_single_segment_schema_error_marks_judge_unavailable(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Un singleton en dégradation de schéma est indisponible, jamais bloquant
-    (le lot divisible, lui, est encore divisé — test ci-dessus)."""
+    """A singleton under schema degradation is unavailable, never blocking
+    (the divisible batch, for its part, is split further - test above)."""
     calls = 0
 
     def handler(model: str, body: dict) -> str:
@@ -617,10 +617,10 @@ async def test_single_segment_schema_error_marks_judge_unavailable(
 async def test_infra_error_propagates_without_batch_split(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une panne non liée à la longueur (auth/crédits, rate limit, `SDK : …`)
-    ne déclenche **pas** la division : elle propage pour un rejeu à lot
-    identique — la diviser amplifierait la panne (jusqu'à 2N−1 appels facturés
-    par lot et par passe, sans jamais rendre la sortie exploitable)."""
+    """A failure unrelated to length (auth/credits, rate limit, `SDK : ...`)
+    does **not** trigger the split: it propagates for a replay with an identical
+    batch - splitting it would amplify the failure (up to 2N-1 calls billed
+    per batch and per pass, without ever yielding a usable output)."""
     attempted_sizes: list[int] = []
 
     def handler(model: str, body: dict) -> str:
@@ -689,11 +689,11 @@ async def test_known_truncation_searches_newer_errors_despite_canceled_and_legac
 async def test_known_truncated_parent_skips_original_and_reuses_retry_cache(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Reprise : le parent tronqué n'est pas rejoué à l'identique.
+    """Resume: the truncated parent is not replayed identically.
 
-    La troncature du parent est mémorisée ; au second run, l'appel nominal est
-    sauté et le repli « pensée coupée » est servi depuis le cache de succès —
-    aucun nouvel appel facturé.
+    The parent truncation is memoized; on the second run, the nominal call is
+    skipped and the "cut thinking" fallback is served from the success cache -
+    no new billed call.
     """
     attempted_sizes: list[int] = []
 
@@ -720,8 +720,8 @@ async def test_known_truncated_parent_skips_original_and_reuses_retry_cache(
             passes=1,
         )
         assert len(outcome.passes) == 1
-    # Premier run : nominal (4) tronqué + repli (4) réussi. Second run : nominal
-    # sauté (mémo d'échec), repli servi par le cache — aucun appel de transport.
+    # First run: nominal (4) truncated + fallback (4) succeeded. Second run: nominal
+    # skipped (failure memo), fallback served from the cache - no transport call.
     assert attempted_sizes == [4, 4]
     assert [sid for p in outcome.passes for sid in p.segment_ids] == ctx.window.segment_ids
 
@@ -729,11 +729,11 @@ async def test_known_truncated_parent_skips_original_and_reuses_retry_cache(
 async def test_schema_error_parent_is_predivided_on_next_invocation(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Reprise d'une dégradation de schéma : `LlmSchemaError` laisse le même
-    mémo qu'une troncature — le second appel pré-divise le parent via
-    l'artefact d'erreur **sans re-appel facturé**, et sert les enfants depuis
-    le cache de succès. Sans le mémo, le parent 4 serait re-calé à sa taille
-    connue défaillante (`[4, 2, 2, 4, 2, 2]`)."""
+    """Resume of a schema degradation: `LlmSchemaError` leaves the same
+    memo as a truncation - the second call pre-splits the parent via the error
+    artifact **without a billed re-call**, and serves the children from the
+    success cache. Without the memo, parent 4 would be re-queued at its known
+    failing size (`[4, 2, 2, 4, 2, 2]`)."""
     attempted_sizes: list[int] = []
 
     def handler(model: str, body: dict) -> str:
@@ -767,7 +767,7 @@ async def test_schema_error_parent_is_predivided_on_next_invocation(
 async def test_truncated_batch_retry_keeps_other_successful_batches(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Un lot tronqué ne divise pas et ne relance pas les lots déjà réussis."""
+    """A truncated batch neither splits nor re-runs the batches already succeeded."""
     attempted_sizes: list[int] = []
     failed = False
 
@@ -801,8 +801,8 @@ async def test_truncated_batch_retry_keeps_other_successful_batches(
         passes=1,
         batch_size=2,
     )
-    # Deux lots de deux segments ; un seul appel supplémentaire (le repli du lot
-    # tronqué), aucune division en singletons.
+    # Two batches of two segments; a single extra call (the fallback of the
+    # truncated batch), no split into singletons.
     assert attempted_sizes == [2, 2, 2]
     assert len(outcome.passes) == 2
     assert [sid for p in outcome.passes for sid in p.segment_ids] == ctx.window.segment_ids
@@ -844,7 +844,7 @@ async def test_all_truncated_batches_retry_once_without_split(
         passes=1,
         batch_size=2,
     )
-    # Quatre lots de deux : chacun reçoit exactement un repli, aucun singleton.
+    # Four batches of two: each receives exactly one fallback, no singleton.
     assert attempted_sizes == [2] * 8
     assert complete_calls == 8
     assert len(outcome.passes) == 4
@@ -854,8 +854,8 @@ async def test_all_truncated_batches_retry_once_without_split(
 async def test_single_segment_truncation_marks_judge_unavailable(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Un singleton tronqué n'est ni sauvé ni divisé : un repli borné, puis
-    `JudgeUnavailableError` (le pipeline continue, avis consultatif)."""
+    """A truncated singleton is neither saved nor split: a bounded fallback, then
+    `JudgeUnavailableError` (the pipeline continues, advisory opinion)."""
     calls = 0
 
     def handler(model: str, body: dict) -> str:
@@ -881,7 +881,7 @@ async def test_single_segment_truncation_marks_judge_unavailable(
         )
     assert exc_info.value.reason == "truncated"
     assert calls == 2, "appel nominal + un seul repli borné"
-    # Reprise : les deux échecs sont mémorisés (nominal + repli), aucun re-appel.
+    # Resume: both failures are memoized (nominal + fallback), no re-call.
     with pytest.raises(judge_mod.JudgeUnavailableError):
         await judge_mod.judge_window(
             gateway,
@@ -927,7 +927,7 @@ async def test_dynamic_window_records_batching_provenance(session: AsyncSession,
 
 
 async def test_pass_provenance_records_issue_keys_per_pass(session: AsyncSession, tmp_path: Path) -> None:
-    """V-8a : chaque passe persiste ses clés `(segment, catégorie, sévérité)`, sans description."""
+    """V-8a: each pass persists its keys `(segment, category, severity)`, without description."""
     ctx = _context(2)
     first, second = ctx.window.segment_ids
     translations = {s.id: "trad" for s in ctx.window.segments}
@@ -942,12 +942,12 @@ async def test_pass_provenance_records_issue_keys_per_pass(session: AsyncSession
         }
 
     def handler(model: str, body: dict) -> str:
-        # La passe 0 est reconnue à son amorce ; la passe 1 ne signale rien.
+        # Pass 0 is recognized by its seed; pass 1 flags nothing.
         if judge_mod._JUDGE_SEEDS[0] in json.dumps(body, ensure_ascii=False):
             issues = [
                 issue(second, "style", "minor"),
                 issue(first, "accuracy", "critical"),
-                issue(first, "accuracy", "critical"),  # doublon : une seule clé par passe
+                issue(first, "accuracy", "critical"),  # duplicate: a single key per pass
             ]
         else:
             issues = []
@@ -977,13 +977,13 @@ async def test_pass_provenance_records_issue_keys_per_pass(session: AsyncSession
         [first, "accuracy", "critical"],
         [second, "style", "minor"],
     ]
-    # Aucune description dans la provenance (volume borné, invariant 9).
+    # No description in the provenance (bounded volume, invariant 9).
     assert "DESCRIPTION-SECRETE" not in json.dumps(serialized, ensure_ascii=False)
     assert by_index[1].to_dict()["issue_keys"] == []
 
 
 def test_pass_without_issue_keys_stays_readable() -> None:
-    """Régime `batching_version` : une ligne d'avant V-8a n'a pas la clé (inconnu ≠ aucun défaut)."""
+    """`batching_version` regime: a pre-V-8a row has no key (unknown != no defect)."""
     legacy = judge_mod.JudgePass(
         index=0, judge_model="m/judge", idempotency_key="k", confidence=0.9, issue_count=0
     )
@@ -1030,11 +1030,11 @@ async def test_dynamic_repair_reuses_unchanged_trailing_batch(session: AsyncSess
 
 
 async def test_truncated_structured_output_is_refused(session: AsyncSession, tmp_path: Path) -> None:
-    """Une sortie structurée tronquée n'est pas « sauvée » : elle est refusée.
+    """A truncated structured output is not "saved": it is refused.
 
-    Le salvagement (premier objet JSON équilibré) d'une sortie tronquée
-    produirait un verdict faux — 0 issue, confiance 0.0 — silencieusement
-    accepté par le pipeline.
+    Salvaging (first balanced JSON object) a truncated output
+    would produce a false verdict - 0 issue, confidence 0.0 - silently
+    accepted by the pipeline.
     """
     from factory.llm.client import parse_completion
 
@@ -1052,7 +1052,7 @@ async def test_truncated_structured_output_is_refused(session: AsyncSession, tmp
 
 
 async def test_truncated_text_output_is_accepted(session: AsyncSession, tmp_path: Path) -> None:
-    """En sortie texte, une troncature est légitime : le texte est rendu tel quel."""
+    """In text output, a truncation is legitimate: the text is returned as is."""
     from factory.llm.client import parse_completion
 
     data = {
@@ -1067,7 +1067,7 @@ async def test_truncated_text_output_is_accepted(session: AsyncSession, tmp_path
 
 
 def test_dynamic_batches_reserve_uses_effective_reasoning_budget() -> None:
-    """Le budget effectif du role est la reserve du juge, pas l'heuristique."""
+    """The effective budget of the role is the judge reserve, not the heuristic."""
     ctx = _context(40)
     translations = {s.id: "trad" for s in ctx.window.segments}
     limits = ModelWindowLimits(context_window=65_536, max_output_tokens=16_384)
@@ -1090,7 +1090,7 @@ def test_dynamic_batches_reserve_uses_effective_reasoning_budget() -> None:
 
 
 def test_dynamic_batches_effort_profile_keeps_heuristic_reserve() -> None:
-    """Profil `effort` sans budget de tokens : reserve heuristique bornee."""
+    """`effort` profile without a token budget: bounded heuristic reserve."""
     ctx = _context(40)
     translations = {s.id: "trad" for s in ctx.window.segments}
     limits = ModelWindowLimits(context_window=65_536, max_output_tokens=16_384)
@@ -1104,7 +1104,7 @@ def test_dynamic_batches_effort_profile_keeps_heuristic_reserve() -> None:
 
 
 def test_dynamic_batches_reserve_matches_resolved_effective_budget() -> None:
-    """De bout en bout : le defaut resolu est exactement la reserve du juge."""
+    """End to end: the resolved default is exactly the judge reserve."""
     ctx = _context(40)
     translations = {s.id: "trad" for s in ctx.window.segments}
     limits = ModelWindowLimits(context_window=65_536, max_output_tokens=16_384)

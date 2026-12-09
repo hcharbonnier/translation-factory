@@ -1,4 +1,4 @@
-"""Tests de la calibration du juge (C2.1) : accord, kappa, seuil suggéré."""
+"""Tests of judge calibration (C2.1): agreement, kappa, suggested threshold."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def _clean(n: int, human: RoutingDecision, confidence: float) -> list[calibratio
 
 
 def test_requires_minimum_annotated_set() -> None:
-    """< 30 segments annotés : pas de mesure d'accord (aucune valeur statistique)."""
+    """< 30 annotated segments: no agreement measurement (no statistical value)."""
     small = _clean(29, RoutingDecision.ACCEPTED, 0.9)
     with pytest.raises(calibration.CalibrationError):
         calibration.agreement(small, 0.5)
@@ -60,8 +60,8 @@ def test_perfect_agreement() -> None:
 
 
 def test_kappa_hand_computed() -> None:
-    """Cas vérifiable à la main : 20/30 d'exactitude, kappa = 0 (accord = hasard)."""
-    # Tous humain `accepted` ; le juge machine décide `accepted` si confiance ≥ 0.5.
+    """Hand-checkable case: 20/30 accuracy, kappa = 0 (agreement = chance)."""
+    # All human `accepted`; the machine judge decides `accepted` if confidence >= 0.5.
     data = _clean(20, RoutingDecision.ACCEPTED, 0.9) + _clean(10, RoutingDecision.ACCEPTED, 0.1)
     report = calibration.agreement(data, 0.5)
     assert report.accuracy == pytest.approx(20 / 30)
@@ -70,7 +70,7 @@ def test_kappa_hand_computed() -> None:
 
 
 def test_kappa_undefined_single_class() -> None:
-    """Classe unique des deux côtés : kappa **indéfini** (None), jamais « parfait »."""
+    """Single class on both sides: kappa **undefined** (None), never "perfect"."""
     data = _clean(30, RoutingDecision.ACCEPTED, 0.9)
     report = calibration.agreement(data, 0.5)
     assert report.accuracy == 1.0
@@ -83,7 +83,7 @@ def test_kappa_undefined_single_class() -> None:
 
 
 def test_operational_threshold_override_is_used() -> None:
-    """Le seuil operationnel vient des reglages, jamais fige a la constante."""
+    """The operational threshold comes from the settings, never frozen at the constant."""
     data = _clean(30, RoutingDecision.ACCEPTED, 0.9)
     report = calibration.agreement(data, 0.5)
     text = calibration.format_report(report, 0.5, operational_threshold=0.42)
@@ -93,10 +93,10 @@ def test_operational_threshold_override_is_used() -> None:
 
 
 def test_suggest_confidence_threshold_maximizes_agreement() -> None:
-    """Le seuil suggéré sépare au mieux les décisions humaines du jeu annoté.
+    """The suggested threshold best separates the human decisions of the annotated set.
 
-    Ici la frontière est entre 0.7 et 0.9 : le seuil opérationnel (0.6) rate la
-    moitié des cas ; le recalibrage doit remonter le seuil.
+    Here the boundary is between 0.7 and 0.9: the operational threshold (0.6) misses
+    half the cases; recalibration must raise the threshold.
     """
     data = _clean(15, RoutingDecision.ACCEPTED, 0.9) + _clean(15, RoutingDecision.FLAGGED, 0.7)
     default = calibration.agreement(data, calibration.routing.CONFIDENCE_THRESHOLD)
@@ -108,7 +108,7 @@ def test_suggest_confidence_threshold_maximizes_agreement() -> None:
 
 
 def test_suggest_threshold_with_major_issues_is_stable() -> None:
-    """Une issue majoritaire force `flagged` quel que soit le seuil (D-J30)."""
+    """A majority issue forces `flagged` whatever the threshold (D-J30)."""
     data = []
     for i in range(30):
         issues = (
@@ -134,11 +134,11 @@ def test_suggest_threshold_with_major_issues_is_stable() -> None:
 
 
 def test_machine_respects_deterministic_failures() -> None:
-    """Un échec déterministe calibre en `repair` côté machine, quel que soit le juge.
+    """A deterministic failure calibrates to `repair` on the machine side, whatever the judge.
 
-    La calibration passe par `routing.route` **avec** les checks du segment :
-    la règle opérationnelle renvoie `repair` sur tout échec déterministe avant
-    même de consulter le juge.
+    Calibration goes through `routing.route` **with** the segment checks:
+    the operational rule returns `repair` on any deterministic failure before
+    even consulting the judge.
     """
     failing = (
         DeterministicCheck(name="names", passed=False, details="terme absent"),
@@ -154,7 +154,7 @@ def test_machine_respects_deterministic_failures() -> None:
     threshold, swept = calibration.suggest_confidence_threshold(data)
     assert swept.accuracy == 1.0
     assert threshold == pytest.approx(0.6), "les échecs déterministes ne dépendent pas du seuil"
-    # Contrôle : sans checks, la seule règle du juge ne produit pas `repair`.
+    # Control: without checks, the judge rule alone does not produce `repair`.
     control = [
         _annot(i, RoutingDecision.REPAIR, 0.9) for i in range(15)
     ] + _clean(15, RoutingDecision.ACCEPTED, 0.9)
@@ -198,7 +198,7 @@ def test_load_annotations_jsonl(tmp_path: Path) -> None:
 
 
 def test_load_annotations_parses_deterministic_checks(tmp_path: Path) -> None:
-    """Schéma JSONL étendu : `checks` porte les contrôles déterministes du segment."""
+    """Extended JSONL schema: `checks` carries the segment's deterministic checks."""
     path = tmp_path / "ann.jsonl"
     lines = [
         json.dumps(
@@ -242,11 +242,11 @@ def test_format_report_documents_agreement() -> None:
     assert "seuil de confiance : 0.50" in text
 
 
-# --- V-8 (H9, H14) : fiabilité de la confiance, ECE, désaccord inter-passes ---
+# --- V-8 (H9, H14): confidence reliability, ECE, inter-pass disagreement ---
 
 
 def _votes_major(index: int) -> tuple[calibration.PassVotes, ...]:
-    """Trois passes dont une seule signale un défaut `major+` : dissidence 1/3."""
+    """Three passes of which only one flags a `major+` defect: dissent 1/3."""
     sid = f"w1.c0001.p{index:05d}"
     key = (sid, "accuracy", "major")
     return (
@@ -257,8 +257,8 @@ def _votes_major(index: int) -> tuple[calibration.PassVotes, ...]:
 
 
 def test_reliability_table_known_ece() -> None:
-    """30 segments à 0,9 dont 12 acceptés : taux réel 0,4, ECE = |0,9 − 0,4| = 0,5 —
-    la confiance auto-déclarée survend la réalité, l'ECE le chiffre."""
+    """30 segments at 0.9 of which 12 accepted: real rate 0.4, ECE = |0.9 - 0.4| = 0.5 -
+    the self-declared confidence oversells reality, the ECE quantifies it."""
     data = _clean(12, RoutingDecision.ACCEPTED, 0.9) + _clean(
         18, RoutingDecision.FLAGGED, 0.9
     )
@@ -274,7 +274,7 @@ def test_reliability_table_known_ece() -> None:
 
 
 def test_reliability_table_calibrated_case() -> None:
-    """Bin [0.4, 0.6) : confiance moyenne 0,5, 15/30 acceptés → ECE nul."""
+    """Bin [0.4, 0.6): mean confidence 0.5, 15/30 accepted -> zero ECE."""
     data = _clean(15, RoutingDecision.ACCEPTED, 0.5) + _clean(
         15, RoutingDecision.FLAGGED, 0.5
     )
@@ -289,8 +289,8 @@ def test_reliability_requires_minimum_annotated_set() -> None:
 
 
 def test_compare_discriminants_tie_when_both_perfect() -> None:
-    """Confiance et désaccord tous deux justes : H14 n'est pas tranché en
-    faveur du désaccord (strictement meilleur, pas égal)."""
+    """Confidence and disagreement both correct: H14 is not settled in
+    favor of disagreement (strictly better, not equal)."""
     data = []
     for i in range(15):
         data.append(_annot(i, RoutingDecision.ACCEPTED, 0.9, passes=(
@@ -307,8 +307,8 @@ def test_compare_discriminants_tie_when_both_perfect() -> None:
 
 
 def test_compare_discriminants_disagreement_beats_miscalibrated_confidence() -> None:
-    """H14 : confiance survendue (tout à 0,9 → aucun signal), désaccord net →
-    seul le désaccord retrouve ce que l'humain n'accepte pas."""
+    """H14: oversold confidence (all at 0.9 -> no signal), clear disagreement ->
+    only disagreement recovers what the human does not accept."""
     data = []
     for i in range(15):
         data.append(_annot(i, RoutingDecision.ACCEPTED, 0.9, passes=(
@@ -324,8 +324,8 @@ def test_compare_discriminants_disagreement_beats_miscalibrated_confidence() -> 
 
 
 def test_compare_discriminants_excludes_lines_without_votes() -> None:
-    """Sans votes V-8a, une ligne sort du dénominateur — jamais supposée
-    d'accord ; le garde de taille s'applique au jeu entier."""
+    """Without V-8a votes, a line leaves the denominator - never assumed
+    in agreement; the size guard applies to the whole set."""
     data = _clean(30, RoutingDecision.ACCEPTED, 0.9)
     data[0] = _annot(0, RoutingDecision.FLAGGED, 0.4, passes=_votes_major(0))
     comparison = calibration.compare_discriminants(data, confidence_threshold=0.6)
@@ -334,7 +334,7 @@ def test_compare_discriminants_excludes_lines_without_votes() -> None:
 
 
 def test_load_annotations_parses_passes(tmp_path: Path) -> None:
-    """V-8 : `passes` porte les votes par passe (clés restreintes, `None` pré-V-8a)."""
+    """V-8: `passes` carries the per-pass votes (restricted keys, `None` pre-V-8a)."""
     path = tmp_path / "ann.jsonl"
     path.write_text(
         json.dumps(
@@ -376,7 +376,7 @@ def test_format_reliability_and_discriminants_documentable() -> None:
     assert "H14 : le désaccord inter-passes discrimine mieux" in text14
 
 
-# --- B-8 : balayage des seuils, modes de confirmation, H15, capacité ---------
+# --- B-8: threshold sweep, confirmation modes, H15, capacity ---------
 
 
 def _issue(index: int, severity: QaSeverity) -> QaIssue:
@@ -389,12 +389,12 @@ def _issue(index: int, severity: QaSeverity) -> QaIssue:
 
 
 def test_replay_machine_penalty_rule() -> None:
-    """Règle de rejeu B-8 : l'escalade `repair` est une **pénalité**
-    (poids ≥ seuil d'échec) — la différence documentée avec `route`
-    (coupes de sévérité) ; les autres branches sont identiques."""
+    """B-8 replay rule: the `repair` escalation is a **penalty**
+    (weight >= failure threshold) - the documented difference with `route`
+    (severity cuts); the other branches are identical."""
     major = _issue(0, QaSeverity.MAJOR)
     item = _annot(0, RoutingDecision.REPAIR, 0.9, issues=[major])
-    params = calibration.ThresholdParams()  # (25, 5, 1, 0) seuil 10, confiance 0,6
+    params = calibration.ThresholdParams()  # (25, 5, 1, 0) threshold 10, confidence 0.6
     assert calibration._replay_machine(item, params) == RoutingDecision.ACCEPTED, (
         "5 < 10 : un major isolé n'escalade pas — documenté contre route()"
     )
@@ -410,7 +410,7 @@ def test_replay_machine_penalty_rule() -> None:
 
 
 def test_mode_issues_reconstruction_from_votes() -> None:
-    """Modes de confirmation reconstruits depuis les votes V-8a (B-8)."""
+    """Confirmation modes reconstructed from the V-8a votes (B-8)."""
     escalation = (
         calibration.PassVotes(issue_keys=(("w1.c0001.p00000", "accuracy", "major"),)),
         calibration.PassVotes(issue_keys=(("w1.c0001.p00000", "accuracy", "minor"),)),
@@ -429,7 +429,7 @@ def test_mode_issues_reconstruction_from_votes() -> None:
     assert [i.severity for i in majorite] == [QaSeverity.MINOR], (
         "majorité stricte : le niveau majoritaire tombe (agrégation sans perte)"
     )
-    # Plancher `critical` hors majorité (1/3 votes) : la majorité l'écarte.
+    # `critical` floor outside majority (1/3 votes): the majority discards it.
     floor_votes = (
         calibration.PassVotes(issue_keys=(("w1.c0001.p00001", "accuracy", "critical"),)),
         calibration.PassVotes(issue_keys=()),
@@ -441,9 +441,9 @@ def test_mode_issues_reconstruction_from_votes() -> None:
 
 
 def test_sweep_thresholds_finds_data_agreeing_candidate() -> None:
-    """Balayage B-8 : le jeu où « major → repair » et « rien → accepted » est
-    retrouvé ; le tri déterministe garde le candidat le plus proche du jeu
-    opérationnel (poids 25/5/1/0, mode actuel)."""
+    """B-8 sweep: the set where "major -> repair" and "nothing -> accepted" is
+    recovered; the deterministic sort keeps the candidate closest to the
+    operational set (weights 25/5/1/0, current mode)."""
     data = []
     for i in range(15):
         data.append(_annot(i, RoutingDecision.ACCEPTED, 0.9))
@@ -474,7 +474,7 @@ def test_sweep_thresholds_finds_data_agreeing_candidate() -> None:
 
 
 def test_confirmation_precision_alignment() -> None:
-    """H15 : confirmés vs jugement humain — au segment (étiquettes du jeu)."""
+    """H15: confirmed vs human judgment - at the segment (set labels)."""
     floor_votes = (
         calibration.PassVotes(issue_keys=(("w1.c0001.p00000", "accuracy", "critical"),)),
         calibration.PassVotes(issue_keys=()),
@@ -516,8 +516,8 @@ def test_confirmation_precision_alignment() -> None:
 
 
 def test_agreement_major_bar_ignores_minors() -> None:
-    """Barre majeure (D-J8) : la question est « défaut majeur ? » — mineurs,
-    warnings et confiance sont hors décision ; κ mesuré sur cette question."""
+    """Major bar (D-J8): the question is "major defect?" - minors,
+    warnings and confidence are out of the decision; kappa measured on this question."""
     major = _issue(0, QaSeverity.MAJOR)
     minor = _issue(1, QaSeverity.MINOR)
     data = [
@@ -544,8 +544,8 @@ def test_agreement_major_bar_ignores_minors() -> None:
 
 
 def test_capacity_verdict_gate() -> None:
-    """Garde de capacité (B-8) : κ minimal par paire — en dessous, pas
-    d'éligibilité à porter le routage ; jamais « éligible » sans κ."""
+    """Capacity guard (B-8): minimal kappa per pair - below it, no
+    eligibility to carry the routing; never "eligible" without kappa."""
     data = _clean(15, RoutingDecision.ACCEPTED, 0.9) + _clean(15, RoutingDecision.FLAGGED, 0.1)
     report = calibration.agreement(data, 0.5)
     assert report.kappa == pytest.approx(1.0)

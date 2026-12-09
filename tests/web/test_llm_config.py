@@ -1,7 +1,7 @@
-"""Espace admin LLM (M3) : CRUD backends/modèles/rôles, réglages, secrets, impact.
+"""LLM admin space (M3): CRUD backends/models/roles, settings, secrets, impact.
 
-Couvre §6 du plan : 409 (ressource utilisée), CSRF, **jamais** de clé dans les
-réponses (D-M11), test journalisé, rayon d'invalidation (§7.4), permissions (§9).
+Covers §6 of the plan: 409 (resource in use), CSRF, **never** a key in the
+responses (D-M11), logged test, invalidation radius (§7.4), permissions (§9).
 """
 
 from __future__ import annotations
@@ -82,9 +82,9 @@ async def _create_backend(client: httpx.AsyncClient, headers: dict[str, str], **
     return response.json()
 
 
-#: Les 9 rôles : l'aperçu d'impact compare à la config **active** (§7.4, même
-#: constat que le badge « corpus déprécié ») — la base est la seule source
-#: (D-M29), la config n'est « prête » qu'une fois les 9 affectés.
+#: The 9 roles: the impact preview compares to the **active** config (§7.4, same
+#: observation as the "deprecated corpus" badge) - the database is the only source
+#: (D-M29), the config is "ready" only once the 9 are assigned.
 _ALL_ROLES = (
     "extractor", "analyst", "summarizer", "translator", "second_chance_translator",
     "judge", "reviewer", "council", "chapter_rule_generator",
@@ -157,7 +157,7 @@ async def test_backend_crud_never_returns_the_key(harness: LlmHarness) -> None:
 
 
 async def test_backend_rate_limit_override_roundtrip(harness: LlmHarness) -> None:
-    """Debit par backend : NULL herite, valeur posee, clear efface (D-M26)."""
+    """Backend rate: NULL inherits, set value applies, clear erases (D-M26)."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -226,8 +226,8 @@ async def test_backend_name_conflict_and_used_deletion(harness: LlmHarness) -> N
         assert conflict.status_code == 409
         assert "m/t" in conflict.json()["detail"], "la garde porte sur les modèles"
 
-        # Suppression autorisée avec avertissement : les affectations des rôles
-        # concernés sont retirées avec le modèle (rôle « à assigner »).
+        # Deletion allowed with a warning: the assignments of the affected
+        # roles are removed with the model (role "to assign").
         deleted = await client.delete(
             f"/api/llm/backends/{backend['id']}/models/m/t", headers=headers
         )
@@ -238,8 +238,8 @@ async def test_backend_name_conflict_and_used_deletion(harness: LlmHarness) -> N
         }
         assert roles["translator"]["assigned"] is False, "l'affectation meurt avec le modèle"
 
-        # Réaffecter : l'identifiant supprimé n'est pas rétabli ; une seconde
-        # suppression renvoie un 404 explicite.
+        # Reassign: the deleted identifier is not restored; a second
+        # deletion returns an explicit 404.
         await client.put(
             "/api/llm/roles/translator",
             headers=headers,
@@ -248,8 +248,8 @@ async def test_backend_name_conflict_and_used_deletion(harness: LlmHarness) -> N
         assert (
             await client.delete(f"/api/llm/backends/{backend['id']}/models/m/t", headers=headers)
         ).status_code == 404
-        # Le backend n'a plus de modèle enregistré : suppression possible, les
-        # affectations orphelines (modèle jamais enregistré) partent avec lui.
+        # The backend no longer has a registered model: deletion possible, the
+        # orphan assignments (model never registered) leave with it.
         assert (
             await client.delete(f"/api/llm/backends/{backend['id']}", headers=headers)
         ).status_code == 204
@@ -281,7 +281,7 @@ async def test_backend_requires_master_key_for_secrets(
         )
         assert response.status_code == 400
         assert "clé maîtresse" in response.json()["detail"]
-        # Sans authentification : possible (inférence locale).
+        # Without authentication: possible (local inference).
         ok = await client.post(
             "/api/llm/backends",
             headers=headers,
@@ -294,8 +294,8 @@ async def test_backend_requires_master_key_for_secrets(
 async def test_short_master_key_reported_as_invalid_not_absent(
     harness: LlmHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Une clé présente mais trop courte (ex. 9 caractères) : l'API dit
-    « trop faible », jamais « absente » — le diagnostic doit mener au bon correctif."""
+    """A key present but too short (e.g. 9 characters): the API says
+    "too weak", never "absent" - the diagnostic must lead to the right fix."""
     monkeypatch.setattr(sec, "_from_env", lambda: "9charkey!")
     client = harness.client()
     async with client:
@@ -348,12 +348,12 @@ async def test_backend_test_and_model_refresh(
         assert all(m["source"] == "provider" for m in listed)
         assert all(m["active"] is False for m in listed)
 
-        # Découverts ≠ ajoutés : tant qu'ils ne sont pas choisis, ils ne
-        # rejoignent pas le catalogue (sélecteur de la page Rôles).
+        # Discovered != added: as long as they are not chosen, they do not
+        # join the catalog (selector of the Roles page).
         catalog = (await client.get("/api/llm/catalog", headers=headers)).json()
         assert catalog["models"] == []
 
-        # Ajout explicite : le modèle rejoint l'instance, l'autre reste candidat.
+        # Explicit addition: the model joins the instance, the other stays a candidate.
         activated = await client.post(
             f"/api/llm/backends/{backend['id']}/models",
             headers=headers,
@@ -365,12 +365,12 @@ async def test_backend_test_and_model_refresh(
         assert {m["model_name"] for m in catalog["models"]} == {"m/a"}
 
 
-# -------------------------------------------------------------------- rôles
+# -------------------------------------------------------------------- roles
 
 
 async def test_role_save_refused_without_backend_then_works(harness: LlmHarness) -> None:
-    """D-M29 : sans backend en base, aucune affectation n'est possible — le
-    refus porte un message explicite (créer d'abord un backend)."""
+    """D-M29: without a backend in the database, no assignment is possible - the
+    refusal carries an explicit message (create a backend first)."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -402,13 +402,13 @@ async def test_role_save_refused_without_backend_then_works(harness: LlmHarness)
         assert body["guide_key"] == "models.guide.judge"
 
         roles = (await client.get("/api/llm/roles", headers=headers)).json()
-        # 10 rôles : les 9 requis + le `namer` optionnel (plan nommage N2/D-N6).
+        # 10 roles: the 9 required + the optional `namer` (naming plan N2/D-N6).
         assert len(roles) == 10
         assert all(r["guide_key"] == f"models.guide.{r['role']}" for r in roles)
         assert {r["role"] for r in roles if r["assigned"]} == {"judge"}
         assert {r["role"]: r["temperature"] for r in roles}["judge"] == 0.3
-        # N6 : le repli du rôle optionnel est exposé à l'UI — le badge
-        # « non affecté » ne doit pas alarmer quand `analyst` prend le relais.
+        # N6: the fallback of the optional role is exposed to the UI - the badge
+        # "unassigned" must not alarm when `analyst` takes over.
         fallbacks = {r["role"]: r["fallback"] for r in roles}
         assert fallbacks["namer"] == "analyst"
         assert fallbacks["judge"] is None
@@ -456,10 +456,10 @@ async def test_role_structural_validation(harness: LlmHarness) -> None:
 
 
 async def test_role_reasoning_fields_roundtrip_and_shape(harness: LlmHarness) -> None:
-    """Les leviers de raisonnement sont des champs du ROLE (migration 0030).
+    """The reasoning levers are ROLE fields (migration 0030).
 
-    Le modèle ne les expose plus ; le rôle les accepte et les retourne, et le
-    `spec` les reflète (invalidation comme dans un build).
+    The model no longer exposes them; the role accepts and returns them, and the
+    `spec` reflects them (invalidation as in a build).
     """
     client = harness.client()
     async with client:
@@ -471,7 +471,7 @@ async def test_role_reasoning_fields_roundtrip_and_shape(harness: LlmHarness) ->
             json={
                 "model_name": "m/effort",
                 "reasoning_options": {"type": "effort", "values": ["low", "high"]},
-                # Champs legacy envoyés par un ancien client : ignores.
+                # Legacy fields sent by an old client: ignored.
                 "thinking": True,
                 "reasoning_effort": "high",
                 "reasoning_budget": 4096,
@@ -521,7 +521,7 @@ async def test_role_reasoning_fields_roundtrip_and_shape(harness: LlmHarness) ->
 async def test_role_reasoning_guardrail_rejects_unbounded_model(
     harness: LlmHarness,
 ) -> None:
-    """Garde de borne exposee et bloquante cote API (profil inconnu / budget)."""
+    """Bound guard exposed and blocking on the API side (unknown profile / budget)."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -650,12 +650,12 @@ async def test_role_reasoning_validation_and_impact(harness: LlmHarness) -> None
 
 
 async def test_role_impact_counts_and_unchanged(harness: LlmHarness) -> None:
-    """Rayon d'invalidation (§7.4) sur la même config que le drift.
+    """Invalidation radius (§7.4) on the same config as the drift.
 
-    L'aperçu compare à la config **active** (résolution base, surcharge
-    dev compris — même résolution que `get_config_drift`) ; `translator` est un
-    impact **global** : confirmation explicite, jamais de balayage de
-    `translations` pour un compte exact.
+    The preview compares to the **active** config (database resolution, dev
+    override included - same resolution as `get_config_drift`); `translator` is a
+    **global** impact: explicit confirmation, never a scan of
+    `translations` for an exact count.
     """
     client = harness.client()
     async with client:
@@ -682,8 +682,8 @@ async def test_role_impact_counts_and_unchanged(harness: LlmHarness) -> None:
                     source_text="源", source_hash="h1", char_count=1,
                 )
             )
-            # Sans `relationship()` Segment↔Translation, l'UOW ne trie pas les
-            # inserts : flush explicite avant la traduction (FK).
+            # Without `relationship()` Segment<->Translation, the UOW does not order the
+            # inserts: explicit flush before the translation (FK).
             await session.flush()
             session.add(
                 Translation(
@@ -729,8 +729,8 @@ async def test_role_impact_counts_and_unchanged(harness: LlmHarness) -> None:
         assert temp_projected["changed"] is True
         assert temp_projected["new_spec"].endswith("|temp:0.9")
 
-        # `translator` : impact **global** → confirmation explicite ; un compte
-        # exact demanderait un parcours complet de `translations` (§7.4).
+        # `translator`: **global** impact -> explicit confirmation; an exact count
+        # would require a full scan of `translations` (§7.4).
         glob = (
             await client.get(
                 "/api/llm/roles/translator/impact",
@@ -773,7 +773,7 @@ async def test_role_test_endpoint_traced(harness: LlmHarness) -> None:
         assert "llm.test" in actions
 
 
-# ----------------------------------------------------------------- réglages
+# ----------------------------------------------------------------- settings
 
 
 async def test_settings_roundtrip_and_validation(harness: LlmHarness) -> None:
@@ -854,7 +854,7 @@ async def test_absolute_root_setting_does_not_break_admin_writes(harness: LlmHar
         assert "sortie du" in refused.json()["detail"]
 
 
-# ------------------------------------------------------ secrets, versions, droits
+# ------------------------------------------------------ secrets, versions, rights
 
 
 async def test_secrets_status_and_rotate(harness: LlmHarness) -> None:
@@ -873,7 +873,7 @@ async def test_secrets_status_and_rotate(harness: LlmHarness) -> None:
         assert body["rotated"] == ["openrouter"] and body["needs_reentry"] == []
         assert "sk-live" not in rotated.text
 
-        # La rotation ne bouge pas la `config_version` (D-M4).
+        # The rotation does not move the `config_version` (D-M4).
         versions = (await client.get("/api/llm/versions", headers=headers)).json()
         assert versions["current_version"] == 1
         assert versions["versions"][0]["reason"].startswith("backend:created")
@@ -918,7 +918,7 @@ async def test_permissions_and_csrf(harness: LlmHarness) -> None:
 
 
 async def test_config_drift_marks_deprecated_corpus(harness: LlmHarness) -> None:
-    """D-M24 : corpus déprécié marqué visuellement, relance facultative."""
+    """D-M24: deprecated corpus visually marked, rerun optional."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -952,15 +952,15 @@ async def test_config_drift_marks_deprecated_corpus(harness: LlmHarness) -> None
         assert drift["deprecated"] is True
         assert drift["stale_segments"] == 1 and drift["stale_chapters"] == 1
         assert drift["stale_specs"] == [{"spec": old_spec, "segments": 1}]
-        # Les specs courantes sont celles de la configuration **active**
-        # (base : rôles assignés, D-M29).
+        # The current specs are those of the **active** configuration
+        # (database: assigned roles, D-M29).
         assert drift["current_specs"]
         assert old_spec not in drift["current_specs"]
         assert saved.status_code == 200
 
 
 async def test_config_drift_ignores_human_edits(harness: LlmHarness) -> None:
-    """Une retouche humaine (`model="human"`) n'est jamais « dépréciée »."""
+    """A human edit (`model="human"`) is never "deprecated"."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -990,7 +990,7 @@ async def test_config_drift_ignores_human_edits(harness: LlmHarness) -> None:
 
 
 async def test_role_impact_clear_max_token_matches_save(harness: LlmHarness) -> None:
-    """Retirer `max_token` change le spec : l'aperçu doit projeter le retrait."""
+    """Removing `max_token` changes the spec: the preview must project the removal."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -1029,7 +1029,7 @@ async def test_role_impact_clear_max_token_matches_save(harness: LlmHarness) -> 
 
 
 async def test_export_contains_no_secret(harness: LlmHarness) -> None:
-    """Export JSON (§6.4) : jamais de secret (D-M11)."""
+    """JSON export (§6.4): never a secret (D-M11)."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")

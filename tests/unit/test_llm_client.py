@@ -1,11 +1,11 @@
-"""Enveloppe du SDK LiteLLM (M5) : params d'appel, thinking natif, journalisation.
+"""LiteLLM SDK wrapper (M5): call params, native thinking, logging.
 
-Frontière SDK (plan §5.5, garde-fous) : chaque appel porte son provider, son
-`api_base`, sa clé et ses en-têtes ; le SDK est emis avec `num_retries=0` (les
-retries sont applicatifs, D-M25 revise) ; le coût vient de
-`litellm.completion_cost` (0 hors carte, D-M22) ; les tentatives échouées sont
-journalisées par les callbacks (§5.2) ou, en chemin stub, par le client lui-même
-(invariant 9).
+SDK boundary (plan section 5.5, guardrails): each call carries its provider, its
+`api_base`, its key and its headers; the SDK is emitted with `num_retries=0`
+(retries are application-level, D-M25 revised); the cost comes from
+`litellm.completion_cost` (0 off-map, D-M22); failed attempts are
+journaled by the callbacks (section 5.2) or, on the stub path, by the client
+itself (invariant 9).
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ class A(BaseModel):
 
 
 class _FakeResponse:
-    """Réponse SDK factice : `model_dump(mode="json")` expose le corps chat."""
+    """Fake SDK response: `model_dump(mode="json")` exposes the chat body."""
 
     def __init__(self, data: dict[str, Any]) -> None:
         self._data = data
@@ -83,13 +83,13 @@ def _master_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sec, "_from_env", lambda: MASTER)
 
 
-# --- params d'appel (frontière SDK) ------------------------------------------
+# --- call params (SDK boundary) ------------------------------------------
 
 
 async def test_sdk_params_carry_provider_base_key_and_headers(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """D-M5 : chaque appel porte son provider, son `api_base`, sa clé, ses en-têtes."""
+    """D-M5: each call carries its provider, its `api_base`, its key, its headers."""
     seen: list[dict[str, Any]] = []
 
     async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
@@ -112,7 +112,7 @@ async def test_sdk_params_carry_provider_base_key_and_headers(
         roles={"extractor": RoleConfig(model="m/e", backend_id="bk_0123456789ab")},
     )
     gateway = build_stub_gateway(session, never_called(), str(tmp_path), models=models)
-    # Chemin réel : le stub n'est pas branché, c'est `litellm.acompletion` qui l'est.
+    # Real path: the stub is not wired, `litellm.acompletion` is.
     gateway._transport = None
     await gateway.complete(
         session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
@@ -140,7 +140,7 @@ def _sealed_key(api_key: str) -> dict[str, Any]:
 async def test_role_temperature_applies_when_call_omits_it(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """F-9/T11 : la température du rôle s'applique ; un override d'appel prime."""
+    """F-9/T11: the role temperature applies; a call override takes precedence."""
     seen: list[dict[str, Any]] = []
 
     def handler(model: str, body: dict[str, Any]) -> str:
@@ -181,11 +181,11 @@ async def test_role_temperature_applies_when_call_omits_it(
 async def test_sdk_model_keeps_unknown_provider_ids_verbatim(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Un id hors provider SDK part via la voie OpenAI-compatible, **tel quel**.
+    """An id outside the SDK provider goes through the OpenAI-compatible path, **as is**.
 
-    Sans le préfixe `openai/`, le SDK déduit le provider du nom et lève
-    « LLM Provider NOT provided » avant d'appeler (`xiaomi/mimo-v2.6-flash`) ;
-    le préfixe est retiré par le SDK : l'id reste intact côté endpoint.
+    Without the `openai/` prefix, the SDK infers the provider from the name and
+    raises "LLM Provider NOT provided" before calling (`xiaomi/mimo-v2.6-flash`);
+    the prefix is removed by the SDK: the id stays intact on the endpoint side.
     """
     seen: list[dict[str, Any]] = []
 
@@ -259,7 +259,7 @@ async def _capture_params_with_backend(
 async def test_openrouter_defaults_send_deny_and_zdr(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Defauts operateur : `deny` + ZDR partent dans un seul bloc `provider`."""
+    """Operator defaults: `deny` + ZDR go out in a single `provider` block."""
     params = await _capture_params_with_backend(
         session,
         monkeypatch,
@@ -274,7 +274,7 @@ async def test_openrouter_defaults_send_deny_and_zdr(
 async def test_both_settings_disabled_send_no_provider_block(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Les deux reglages desactives laissent la requete inchangee."""
+    """Both settings disabled leave the request unchanged."""
     params = await _capture_params_with_backend(
         session,
         monkeypatch,
@@ -289,7 +289,7 @@ async def test_both_settings_disabled_send_no_provider_block(
 async def test_zdr_alone_sends_provider_block(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """ZDR seul (collecte non reglee) envoie uniquement `provider.zdr`."""
+    """ZDR alone (collection unset) sends only `provider.zdr`."""
     params = await _capture_params_with_backend(
         session,
         monkeypatch,
@@ -332,7 +332,7 @@ async def test_data_collection_never_sent_to_non_openrouter(
 async def test_data_collection_never_sent_to_a_lookalike_host(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """`openrouter.ai.evil.example` n'est pas OpenRouter (test d'hote exact)."""
+    """`openrouter.ai.evil.example` is not OpenRouter (exact host test)."""
     params = await _capture_params_with_backend(
         session,
         monkeypatch,
@@ -345,8 +345,8 @@ async def test_data_collection_never_sent_to_a_lookalike_host(
 
 
 def test_wire_model_resolves_in_the_pinned_sdk() -> None:
-    """Contrat avec le SDK épinglé : le préfixe route vers la voie
-    OpenAI-compatible et l'identifiant sort tel quel (segment initial compris)."""
+    """Contract with the pinned SDK: the prefix routes to the
+    OpenAI-compatible path and the identifier comes out as is (initial segment included)."""
     from litellm import get_llm_provider
 
     model, provider, _, _ = get_llm_provider(
@@ -359,7 +359,7 @@ def test_wire_model_resolves_in_the_pinned_sdk() -> None:
 
 
 def test_responses_mcp_handler_imports_with_the_pinned_dependency() -> None:
-    """Le chemin Responses importe son gestionnaire MCP des l'import (mcp pin)."""
+    """The Responses path imports its MCP handler at import time (mcp pin)."""
     from litellm.responses.mcp.litellm_proxy_mcp_handler import LiteLLM_Proxy_MCP_Handler
 
     assert LiteLLM_Proxy_MCP_Handler is not None
@@ -368,7 +368,7 @@ def test_responses_mcp_handler_imports_with_the_pinned_dependency() -> None:
 async def test_connection_for_fails_loud_on_unreadable_key(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Clé maîtresse absente/rotée : `SecretError` explicite, jamais `api_key=""`."""
+    """Master key absent/rotated: explicit `SecretError`, never `api_key=""`."""
     row = LlmBackend(
         id="bk_0345678901ab",
         name="or3",
@@ -390,7 +390,7 @@ async def test_connection_for_fails_loud_on_unreadable_key(
 
 
 def test_backend_protocol_decides_responses_routing() -> None:
-    """Le `protocol` stocké prime sur l'heuristique provider/base_url."""
+    """The stored `protocol` takes precedence over the provider/base_url heuristic."""
     from factory.llm.client import BackendConn, _uses_responses_api
 
     assert _uses_responses_api(
@@ -399,7 +399,7 @@ def test_backend_protocol_decides_responses_routing() -> None:
     assert not _uses_responses_api(
         BackendConn(protocol="openai_chat", base_url="https://api.example.com/v1/responses")
     )
-    # Chemin historique sans protocole déclaré : heuristique provider/base_url.
+    # Historical path without a declared protocol: provider/base_url heuristic.
     assert _uses_responses_api(BackendConn(provider="openai_responses", base_url="https://x/v1"))
     assert _uses_responses_api(BackendConn(base_url="https://x/v1/responses"))
     assert not _uses_responses_api(BackendConn(base_url="https://x/v1"))
@@ -428,7 +428,7 @@ async def test_sdk_num_retries_is_always_zero(
     assert seen[0]["num_retries"] == 0, "le SDK ne rejoue jamais (D-M25 revise)"
 
 
-# --- leviers de thinking natifs (D-M21, annexe 1c) ---------------------------
+# --- native thinking levers (D-M21, appendix 1c) ---------------------------
 
 
 def test_thinking_params_are_native_sdk_levers() -> None:
@@ -464,8 +464,8 @@ async def test_thinking_levers_reach_the_sdk(
     await gateway.complete(
         session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
     )
-    # Le levier part **tel quel** dans le corps (`extra_body`) : le provider
-    # openai refuse `thinking` comme paramètre SDK (UnsupportedParamsError).
+    # The lever goes out **as is** in the body (`extra_body`): the openai provider
+    # refuses `thinking` as an SDK parameter (UnsupportedParamsError).
     assert seen[0]["extra_body"]["thinking"] == {"type": "disabled"}
     assert "thinking" not in seen[0], "levier porté par extra_body, pas comme paramètre"
     assert seen[0]["_skip_mcp_handler"] is True, "pont MCP du SDK désactivé (dépendance absente)"
@@ -477,11 +477,11 @@ async def test_thinking_levers_reach_the_sdk(
 async def test_openrouter_kill_switch_maps_to_native_reasoning_lever(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Kill-switch OpenRouter (sonde 01/11/2026) : `thinking: disabled` y est
-    ignoré (la pensée tourne, raisonnement facturé) — le transport mappe le
-    kill-switch SDK vers le levier natif `reasoning: {"enabled": false}`
-    (0 token de raisonnement, mesuré). Mapping **par provider** : aucun autre
-    backend ne reçoit le champ `reasoning` (D-M21)."""
+    """OpenRouter kill-switch (probe 01/11/2026): `thinking: disabled` is
+    ignored there (thinking runs, reasoning billed) - the transport maps the
+    SDK kill-switch to the native lever `reasoning: {"enabled": false}`
+    (0 reasoning tokens, measured). Mapping **per provider**: no other
+    backend receives the `reasoning` field (D-M21)."""
     seen: list[dict[str, Any]] = []
 
     async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
@@ -510,7 +510,7 @@ async def test_openrouter_kill_switch_maps_to_native_reasoning_lever(
 
 
 def test_auth_report_names_the_credentials_sent() -> None:
-    """Un refus d'auth dit **ce qui part** : empreinte seule, jamais la clé (D-M11)."""
+    """An auth refusal says **what goes out**: fingerprint only, never the key (D-M11)."""
     from factory.llm.client import BackendConn, _auth_report
 
     report = _auth_report(BackendConn(name="xiaomi", api_key="sk-live-abcdefgh1234"))
@@ -529,7 +529,7 @@ def test_auth_report_names_the_credentials_sent() -> None:
 async def test_auth_failure_surfaces_the_credentials_report(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Un 401 côté endpoint devient un message qui dit ce qui a été envoyé."""
+    """A 401 on the endpoint side becomes a message that says what was sent."""
 
     async def fail(**kwargs: Any) -> _FakeResponse:
         del kwargs
@@ -565,18 +565,18 @@ async def test_auth_failure_surfaces_the_credentials_report(
     assert "sk-live" not in message, "la clé ne fuit jamais dans un message"
 
 
-# --- coût SDK (D-M22) --------------------------------------------------------
+# --- SDK cost (D-M22) --------------------------------------------------------
 
 
 def test_provider_reported_cost_wins_over_the_catalog() -> None:
-    """Le coût explicite du provider prime sur la carte du SDK."""
+    """The explicit provider cost takes precedence over the SDK map."""
     data = _chat()
     data["usage"] = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0042}
     assert sdk_cost("openai/x", _FakeResponse(data)) == 0.0042
 
 
 def test_provider_reported_cost_from_hidden_params() -> None:
-    """OpenRouter range le coût facturé dans les paramètres cachés du SDK."""
+    """OpenRouter stores the billed cost in the SDK hidden parameters."""
 
     class _HiddenResponse:
         _hidden_params = {
@@ -591,7 +591,7 @@ def test_provider_reported_cost_from_hidden_params() -> None:
 
 
 def test_cost_fallback_uses_the_provider_model_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Le repli catalogue interroge l'id provider d'origine, jamais l'id forcé `openai/`."""
+    """The catalog fallback queries the original provider id, never the forced `openai/` id."""
     seen: list[Any] = []
 
     def fake_completion_cost(*, completion_response: Any, model: str) -> float:
@@ -605,7 +605,7 @@ def test_cost_fallback_uses_the_provider_model_id(monkeypatch: pytest.MonkeyPatc
 
 
 def test_unknown_cost_is_none_not_zero(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hors carte et sans coût provider : coût inconnu (`None`), jamais 0 silencieux."""
+    """Off-map and without a provider cost: unknown cost (`None`), never a silent 0."""
 
     def fail(**kwargs: Any) -> float:
         del kwargs
@@ -621,7 +621,7 @@ async def test_unknown_cost_warns_once_per_run(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Un coût inconnu est stocké à 0 mais signalé une fois (modèle nommé)."""
+    """An unknown cost is stored at 0 but reported once (named model)."""
 
     def fail(**kwargs: Any) -> float:
         del kwargs
@@ -651,7 +651,7 @@ async def test_unknown_cost_warns_once_per_run(
 async def test_provider_reported_cost_is_logged_exactly(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Le montant provider est journalise tel quel (aucun recalcul, pas de doublon)."""
+    """The provider amount is journaled as is (no recomputation, no duplicate)."""
     data = _chat()
     data["usage"] = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0042}
 
@@ -673,7 +673,7 @@ async def test_provider_reported_cost_is_logged_exactly(
     assert call.cost_usd == 0.0042
 
 
-# --- journalisation (invariant 9) --------------------------------------------
+# --- logging (invariant 9) --------------------------------------------
 
 
 async def test_ok_and_error_rows_are_logged(session: AsyncSession, tmp_path) -> None:
@@ -699,7 +699,7 @@ async def test_ok_and_error_rows_are_logged(session: AsyncSession, tmp_path) -> 
 
 
 async def test_debug_payloads_are_off_by_default(session: AsyncSession, tmp_path) -> None:
-    """Sans `llm_debug_payloads`, aucune colonne de debug n'est ecrite."""
+    """Without `llm_debug_payloads`, no debug column is written."""
     gateway = build_stub_gateway(session, make_transport(lambda m, b: '{"a": 1}'), tmp_path)
     _parsed, call = await gateway.complete(
         session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
@@ -715,7 +715,7 @@ async def test_debug_payloads_are_off_by_default(session: AsyncSession, tmp_path
 async def test_debug_payloads_capture_request_response_and_sizes(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Active : requete, reponse, tailles UTF-8 et leviers reellement utilises."""
+    """Enabled: request, response, UTF-8 sizes and levers actually used."""
     models = ModelsConfig(
         version=1,
         roles={"extractor": RoleConfig(model="m/e", reasoning_effort="high")},
@@ -754,7 +754,7 @@ async def test_debug_payloads_capture_request_response_and_sizes(
 async def test_debug_payloads_capture_error_request_and_available_text(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Echec : la requete et le texte d'erreur disponible sont conserves."""
+    """Failure: the request and the available error text are kept."""
     def boom(model: str, body: dict) -> str:
         raise LlmResponseError("panne debug")
 
@@ -780,7 +780,7 @@ async def test_debug_payloads_capture_error_request_and_available_text(
 async def test_debug_payloads_capture_canceled_request(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Annulation : la requete est conservee, sans reponse inventee."""
+    """Cancellation: the request is kept, with no invented response."""
     def cancel(model: str, body: dict) -> str:
         raise asyncio.CancelledError()
 
@@ -803,7 +803,7 @@ async def test_debug_payloads_capture_canceled_request(
 async def test_debug_payloads_toggle_off_again_writes_nothing(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Desactiver le reglage (nouvelle passerelle) ne reecrit plus de payload."""
+    """Disabling the setting (new gateway) no longer rewrites any payload."""
     enabled = build_stub_gateway(
         session, make_transport(lambda m, b: '{"a": 1}'), tmp_path, debug_payloads=True
     )
@@ -827,7 +827,7 @@ async def test_debug_payloads_toggle_off_again_writes_nothing(
 
 
 async def test_failure_callback_logs_sdk_attempts(session: AsyncSession, tmp_path) -> None:
-    """§5.2 : chaque tentative SDK échouée (retries inclus) → une ligne `error`."""
+    """Section 5.2: each failed SDK attempt (retries included) -> an `error` row."""
     journal = AttemptJournal(
         session=session,
         run_id=None,
@@ -856,7 +856,7 @@ async def test_failure_callback_logs_sdk_attempts(session: AsyncSession, tmp_pat
 async def test_failure_callback_carries_debug_payload(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Echec SDK journalise par la callback : requete et texte conserves."""
+    """SDK failure journaled by the callback: request and text kept."""
     journal = AttemptJournal(
         session=session,
         run_id=None,
@@ -895,10 +895,10 @@ async def test_failure_callback_carries_debug_payload(
 async def test_call_context_journals_provenance_without_changing_the_call(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Provenance optionnelle : champs ecrits quand fournis, NULL sinon.
+    """Optional provenance: fields written when provided, NULL otherwise.
 
-    Le contexte ne doit rien changer au resultat, aux tokens ni au cout : deux
-    appels identiques (avec et sans provenance) restent un comportement stable.
+    The context must change nothing in the result, tokens or cost: two identical
+    calls (with and without provenance) remain a stable behavior.
     """
     gateway = build_stub_gateway(
         session, make_transport(lambda m, b: '{"a": 1}'), tmp_path
@@ -965,7 +965,7 @@ async def test_call_context_journals_provenance_without_changing_the_call(
 async def test_attempt_journal_carries_call_context_on_error(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Une tentative echouee porte la provenance fournie, NULL sans contexte."""
+    """A failed attempt carries the provided provenance, NULL without context."""
     context = CallContext(
         job_id=11,
         chapter_id="w1.c0002",
@@ -1051,7 +1051,7 @@ async def test_idempotent_replay_skips_the_backend(session: AsyncSession, tmp_pa
 
 
 async def test_error_row_with_payload_is_not_a_cache(session: AsyncSession, tmp_path) -> None:
-    """Une ligne demotee (status error) garde son artefact mais n'est pas un cache."""
+    """A demoted row (status error) keeps its artifact but is not a cache."""
     session.add(
         LlmCall(
             role="extractor",
@@ -1097,7 +1097,7 @@ async def test_budget_blocks_further_calls(session: AsyncSession, tmp_path) -> N
         )
 
 
-# --- parseur de réponse (frontière SDK) --------------------------------------
+# --- response parser (SDK boundary) --------------------------------------
 
 
 def test_parse_completion_refuses_truncated_structured_output() -> None:
@@ -1151,7 +1151,7 @@ def test_parse_completion_tolerates_null_usage() -> None:
     )
 
 
-# --- erreurs typées et replis de livraison -----------------------------------
+# --- typed errors and delivery fallbacks -----------------------------------
 
 
 def test_sdk_error_classification(tmp_path: Path) -> None:
@@ -1180,7 +1180,7 @@ def test_sdk_error_classification(tmp_path: Path) -> None:
 async def test_mandatory_reasoning_relaxes_the_kill_switch(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Un backend qui exige la pensée voit la requête relâchée, jamais échouée."""
+    """A backend that requires thinking sees the request relaxed, never failed."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -1202,16 +1202,16 @@ async def test_mandatory_reasoning_relaxes_the_kill_switch(
     assert call.status == "ok"
 
 
-# --- parité avant/après (§5.5, garde-fou 4) ----------------------------------
+# --- before/after parity (section 5.5, guardrail 4) ----------------------------------
 
 
 async def test_sdk_params_match_the_httpx_request_corpus(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Corpus de comparaison : les params SDK reproduisent la requête `httpx`
-    historique (messages, température, plafond, transport structuré) — seule
-    différence assumée : le dialecte de thinking maison est remplacé par les
-    leviers natifs (annexe 1c, D-M21)."""
+    """Comparison corpus: the SDK params reproduce the historical `httpx`
+    request (messages, temperature, cap, structured transport) - the only
+    assumed difference: the home-made thinking dialect is replaced by the
+    native levers (appendix 1c, D-M21)."""
     seen: list[dict[str, Any]] = []
 
     async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
@@ -1240,7 +1240,7 @@ async def test_sdk_params_match_the_httpx_request_corpus(
         session=session, role="judge", messages=_messages(), schema=A, idempotency_key="k2"
     )
     extractor, judge = seen
-    # Corps historique du client `httpx` (chat completions) — à l'identique.
+    # Historical body of the `httpx` client (chat completions) - as is.
     assert extractor["messages"] == _messages()
     assert extractor["temperature"] == 0.2
     assert extractor["max_tokens"] == 4096
@@ -1252,15 +1252,15 @@ async def test_sdk_params_match_the_httpx_request_corpus(
     assert judge["response_format"]["type"] == "json_schema"
     assert "tools" not in judge
     assert "max_tokens" not in judge, "sans plafond, le champ n'est pas envoyé"
-    # Seule différence assumée : les leviers natifs remplacent le dialecte maison
-    # (`metadata.enable_thinking`, objet `reasoning`) — `metadata` ne porte plus
-    # que le jeton de journalisation des tentatives.
+    # Only assumed difference: the native levers replace the home-made dialect
+    # (`metadata.enable_thinking`, `reasoning` object) - `metadata` now carries
+    # only the attempt journaling token.
     assert extractor["metadata"].keys() == {"factory_attempt"}
     assert "reasoning" not in extractor and "enable_thinking" not in str(extractor)
     assert extractor.get("thinking") in (None, {"type": "enabled"})
 
 
-# --- repli nommé (complete_resilient) ----------------------------------------
+# --- named fallback (complete_resilient) ----------------------------------------
 
 
 async def test_complete_resilient_replays_with_distinct_keys(
@@ -1305,14 +1305,14 @@ async def test_complete_resilient_replays_with_distinct_keys(
 async def test_complete_resilient_replay_carries_rejection_detail(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Le repli porte le **détail du rejet réel** (champ fautif, valeur refusée).
+    """The fallback carries the **detail of the actual rejection** (faulty field, refused value).
 
-    Une correction générique (« JSON absent ou mal formé ») ne décrit pas un
-    rejet de schéma : le JSON est bien formé, c'est une valeur d'énumération
-    qui est refusée, et le modèle reproduit sa réponse. La mention ciblée du
-    rejet est la seule parade hors édition de prompt. La clé reste celle du
-    plan fourni (les clés sont calculées sur les IDs et versions, jamais sur du
-    texte brut), et le plan partagé n'est jamais muté.
+    A generic correction ("JSON absent or malformed") does not describe a
+    schema rejection: the JSON is well formed, it is an enumeration value
+    that is refused, and the model reproduces its answer. The targeted mention
+    of the rejection is the only remedy short of editing the prompt. The key
+    remains that of the provided plan (keys are computed on IDs and versions,
+    never on raw text), and the shared plan is never mutated.
     """
     from factory.llm.client import CallPlan
 
@@ -1347,8 +1347,8 @@ async def test_complete_resilient_replay_carries_rejection_detail(
 
 
 def test_request_temperature_gpt_reasoning_family() -> None:
-    """D-J1 (30/10, fournisseur réel) : la famille GPT-5+ raisonnante
-    n'accepte `temperature` qu'à 1 — ailleurs, la demande part telle quelle."""
+    """D-J1 (30/10, real provider): the reasoning GPT-5+ family
+    accepts `temperature` only at 1 - elsewhere, the request goes out as is."""
     assert _request_temperature("openai/gpt-6.1-sol", 0.0, None) == 1.0
     assert _request_temperature("openai/gpt-6.1-sol", 0.0, {}) == 1.0
     assert _request_temperature("openai/gpt-6.1-sol", 1.0, None) == 1.0

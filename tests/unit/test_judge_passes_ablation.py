@@ -37,7 +37,7 @@ def test_transform_messages_changes_only_pass_metadata(mod: Any) -> None:
     assert out[0] == {"role": "system", "content": "SYSTEM"}
     assert "SEED2" in out[1]["content"]
     assert "SEED0" not in out[1]["content"]
-    assert "(passe 3/3)" in out[1]["content"]
+    assert "(pass 3/3)" in out[1]["content"]
     assert "SOURCE STORY" in out[1]["content"]
     assert base[1]["content"] == "SOURCE STORY SEED0 (passe 1/1) tail"
 

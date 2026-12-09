@@ -1,6 +1,6 @@
-"""Chargeur de corpus parallèle (V-11) : appariement par chapitre, paratexte
-configurable, JSONL. Extraits minimaux **synthétiques** uniquement — jamais
-`example/` (ignoré par git, œuvre protégée : la CI n'en dépend pas).
+"""Parallel corpus loader (V-11): matching by chapter, configurable
+paratext, JSONL. Minimal **synthetic** excerpts only - never
+`example/` (git-ignored, protected work: the CI does not depend on it).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ def _write_epub(
     *,
     language: str = "en",
 ) -> None:
-    """Écrit un EPUB minimal : un document XHTML par chapitre, nav et ncx inclus."""
+    """Writes a minimal EPUB: one XHTML document per chapter, nav and ncx included."""
     from ebooklib import epub
 
     book = epub.EpubBook()
@@ -74,8 +74,8 @@ def _en_epub(path: Path) -> None:
 
 
 def test_load_parallel_pairs_by_chapter_and_strips_default_credits(tmp_path: Path) -> None:
-    """Appariement par index de chapitre ; le paratexte de crédits (zh et en)
-    est retiré du décompte — il n'est pas du récit."""
+    """Matching by chapter index; the credits paratext (zh and en)
+    is removed from the count - it is not part of the narrative."""
     zh_path = tmp_path / "zh.epub"
     en_path = tmp_path / "en.epub"
     _zh_epub(zh_path)
@@ -85,8 +85,8 @@ def test_load_parallel_pairs_by_chapter_and_strips_default_credits(tmp_path: Pat
 
     assert [row["chapter"] for row in rows] == [1, 2]
     first = rows[0]
-    # Chapitre 1 : le corps seul compte — « 翻译：某人 » et « Translator:
-    # Someone » sont retirés du texte comme du décompte de paragraphes.
+    # Chapter 1: only the body counts - "翻译：某人" and "Translator:
+    # Someone" are removed from the text as from the paragraph count.
     assert first["source_chars"] == len("他睁开眼睛。")
     assert first["target_chars"] == len("He opened his eyes.")
     assert first["source_paragraphs"] == 1
@@ -99,8 +99,8 @@ def test_load_parallel_pairs_by_chapter_and_strips_default_credits(tmp_path: Pat
 
 
 def test_load_parallel_ignores_unpaired_chapters(tmp_path: Path) -> None:
-    """La clé d'appariement est l'index de chapitre : un chapitre sans
-    pendant de l'autre côté est ignoré, l'ordre d'arrivée n'y peut rien."""
+    """The matching key is the chapter index: a chapter without
+    a counterpart on the other side is ignored, arrival order changes nothing."""
     zh_path = tmp_path / "zh.epub"
     en_path = tmp_path / "en.epub"
     _write_epub(
@@ -123,8 +123,8 @@ def test_load_parallel_ignores_unpaired_chapters(tmp_path: Path) -> None:
 
 
 def test_parallel_chapter_texts_returns_real_texts(tmp_path: Path) -> None:
-    """V-13 : le banc `copy-of-source` fait tourner les contrôles réels —
-    il lui faut le **contenu** des chapitres appariés, pas les compteurs."""
+    """V-13: the `copy-of-source` bench runs the real checks -
+    it needs the **content** of the matched chapters, not the counters."""
     zh_path = tmp_path / "zh.epub"
     en_path = tmp_path / "en.epub"
     _zh_epub(zh_path)
@@ -141,8 +141,8 @@ def test_parallel_chapter_texts_returns_real_texts(tmp_path: Path) -> None:
 
 
 def test_credit_patterns_are_configurable_not_hardcoded(tmp_path: Path) -> None:
-    """Le paratexte est configurable : un générique maison (« Fancy Credits »)
-    n'est retiré que si l'opérateur passe le motif — jamais par magie."""
+    """The paratext is configurable: a homegrown credit ("Fancy Credits")
+    is removed only if the operator passes the pattern - never by magic."""
     zh_path = tmp_path / "zh.epub"
     en_path = tmp_path / "en.epub"
     body = "<p>他睁开眼睛。</p><p>Fancy Credits Line</p>"
@@ -158,7 +158,7 @@ def test_credit_patterns_are_configurable_not_hardcoded(tmp_path: Path) -> None:
 
 
 def test_write_jsonl_roundtrip(tmp_path: Path) -> None:
-    """Le JSONL est la sortie documentée de V-11 — lisible ligne à ligne."""
+    """The JSONL is the documented V-11 output - readable line by line."""
     rows = [
         {
             "chapter": 1,

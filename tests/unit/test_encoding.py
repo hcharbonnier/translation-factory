@@ -1,8 +1,8 @@
-"""Tests du décodage déterministe des TXT (E1 du plan ingestion TXT).
+"""Tests of deterministic TXT decoding (E1 of the TXT ingestion plan).
 
-Invariant : mêmes octets → même texte, quelle que soit la machine ; aucun
-succès silencieux sur des déchets (IngestionError), jamais de mojibake accepté
-sur les cas nominaux (CJK, cyrillique, latin).
+Invariant: same bytes -> same text, whatever the machine; no silent
+success on garbage (IngestionError), never mojibake accepted
+on the nominal cases (CJK, Cyrillic, Latin).
 """
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ import pytest
 from factory.ingestion.encoding import decode_text
 from factory.ingestion.report import IngestionError
 
-# Échantillons réalistes (≈ 0,5 à 2 ko) : en deçà, l'ambiguïté entre codecs
-# mono-octet frères est un résidu connu et documenté.
+# Realistic samples (~0.5 to 2 KB): below that, the ambiguity between sibling
+# single-byte codecs is a known and documented residue.
 FR = (
     "Chapitre 1 - L'éveil\n"
     + "Il ouvrit les yeux, très étonné par la lumière du matin. "
@@ -42,7 +42,7 @@ ZHT = "第一章 醒來\n" + "他睜開眼睛，發現自己躺在一張陌生�
     ],
 )
 def test_round_trip_exact(text: str, codec: str) -> None:
-    """Chaque encodage source nominal est décodé sans aucune perte."""
+    """Each nominal source encoding is decoded without any loss."""
     result = decode_text(text.encode(codec))
     assert result.text == text
 
@@ -76,9 +76,9 @@ def test_deterministic() -> None:
 
 
 def test_undecodable_bytes_raise() -> None:
-    """Des octets indéchifbrables lèvent une erreur explicite (D-T4).
+    """Undecodable bytes raise an explicit error (D-T4).
 
-    Jamais un « chapitre de déchets » présenté comme un succès.
+    Never a "garbage chapter" presented as a success.
     """
     garbage = bytes(range(256)) * 4
     with pytest.raises(IngestionError):
@@ -86,11 +86,11 @@ def test_undecodable_bytes_raise() -> None:
 
 
 def test_corrupted_utf8_stays_exploitable() -> None:
-    """Un UTF-8 légèrement corrompu reste exploitable (dernier recours).
+    """A slightly corrupted UTF-8 stays usable (last resort).
 
-    Branche « avertissement » : le texte reste lisible malgré quelques octets
-    invalides — l'important est l'absence d'exception et l'absence de mojibake
-    de masse.
+    "Warning" branch: the text stays readable despite a few invalid
+    bytes - the important thing is the absence of exception and the absence of mass
+    mojibake.
     """
     raw = ("Chapitre 1\n" + "Texte parfaitement lisible. " * 30).encode("utf-8") + b"\x81\x8d"
     result = decode_text(raw)

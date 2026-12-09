@@ -1,4 +1,4 @@
-"""Tests du harnais d'ablation appariee deterministe (sans LLM)."""
+"""Tests for the deterministic paired ablation harness (no LLM)."""
 
 from __future__ import annotations
 

@@ -1,11 +1,11 @@
-"""Tests F-1 : blocs de règles de traduction paramétrés par profil de langue.
+"""Tests F-1: translation rule blocks parameterized by language profile.
 
-Le fragment partagé `prompts/{version}/translate-constraints.md` porte des
-placeholders de règles (`__…_RULES__`, `__NARRATIVE_TENSE__`) renseignés par le
-profil **cible** : sujets écrits portés par `TranslateRules`, dialogues dérivés
-du `TypographyProfile`, genre dérivé de `has_grammatical_gender`. Le fragment
-est partagé par `translate.md` et `repair.md` (R7/F2 : la réparation suit les
-mêmes règles que la passe de traduction).
+The shared fragment `prompts/{version}/translate-constraints.md` carries rule
+placeholders (`__..._RULES__`, `__NARRATIVE_TENSE__`) filled by the
+**target** profile: written subjects carried by `TranslateRules`, dialogue derived
+from the `TypographyProfile`, gender derived from `has_grammatical_gender`. The fragment
+is shared by `translate.md` and `repair.md` (R7/F2: repair follows the
+same rules as the translation pass).
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ PROMPTS_DIR = REPO_ROOT / "prompts"
 
 _TOKEN_RE = re.compile(r"__[A-Z_]+__")
 
-# Placeholders nommés par le plan (J7/F-1), à ne jamais renommer.
+# Placeholders named by the plan (J7/F-1), never to be renamed.
 PLAN_NAMED_TOKENS = ("__DIALOGUE_RULES__", "__IDIOM_RULES__", "__NARRATIVE_TENSE__")
 
 EXPECTED_TOKENS = {
@@ -50,21 +50,21 @@ EXPECTED_TOKENS = {
 
 
 def test_v5_fragment_declares_the_plan_named_placeholders() -> None:
-    """Les trois jetons nommés par le plan existent dans le fragment v5."""
+    """The three tokens named by the plan exist in the v5 fragment."""
     fragment = load_constraints_fragment(PROMPTS_DIR, "v5")
     for token in PLAN_NAMED_TOKENS:
         assert token in fragment, f"jeton {token} absent du fragment v5"
 
 
 def test_v5_fragment_tokens_match_rule_block_keys() -> None:
-    """Miroir : les jetons du fragment = les clés de `translate_rule_blocks`."""
+    """Mirror: the fragment tokens = the keys of `translate_rule_blocks`."""
     fragment = load_constraints_fragment(PROMPTS_DIR, "v5")
     assert set(_TOKEN_RE.findall(fragment)) == EXPECTED_TOKENS
     assert set(translate_rule_blocks(get_profile("fr"))) == EXPECTED_TOKENS
 
 
 def test_rule_blocks_are_all_filled_for_fr() -> None:
-    """Après formatage, aucun jeton de règles ne survit dans le prompt v5."""
+    """After formatting, no rule token survives in the v5 prompt."""
     prompt = _format_prompt_text(
         load_translate_prompt(PROMPTS_DIR, "v5"), "zh-s", "fr"
     )
@@ -75,7 +75,7 @@ def test_rule_blocks_are_all_filled_for_fr() -> None:
 
 
 def test_rule_blocks_are_all_filled_for_every_profile() -> None:
-    """Tout profil cible remplit tous les jetons (aucun jeton nu vers le LLM)."""
+    """Every target profile fills all tokens (no bare token sent to the LLM)."""
     fragment = load_constraints_fragment(PROMPTS_DIR, "v5")
     for code in REGISTRY:
         filled = _format_prompt_text(fragment, "zh-s", code)
@@ -83,7 +83,7 @@ def test_rule_blocks_are_all_filled_for_every_profile() -> None:
 
 
 def test_v5_repair_prompt_carries_the_rule_blocks() -> None:
-    """R7/F2 : la réparation porte les mêmes règles (fragment partagé)."""
+    """R7/F2: repair carries the same rules (shared fragment)."""
     prompt = _format_prompt_text(
         load_repair_prompt(PROMPTS_DIR, "v5"), "zh-s", "fr"
     )
@@ -93,7 +93,7 @@ def test_v5_repair_prompt_carries_the_rule_blocks() -> None:
 
 
 def test_dialogue_rules_follow_target_typography() -> None:
-    """F-1 : `__DIALOGUE_RULES__` dérive du `TypographyProfile` cible."""
+    """F-1: `__DIALOGUE_RULES__` derives from the target `TypographyProfile`."""
     fr = dialogue_rules_block(get_profile("fr"))
     assert "guillemets" in fr and "\u00ab" in fr, "convention « » en sortie normalisée"
     es = dialogue_rules_block(get_profile("es"))
@@ -117,7 +117,7 @@ def test_dialogue_rules_follow_target_typography() -> None:
 
 
 def test_gender_rules_follow_target_grammar() -> None:
-    """F-1 : `__GENDER_RULES__` dérive de `has_grammatical_gender`."""
+    """F-1: `__GENDER_RULES__` derives from `has_grammatical_gender`."""
     fr = gender_rules_block(get_profile("fr"))
     assert "accorder pronoms" in fr, "fr accorde le genre grammatical"
     en = gender_rules_block(get_profile("en"))
@@ -125,26 +125,26 @@ def test_gender_rules_follow_target_grammar() -> None:
 
 
 def test_idioms_rule_references_scene_intent() -> None:
-    """`__IDIOM_RULES__` renvoie à la définition unique de `SceneReference.intent` (F-2)."""
+    """`__IDIOM_RULES__` refers to the single definition of `SceneReference.intent` (F-2)."""
     block = translate_rule_blocks(get_profile("fr"))["__IDIOM_RULES__"]
     assert "`intent`" in block, "l'intention de scène est la source unique"
-    assert "analyse de scène" in block.lower(), "la règle renvoie à la consigne"
+    assert "scene analysis" in block.lower(), "la règle renvoie à la consigne"
     assert "gloser" in block, "repli sans intention marquée"
 
 
 def test_fr_overrides_narrative_tense() -> None:
-    """Le profil de référence surcharge `voix et temps` (temps du passé)."""
+    """The reference profile overrides `voice and tense` (past tense)."""
     fr = translate_rule_blocks(get_profile("fr"))["__NARRATIVE_TENSE__"]
     en = translate_rule_blocks(get_profile("en"))["__NARRATIVE_TENSE__"]
     assert fr != en, "paramétrage par profil : les blocs diffèrent"
     assert "passé" in fr
-    assert "guide de style" in fr and "guide de style" in en, (
-        "le guide de style prime dans les deux cas"
+    assert "style guide" in fr and "style guide" in en, (
+        "the style guide takes precedence in both cases"
     )
 
 
 def test_every_profile_renders_valid_blocks() -> None:
-    """Invariant de rendu : clés complètes, blocs vides ou listes `# -`, sans jeton."""
+    """Rendering invariant: complete keys, empty blocks or `# -` lists, no token."""
     for code, profile in REGISTRY.items():
         blocks = translate_rule_blocks(profile)
         assert set(blocks) == EXPECTED_TOKENS, code
@@ -155,7 +155,7 @@ def test_every_profile_renders_valid_blocks() -> None:
 
 
 def test_empty_rule_field_removes_its_placeholder() -> None:
-    """Un champ vide rend un bloc vide (le jeton est retiré)."""
+    """An empty field yields an empty block (the token is removed)."""
     from dataclasses import replace
 
     stripped = replace(get_profile("en"), translate_rules=TranslateRules(humor=""))
@@ -167,7 +167,7 @@ def test_empty_rule_field_removes_its_placeholder() -> None:
 
 
 def test_v4_fragment_stays_frozen_without_rule_placeholders() -> None:
-    """N2 : les versions figées ne portent pas les jetons de règles (F-1 = v5)."""
+    """N2: frozen versions do not carry the rule tokens (F-1 = v5)."""
     for version in ("v1", "v2", "v3", "v4"):
         fragment = (PROMPTS_DIR / version / "translate-constraints.md")
         if not fragment.exists():
@@ -177,7 +177,7 @@ def test_v4_fragment_stays_frozen_without_rule_placeholders() -> None:
 
 
 def test_rule_blocks_change_with_target_but_not_with_source() -> None:
-    """Les blocs ne dépendent que de la **cible** (jamais du source)."""
+    """The blocks depend only on the **target** (never on the source)."""
     target = get_profile("fr")
     assert translate_rule_blocks(target) == translate_rule_blocks(target)
     assert translate_rule_blocks(target) != translate_rule_blocks(get_profile("en"))

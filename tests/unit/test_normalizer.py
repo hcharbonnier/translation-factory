@@ -1,10 +1,10 @@
-"""Tests du normaliseur : NFC, OpenCC, ponctuation pleine largeur, idempotence, profils."""
+"""Normalizer tests: NFC, OpenCC, full-width punctuation, idempotency, profiles."""
 
 from factory.ingestion.normalizer import detect_language, normalize
 
 
 def test_nfc_normalization() -> None:
-    # e + combining acute vs précomposé
+    # e + combining acute vs precomposed
     decomposed = "é"
     assert normalize(decomposed) == "é"
 

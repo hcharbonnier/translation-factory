@@ -1,4 +1,4 @@
-"""Propriétés de typographie par profil (V-2/H1, invariant 7)."""
+"""Typography properties per profile (V-2/H1, invariant 7)."""
 
 from __future__ import annotations
 

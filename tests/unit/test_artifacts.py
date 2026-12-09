@@ -1,4 +1,4 @@
-"""Tests du stockage d'artefacts content-addressed (SHA-256)."""
+"""Tests of content-addressed artifact storage (SHA-256)."""
 
 from __future__ import annotations
 

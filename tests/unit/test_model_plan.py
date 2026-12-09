@@ -1,7 +1,7 @@
-"""`llm/model_plan.py` — plan guide par slots (backend, sans UI).
+"""`llm/model_plan.py` - guided plan per slots (backend, no UI).
 
-Couvre les parties pures : familles derivees du prefixe fournisseur, mapping
-statique slots -> roles, repli de la seconde chance et surcharges.
+Covers the pure parts: families derived from the vendor prefix, static
+slot -> role mapping, second-chance fallback and overrides.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ def test_model_family_uses_the_vendor_prefix_only() -> None:
     assert mp.model_family("Deepseek/DeepSeek-Chat") == "deepseek"
     assert mp.model_family("z-ai/glm-4.6") == "z-ai"
     assert mp.model_family("xiaomi/mimo") == "xiaomi"
-    # Sans prefixe fournisseur : famille inconnue, jamais devinee.
+    # Without a vendor prefix: unknown family, never guessed.
     assert mp.model_family("deepseek-chat") is None
     assert mp.model_family("") is None
 
@@ -72,7 +72,7 @@ def test_targets_mark_overrides_and_unselected_slots() -> None:
     assert targets["council"].overridden is True
     assert targets["council"].selection is None
     assert targets["reviewer"].overridden is False
-    # Slot sans selection et sans repli : aucune cible planifiee.
+    # Slot without selection and without fallback: no planned target.
     assert targets["translator"].selection is None
     assert targets["translator"].source_slot_id is None
 
@@ -113,10 +113,10 @@ def test_projected_reasoning_on_sets_explicit_true() -> None:
 
 
 def test_independence_warning_is_removed_while_family_warnings_remain() -> None:
-    """Le mode equilibre ne produit plus d'avertissement d'independance.
+    """Balanced mode no longer produces an independence warning.
 
-    `main` sert aussi `namer`/`reviewer`/`council` : compromis assume, sans
-    avertissement. Les avertissements de famille restent, eux, inchanges.
+    `main` also serves `namer`/`reviewer`/`council`: assumed trade-off, without
+    warning. Family warnings, for their part, stay unchanged.
     """
     selection = mp.PlanSelection(backend_id="bk_1", model="qwen/qwen3-max")
     plan = mp.ModelPlan(

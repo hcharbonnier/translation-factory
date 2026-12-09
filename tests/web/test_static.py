@@ -1,4 +1,4 @@
-"""Statique webui : assets du front et page d'erreur 404 = `index.html`."""
+"""Webui static: front assets and 404 error page = `index.html`."""
 
 from __future__ import annotations
 
@@ -98,11 +98,11 @@ async def test_head_unknown_is_index(client: httpx.AsyncClient, path: str) -> No
 
 
 def test_theme_boot_is_csp_compliant() -> None:
-    """Le script de restauration du thème doit être EXTERNE (CSP `script-src 'self'`).
+    """The theme restoration script must be EXTERNAL (CSP `script-src 'self'`).
 
-    Régression F5 : le script de restauration était en ligne dans `index.html`,
-    donc refusé par la CSP à chaque chargement — la bascule sombre était perdue
-    au rechargement malgré la sauvegarde `localStorage`.
+    Regression F5: the restoration script was inline in `index.html`,
+    so refused by the CSP on every load - the dark toggle was lost
+    on reload despite the `localStorage` save.
     """
     index = (REPO_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
     tags = re.findall(r"<script\b[^>]*>", index)

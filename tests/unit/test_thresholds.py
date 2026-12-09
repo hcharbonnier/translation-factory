@@ -1,9 +1,9 @@
-"""Tests du jeu de seuils (`ThresholdSet`, plan §2.1).
+"""Tests for the threshold set (`ThresholdSet`, plan section 2.1).
 
-Un jeu est l'instantané publié des seuils de routage et de score : identifiant
-horodaté, date de fixation, empreinte des valeurs. Changer un seuil change
-l'identifiant (la clé de comparaison vole en éclats par construction) ; deux
-constructions des mêmes valeurs rendent le même identifiant (idempotence).
+A set is the published snapshot of the routing and score thresholds: timestamped
+identifier, fix date, fingerprint of the values. Changing a threshold changes
+the identifier (the comparison key breaks by construction); two
+constructions of the same values yield the same identifier (idempotence).
 """
 
 from __future__ import annotations
@@ -107,8 +107,8 @@ def test_to_dict_is_serializable_and_complete() -> None:
 
 
 def test_threshold_set_from_values_matches_build_encoding() -> None:
-    """B-8 : un jeu balayé puis retenu s'encode **comme** le jeu courant —
-    même empreinte, même identifiant, jamais deux encodages d'un même jeu."""
+    """B-8: a swept then retained set encodes **like** the current set -
+    same fingerprint, same identifier, never two encodings of the same set."""
     settings = _settings()
     built = build_threshold_set(settings)
     from factory.qa.thresholds import threshold_set_from_values

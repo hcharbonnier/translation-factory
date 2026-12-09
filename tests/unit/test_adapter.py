@@ -1,4 +1,4 @@
-"""Tests de l'adaptateur LLM : normalisation des réponses (modèles de raisonnement)."""
+"""Tests of the LLM adapter: response normalization (reasoning models)."""
 
 from __future__ import annotations
 

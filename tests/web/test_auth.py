@@ -1,4 +1,4 @@
-"""W1 : authentification — seed admin/admin, login, logout, mot de passe, sessions."""
+"""W1: authentication - seed admin/admin, login, logout, password, sessions."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ async def test_health_public(client: httpx.AsyncClient) -> None:
 
 
 async def test_body_size_limit(client: httpx.AsyncClient) -> None:
-    """§7 : corps de requête borné côté application (au-delà de 64 KiB → 413)."""
+    """§7: request body bounded on the application side (beyond 64 KiB -> 413)."""
     big = "x" * (65 * 1024)
     response = await client.post(
         "/api/auth/login", json={"username": "admin", "password": big}
@@ -75,7 +75,7 @@ async def test_me_requires_session(client: httpx.AsyncClient) -> None:
 
 
 async def test_validation_error_shape_for_ui(client: httpx.AsyncClient) -> None:
-    """Contrat consommé par la webui : `detail` est une liste pydantic (loc + msg)."""
+    """Contract consumed by the webui: `detail` is a pydantic list (loc + msg)."""
     headers = await login(client, "admin", "admin")
     response = await client.post(
         "/api/auth/password",
@@ -167,10 +167,10 @@ async def test_expired_session_rejected(client: httpx.AsyncClient, app) -> None:
 async def test_theme_preference_persists_across_sessions(
     client: httpx.AsyncClient, app
 ) -> None:
-    """Préférence de thème par compte (W6) : suit l'utilisateur, pas le navigateur.
+    """Per-account theme preference (W6): follows the user, not the browser.
 
-    `theme=None` (défaut) = suivre le navigateur ; une valeur explicite survit à
-    la déconnexion/reconnexion ; la valeur est auditée.
+    `theme=None` (default) = follow the browser; an explicit value survives
+    logout/login; the value is audited.
     """
     headers = await login(client, "admin", "admin")
     me = await client.get("/api/auth/me", headers=headers)

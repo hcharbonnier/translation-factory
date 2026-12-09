@@ -1,4 +1,4 @@
-"""Webui : assistant de découpage (E8) — propose une règle de titres, hors ingestion."""
+"""Webui: chapter rule assistant (E8) - proposes a title rule, outside ingestion."""
 
 from __future__ import annotations
 
@@ -94,14 +94,14 @@ async def test_suggest_returns_validated_rule(harness: SuggestHarness) -> None:
         assert body["valid"] is True
         assert body["pattern"] == PATTERN
         assert body["match_count"] == 3
-        # Exemples = lignes RÉELLEMENT matchées (validation), pas les dires du modèle.
+        # Examples = lines ACTUALLY matched (validation), not the model's claims.
         assert body["examples"] == ["Titre 1 - Un", "Titre 2 - Deux", "Titre 3 - Trois"]
         assert body["encoding"] == "utf-8"
 
 
 async def test_suggest_rejects_bad_rule(harness: SuggestHarness) -> None:
-    # Le stub renvoie toujours PATTERN ; un texte sans match valide → rejet
-    # motivé, jamais une règle appliquée de force.
+    # The stub always returns PATTERN; a text without a valid match -> reasoned
+    # rejection, never a forcibly applied rule.
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -114,8 +114,8 @@ async def test_suggest_rejects_bad_rule(harness: SuggestHarness) -> None:
 
 
 async def test_suggest_llm_failure_is_soft_rejection(broken_harness: SuggestHarness) -> None:
-    # L'assistant est optionnel : son indisponibilité dégrade en motif de rejet,
-    # elle ne bloque jamais l'import (le filet reste l'échelle de repli du parser).
+    # The assistant is optional: its unavailability degrades to a rejection reason,
+    # it never blocks the import (the parser's fallback ladder remains the net).
     client = broken_harness.client()
     async with client:
         headers = await login(client, "admin", "admin")

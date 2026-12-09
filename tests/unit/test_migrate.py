@@ -1,11 +1,11 @@
-"""Migrations Alembic (W6) — exécution programmatique, idempotence, câblage.
+"""Alembic migrations (W6) - programmatic execution, idempotence, wiring.
 
-Le scénario de production visé : une base PostgreSQL au niveau de code inférieur
-(ex. `0009`) est mise à niveau vers `head` — c'est le défaut qui avait laissé
-`works.archived_at` absente et fait échouer l'import d'œuvre en 500. La chaîne
-complète (0001→0010) n'est exécutable que sur PostgreSQL (0004 utilise
-`ALTER COLUMN ... TYPE`) : le test d'intégration est conditionné par
-`FACTORY_TEST_PG_URL` (DSN du serveur de test, base jetable créée puis supprimée).
+Targeted production scenario: a PostgreSQL database at a lower code level
+(e.g. `0009`) is upgraded to `head` - that is the defect that left
+`works.archived_at` missing and made the work import fail with a 500. The full
+chain (0001->0010) is executable only on PostgreSQL (0004 uses
+`ALTER COLUMN ... TYPE`): the integration test is conditioned by
+`FACTORY_TEST_PG_URL` (test server DSN, disposable database created then dropped).
 """
 
 from __future__ import annotations
@@ -41,9 +41,9 @@ def test_upgrade_delegates_to_alembic_head(tmp_path: Path) -> None:
 
 
 def test_ensure_schema_completes_missing_columns_dev_sqlite(tmp_path: Path) -> None:
-    """Dev SQLite : `create_all` ne modifie pas les tables existantes — la colonne
-    de la migration `0018` (`llm_models.active`) doit être rejouée avec son
-    correctif de données (les saisies manuelles sont des choix d'admin)."""
+    """Dev SQLite: `create_all` does not modify existing tables - the column
+    of migration `0018` (`llm_models.active`) must be replayed with its
+    data fix (manual entries are admin choices)."""
     import asyncio
 
     from sqlalchemy.ext.asyncio import create_async_engine
@@ -112,16 +112,16 @@ def test_ensure_schema_completes_missing_columns_dev_sqlite(tmp_path: Path) -> N
     columns, states = read_state()
     assert "active" in columns
     assert states == {"m/manual": 1, "m/auto": 0}, "la migration 0018 est rejouée telle quelle"
-    # Idempotence : rejouer le complément ne casse rien.
+    # Idempotence: replaying the complement breaks nothing.
     asyncio.run(run())
     assert read_state() == (columns, states)
 
 
 def test_ensure_schema_replays_0023_0029_on_legacy_sqlite(tmp_path: Path) -> None:
-    """Une base dev SQLite anterieure a la chaine `0023`-`0029` doit atteindre le
-    schema d'une base neuve via `ensure_schema` seul : la colonne `temperature`
-    de `0027` (absente des correctifs historiques) et l'index composite `0029`
-    (qu'un `create_all` sur une table existante ne cree jamais)."""
+    """A dev SQLite database older than the `0023`-`0029` chain must reach the
+    schema of a fresh database through `ensure_schema` alone: the `temperature`
+    column of `0027` (absent from the historical fixes) and the composite index
+    `0029` (which a `create_all` on an existing table never creates)."""
     import asyncio
 
     from sqlalchemy.ext.asyncio import create_async_engine
@@ -132,7 +132,7 @@ def test_ensure_schema_replays_0023_0029_on_legacy_sqlite(tmp_path: Path) -> Non
     setup = create_engine(f"sqlite:///{db}", future=True)
     try:
         with setup.begin() as conn:
-            # `llm_roles` avant `0027` (sans `temperature`).
+            # `llm_roles` before `0027` (without `temperature`).
             conn.execute(
                 text(
                     "CREATE TABLE llm_roles ("
@@ -146,8 +146,8 @@ def test_ensure_schema_replays_0023_0029_on_legacy_sqlite(tmp_path: Path) -> Non
                     " updated_by INTEGER)"
                 )
             )
-            # `audit_findings` avant `0029` (colonnes de `0028`, sans l'index
-            # composite que la migration ajoute).
+            # `audit_findings` before `0029` (columns of `0028`, without the
+            # composite index the migration adds).
             conn.execute(
                 text(
                     "CREATE TABLE audit_findings ("
@@ -202,17 +202,17 @@ def test_ensure_schema_replays_0023_0029_on_legacy_sqlite(tmp_path: Path) -> Non
         "l'index de la migration 0029 est rejoue sur une base existante"
     )
     assert rows == 1, "le rattrapage ne detruit pas les donnees"
-    # Idempotence : un second passage ne duplique ni colonne ni index.
+    # Idempotence: a second pass duplicates neither column nor index.
     asyncio.run(run())
     assert read_state() == (columns, indexes, rows)
 
 
 def test_ensure_schema_backfills_role_reasoning_from_model_sqlite(tmp_path: Path) -> None:
-    """0030 : le mode de raisonnement passe du modele au role.
+    """0030: the reasoning mode moves from the model to the role.
 
-    Une base dev SQLite anterieure recoit les trois colonnes et un backfill
-    unique depuis le modele affecte ; une affectation orpheline reste `NULL`
-    (jamais une valeur inventee). Rejouer `ensure_schema` ne change plus rien.
+    A pre-existing dev SQLite database receives the three columns and a single
+    backfill from the assigned model; an orphan assignment stays `NULL`
+    (never an invented value). Replaying `ensure_schema` changes nothing more.
     """
     import asyncio
 
@@ -308,11 +308,11 @@ def test_ensure_schema_backfills_role_reasoning_from_model_sqlite(tmp_path: Path
 
 
 def test_migration_0030_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
-    """La migration Alembic `0030` elle-meme, isolee sur SQLite.
+    """The Alembic migration `0030` itself, isolated on SQLite.
 
-    Une base stampée `0029` ne porte pas les colonnes ; `upgrade` les ajoute et
-    backfille depuis le modele affecte ; `downgrade` les retire. C'est le chemin
-    reel d'Alembic (pas seulement le rejeu `ensure_schema` du dev).
+    A database stamped `0029` does not carry the columns; `upgrade` adds them and
+    backfills from the assigned model; `downgrade` removes them. This is the real
+    Alembic path (not only the dev `ensure_schema` replay).
     """
     from alembic import command
 
@@ -420,7 +420,7 @@ def test_migration_0030_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
 
 
 def test_migration_0031_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
-    """Debug des payloads LLM (0031) : colonnes nullables, upgrade/downgrade SQLite."""
+    """LLM payload debug (0031): nullable columns, upgrade/downgrade SQLite."""
     from alembic import command
 
     from factory.db.migrate import alembic_config
@@ -506,11 +506,10 @@ def test_migration_0031_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
 
 
 def test_migration_0032_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
-    """La migration `0032` elle-meme, isolee sur SQLite (additive, reversible).
+    """The `0032` migration itself, isolated on SQLite (additive, reversible).
 
-    Une base stampée `0031` ne porte pas les colonnes de politique ; `upgrade`
-    les ajoute nullables, les oeuvres existantes restent donc `auto` ; un
-    `downgrade` les retire.
+    A database stamped `0031` does not carry the policy columns; `upgrade` adds
+    them nullable, so existing works stay `auto`; a `downgrade` removes them.
     """
     from alembic import command
 
@@ -578,10 +577,10 @@ def test_migration_0032_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
 
 
 def test_migration_0033_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
-    """Provenance des appels (0033) : colonnes nullables, upgrade/downgrade SQLite.
+    """Call provenance (0033): nullable columns, upgrade/downgrade SQLite.
 
-    Une base stampee `0032` ne porte pas la provenance ; `upgrade` l'ajoute sans
-    backfill (les lignes existantes restent `NULL`) ; `downgrade` la retire.
+    A database stamped `0032` does not carry the provenance; `upgrade` adds it
+    without backfill (existing rows stay `NULL`); `downgrade` removes it.
     """
     from alembic import command
 
@@ -671,10 +670,10 @@ def test_migration_0033_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
 
 
 def test_migration_0034_adds_backend_rate_limit_sqlite(tmp_path: Path) -> None:
-    """Debit par backend (0034) : colonne nullable, upgrade/downgrade SQLite.
+    """Rate limit per backend (0034): nullable column, upgrade/downgrade SQLite.
 
-    Une base stampee `0033` herite du reglage global : `upgrade` ajoute la
-    colonne `NULL` sans backfill ; `downgrade` la retire.
+    A database stamped `0033` inherits the global setting: `upgrade` adds the
+    `NULL` column without backfill; `downgrade` removes it.
     """
     from alembic import command
 
@@ -760,8 +759,8 @@ def test_migration_0034_adds_backend_rate_limit_sqlite(tmp_path: Path) -> None:
 
 
 def test_ensure_schema_replays_0033_on_legacy_sqlite(tmp_path: Path) -> None:
-    """Base dev anterieure a `0033` : le chemin dev (`ensure_schema`) ajoute les
-    colonnes de provenance, sans backfill ni perte de donnees, et reste idempotent."""
+    """Dev database older than `0033`: the dev path (`ensure_schema`) adds the
+    provenance columns, without backfill or data loss, and stays idempotent."""
     import asyncio
 
     from sqlalchemy.ext.asyncio import create_async_engine
@@ -831,9 +830,9 @@ def test_ensure_schema_replays_0033_on_legacy_sqlite(tmp_path: Path) -> None:
 
 
 def test_ensure_schema_replays_0034_on_legacy_sqlite(tmp_path: Path) -> None:
-    """Base dev anterieure a `0034` : le chemin dev (`ensure_schema`) ajoute
-    `llm_backends.rate_limit_per_second`, sans backfill (les backends existants
-    heritent du reglage global via `NULL`), sans perte de donnees, et reste
+    """Dev database older than `0034`: the dev path (`ensure_schema`) adds
+    `llm_backends.rate_limit_per_second`, without backfill (existing backends
+    inherit the global setting via `NULL`), without data loss, and stays
     idempotent."""
     import asyncio
 
@@ -894,22 +893,22 @@ def test_ensure_schema_replays_0034_on_legacy_sqlite(tmp_path: Path) -> None:
 
     asyncio.run(run())
     columns, existing = read_state()
-    # Parite avec la migration `0034` : `sa.Float()`, nullable, sans defaut.
+    # Parity with migration `0034`: `sa.Float()`, nullable, no default.
     assert columns["rate_limit_per_second"] == ("FLOAT", 0, None), (
         "la colonne de la migration 0034 est rejouee avec le meme type"
     )
     assert existing == ("or", "https://x", None), (
         "donnees preservees, debit existant NULL = herite du reglage global"
     )
-    # Idempotence : rejouer le complement ne casse rien.
+    # Idempotence: replaying the complement breaks nothing.
     asyncio.run(run())
     assert read_state() == (columns, existing), "rejeu idempotent"
 
 
 def test_ensure_schema_replays_0031_0032_on_legacy_sqlite(tmp_path: Path) -> None:
-    """Base dev anterieure a `0031`/`0032` : le chemin dev (`ensure_schema`,
-    sans Alembic) doit ajouter les colonnes de debug LLM et la politique de
-    traduction, sans backfill ni perte de donnees, et rester idempotent."""
+    """Dev database older than `0031`/`0032`: the dev path (`ensure_schema`,
+    without Alembic) must add the LLM debug columns and the translation
+    policy, without backfill or data loss, and stay idempotent."""
     import asyncio
 
     from sqlalchemy.ext.asyncio import create_async_engine
@@ -996,9 +995,9 @@ def test_ensure_schema_replays_0031_0032_on_legacy_sqlite(tmp_path: Path) -> Non
 
 
 def test_ensure_schema_fresh_sqlite_has_policy_columns(tmp_path: Path) -> None:
-    """Base dev neuve : `create_all` cree `works` avec les colonnes de `0032`
-    et `0035` ; le rejeu des correctifs reste un no-op (aucune erreur de
-    duplication)."""
+    """Fresh dev database: `create_all` creates `works` with the columns of `0032`
+    and `0035`; replaying the fixes stays a no-op (no duplication
+    error)."""
     import asyncio
 
     from sqlalchemy.ext.asyncio import create_async_engine
@@ -1025,18 +1024,18 @@ def test_ensure_schema_fresh_sqlite_has_policy_columns(tmp_path: Path) -> None:
             }
     finally:
         check.dispose()
-    # Parite avec la base mise a niveau : memes types, nullabilite et defaut.
+    # Parity with the upgraded database: same types, nullability and default.
     assert works["translation_policy"] == ("JSON", 0, None)
     assert works["translation_policy_origin"] == ("VARCHAR(64)", 0, None)
     assert works["translation_policy_confirmed_at"] == ("DATETIME", 0, None)
 
 
 def test_alembic_has_a_single_head_with_0035() -> None:
-    """Une seule tete Alembic ; `0035` est dans sa lignee (pas de fork 0036).
+    """A single Alembic head; `0035` is in its lineage (no 0036 fork).
 
-    Le test reste valable apres l'ajout d'une migration ulterieure : il verifie
-    l'absence de tete divergente et la presence de `0035` dans l'ascendance.
-    Aujourd'hui la tete unique est `0035` (verifie par `alembic heads`).
+    The test remains valid after adding a later migration: it verifies
+    the absence of a divergent head and the presence of `0035` in the ancestry.
+    Today the single head is `0035` (verified by `alembic heads`).
     """
     from alembic.script import ScriptDirectory
 
@@ -1070,7 +1069,7 @@ def test_upgrade_schema_on_postgresql() -> None:
     settings = Settings(db_url=db_url)
     try:
         upgrade_schema_sync(settings)
-        # Idempotence : un second upgrade ne change rien.
+        # Idempotence: a second upgrade changes nothing.
         upgrade_schema_sync(settings)
 
         engine = create_engine(settings.db_url, future=True)
@@ -1103,11 +1102,10 @@ def test_upgrade_schema_on_postgresql() -> None:
 
 
 def test_migration_0035_adds_policy_confirmation_sqlite(tmp_path: Path) -> None:
-    """Confirmation de politique (0035) : colonne nullable, upgrade/downgrade.
+    """Policy confirmation (0035): nullable column, upgrade/downgrade.
 
-    Une base stampee `0034` ne porte pas la confirmation ; `upgrade` l'ajoute
-    sans backfill (les oeuvres existantes restent non confirmees) ; `downgrade`
-    la retire.
+    A database stamped `0034` does not carry the confirmation; `upgrade` adds it
+    without backfill (existing works stay unconfirmed); `downgrade` removes it.
     """
     from alembic import command
 
@@ -1175,8 +1173,8 @@ def test_migration_0035_adds_policy_confirmation_sqlite(tmp_path: Path) -> None:
 
 
 def test_ensure_schema_replays_0035_on_legacy_sqlite(tmp_path: Path) -> None:
-    """Base dev anterieure a `0035` : `ensure_schema` ajoute la confirmation
-    de politique, sans backfill ni perte de donnees, et reste idempotent."""
+    """Dev database older than `0035`: `ensure_schema` adds the policy
+    confirmation, without backfill or data loss, and stays idempotent."""
     import asyncio
 
     from sqlalchemy.ext.asyncio import create_async_engine

@@ -1,4 +1,4 @@
-"""Continuité N-1 par ordre de chapitre, indépendante du format des IDs (A-1)."""
+"""Continuity N-1 by chapter order, independent of the ID format (A-1)."""
 
 from __future__ import annotations
 

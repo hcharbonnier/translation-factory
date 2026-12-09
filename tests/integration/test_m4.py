@@ -1,9 +1,9 @@
-"""Intégration M4 : couture (seam), audit, invalidation.
+"""M4 integration: seam, audit, invalidation.
 
-Teste les mécanismes M4 sur un corpus miniature avec LLM stub :
-- couture idempotente (pas de re-traduction si context_hash inchangé)
-- audit de cohérence (variantes de terme détectées)
-- invalidation par changement de bible (chapitres marqués stale)
+Tests the M4 mechanisms on a miniature corpus with an LLM stub:
+- idempotent seam (no re-translation if context_hash unchanged)
+- consistency audit (term variants detected)
+- invalidation by bible change (chapters marked stale)
 """
 
 from __future__ import annotations
@@ -66,8 +66,8 @@ WORK = """第一章 醒来
 def _handler(model: str, body: dict[str, Any]) -> str:
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    if "traducteur littéraire" in system:
-        window_block = user.split("== FENÊTRE SOURCE")[1]
+    if "literary translator" in system:
+        window_block = user.split("== SOURCE WINDOW")[1]
         translations = []
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
@@ -79,16 +79,16 @@ def _handler(model: str, body: dict[str, Any]) -> str:
                 fr = "Il vint."
             translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
-    if "Analyse de scène" in system:
+    if "Scene analysis" in system:
         return json.dumps(
             {"register": "martial", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
             ensure_ascii=False,
         )
-    if "correcteur bilingue" in system:
+    if "bilingual proofreader" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
-    if "Réparation ciblée" in system:
+    if "Targeted repair" in system:
         return json.dumps({"translations": []}, ensure_ascii=False)
-    if "extracteur" in system:
+    if "extractor" in system:
         return json.dumps(
             {
                 "entities": [
@@ -101,7 +101,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
             },
             ensure_ascii=False,
         )
-    if "guide de style" in system:
+    if "style guide" in system:
         return json.dumps(
             {
                 "voice": "3e personne",
@@ -122,12 +122,12 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     if "résumé de synthèse" in system:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
-    if "analyste stylistique" in system:
+    if "stylistic analyst" in system:
         return json.dumps(
             {"drift": False, "severity": "none", "observations": [], "confidence": 0.9},
             ensure_ascii=False,
         )
-    if "nommeur" in system:
+    if "namer" in system:
         payload = json.loads(user)
         decisions = []
         for e in payload["entites_a_trancher"]:
@@ -153,7 +153,7 @@ def _settings(artifacts_dir: Path):
 
 @pytest_asyncio.fixture
 async def db_setup(tmp_path: Path):
-    """Base SQLite + ingestion + pré-passe + traduction séquentielle."""
+    """SQLite database + ingestion + pre-pass + sequential translation."""
     engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
         connect_args={"timeout": 30},
@@ -176,7 +176,7 @@ async def db_setup(tmp_path: Path):
         )
         await session.commit()
 
-        # Traduction séquentielle (arc 0 avant arc 1) pour la couture idempotente.
+        # Sequential translation (arc 0 before arc 1) for the idempotent seam.
         from factory.db import persist as p
 
         work2 = await p.load_work(session, "w1")
@@ -198,7 +198,7 @@ async def db_setup(tmp_path: Path):
 
 
 async def test_segment_terms_populated(db_setup) -> None:
-    """Les dépendances segment↔entité sont persistées à la traduction."""
+    """The segment<->entity dependencies are persisted at translation."""
     _, factory = db_setup
     async with factory() as session:
         rows = (await session.execute(select(SegmentTerm))).scalars().all()
@@ -208,7 +208,7 @@ async def test_segment_terms_populated(db_setup) -> None:
 
 
 async def test_seam_idempotent(db_setup) -> None:
-    """La couture est idempotente : si le context_hash n'a pas changé, pas de re-traduction."""
+    """The seam is idempotent: if the context_hash has not changed, no re-translation."""
     _, factory = db_setup
     counter: dict[str, int] = {"n": 0}
 
@@ -225,7 +225,7 @@ async def test_seam_idempotent(db_setup) -> None:
     models = default_models()
 
     async with factory() as session:
-        # Récupère le hash avant couture.
+        # Retrieve the hash before the seam.
         trans_before = (
             (
                 await session.execute(
@@ -241,39 +241,39 @@ async def test_seam_idempotent(db_setup) -> None:
         )
         assert trans_before is not None
 
-        # Couture sur le chapitre 3 (premier chapitre de l'arc 1).
+        # Seam on chapter 3 (first chapter of arc 1).
         result = await translate_chapter(
             session, "w1", 3, gateway=gw, settings=settings, models=models,
         )
 
-        # Le chapitre doit être sauté (même context_hash).
+        # The chapter must be skipped (same context_hash).
         assert result.skipped is True
-        assert counter["n"] == 0  # pas d'appel LLM
+        assert counter["n"] == 0  # no LLM call
 
 
 async def test_audit_detects_term_variant(db_setup) -> None:
-    """L'audit détecte une variante de terme (terme de bible absent)."""
+    """The audit detects a term variant (bible term absent)."""
     _, factory = db_setup
     async with factory() as session:
         bible = await persist.load_bible(session, "w1")
         assert bible is not None
         index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
         result = await audit_work(session, "w1", bible, index)
-        # Le stub traduit « 林黛玉 » → « Lin Daiyu. » qui contient le terme,
-        # donc pas de variante. Vérifions que l'audit fonctionne (0 ou plus).
+        # The stub translates "林黛玉" -> "Lin Daiyu." which contains the term,
+        # so no variant. Let us check that the audit works (0 or more).
         assert result.work_id == "w1"
         assert result.segments_checked > 0
 
 
 async def test_invalidation_after_bible_change(db_setup) -> None:
-    """Un changement de décision de bible invalide les chapitres dépendants."""
+    """A change of bible decision invalidates the dependent chapters."""
     tmp_path, factory = db_setup
 
     async with factory() as session:
         bible = await persist.load_bible(session, "w1")
         assert bible is not None
 
-        # Sauvegarde les hashes avant.
+        # Save the hashes before.
         hashes_before = (
             (
                 await session.execute(
@@ -287,7 +287,7 @@ async def test_invalidation_after_bible_change(db_setup) -> None:
         )
         assert len(hashes_before) > 0
 
-        # Simule un changement de bible : ajoute une nouvelle version de décision.
+        # Simulate a bible change: add a new decision version.
         from factory.db.orm import TermDecision as TermDecisionRow
 
         entity_ids = [d.entity_id for d in bible.decisions]
@@ -303,22 +303,22 @@ async def test_invalidation_after_bible_change(db_setup) -> None:
             )
         await session.commit()
 
-        # Recaracte la bible avec la nouvelle décision.
+        # Reload the bible with the new decision.
         bible2 = await persist.load_bible(session, "w1")
         assert bible2 is not None
         assert bible2.version > bible.version
 
         index = AliasIndex([(a.alias_form, a.entity_id) for a in bible2.aliases])
-        # Mêmes entrées qu'à la traduction (spec traducteur + version de prompt) :
-        # seul le changement de décision doit rendre les chapitres stale.
+        # Same inputs as at translation (translator spec + prompt version):
+        # only the decision change must make the chapters stale.
         stale = await invalidate_stale(
             session, "w1", bible2, index,
             default_models().get("translator"), _settings(tmp_path).prompts_version,
         )
-        # Les chapitres contenant l'entité changée doivent être stale.
+        # The chapters containing the changed entity must be stale.
         assert len(stale) > 0
 
-        # Vérifie que les traductions sont marquées stale.
+        # Check that the translations are marked stale.
         stale_rows = (
             (
                 await session.execute(
@@ -332,7 +332,7 @@ async def test_invalidation_after_bible_change(db_setup) -> None:
 
 
 async def test_audit_progress_per_chapter(db_setup) -> None:
-    """W6 fine : un palier par chapitre pour les contrôles, phase simple tu/vous."""
+    """W6 fine: one step per chapter for the checks, simple tu/vous phase."""
     _, factory = db_setup
     events: list[dict] = []
 
@@ -352,7 +352,7 @@ async def test_audit_progress_per_chapter(db_setup) -> None:
         assert all(str(e.get("message", "")).startswith("chapitre ") for e in seg[1:]), phase
     tu = [e for e in events if e["phase"] == "tu/vous"]
     assert [e["current"] for e in tu] == [0, 1]
-    # W6 detail : jauge globale (segments) + tache, et legacy preserve.
+    # W6 detail: overall gauge (segments) + task, and legacy preserved.
     for event in events:
         assert {"phase", "current", "total"} <= set(event)
         assert event["overall"]["unit"] == "segments"
@@ -364,11 +364,11 @@ async def test_audit_progress_per_chapter(db_setup) -> None:
 
 
 def _repair_handler(target: str):
-    """Stub : la réparation ciblée rend toujours `target` pour les segments visés."""
+    """Stub: the targeted repair always returns `target` for the targeted segments."""
 
     def handler(model: str, body: dict[str, Any]) -> str:
         system = body["messages"][0]["content"]
-        if "Réparation ciblée" in system:
+        if "Targeted repair" in system:
             user = body["messages"][1]["content"]
             seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
             return json.dumps(
@@ -381,7 +381,7 @@ def _repair_handler(target: str):
 
 
 async def _break_term_variant(session) -> str:
-    """Crée un écart de terme mesurable : décision « Lin Daiyu », texte sans le terme."""
+    """Create a measurable term gap: decision "Lin Daiyu", text without the term."""
     bible = await persist.load_bible(session, "w1")
     assert bible is not None
     entity = next(e for e in bible.entities if e.canonical_form == "林黛玉")
@@ -426,7 +426,7 @@ def _audit_gateway(tmp_path: Path, target: str):
 
 
 def test_finding_key_keeps_distinct_non_localized_findings() -> None:
-    """Deux dérives non localisées (arcs différents) ne fusionnent pas."""
+    """Two non-localized drifts (different arcs) do not merge."""
     findings = [
         AuditFinding(kind="style_drift", details="arc 1 : rythme +2.00σ"),
         AuditFinding(kind="style_drift", details="arc 2 : rythme -2.00σ"),
@@ -435,7 +435,7 @@ def test_finding_key_keeps_distinct_non_localized_findings() -> None:
 
 
 async def test_audit_closed_loop_repairs_blocking_finding(db_setup) -> None:
-    """G-1 : un écart `blocking` rouvre le segment, le re-traduit, le ré-audite."""
+    """G-1: a `blocking` gap reopens the segment, re-translates it, re-audits it."""
     tmp_path, factory = db_setup
     async with factory() as session:
         segment_id = await _break_term_variant(session)
@@ -466,8 +466,8 @@ async def test_audit_closed_loop_repairs_blocking_finding(db_setup) -> None:
         ).scalars().first()
         assert current is not None
         assert "Lin Daiyu" in current.texte
-        # Invalidation **ciblée** : l'ancienne ligne du seul segment visé est
-        # `stale`, ses voisines restent finales (jamais le chapitre entier).
+        # **Targeted** invalidation: the old row of the only targeted segment is
+        # `stale`, its neighbors stay final (never the whole chapter).
         segment_rows = (
             await session.execute(
                 select(Translation).where(Translation.segment_id == segment_id)
@@ -488,7 +488,7 @@ async def test_audit_closed_loop_repairs_blocking_finding(db_setup) -> None:
 
 
 async def test_audit_repair_refreshes_qa_of_retranslated_segment(db_setup) -> None:
-    """Une QA ne reste jamais rattachée à une traduction `stale` re-traduite."""
+    """A QA is never left attached to a re-translated `stale` translation."""
     tmp_path, factory = db_setup
     async with factory() as session:
         segment_id = await _break_term_variant(session)
@@ -540,13 +540,13 @@ async def test_audit_repair_refreshes_qa_of_retranslated_segment(db_setup) -> No
 
 
 async def test_audit_repair_carries_the_deterministic_defect(db_setup) -> None:
-    """Le prompt de réparation nomme le terme imposé (but `repair`, pas reformulation)."""
+    """The repair prompt names the imposed term (goal `repair`, not reformulation)."""
     tmp_path, factory = db_setup
     captured: list[str] = []
 
     def handler(model: str, body: dict[str, Any]) -> str:
         system = body["messages"][0]["content"]
-        if "Réparation ciblée" in system:
+        if "Targeted repair" in system:
             captured.append(body["messages"][1]["content"])
         return _repair_handler("Lin Daiyu.")(model, body)
 
@@ -578,12 +578,12 @@ async def test_audit_repair_carries_the_deterministic_defect(db_setup) -> None:
 def _repair_calls_handler(
     wrong: str, correct: str | None
 ) -> tuple[Any, dict[str, int]]:
-    """Stub de réparation : première sortie fausse, reprise stricte configurable."""
+    """Repair stub: first output wrong, configurable strict retry."""
     state = {"calls": 0}
 
     def handler(model: str, body: dict[str, Any]) -> str:
         system = body["messages"][0]["content"]
-        if "Réparation ciblée" in system:
+        if "Targeted repair" in system:
             state["calls"] += 1
             user = body["messages"][1]["content"]
             target = wrong if state["calls"] == 1 or correct is None else correct
@@ -598,7 +598,7 @@ def _repair_calls_handler(
 
 
 async def test_audit_term_variant_strict_retry_repairs(db_setup) -> None:
-    """Terme absent -> reprise stricte unique -> terme inséré, boucle propre."""
+    """Term absent -> single strict retry -> term inserted, clean loop."""
     tmp_path, factory = db_setup
     handler, state = _repair_calls_handler("Elle parla.", "Lin Daiyu.")
 
@@ -638,7 +638,7 @@ async def test_audit_term_variant_strict_retry_repairs(db_setup) -> None:
 
 
 async def test_audit_term_variant_still_wrong_keeps_blocking_without_loop(db_setup) -> None:
-    """Terme toujours absent après la reprise stricte : blocking conservé, pas de boucle."""
+    """Term still absent after the strict retry: blocking kept, no loop."""
     tmp_path, factory = db_setup
     handler, state = _repair_calls_handler("Elle parla.", None)
 
@@ -667,13 +667,13 @@ async def test_audit_term_variant_still_wrong_keeps_blocking_without_loop(db_set
 
 
 async def test_audit_routes_blocking_numbers_to_repair(db_setup) -> None:
-    """Un nombre source absent (blocking QA) entre dans la boucle de réparation."""
+    """A missing source number (blocking QA) enters the repair loop."""
     tmp_path, factory = db_setup
     captured: list[str] = []
 
     def handler(model: str, body: dict[str, Any]) -> str:
         system = body["messages"][0]["content"]
-        if "Réparation ciblée" in system:
+        if "Targeted repair" in system:
             captured.append(body["messages"][1]["content"])
             user = body["messages"][1]["content"]
             seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
@@ -750,7 +750,7 @@ async def test_audit_routes_blocking_numbers_to_repair(db_setup) -> None:
 
 
 async def test_audit_stage_never_marks_done_with_unresolved_blocking(db_setup) -> None:
-    """Un job d'audit avec des `blocking` restants échoue explicitement (w002)."""
+    """An audit job with remaining `blocking` fails explicitly (w002)."""
     tmp_path, factory = db_setup
     async with factory() as session:
         await _break_term_variant(session)
@@ -785,7 +785,7 @@ async def test_audit_stage_never_marks_done_with_unresolved_blocking(db_setup) -
 
 
 async def test_audit_reopens_a_repaired_finding_when_it_reappears(db_setup) -> None:
-    """Une finding réparée qui réapparaît repasse `remaining` (pas de faux repaired)."""
+    """A repaired finding that reappears goes back to `remaining` (no false repaired)."""
     tmp_path, factory = db_setup
     async with factory() as session:
         segment_id = await _break_term_variant(session)
@@ -808,7 +808,7 @@ async def test_audit_reopens_a_repaired_finding_when_it_reappears(db_setup) -> N
             )
         ).scalars().all()
         assert rows and all(row.status == "repaired" for row in rows)
-        # Régression : le segment courant perd de nouveau le terme imposé.
+        # Regression: the current segment loses the imposed term again.
         row = (
             await session.execute(
                 select(Translation).where(
@@ -843,7 +843,7 @@ async def test_audit_reopens_a_repaired_finding_when_it_reappears(db_setup) -> N
 
 
 async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -> None:
-    """G-1 : arrêt dès que les écarts ne baissent plus (pas de seconde ronde)."""
+    """G-1: stop as soon as the gaps no longer decrease (no second round)."""
     tmp_path, factory = db_setup
     async with factory() as session:
         segment_id = await _break_term_variant(session)
@@ -860,9 +860,9 @@ async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -
     assert loop.rounds == 1
     assert loop.stop_reason == "no_progress"
     assert loop.unresolved == [segment_id]
-    # La re-traduction a bien eu lieu même si l'écart persiste : le compteur de
-    # réparation reflète l'action réellement effectuée (constat w002 : 95
-    # re-traductions, compteur à 0).
+    # The re-translation did take place even if the gap persists: the repair
+    # counter reflects the action actually performed (finding w002: 95
+    # re-translations, counter at 0).
     assert loop.retranslated_segments >= 1
     assert segment_id in loop.repaired_segments
 
@@ -878,8 +878,8 @@ async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -
         ).scalars().all()
         assert rows
         assert all(row.status == "remaining" for row in rows)
-        # Déduplication entre rondes : la finding persistée en ronde 0 puis
-        # re-détectée en ronde 1 ne crée pas une seconde ligne.
+        # Deduplication between rounds: the finding persisted in round 0 then
+        # re-detected in round 1 does not create a second row.
         all_rows = (
             await session.execute(
                 select(AuditFindingRow).where(AuditFindingRow.work_id == "w1")
@@ -893,7 +893,7 @@ async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -
 
 def _style_drift_handler(model: str, body: dict[str, Any]) -> str:
     system = body["messages"][0]["content"]
-    if "analyste stylistique" in system:
+    if "stylistic analyst" in system:
         return json.dumps(
             {
                 "drift": True,
@@ -916,10 +916,10 @@ def _gateway_with(tmp_path: Path, handler):
 
 
 async def test_style_audit_llm_reports_without_retranslating(db_setup) -> None:
-    """G-2 : un verdict de dérive est un `warning` persisté, jamais une re-traduction."""
+    """G-2: a drift verdict is a persisted `warning`, never a re-translation."""
     tmp_path, factory = db_setup
     async with factory() as session:
-        # Deux arcs (le pré-passe n'en crée qu'un sur 4 chapitres) : une frontière.
+        # Two arcs (the pre-pass creates only one over 4 chapters): one boundary.
         session.add_all(
             [
                 ArcRow(id="w1.s1", work_id="w1", index=1, chapter_start=1, chapter_end=2),
@@ -984,7 +984,7 @@ async def test_style_audit_llm_reports_without_retranslating(db_setup) -> None:
 
 
 async def test_audit_localizes_tu_vous_and_closed_loop_repairs_it(db_setup) -> None:
-    """G-3 : règle à date + signalement **par segment**, puis réparation ciblée."""
+    """G-3: dated rule + **per-segment** reporting, then targeted repair."""
     tmp_path, factory = db_setup
     async with factory() as session:
         bible = await persist.load_bible(session, "w1")
@@ -1067,7 +1067,7 @@ async def test_audit_localizes_tu_vous_and_closed_loop_repairs_it(db_setup) -> N
         assert any(row.round == 0 and row.status == "repaired" for row in rows)
 
 async def test_warning_only_audit_does_not_retranslate(db_setup) -> None:
-    """G-4 : un `new_entity` warning est rapporté et persisté, jamais re-traduit."""
+    """G-4: a `new_entity` warning is reported and persisted, never re-translated."""
     tmp_path, factory = db_setup
     async with factory() as session:
         session.add(

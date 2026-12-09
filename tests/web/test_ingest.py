@@ -1,9 +1,9 @@
-"""W6.1 : import d'une œuvre depuis la webui — upload, job asynchrone, rapport.
+"""W6.1: import of a work from the webui - upload, async job, report.
 
-Contrat : `POST /api/works/ingest` répond 202 avec un job `ingest` ; la
-progression se lit sur `GET /api/works/{id}/jobs` et le rapport final sur
-`GET /api/works/{id}/ingestion-report`. Les erreurs d'ingestion (trous,
-doublons, encodage) terminent le job en `failed`.
+Contract: `POST /api/works/ingest` responds 202 with an `ingest` job; the
+progress is read on `GET /api/works/{id}/jobs` and the final report on
+`GET /api/works/{id}/ingestion-report`. The ingestion errors (holes,
+duplicates, encoding) end the job as `failed`.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def upload(
 async def ingest_and_wait(
     app: Any, client: httpx.AsyncClient, headers: dict[str, str], content: bytes | str, **form: str
 ) -> dict[str, Any]:
-    """Envoie l'upload (202 + job), attend la fin du job et renvoie le job final."""
+    """Sends the upload (202 + job), waits for the job to finish and returns the final job."""
     response = await client.send(upload(client, headers, content, **form))
     assert response.status_code == 202, response.text
     accepted = response.json()
@@ -63,20 +63,20 @@ async def test_ingest_upload_creates_work_and_report(client: httpx.AsyncClient, 
     assert job["status"] == "done", job["error"]
     assert job["work_id"] == "w001"
     assert job["result"]["chapters"] == 2
-    # Progression persistée jusqu'à la phase finale.
+    # Progress persisted until the final phase.
     assert job["progress"] == {"phase": "done", "current": 1, "total": 1, "message": "2 chapitre(s)"}
 
     works = (await client.get("/api/works")).json()
     assert works[0]["id"] == "w001"
     assert works[0]["source_language"] == "zh-s"
 
-    # Le rapport complet voyage dans `jobs.result` (provenance incluse)…
+    # The full report travels in `jobs.result` (provenance included)...
     report = job["result"]["report"]
     assert report["chapter_count"] == 2
     assert report["segment_count"] >= 2
     assert report["fatal"] is False
     assert report["holes"] == []
-    # …et l'endpoint GET reste disponible pour une relecture ultérieure.
+    # ...and the GET endpoint remains available for a later re-read.
     detail = await client.get("/api/works/w001/ingestion-report")
     assert detail.status_code == 200
     assert detail.json()["chapter_count"] == 2
@@ -103,8 +103,8 @@ async def test_ingest_rejects_unknown_suffix(client: httpx.AsyncClient) -> None:
 
 
 async def test_ingest_numbering_holes_fail_the_job(client: httpx.AsyncClient, app) -> None:
-    # L'erreur d'ingestion (trous fataux) termine le job en `failed`, avec le
-    # message du rapport — le POST lui-même reste accepté.
+    # The ingestion error (fatal holes) ends the job as `failed`, with the
+    # report message - the POST itself stays accepted.
     headers = await login(client, "admin", "admin")
     content = "第一章 醒来\n他睁开眼睛。\n第三章 夜谈\n夜色渐深。\n"
     job = await ingest_and_wait(app, client, headers, content)
@@ -127,7 +127,7 @@ async def test_ingest_requires_csrf(client: httpx.AsyncClient) -> None:
 
 
 async def test_reingest_job_uses_recorded_source(make_client, app) -> None:
-    """Lancer « Ingestion » depuis la timeline : défaut sur `works.source_file`."""
+    """Launch "Ingestion" from the timeline: defaults to `works.source_file`."""
     client = await make_client()
     headers = await login(client, "admin", "admin")
     job = await ingest_and_wait(
@@ -144,7 +144,7 @@ async def test_reingest_job_uses_recorded_source(make_client, app) -> None:
 
     detail = (await client.get(f"/api/works/{work_id}")).json()
     assert detail["jobs"][0]["status"] == "done", detail["jobs"][0]["error"]
-    assert detail["id"] == work_id  # pas de nouvelle œuvre auto-assignée
+    assert detail["id"] == work_id  # no new work auto-assigned
     assert detail["chapter_count"] == 2
     assert detail["source_language"] == "zh-s"
     assert detail["target_language"] == "fr"
@@ -171,8 +171,8 @@ async def test_reingest_without_source_fails_with_clear_error(make_client, app) 
 
 
 async def test_ingest_gb18030_txt_detects_chapters(client: httpx.AsyncClient, app) -> None:
-    # E1 : un TXT chinois encodé GB18030 (fréquent en dumps web-novels) est
-    # décodé correctement — avant le correctif, mojibake -> 0 chapitre.
+    # E1: a Chinese TXT encoded GB18030 (common in web-novel dumps) is
+    # decoded correctly - before the fix, mojibake -> 0 chapters.
     headers = await login(client, "admin", "admin")
     content = "第一章 醒来\n他睁开眼睛。\n第二章 离开\n他走了出去。\n".encode("gb18030")
     job = await ingest_and_wait(app, client, headers, content, filename="gb.txt", source_lang="zh-s")
@@ -184,8 +184,8 @@ async def test_ingest_gb18030_txt_detects_chapters(client: httpx.AsyncClient, ap
 
 
 async def test_ingest_txt_without_markers_single_chapter(client: httpx.AsyncClient, app) -> None:
-    # E2 : un TXT sans aucun marqueur de chapitre produit un chapitre unique de
-    # repli — jamais « 0 chapitres, 0 segments, 0 caractères ».
+    # E2: a TXT without any chapter marker produces a single fallback
+    # chapter - never "0 chapters, 0 segments, 0 characters".
     headers = await login(client, "admin", "admin")
     content = "Il était une fois un conte sans marqueurs.\nUne seule histoire, sans chapitre."
     job = await ingest_and_wait(app, client, headers, content, filename="oneshot.txt", source_lang="fr")
@@ -198,8 +198,8 @@ async def test_ingest_txt_without_markers_single_chapter(client: httpx.AsyncClie
 
 
 async def test_ingest_undecodable_bytes_fail_the_job(client: httpx.AsyncClient, app) -> None:
-    # D-T4 : des octets indéchiffrables -> erreur explicite sur le job, jamais
-    # un succès à texte de déchets.
+    # D-T4: undecodable bytes -> explicit error on the job, never
+    # a success with garbage text.
     headers = await login(client, "admin", "admin")
     job = await ingest_and_wait(
         app, client, headers, bytes(range(256)) * 4, filename="junk.txt"
@@ -209,7 +209,7 @@ async def test_ingest_undecodable_bytes_fail_the_job(client: httpx.AsyncClient, 
 
 
 async def test_ingest_chapter_regex_override(client: httpx.AsyncClient, app) -> None:
-    # E3.5 : règle de titres fournie par l'utilisateur, reportée en provenance.
+    # E3.5: title rule provided by the user, reported in provenance.
     headers = await login(client, "admin", "admin")
     content = "Sezione 1 - Inizio\ntesto qui abbastanza lungo.\nSezione 2 - Fine\ntesto la lungo."
     job = await ingest_and_wait(
@@ -226,13 +226,13 @@ async def test_ingest_chapter_regex_override(client: httpx.AsyncClient, app) -> 
     assert report["chapter_count"] == 2
     assert report["chapter_regex"] == r"^Sezione ([0-9]+) - (.*)$"
 
-    # Règle invalide : refusée à la réception (grammaire), pas d'attente de job.
+    # Invalid rule: refused on receipt (grammar), no job wait.
     bad = upload(client, headers, content, filename="it2.txt", chapter_regex="(")
     assert (await client.send(bad)).status_code == 400
 
 
 async def test_ingest_shows_progress_before_completion(client: httpx.AsyncClient, app) -> None:
-    # La progression est persistée sur le job dès les premières phases.
+    # Progress is persisted on the job from the first phases.
     headers = await login(client, "admin", "admin")
     response = await client.send(
         upload(client, headers, WORK_TXT, source_lang="zh-s", target_lang="fr")

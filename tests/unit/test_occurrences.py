@@ -1,4 +1,4 @@
-"""Aides pures des occurrences : bornes de formes, dates d'alias, extraits."""
+"""Pure occurrence helpers: form bounds, alias dates, excerpts."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _bible(aliases: list[Alias], canonical_form: str = "CANON") -> Bible:
 
 
 def test_alias_forms_caps_by_frequency_and_keeps_canonical() -> None:
-    """Au-delà de la borne, la forme canonique reste présente (repère d'entité)."""
+    """Beyond the bound, the canonical form stays present (entity anchor)."""
     aliases = [
         Alias(entity_id="e1", alias_form=f"form{i:02d}", frequency=i, version=1)
         for i in range(40)
@@ -30,8 +30,8 @@ def test_alias_forms_caps_by_frequency_and_keeps_canonical() -> None:
     forms, _dates = _alias_forms(_bible(aliases), "e1", "CANON")
     assert len(forms) == OCCURRENCE_SCAN_FORMS
     assert "CANON" in forms
-    # Les plus fréquentes restent, la moins fréquente de la fenêtre cède la place
-    # à la forme canonique.
+    # The most frequent stay, the least frequent of the window gives way
+    # to the canonical form.
     assert "form39" in forms
     assert "form08" not in forms
     assert "form00" not in forms
@@ -61,8 +61,8 @@ def test_centered_excerpt_keeps_anchor_and_bounds_context() -> None:
     excerpt, start, end = _centered_excerpt(text, 50, 55, 10)
     assert excerpt[start:end] == "FORME"
     assert len(excerpt) <= 10
-    # Une borne plus courte que la forme laisse l'extrait égal à la forme :
-    # l'ancre prime.
+    # A bound shorter than the form leaves the excerpt equal to the form:
+    # the anchor wins.
     excerpt, start, end = _centered_excerpt(text, 50, 55, 1)
     assert excerpt == "FORME"
     assert excerpt[start:end] == "FORME"

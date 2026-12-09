@@ -1,13 +1,13 @@
-"""Série littéraire : relations inter-œuvres et héritage de la bible (D1–D7).
+"""Literary series: inter-work relations and bible inheritance (D1-D7).
 
-Couvre la déclaration `sequel` / `same_universe` / `prequel` (validation : pas
-d'auto-lien, pas de cycle, langue cible identique), la **copie** du lexique
-(parent → enfant, `auteur="inherited"` + provenance `origin_*`, IDs re-mintés
-déterministes, idempotence, divergence `human` respectée), les profils
-d'héritage (préquelle sans faits ni résumé, `same_universe` filtré aux entités
-présentes), la lecture à travers du résumé du parent dans le contexte (préfixe,
-continuité du chapitre 1, juge) et les deux empreintes (`context_hash` et
-`scene_hash`), la parité avec `_recompute_hash`, et les gardes purge.
+Covers the `sequel` / `same_universe` / `prequel` declaration (validation: no
+self-link, no cycle, identical target language), the **copy** of the lexicon
+(parent -> child, `auteur="inherited"` + `origin_*` provenance, deterministic
+re-minted IDs, idempotency, respected `human` divergence), the inheritance
+profiles (prequel without facts or summary, `same_universe` filtered to the
+entities present), the read-through of the parent summary in the context (prefix,
+continuity of chapter 1, judge) and the two fingerprints (`context_hash` and
+`scene_hash`), the parity with `_recompute_hash`, and the purge guards.
 """
 
 from __future__ import annotations
@@ -80,8 +80,8 @@ async def _seed_work(
 
 
 async def _seed_parent_bible(session: AsyncSession) -> None:
-    """Bible de référence minimale : entités, alias, décision, fait, relation,
-    règle d'appel, guide de style et résumé d'œuvre."""
+    """Minimal reference bible: entities, aliases, decision, fact, relation,
+    address rule, style guide and work summary."""
     session.add(EntityRow(id=f"{PARENT}.e1", work_id=PARENT, type="character", canonical_form="林黛玉"))
     session.add(EntityRow(id=f"{PARENT}.e2", work_id=PARENT, type="place", canonical_form="洛阳城"))
     await session.flush()
@@ -144,11 +144,11 @@ def _child_ir(texts: list[str]) -> WorkIR:
 
 
 async def _seed_child_work(session: AsyncSession, texts: list[str] | None = None) -> None:
-    """Fiche enfant + IR (segments) — le filtre `same_universe` lit le texte."""
+    """Child record + IR (segments) - the `same_universe` filter reads the text."""
     await persist.save_work(session, _child_ir(texts or [CHILD_TEXT]))
 
 
-# --- Déclaration et validation des relations -----------------------------------
+# --- Relation declaration and validation -------------------------------------
 
 
 async def test_declare_relation_persists_and_is_idempotent(session: AsyncSession) -> None:
@@ -195,8 +195,8 @@ async def test_validate_relation_rejects_cycle(session: AsyncSession) -> None:
     await _seed_work(session, PARENT)
     await _seed_work(session, CHILD)
     await declare_relation(session, CHILD, PARENT, RelationKind.SEQUEL)
-    # Dire ensuite que l'enfant *précède* son parent contredit la chaîne de
-    # lecture (suite comme préquelle) : refusé.
+    # Then saying that the child *precedes* its parent contradicts the reading
+    # chain (sequel as prequel): refused.
     try:
         await validate_relation(session, CHILD, PARENT, RelationKind.PREQUEL)
     except RelationError as exc:
@@ -206,8 +206,8 @@ async def test_validate_relation_rejects_cycle(session: AsyncSession) -> None:
 
 
 async def test_validate_relation_allows_identical_relation_replay(session: AsyncSession) -> None:
-    """Re-ingestion : la même déclaration est rejouée — jamais refusée par la
-    règle « un seul prédécesseur `sequel` » avec elle-même."""
+    """Re-ingestion: the same declaration is replayed - never refused by the
+    "single `sequel` predecessor" rule with itself."""
     await _seed_work(session, PARENT)
     await _seed_work(session, CHILD)
     await declare_relation(session, CHILD, PARENT, RelationKind.SEQUEL)
@@ -221,8 +221,8 @@ async def test_validate_relation_allows_identical_relation_replay(session: Async
 
 
 async def test_validate_relation_same_universe_ignores_reading_order(session: AsyncSession) -> None:
-    """`same_universe` n'exprime aucun ordre de lecture : le chaînage
-    PARENT → w2 → CHILD n'interdit pas un lien d'univers vers le tome 1."""
+    """`same_universe` expresses no reading order: the chain
+    PARENT -> w2 -> CHILD does not forbid a universe link to volume 1."""
     await _seed_work(session, PARENT)
     await _seed_work(session, CHILD)
     await _seed_work(session, "w2")
@@ -266,7 +266,7 @@ async def test_validate_relation_rejects_archived_reference(session: AsyncSessio
         raise AssertionError("œuvre de référence archivée acceptée")
 
 
-# --- Héritage du lexique (copie) ----------------------------------------------
+# --- Lexicon inheritance (copy) ----------------------------------------------
 
 
 async def test_inherit_sequel_copies_lexicon(session: AsyncSession) -> None:
@@ -290,7 +290,7 @@ async def test_inherit_sequel_copies_lexicon(session: AsyncSession) -> None:
     assert entity is not None
     assert entity.origin_work_id == PARENT
     assert entity.origin_ref_id == f"{PARENT}.e1"
-    # Convention D4 : déjà révélé avant cette œuvre.
+    # Convention D4: already revealed before this work.
     assert entity.revealed_at_chapter == 0
 
     alias = (
@@ -333,7 +333,7 @@ async def test_inherit_sequel_copies_lexicon(session: AsyncSession) -> None:
     assert style.origin_ref_id == f"{PARENT}:v1"
     assert style.content == {"voice": "3e personne"}
 
-    # Le résumé n'est jamais copié : il est lu à travers par `load_bible`.
+    # The summary is never copied: it is read through by `load_bible`.
     child_summaries = (
         (await session.execute(select(SummaryRow).where(SummaryRow.work_id == CHILD)))
         .scalars()
@@ -343,12 +343,12 @@ async def test_inherit_sequel_copies_lexicon(session: AsyncSession) -> None:
 
 
 async def test_inherit_copies_declared_confidence(session: AsyncSession) -> None:
-    """N5 (migration 0020) : la confiance déclarée du namer voyage avec la copie
-    — l'héritée n'est jamais re-tranchée, sa provenance reste complète (invariant 9)."""
+    """N5 (migration 0020): the declared confidence of the namer travels with the copy
+    - the inherited one is never re-decided, its provenance stays complete (invariant 9)."""
     await _seed_work(session, PARENT)
     await _seed_parent_bible(session)
     await _seed_child_work(session)
-    # La bible parente porte une décision du namer avec confiance déclarée.
+    # The parent bible carries a namer decision with declared confidence.
     parent_row = (await session.execute(select(TermDecisionRow))).scalars().one()
     parent_row.auteur = "namer"
     parent_row.strategie = "namer : keep"
@@ -399,8 +399,8 @@ async def test_inherit_is_idempotent(session: AsyncSession) -> None:
 
 
 async def test_inherit_style_idempotent_after_local_derivation(session: AsyncSession) -> None:
-    """La copie du guide de style survit à une dérivation locale empilée au-dessus
-    (pas de re-copie du parent, pas de régression du guide actif)."""
+    """The style guide copy survives a local derivation stacked on top
+    (no re-copy of the parent, no regression of the active guide)."""
     await _seed_work(session, PARENT)
     await _seed_parent_bible(session)
     await _seed_child_work(session)
@@ -423,7 +423,7 @@ async def test_inherit_style_idempotent_after_local_derivation(session: AsyncSes
 
 
 async def test_inherit_style_refs_are_parent_qualified(session: AsyncSession) -> None:
-    """Deux parents porteurs du même numéro de version ne se masquent pas."""
+    """Two parents carrying the same version number do not mask each other."""
     await _seed_work(session, PARENT)
     await _seed_parent_bible(session)
     await _seed_work(session, "w2")
@@ -503,7 +503,7 @@ async def test_inherit_prequel_skips_facts_relations_and_summary(session: AsyncS
 async def test_inherit_same_universe_filters_absent_entities(session: AsyncSession) -> None:
     await _seed_work(session, PARENT)
     await _seed_parent_bible(session)
-    # L'enfant ne mentionne que l'entité `e2` (洛阳城), pas `黛玉`.
+    # The child mentions only the entity `e2` (洛阳城), not `黛玉`.
     await _seed_child_work(session, texts=["他走进了洛阳城。"])
     relation, _ = await declare_relation(session, CHILD, PARENT, RelationKind.SAME_UNIVERSE)
     report = await inherit_bible(session, relation)
@@ -513,11 +513,11 @@ async def test_inherit_same_universe_filters_absent_entities(session: AsyncSessi
         (await session.execute(select(EntityRow).where(EntityRow.work_id == CHILD))).scalars().all()
     )
     assert [e.origin_ref_id for e in child_rows] == [f"{PARENT}.e2"]
-    # Faits non hérités par défaut (anti-spoiler) pour `same_universe`.
+    # Facts not inherited by default (anti-spoiler) for `same_universe`.
     assert report.facts == 0
 
 
-# --- Lecture à travers du résumé du parent ------------------------------------
+# --- Read-through of the parent summary --------------------------------------
 
 
 async def test_load_bible_prior_summary_prefers_sequel(session: AsyncSession) -> None:
@@ -539,7 +539,7 @@ async def test_load_bible_prior_summary_prefers_sequel(session: AsyncSession) ->
     assert bible.prior_kind is RelationKind.SEQUEL
 
 
-# --- Contexte : blocs, juge et empreintes --------------------------------------
+# --- Context: blocks, judge and fingerprints ---------------------------------
 
 
 def _assembled(bible, *, translator_model: str = "m/j", chapter_index: int = 1):
@@ -607,16 +607,16 @@ def _bible_with_prior(version: int = 1, kind: RelationKind = RelationKind.SEQUEL
 
 def test_context_injects_prior_summary_in_prefix_and_continuity() -> None:
     context = _assembled(_bible_with_prior())
-    assert "RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE" in context.blocks[0]
+    assert "PREVIOUS WORK SUMMARY" in context.blocks[0]
     assert "Résumé du tome 1" in context.blocks[0]
-    assert "Résumé de l'œuvre précédente : Résumé du tome 1" in context.blocks[3]
+    assert "Previous work summary: Résumé du tome 1" in context.blocks[3]
     assert "Résumé du tome 1" in context.scene_prefix
     assert "Résumé du tome 1" in context.prior_work_summary
 
 
 def test_context_prior_label_follows_relation_kind() -> None:
     context = _assembled(_bible_with_prior(kind=RelationKind.SAME_UNIVERSE))
-    assert "CONTEXTE DU MÊME UNIVERS" in context.blocks[0]
+    assert "SAME-UNIVERSE CONTEXT" in context.blocks[0]
 
 
 def test_judge_receives_prior_summary() -> None:
@@ -627,7 +627,7 @@ def test_judge_receives_prior_summary() -> None:
         "prompt juge",
         target_language="fr",
     )
-    assert "SÉRIE (ŒUVRE PRÉCÉDENTE)" in messages[1]["content"]
+    assert "SERIES (PREVIOUS WORK)" in messages[1]["content"]
     assert "Résumé du tome 1" in messages[1]["content"]
 
 
@@ -645,15 +645,15 @@ def test_context_hash_tracks_prior_summary_version() -> None:
     assert base.scene_hash != none_prior.scene_hash
 
 
-#: Empreintes de référence d'une œuvre **sans résumé de série** (bible de
-#: `_bible_with_prior` vidée de son prior, prompt v4, modèle m/j) : le plancher
-#: `PRIOR_MIN_CHARS` ne doit rien changer hors série (invariant 6).
+#: Reference fingerprints of a work **without a series summary** (bible of
+#: `_bible_with_prior` emptied of its prior, prompt v4, model m/j): the
+#: `PRIOR_MIN_CHARS` floor must change nothing outside a series (invariant 6).
 _NO_PRIOR_CONTEXT_HASH = "802a5e2fb02e20d63ff456fb9eadedae876f8de1ba75a9d799a8f153a1d1dc52"
 _NO_PRIOR_SCENE_HASH = "266ab80dae939e4177e9e4f661953b478737f50f2c349a382302b751b2c48e9b"
 
 
 def test_non_series_hashes_unchanged_by_prior_floor() -> None:
-    """Une œuvre hors série garde exactement ses empreintes historiques."""
+    """A work outside a series keeps exactly its historical fingerprints."""
     bible = _bible_with_prior()
     bible.prior_summary = None
     bible.prior_kind = None
@@ -663,7 +663,7 @@ def test_non_series_hashes_unchanged_by_prior_floor() -> None:
 
 
 def test_prequel_without_prior_is_unaffected() -> None:
-    """Une préquelle n'a pas de résumé de série : mêmes empreintes qu'hors série."""
+    """A prequel has no series summary: same fingerprints as outside a series."""
     prequel = _bible_with_prior()
     prequel.prior_summary = None
     prequel.prior_kind = RelationKind.PREQUEL
@@ -675,8 +675,8 @@ def test_prequel_without_prior_is_unaffected() -> None:
 def test_non_series_hashes_do_not_depend_on_prior_floor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Preuve structurelle : le plancher série n'entre pas dans les empreintes
-    d'une œuvre sans résumé de série (aucune clé `prior_work`)."""
+    """Structural proof: the series floor does not enter the fingerprints
+    of a work without a series summary (no `prior_work` key)."""
     bible = _bible_with_prior()
     bible.prior_summary = None
     bible.prior_kind = None
@@ -693,7 +693,7 @@ def test_same_inputs_give_same_hashes() -> None:
 
 
 async def test_recompute_hash_parity_with_prior(session: AsyncSession) -> None:
-    """`invalidation.rebuild_window_context` et `assemble_context` doivent s'accorder (risque 1)."""
+    """`invalidation.rebuild_window_context` and `assemble_context` must agree (risk 1)."""
     from factory.audit.invalidation import rebuild_window_context
 
     await _seed_work(session, PARENT)
@@ -737,7 +737,7 @@ async def test_recompute_hash_parity_with_prior(session: AsyncSession) -> None:
     assert recomputed == direct.context_hash
 
 
-# --- Gardes purge et dépendances -----------------------------------------------
+# --- Purge guards and dependencies --------------------------------------------
 
 
 async def test_work_dependents_reports_children(session: AsyncSession) -> None:
@@ -759,7 +759,7 @@ async def test_purge_work_removes_relations(session: AsyncSession) -> None:
     assert rows == []
 
 
-# --- Réduction : le lexique hérité survit à la re-dérivation ---------------------
+# --- Reduction: the inherited lexicon survives the re-derivation --------------
 
 
 async def test_reduce_preserves_inherited_entities(session: AsyncSession) -> None:
@@ -769,8 +769,8 @@ async def test_reduce_preserves_inherited_entities(session: AsyncSession) -> Non
     relation, _ = await declare_relation(session, CHILD, PARENT, RelationKind.SEQUEL)
     await inherit_bible(session, relation)
 
-    # Re-dérivation locale qui ne mentionne qu'une **nouvelle** entité :
-    # l'entité héritée n'est pas dans le dérivé, elle ne doit pas être élaguée.
+    # Local re-derivation that mentions only a **new** entity:
+    # the inherited entity is not in the derived set, it must not be pruned.
     work = await persist.load_work(session, CHILD)
     assert work is not None
     await reduce_mod.persist_entities(
@@ -826,8 +826,8 @@ async def test_reduce_does_not_readd_inherited_alias_forms(session: AsyncSession
 
     work = await persist.load_work(session, CHILD)
     assert work is not None
-    # Re-dérivation qui redécouvre la même entité avec une **nouvelle** variante :
-    # la forme héritée n'est pas dupliquée, la variante locale est ajoutée.
+    # Re-derivation that rediscovers the same entity with a **new** variant:
+    # the inherited form is not duplicated, the local variant is added.
     await reduce_mod.persist_entities(
         session,
         work,

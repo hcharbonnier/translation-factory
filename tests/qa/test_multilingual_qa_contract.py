@@ -1,10 +1,10 @@
-"""Contrat QA multilingue : profils, replis sûrs, non-régression des faux positifs.
+"""Multilingual QA contract: profiles, safe fallbacks, false-positive non-regression.
 
-Chaque contrôle est exercé sur son contrat **profile-driven** : dates de bible,
-morphologie/lexique de noms, nombres (composition, unités, approximations),
-attribution de genre, bornes de ratio par paire/type. Aucune règle de langue
-n'est attendue dans le code générique : les cas inconnus passent par le repli
-sûr (aucun faux positif inventé).
+Each check is exercised on its **profile-driven** contract: bible dates,
+name morphology/lexicon, numbers (composition, units, approximations),
+gender attribution, ratio bounds per pair/type. No language rule
+is expected in the generic code: unknown cases go through the safe
+fallback (no invented false positive).
 """
 
 from __future__ import annotations
@@ -81,11 +81,11 @@ def _decision(
     )
 
 
-# --- Noms : vue datée, formes courtes, pluriels, synonymes -------------------
+# --- Names: dated view, short forms, plurals, synonyms -------------------
 
 
 def test_names_alias_outside_chapter_is_ignored() -> None:
-    """Un alias futur n'est pas une mention : aucune exigence avant sa date."""
+    """A future alias is not a mention: no requirement before its date."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -94,12 +94,12 @@ def test_names_alias_outside_chapter_is_ignored() -> None:
         aliases=[Alias(entity_id="e1", alias_form="Ariane", from_chapter=5)],
     )
     index = AliasIndex([("Ariane", "e1")])
-    # Chapitre 1 : alias invisible → entité non détectée → inerte.
+    # Chapter 1: alias invisible -> entity not detected -> inert.
     early = det.check_names(
         _window(1, _seg("s1", "Ariane")), {"s1": "Rien."}, bible, index
     )
     assert early.passed
-    # Chapitre 5 : alias visible → forme décidée absente → warning.
+    # Chapter 5: alias visible -> decided form absent -> warning.
     late = det.check_names(
         _window(5, _seg("s1", "Ariane", chapter=5)), {"s1": "Rien."}, bible, index
     )
@@ -109,7 +109,7 @@ def test_names_alias_outside_chapter_is_ignored() -> None:
 
 
 def test_names_uses_dated_decision() -> None:
-    """La décision antérieure s'applique avant `valid_from` de la nouvelle."""
+    """The earlier decision applies before the `valid_from` of the new one."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -132,7 +132,7 @@ def test_names_uses_dated_decision() -> None:
 
 
 def test_names_short_form_accepted() -> None:
-    """Le jeton distinctif suffit : « Daiyu » satisfait « Lin Daiyu »."""
+    """The distinctive token is enough: "Daiyu" satisfies "Lin Daiyu"."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -148,7 +148,7 @@ def test_names_short_form_accepted() -> None:
 
 
 def test_names_plural_accepted_when_profile_declares_inflection() -> None:
-    """Le pluriel déclaré par le profil cible est accepté sur la forme décidée."""
+    """The plural declared by the target profile is accepted on the decided form."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -167,7 +167,7 @@ def test_names_plural_accepted_when_profile_declares_inflection() -> None:
 
 
 def test_names_synonym_accepted_only_when_profile_declares_it(monkeypatch) -> None:
-    """Un synonyme n'est admis que par le contrat QA du profil cible."""
+    """A synonym is admitted only by the QA contract of the target profile."""
     profile = languages.REGISTRY["fr"]
     names = dataclasses.replace(
         profile.qa.names, synonyms={"Déchet": ("Ordure",)}
@@ -192,7 +192,7 @@ def test_names_synonym_accepted_only_when_profile_declares_it(monkeypatch) -> No
 
 
 def test_names_unknown_target_uses_generic_tokens() -> None:
-    """Cible inconnue : repli générique (jeton distinctif), aucun faux positif."""
+    """Unknown target: generic fallback (distinctive token), no false positive."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -211,11 +211,11 @@ def test_names_unknown_target_uses_generic_tokens() -> None:
     assert check.passed
 
 
-# --- Nombres : composition, décimaux, unités, approximations, sévérité -------
+# --- Numbers: composition, decimals, units, approximations, severity -------
 
 
 def test_numbers_three_factor_composition() -> None:
-    """« deux cent mille » (2×100×1000) satisfait 200 000."""
+    """"two hundred thousand" (2x100x1000) satisfies 200,000."""
     check = det.check_numbers(
         _window(1, _seg("s1", "200000 soldats.")),
         {"s1": "Deux cent mille soldats."},
@@ -226,7 +226,7 @@ def test_numbers_three_factor_composition() -> None:
 
 
 def test_numbers_decimal_normalization() -> None:
-    """« 3.5 » ≡ « 3,5 » : comparaison en valeurs décimales normalisées."""
+    """"3.5" == "3,5": comparison in normalized decimal values."""
     check = det.check_numbers(
         _window(1, _seg("s1", "3.5 mètres.")),
         {"s1": "3,5 mètres."},
@@ -237,7 +237,7 @@ def test_numbers_decimal_normalization() -> None:
 
 
 def test_numbers_approximation_is_skipped() -> None:
-    """Un numéral approximatif (约三百) ne porte pas une quantité exacte."""
+    """An approximate numeral (约三百) does not carry an exact quantity."""
     check = det.check_numbers(
         _window(1, _seg("s1", "约三百人来了。")),
         {"s1": "Quelques personnes arrivèrent."},
@@ -248,7 +248,7 @@ def test_numbers_approximation_is_skipped() -> None:
 
 
 def test_numbers_ordinal_year_is_accepted() -> None:
-    """Un ordinal (第三十年 → « la trentième année ») satisfait la valeur."""
+    """An ordinal (第三十年 -> "the thirtieth year") satisfies the value."""
     check = det.check_numbers(
         _window(1, _seg("s1", "他第三十年回来了。")),
         {"s1": "Il revint la trentième année."},
@@ -259,7 +259,7 @@ def test_numbers_ordinal_year_is_accepted() -> None:
 
 
 def test_numbers_unit_conversion_accepts_raw_or_converted() -> None:
-    """三千里 satisfait « 1 500 km » (converti) ou « 3 000 li » (brut)."""
+    """三千里 satisfies "1,500 km" (converted) or "3,000 li" (raw)."""
     converted = det.check_numbers(
         _window(1, _seg("s1", "他走了三千里。")),
         {"s1": "Il parcourut mille cinq cents kilomètres."},
@@ -277,10 +277,10 @@ def test_numbers_unit_conversion_accepts_raw_or_converted() -> None:
 
 
 def test_numbers_default_warning_and_profile_can_opt_in(monkeypatch) -> None:
-    """Défaut `warning` ; un profil peut explicitement opter pour le blocage.
+    """Default `warning`; a profile can explicitly opt for blocking.
 
-    Depuis w004, le profil `fr` a opté pour le blocage (erreur factuelle
-    localisée) ; les autres profils gardent le défaut `warning`.
+    Since w004, the `fr` profile has opted for blocking (localized factual
+    error); the other profiles keep the `warning` default.
     """
     window = _window(1, _seg("s1", "12 soldats."))
     default = det.check_numbers(window, {"s1": "Des soldats."}, "en", "en")
@@ -302,7 +302,7 @@ def test_numbers_default_warning_and_profile_can_opt_in(monkeypatch) -> None:
 
 
 def test_numbers_unknown_language_is_inert() -> None:
-    """Langue inconnue (profil identité) : aucun lexique, aucun faux positif."""
+    """Unknown language (identity profile): no lexicon, no false positive."""
     check = det.check_numbers(
         _window(1, _seg("s1", "12 soldats.")),
         {"s1": "douze soldats"},
@@ -313,7 +313,7 @@ def test_numbers_unknown_language_is_inert() -> None:
     assert check.severity.value == "warning"
 
 
-# --- Genre : attribution au sujet, exclusions impersonnelles, cible inconnue -
+# --- Gender: attribution to the subject, impersonal exclusions, unknown target -
 
 
 def _female_bible(*, gender: str = "feminine", canonical: str = "Lin Daiyu") -> Bible:
@@ -336,7 +336,7 @@ def _female_bible(*, gender: str = "feminine", canonical: str = "Lin Daiyu") -> 
 
 
 def test_gender_marker_agreeing_with_another_noun_is_excluded() -> None:
-    """« La salle était éclairée » n'est pas un accord de l'entité masculine."""
+    """"The room was lit" is not an agreement of the masculine entity."""
     bible = _female_bible(gender="masculine")
     index = AliasIndex([("Lin Daiyu", "e1")])
     check = det.check_gender_agreement(
@@ -350,7 +350,7 @@ def test_gender_marker_agreeing_with_another_noun_is_excluded() -> None:
 
 
 def test_gender_elided_noun_agreement_is_excluded() -> None:
-    """« L'épée était éclairée » s'accorde avec un autre nom (élision)."""
+    """"The sword was lit" agrees with another noun (elision)."""
     bible = _female_bible(gender="masculine")
     index = AliasIndex([("Lin Daiyu", "e1")])
     check = det.check_gender_agreement(
@@ -364,7 +364,7 @@ def test_gender_elided_noun_agreement_is_excluded() -> None:
 
 
 def test_gender_impersonal_idiom_is_excluded() -> None:
-    """« Il était une fois » n'attribue pas le masculin à l'entité féminine."""
+    """"Once upon a time" does not assign the masculine to the feminine entity."""
     bible = _female_bible()
     index = AliasIndex([("Lin Daiyu", "e1")])
     check = det.check_gender_agreement(
@@ -378,7 +378,7 @@ def test_gender_impersonal_idiom_is_excluded() -> None:
 
 
 def test_gender_real_contradiction_still_flagged() -> None:
-    """La contradiction franche reste signalée (`warning`)."""
+    """The frank contradiction is still flagged (`warning`)."""
     bible = _female_bible()
     index = AliasIndex([("Lin Daiyu", "e1")])
     check = det.check_gender_agreement(
@@ -393,7 +393,7 @@ def test_gender_real_contradiction_still_flagged() -> None:
 
 
 def test_gender_alias_outside_chapter_is_ignored() -> None:
-    """Un alias futur n'attribue pas un accord de genre avant sa date."""
+    """A future alias does not assign a gender agreement before its date."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -427,7 +427,7 @@ def test_gender_alias_outside_chapter_is_ignored() -> None:
 
 
 def test_gender_unknown_target_is_inert() -> None:
-    """Cible inconnue : aucun marqueur déclaré, aucun contrôle inventé."""
+    """Unknown target: no declared marker, no invented check."""
     bible = _female_bible()
     index = AliasIndex([("Lin Daiyu", "e1")])
     check = det.check_gender_agreement(
@@ -440,18 +440,18 @@ def test_gender_unknown_target_is_inert() -> None:
     assert check.passed
 
 
-# --- Ratio : bornes de profil, types non calibrés, listes --------------------
+# --- Ratio: profile bounds, uncalibrated types, lists --------------------
 
 
 def test_ratio_bounds_live_in_profile() -> None:
-    """Les bornes du couple de référence viennent du profil, pas du code."""
+    """The bounds of the reference pair come from the profile, not from the code."""
     profile = languages.REGISTRY["fr"]
     assert profile.qa.ratio.bounds_by_source["zh-s"]["narration"] == (1.58, 6.53)
     assert det.RATIO_BOUNDS[("zh-s", "fr")]["narration"] == (1.58, 6.53)
 
 
 def test_ratio_uncalibrated_type_is_disabled() -> None:
-    """Un poème non calibré n'est jamais comparé à une borne inventée."""
+    """An uncalibrated poem is never compared to an invented bound."""
     window = _window(
         1, _seg("s1", "汉" * 40, SegmentType.POEM)
     )
@@ -462,7 +462,7 @@ def test_ratio_uncalibrated_type_is_disabled() -> None:
 
 
 def test_ratio_uncalibrated_type_is_disabled_even_for_unknown_pair() -> None:
-    """Même sans paire calibrée, un poème n'est pas comparé à une borne."""
+    """Even without a calibrated pair, a poem is not compared to a bound."""
     window = _window(1, _seg("s1", "a" * 100, SegmentType.POEM))
     check = det.check_ratio(window, {"s1": "x"}, "xx", "yy")
     assert check.passed
@@ -471,7 +471,7 @@ def test_ratio_uncalibrated_type_is_disabled_even_for_unknown_pair() -> None:
 
 
 def test_ratio_compact_enumeration_is_not_prose() -> None:
-    """Une énumération compacte ne porte pas de signal de ratio."""
+    """A compact enumeration does not carry a ratio signal."""
     window = _window(
         1, _seg("s1", "米，面，油，盐，酱，醋，茶。")
     )
@@ -482,7 +482,7 @@ def test_ratio_compact_enumeration_is_not_prose() -> None:
 
 
 def test_ratio_unknown_pair_stays_warning_family_default() -> None:
-    """Paire inconnue : repli famille, `warning`, aucune exception."""
+    """Unknown pair: family fallback, `warning`, no exception."""
     window = _window(1, _seg("s1", "a" * 100))
     check = det.check_ratio(window, {"s1": "b" * 200}, "xx", "yy")
     assert check.severity.value == "warning"

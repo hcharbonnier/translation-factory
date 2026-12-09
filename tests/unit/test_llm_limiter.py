@@ -1,8 +1,8 @@
-﻿"""Plafond de concurrence LLM (`FACTORY_LLM_MAX_CONCURRENCY`).
+﻿"""LLM concurrency cap (`FACTORY_LLM_MAX_CONCURRENCY`).
 
-La passerelle borne les appels en vol par un sémaphore (0 = illimité). Par défaut
-`build_gateway` en dérive un **par passerelle** ; le partage global entre jobs est
-porté par le gestionnaire (`JobManager.llm_limiter`, parité worker Temporal).
+The gateway bounds in-flight calls with a semaphore (0 = unlimited). By default
+`build_gateway` derives one **per gateway**; the global sharing between jobs is
+carried by the job manager (`JobManager.llm_limiter`, Temporal worker parity).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ async def test_build_gateway_derives_limiter_from_settings(engine, tmp_path) -> 
     second = build_gateway(settings, models, sessions, run_id="r2")
     assert first.limiter is not None
     assert second.limiter is not None
-    # Dérivé par passerelle : le partage global est du ressort de l'appelant.
+    # Derived per gateway: global sharing is the caller's responsibility.
     assert first.limiter is not second.limiter
 
 

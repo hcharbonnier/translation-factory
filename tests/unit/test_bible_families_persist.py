@@ -1,4 +1,4 @@
-"""Familles de bible (W6) : vue courante (dedup/supersede) et préservation humaine."""
+"""Bible families (W6): current view (dedup/supersede) and human preservation."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ async def _seed_work(session: AsyncSession) -> None:
 
 
 async def test_load_bible_alias_dedup_latest_version(session: AsyncSession) -> None:
-    """Une forme alias : la dernière version gagne (égalité → `human`, puis id)."""
+    """One alias form: the latest version wins (tie -> `human`, then id)."""
     await _seed_work(session)
     session.add(EntityRow(id="e1", work_id="w1", type="character", canonical_form="林黛玉"))
     session.add(AliasRow(entity_id="e1", alias_form="黛玉", from_chapter=1, version=1))
@@ -62,7 +62,7 @@ async def test_load_bible_alias_human_wins_version_tie(session: AsyncSession) ->
 
 
 async def test_load_bible_facts_supersede(session: AsyncSession) -> None:
-    """Un fait remplacé sort de la vue ; les deux lignes restent (append-only)."""
+    """A replaced fact leaves the view; both rows remain (append-only)."""
     await _seed_work(session)
     session.add(EntityRow(id="e1", work_id="w1", type="character", canonical_form="林黛玉"))
     await session.flush()
@@ -91,7 +91,7 @@ async def test_load_bible_facts_supersede(session: AsyncSession) -> None:
 
 
 async def test_address_rules_human_override_wins_for_chapter() -> None:
-    """Chevauchement d'une édition : la ligne `human` prévaut sur la projection."""
+    """Overlap of an edition: the `human` row prevails over the projection."""
     bible = Bible(
         work_id="w1",
         version=2,
@@ -116,7 +116,7 @@ async def test_address_rules_human_override_wins_for_chapter() -> None:
     rules = assembler._address_rules_a_date(bible, {"e1", "e2"}, 3)  # noqa: SLF001
     assert [(r.form, r.version) for r in rules] == [("vous", 2)]
 
-    # Pas de chevauchement (plages disjointes) : les deux restent visibles.
+    # No overlap (disjoint ranges): both remain visible.
     disjoint = Bible(
         work_id="w1",
         version=2,
@@ -139,7 +139,7 @@ async def test_address_rules_human_override_wins_for_chapter() -> None:
 async def test_persist_entities_keeps_human_aliases(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Re-dérivation du pré-passe : les alias édités (`human`) survivent."""
+    """Prepass re-derivation: the edited (`human`) aliases survive."""
     work = Work(id="w1", title="T")
     eid = reduce_mod.entity_id("w1", "林黛玉")
     await _seed_work(session)
@@ -178,9 +178,9 @@ async def test_persist_entities_keeps_human_aliases(
 
 
 async def test_load_bible_exposes_decision_confidence(session: AsyncSession) -> None:
-    """N5 (migration 0020) : la confiance déclarée du namer voyage en colonne —
-    `load_bible` et `load_bible_terms` l'exposent, `None` quand elle n'est pas
-    déclarée (mécanique, humaine, legacy)."""
+    """N5 (migration 0020): the namer's declared confidence travels in a column -
+    `load_bible` and `load_bible_terms` expose it, `None` when it is not
+    declared (mechanical, human, legacy)."""
     await _seed_work(session)
     session.add(EntityRow(id="e1", work_id="w1", type="character", canonical_form="Gareth"))
     session.add(EntityRow(id="e2", work_id="w1", type="place", canonical_form="Belmont"))

@@ -1,4 +1,4 @@
-"""Tests du fan-out borné (`factory.llm.parallel`) : ordre, borne, erreurs."""
+"""Bounded fan-out tests (`factory.llm.parallel`): order, bound, errors."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from factory.orchestration.errors import JobCanceled
 
 
 async def test_fan_out_limit_zero_starts_all_workers_concurrently() -> None:
-    """`limit <= 0` = illimité : les N unités démarrent avant qu'aucune ne finisse."""
+    """`limit <= 0` = unlimited: the N units start before any finishes."""
     n = 4
     started = 0
     all_started = asyncio.Event()
@@ -30,19 +30,19 @@ async def test_fan_out_limit_zero_starts_all_workers_concurrently() -> None:
 
 async def test_fan_out_limit_zero_preserves_order() -> None:
     async def worker(i: int) -> int:
-        await asyncio.sleep((4 - i) * 0.01)  # le dernier item finit le premier
+        await asyncio.sleep((4 - i) * 0.01)  # the last item finishes first
         return i
 
     assert await fan_out([0, 1, 2, 3], worker, limit=0) == [0, 1, 2, 3]
 
 
 async def test_fan_out_negative_limit_is_unlimited() -> None:
-    """Une valeur négative est traitée comme illimitée, jamais comme 0 bloquant."""
+    """A negative value is treated as unlimited, never as blocking 0."""
     assert await fan_out([0, 1, 2], _identity, limit=-1) == [0, 1, 2]
 
 
 async def test_fan_out_limit_zero_raises_first_error_in_order() -> None:
-    """Sans sémaphore, un échec n'interrompt pas les voisines ; la 1re erreur sort."""
+    """Without a semaphore, a failure does not interrupt the neighbors; the 1st error surfaces."""
 
     async def worker(i: int) -> int:
         if i in (1, 2):
@@ -58,10 +58,10 @@ async def _identity(i: int) -> int:
 
 
 async def test_fan_out_preserves_input_order_despite_completion_order() -> None:
-    """Les résultats sont dans l'ordre des items, jamais l'ordre d'arrivée."""
+    """The results are in item order, never arrival order."""
 
     async def worker(i: int) -> int:
-        await asyncio.sleep((4 - i) * 0.01)  # le dernier item finit le premier
+        await asyncio.sleep((4 - i) * 0.01)  # the last item finishes first
         return i
 
     assert await fan_out([0, 1, 2, 3], worker, limit=4) == [0, 1, 2, 3]
@@ -83,7 +83,7 @@ async def test_fan_out_bounds_concurrency() -> None:
 
 
 async def test_fan_out_attempts_all_units_and_raises_first_error_in_order() -> None:
-    """Un échec n'interrompt pas ses voisines ; la 1re erreur (ordre des items) est levée."""
+    """A failure does not interrupt its neighbors; the 1st error (item order) is raised."""
     ran: list[int] = []
 
     async def worker(i: int) -> int:
@@ -115,7 +115,7 @@ async def test_fan_out_empty_items() -> None:
 
 
 async def test_unit_limit_serial_without_factory(session_factory) -> None:
-    """Sans `session_factory` : séquentiel sur la session partagée (non concurrente)."""
+    """Without `session_factory`: sequential on the shared session (non-concurrent)."""
     assert unit_limit(None, 10) == 1
     assert unit_limit(session_factory, 10) == 10
 
@@ -133,6 +133,6 @@ async def test_unit_limit_serial_without_factory(session_factory) -> None:
 def test_unit_limit_zero_serial_without_factory_unlimited_with_factory(
     session_factory,
 ) -> None:
-    """0 = illimité seulement avec une fabrique ; sinon la session partagée impose 1."""
+    """0 = unlimited only with a factory; otherwise the shared session imposes 1."""
     assert unit_limit(None, 0) == 1
     assert unit_limit(session_factory, 0) == 0

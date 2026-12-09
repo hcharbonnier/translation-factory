@@ -1,4 +1,4 @@
-"""Tests deterministes de l'audit externe du juge (sans reseau ni horloge)."""
+"""Deterministic tests of the external judge audit (without network or clock)."""
 
 from __future__ import annotations
 

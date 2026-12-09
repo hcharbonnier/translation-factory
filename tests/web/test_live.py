@@ -1,8 +1,8 @@
-"""HUD temps reel : forme et bornes de `GET /api/live`.
+"""Live HUD: shape and bounds of `GET /api/live`.
 
-Le registre LLM est mocke (aucun appel reseau) ; les jobs viennent de vraies
-lignes SQLite. On verifie les totaux, l'ordre (plus recents d'abord), les
-jointures d'oeuvre et le plafond des listes sans plafonner les compteurs.
+The LLM registry is mocked (no network call); the jobs come from real
+SQLite rows. We verify the totals, the order (most recent first), the
+work joins and the list cap without capping the counters.
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ def _write_locale_state(harness: Harness, code: str, **overrides: Any) -> None:
 async def test_live_includes_running_locale_translations(
     harness: Harness, monkeypatch
 ) -> None:
-    """Une traduction de langue active est projetee depuis son fichier d'etat."""
+    """An active language translation is projected from its state file."""
     _write_locale_state(harness, "es")
     monkeypatch.setattr(
         "factory.web.routers.locales.running_translation_codes", lambda: {"es"}
@@ -149,7 +149,7 @@ async def test_live_includes_running_locale_translations(
 async def test_live_ignores_inactive_and_finished_locale_states(
     harness: Harness, monkeypatch
 ) -> None:
-    """Un etat orphelin (processus precedent) ou termine n'est pas liste."""
+    """An orphan state (previous process) or finished one is not listed."""
     _write_locale_state(harness, "es")
     _write_locale_state(harness, "de")
     _write_locale_state(harness, "fr", status="done")
@@ -169,7 +169,7 @@ async def test_live_ignores_inactive_and_finished_locale_states(
 async def test_live_tolerates_malformed_locale_states(
     harness: Harness, monkeypatch
 ) -> None:
-    """Fichiers invalides, champs manquants et doublons ne cassent pas /api/live."""
+    """Invalid files, missing fields and duplicates do not break /api/live."""
     directory = harness.artifacts_dir / "i18n"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "bad.state.json").write_text("{not json", encoding="utf-8")
@@ -233,7 +233,7 @@ async def test_live_shape_counts_and_join(
     assert jobs[1]["stage"] == "translate"
     assert jobs[1]["status"] == "running"
     assert jobs[1]["progress"] == {"phase": "map", "current": 1, "total": 2}
-    # Aucun repertoire `artifacts/i18n` : aucune traduction de langue listee.
+    # No `artifacts/i18n` directory: no language translation listed.
     assert body["locale_jobs"] == []
 
 
@@ -311,7 +311,7 @@ async def test_live_llm_detail_from_live_registry(harness: Harness) -> None:
 
 
 async def test_live_llm_detail_reports_rate_limited_phase(harness: Harness) -> None:
-    """Une entree en attente de creneau expose `rate_limited` et la raison dediee."""
+    """An entry waiting for a slot exposes `rate_limited` and the dedicated reason."""
     token = inflight.begin("translator", "m/wait", debug_payloads=True)
     inflight.set_phase(token, "rate_limited")
 
@@ -406,7 +406,7 @@ async def test_live_llm_detail_unknown_id_and_authentication(harness: Harness) -
 async def test_live_llm_detail_caps_payload_and_reports_truncation(
     harness: Harness,
 ) -> None:
-    """Un corps de plus de 1 MiB est tronque et signale, sans perdre sa taille."""
+    """A body over 1 MiB is truncated and reported, without losing its size."""
     token = inflight.begin("translator", "m/big", debug_payloads=True)
     body = {
         "model": "m/big",
@@ -432,7 +432,7 @@ async def test_live_llm_detail_caps_payload_and_reports_truncation(
 
 
 async def test_live_llm_detail_reports_utf8_byte_sizes(harness: Harness) -> None:
-    """Les tailles annoncees sont des octets UTF-8, pas des caracteres."""
+    """The announced sizes are UTF-8 bytes, not characters."""
     token = inflight.begin("translator", "m/utf", debug_payloads=True)
     body = {
         "model": "m/utf",
@@ -455,7 +455,7 @@ async def test_live_llm_detail_reports_utf8_byte_sizes(harness: Harness) -> None
 
 
 async def test_live_llm_detail_sanitizes_persisted_payload(harness: Harness) -> None:
-    """Le repli base re-assainit : aucun en-tete ni cle ne fuit d'une ligne."""
+    """The database fallback re-sanitizes: no header or key leaks from a row."""
     async with harness.session_factory() as session:
         row = LlmCall(
             run_id="run-secret",
@@ -543,7 +543,7 @@ async def test_live_llm_detail_persisted_without_capture_keeps_legacy_reason(
 
 
 async def test_live_includes_completed_but_counts_only_inflight(harness: Harness) -> None:
-    """`completed` liste les termines recents sans les compter dans `count`."""
+    """`completed` lists the recent finished ones without counting them in `count`."""
     running = inflight.begin("translator", "m/live", run_id="run-live")
     inflight.set_phase(running, "running")
     finished = inflight.begin("judge", "m/done", run_id="run-done")
@@ -570,8 +570,8 @@ async def test_live_includes_completed_but_counts_only_inflight(harness: Harness
     assert "request_payload" not in completed[0]
     assert "request_bytes" not in completed[0]
 
-    # Un appel encore en vol n'a pas forcement de ligne persistee : le champ
-    # reste present et vaut None, jamais absent.
+    # An in-flight call does not necessarily have a persisted row: the field
+    # stays present and is None, never absent.
     assert body["llm"]["calls"][0]["llm_call_id"] is None
 
     inflight.end(running)

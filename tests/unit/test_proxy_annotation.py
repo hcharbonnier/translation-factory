@@ -1,4 +1,4 @@
-"""Tests du remplissage proxy de la feuille (V-16, délégation opérateur du 29/10)."""
+"""Sheet proxy filling tests (V-16, operator delegation of 29/10)."""
 
 from __future__ import annotations
 
@@ -137,7 +137,7 @@ async def test_fill_sheet_proxy_annotates_blindly(
     assert rows[0].notes is not None and "sens inversé" in rows[0].notes
     assert len(bodies) == 2
     user = bodies[0]["messages"][-1]["content"]
-    assert user == "== SOURCE ==\nsource 1\n\n== TRADUCTION ==\ncible 1"
+    assert user == "== SOURCE ==\nsource 1\n\n== TRANSLATION ==\ncible 1"
     assert "confidence" not in json.dumps(bodies[0]), "aveugle : aucun signal machine"
     assert all(b["messages"][0]["role"] == "system" for b in bodies)
 
@@ -147,7 +147,7 @@ async def test_fill_sheet_proxy_unlimited_concurrency_does_not_block(
     session_factory: async_sessionmaker[AsyncSession],
     tmp_path,
 ) -> None:
-    """`concurrency=0` = illimité : toutes les lignes sont annotées, sans blocage."""
+    """`concurrency=0` = unlimited: all rows are annotated, without blocking."""
     await _seed(session)
     await session.commit()
 
@@ -244,7 +244,7 @@ async def test_fill_refuses_republished_text_and_keeps_partial_rows(
 def test_human_decision_major_bar_is_mechanical(
     severities: list[str], expected: str
 ) -> None:
-    """Barre majeure (D-J8) : les mineurs sont informatifs, jamais décisifs."""
+    """Major bar (D-J8): minors are informative, never decisive."""
     issues = [
         proxy.ProxyIssue(category="accuracy", severity=s, description="x")
         for s in severities
@@ -259,8 +259,8 @@ async def test_fill_candidates_proxy_needs_no_published_row_and_keys_by_text(
     session_factory: async_sessionmaker[AsyncSession],
     tmp_path,
 ) -> None:
-    """Banc A/B : un candidat n'a pas de ligne publiée et sa clé porte son
-    texte — rejeu idempotent par candidat, jamais de partage d'étiquette."""
+    """A/B bench: a candidate has no published row and its key carries its
+    text - idempotent replay per candidate, never a label share."""
     await _seed(session)
     await session.commit()
     bodies: list[dict] = []
@@ -292,8 +292,8 @@ async def test_fill_candidates_proxy_needs_no_published_row_and_keys_by_text(
     )
     assert [r.human for r in filled] == ["accepted", "accepted"]
     assert len(bodies) == 2, "p00099 n'a aucune ligne publiée — le candidat n'en a pas besoin"
-    # `gather` ne garantit pas l'ordre des appels : chaque candidat doit être
-    # envoyé, jamais « le premier corps est la première ligne ».
+    # `gather` does not guarantee call order: each candidate must be
+    # sent, never "the first body is the first row".
     contents = [body["messages"][-1]["content"] for body in bodies]
     assert any("candidat A" in content for content in contents)
     assert any("candidat B" in content for content in contents)

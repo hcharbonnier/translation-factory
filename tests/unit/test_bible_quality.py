@@ -1,4 +1,4 @@
-"""Audit de qualité des données de bible (lecture seule, borné)."""
+"""Bible data quality audit (read-only, bounded)."""
 
 from __future__ import annotations
 
@@ -136,7 +136,7 @@ async def test_alias_unused_and_occurrence_outside_range(factory) -> None:
     assert unused.occurrence_count == 0
     assert unused.sample_chapters == ()
 
-    # L'alias non daté qui apparaît est sain : aucun défaut pour « 黛玉 ».
+    # The undated alias that appears is healthy: no defect for "黛玉".
     assert all(issue.alias_form != "黛玉" for issue in report.issues)
     assert report.counts_by_code == {
         quality_mod.CODE_ALIAS_UNUSED: 1,

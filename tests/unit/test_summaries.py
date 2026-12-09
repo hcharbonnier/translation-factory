@@ -1,4 +1,4 @@
-"""Tests des résumés hiérarchiques (C1.2) : réduction chapitre → arc → œuvre."""
+"""Hierarchical summary tests (C1.2): chapter -> arc -> work reduction."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def _work(n_chapters: int = 4) -> Work:
 
 
 async def _store_chapters(session: AsyncSession, work: Work, text: str = "Résumé.") -> None:
-    # IR persistée (comme en prod, post-ingest) : `summaries.work_id` est une FK.
+    # IR persisted (as in prod, post-ingest): `summaries.work_id` is an FK.
     await save_work(session, work)
     for chapter in work.chapters:
         await summaries_mod.store_summary(
@@ -80,10 +80,10 @@ async def test_arc_summaries_unlimited_keeps_chunk_folds_unlimited(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    """0 = illimite : pas de division par zero, les pliages recoivent 0 + fabrique."""
+    """0 = unlimited: no division by zero, the folds receive 0 + factory."""
     work = _work()
     await _store_chapters(session, work)
-    await session.commit()  # libere le verrou d'ecriture avant les sessions de pliage
+    await session.commit()  # releases the write lock before the fold sessions
     captured: list[tuple[int, object]] = []
 
     async def fake_fold(gateway, fold_session, work, label, entries, **kwargs):
@@ -167,7 +167,7 @@ async def test_summaries_idempotent_no_new_version(session: AsyncSession, tmp_pa
 
 
 async def test_chapter_change_retriggers_fold(session: AsyncSession, tmp_path: Path) -> None:
-    """Nouvelle version d'un résumé de chapitre → la réduction re-tourne."""
+    """New version of a chapter summary -> the reduction runs again."""
     work = _work(n_chapters=2)
     await _store_chapters(session, work)
     calls = {"n": 0}
@@ -191,7 +191,7 @@ async def test_chapter_change_retriggers_fold(session: AsyncSession, tmp_path: P
 
 
 async def test_fold_chunks_large_inputs(session: AsyncSession, tmp_path: Path) -> None:
-    """Au-delà de CHUNK entrées : réduction hiérarchique par lots."""
+    """Beyond CHUNK entries: hierarchical reduction in batches."""
     n = summaries_mod.CHUNK * 2 + 1
     work_all = Work(
         id="w2",
@@ -216,13 +216,13 @@ async def test_fold_chunks_large_inputs(session: AsyncSession, tmp_path: Path) -
 async def test_multilevel_fold_retriggers_on_input_change(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Régression critique : la clé du pliage FINAL dépend des vraies entrées.
+    """Critical regression: the key of the FINAL fold depends on the real inputs.
 
-    Au-delà de CHUNK, les entrées intermédiaires sont synthétiques (`s{i}@1`) :
-    si la clé finale n'en dépendait pas, un changement de résumé de chapitre
-    rejouerait un résumé d'arc périmé depuis le cache (trou invariant 6).
+    Beyond CHUNK, the intermediate inputs are synthetic (`s{i}@1`):
+    if the final key did not depend on them, a change of chapter summary
+    would replay a stale arc summary from the cache (invariant 6 hole).
     """
-    n = summaries_mod.CHUNK + 5  # force le pliage multi-niveaux
+    n = summaries_mod.CHUNK + 5  # forces the multi-level fold
     work_all = Work(
         id="w3",
         title="T",
@@ -243,13 +243,13 @@ async def test_multilevel_fold_retriggers_on_input_change(
     first = calls["n"]
     assert first >= 2, "pliage hiérarchique : au moins un lot + le pliage final"
 
-    # Re-jeu à entrées identiques : tout est caché.
+    # Replay with identical inputs: everything is cached.
     await summaries_mod.build_arc_summaries(
         gateway, session, work_all, prompt_version="v1", model="m"
     )
     assert calls["n"] == first, "entrées inchangées → aucun nouvel appel"
 
-    # Une entrée change → le pliage final doit re-tourner (pas de cache périmé).
+    # An input changes -> the final fold must run again (no stale cache).
     await summaries_mod.store_summary(
         session, work_all.id, "chapter", f"{work_all.id}.c0001", "Résumé corrigé."
     )
@@ -272,7 +272,7 @@ async def test_no_summaries_no_llm_call(session: AsyncSession, tmp_path: Path) -
 
 
 def test_arc_summary_consumer_reads_stored_ref() -> None:
-    """Le consommateur lit la ref produite par le pré-passe (bloc ARC renseigné)."""
+    """The consumer reads the ref produced by the pre-pass (populated ARC block)."""
     from factory.context.assembler import arc_summary_for
     from factory.models.bible import Bible, Summary
     from factory.translation.pipeline import _arc_for
@@ -291,15 +291,15 @@ def test_arc_summary_consumer_reads_stored_ref() -> None:
             )
         ],
     )
-    # Expression de production (replay d'invalidation) : lookup d'arc + lecture.
+    # Production expression (invalidation replay): arc lookup + read.
     assert arc_summary_for(bible, work.id, _arc_for(work, 1)).text == "Résumé de l'arc 0."
     assert arc_summary_for(bible, work.id, _arc_for(work, 3)).text is None
 
 
 def test_fold_call_count_matches_chunking() -> None:
-    """Échelle d'un pliage : lots de CHUNK + pliage final.
+    """Scale of a fold: CHUNK batches + final fold.
 
-    21 entrées → 2 lots puis pliage final sur 2 résumés intermédiaires = 3 appels.
+    21 entries -> 2 batches then a final fold on 2 intermediate summaries = 3 calls.
     """
     assert summaries_mod.fold_call_count(1) == 1
     assert summaries_mod.fold_call_count(summaries_mod.CHUNK) == 1
@@ -313,15 +313,15 @@ async def test_summary_fold_plan_counts_arcs_then_work(session: AsyncSession) ->
     await _store_chapters(session, work)
     await session.commit()
     plan = await summaries_mod.summary_fold_plan(session, work)
-    # 2 arcs x 2 chapitres → 1 pliage chacun, puis 1 pliage d'œuvre sur 2 arcs.
+    # 2 arcs x 2 chapters -> 1 fold each, then 1 work fold on 2 arcs.
     assert plan == 3
 
 
 async def test_summary_fold_plan_matches_emitted_ticks(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Le plan annoncé est exactement le nombre de paliers émis (invariant W6)."""
-    n = summaries_mod.CHUNK * 2 + 1  # pliage multi-niveaux
+    """The announced plan is exactly the number of emitted milestones (invariant W6)."""
+    n = summaries_mod.CHUNK * 2 + 1  # multi-level fold
     work = Work(
         id="w-plan",
         title="T",
@@ -331,7 +331,7 @@ async def test_summary_fold_plan_matches_emitted_ticks(
     await _store_chapters(session, work)
     await session.commit()
     plan = await summaries_mod.summary_fold_plan(session, work)
-    # arc : 41 chapitres → 4 appels ; œuvre : 1 résumé d'arc → 1 appel.
+    # arc: 41 chapters -> 4 calls; work: 1 arc summary -> 1 call.
     assert plan == 5
 
     ticks: list[str] = []
@@ -350,14 +350,14 @@ async def test_summary_fold_plan_matches_emitted_ticks(
     assert all("pliage" in t for t in ticks)
 
 
-# --- sortie bornée (pliage) --------------------------------------------------------
+# --- bounded output (fold) ----------------------------------------------------
 
 
 def test_bound_summary_cuts_on_a_sentence_boundary() -> None:
-    """La borne de repli coupe **par la tête** (D-7), sur une fin de phrase.
+    """The fallback bound cuts **from the head** (D-7), on a sentence end.
 
-    La fin du résumé est conservée telle quelle (jamais la fin de l'arc) ; la
-    tête est recalée sur une fin de phrase, jamais dans un mot.
+    The end of the summary is kept as-is (never the end of the arc); the
+    head is snapped to a sentence end, never inside a word.
     """
     text = "Première phrase. Deuxième phrase. Troisième phrase."
     bounded, dropped = summaries_mod.bound_summary(text, limit=25)
@@ -373,7 +373,7 @@ def test_bound_summary_keeps_short_text_untouched() -> None:
 
 
 async def test_fold_announces_the_output_budget() -> None:
-    """Le budget de sortie est demandé dans le prompt (sinon : le modèle reproduit)."""
+    """The output budget is requested in the prompt (otherwise: the model reproduces)."""
     messages = summaries_mod.build_fold_messages("l'arc 1", [("w1.c0001", "Un résumé.")])
     system = messages[0]["content"]
     assert str(summaries_mod.MAX_SUMMARY_CHARS) in system
@@ -382,7 +382,7 @@ async def test_fold_announces_the_output_budget() -> None:
 async def test_fold_repairs_a_summary_over_the_budget(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Un résumé hors budget est repris par une réparation (appel distinct)."""
+    """An over-budget summary is retaken by a repair (distinct call)."""
     work = _work(n_chapters=1)
     await _store_chapters(session, work)
     long_text = "x" * (summaries_mod.MAX_SUMMARY_CHARS + 100)
@@ -408,7 +408,7 @@ async def test_fold_repairs_a_summary_over_the_budget(
 async def test_fold_bounds_a_summary_that_stays_over_the_budget(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Réparation insuffisante → résumé **borné** (dégradation visible, run sauvé)."""
+    """Insufficient repair -> **bounded** summary (visible degradation, run saved)."""
     work = _work(n_chapters=1)
     await _store_chapters(session, work)
     long_text = "Phrase. " * (summaries_mod.MAX_SUMMARY_CHARS // 4)
@@ -430,10 +430,10 @@ async def test_fold_bounds_a_summary_that_stays_over_the_budget(
 async def test_fold_repairs_a_truncated_call(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une troncature ne tue pas le pliage : elle est réparée par un autre appel.
+    """A truncation does not kill the fold: it is repaired by another call.
 
-    Régression : pliage final de l'arc 5 de w009 — 16 384 tokens de sortie, sortie
-    tronquée, pré-passe en échec après deux tentatives identiques.
+    Regression: final fold of arc 5 of w009 - 16,384 output tokens, truncated
+    output, pre-pass failing after two identical attempts.
     """
     work = _work(n_chapters=1)
     await _store_chapters(session, work)
@@ -445,7 +445,7 @@ async def test_fold_repairs_a_truncated_call(
             raise LlmTruncatedError("réponse structurée tronquée")
         return json.dumps({"summary": "Résumé de synthèse."})
 
-    # Rôle sans repli : la troncature remonte au pliage, qui la répare.
+    # Role without fallback: the truncation propagates to the fold, which repairs it.
     models = ModelsConfig(
         version=1, roles={"analyst": RoleConfig(model="anthropic/claude-sonnet-4-5")}
     )
@@ -459,7 +459,7 @@ async def test_fold_repairs_a_truncated_call(
 
 
 async def test_fold_uses_the_given_role(session: AsyncSession, tmp_path: Path) -> None:
-    """Le pliage passe par le rôle demandé (le pipeline utilise `summarizer`)."""
+    """The fold goes through the requested role (the pipeline uses `summarizer`)."""
     work = _work(n_chapters=1)
     await _store_chapters(session, work)
     roles: list[str] = []
@@ -479,14 +479,14 @@ async def test_fold_uses_the_given_role(session: AsyncSession, tmp_path: Path) -
     assert roles == ["anthropic/claude-sonnet-4-5"]
 
 
-# --- couverture et ancrage des résumés (w002) ---------------------------------------
+# --- summary coverage and anchoring (w002) -----------------------------------
 
 
 def test_chapter_source_text_covers_the_last_segment() -> None:
-    """La fenêtre de contrôle est le chapitre entier, dernier segment inclus.
+    """The control window is the whole chapter, last segment included.
 
-    Régression w002 : le résumé du chapitre 20 s'arrêtait avant le segment final
-    (la relance de fin de chapitre), absent de la couverture.
+    w002 regression: the summary of chapter 20 stopped before the final segment
+    (the end-of-chapter hook), absent from the coverage.
     """
     chapter = Chapter(
         index=20,
@@ -502,14 +502,14 @@ def test_chapter_source_text_covers_the_last_segment() -> None:
 
 
 def test_invented_labels_detects_a_label_absent_from_the_source() -> None:
-    """Un label absent verbatim de la source est signalé ; une forme réelle passe."""
+    """A label absent verbatim from the source is flagged; a real form passes."""
     source = "李耀遇见了对手。"
     assert summaries_mod.invented_labels("李耀遇见了「小丑男」。", source) == ["小丑男"]
     assert summaries_mod.invented_labels("李耀遇见了对手。", source) == []
 
 
 def test_invented_labels_accepts_latin_spelling_variants() -> None:
-    """Les variantes d'écriture d'un nom latin ne sont pas des inventions."""
+    """Spelling variants of a Latin name are not inventions."""
     reference = "Le vaisseau de Li Yao et de O'Brien arrive."
     assert summaries_mod.invented_labels("Li-Yao et OBrien sont là.", reference) == []
     assert (
@@ -519,7 +519,7 @@ def test_invented_labels_accepts_latin_spelling_variants() -> None:
 
 
 def test_chapter_summary_issues_flags_missing_last_segment() -> None:
-    """Le dernier segment distinctif omis du résumé est une anomalie de couverture."""
+    """The last distinctive segment omitted from the summary is a coverage anomaly."""
     chapter = Chapter(
         index=20,
         segments=[
@@ -538,7 +538,7 @@ def test_chapter_summary_issues_flags_missing_last_segment() -> None:
 
 
 def test_chapter_summary_issues_skips_an_inconclusive_last_segment() -> None:
-    """Un dernier segment sans jeton distinctif ne produit aucun faux signal."""
+    """A last segment without a distinctive token produces no false signal."""
     chapter = Chapter(
         index=1,
         segments=[_segment(1, 1, "Le calme revient."), _segment(1, 2, "……")],
@@ -549,7 +549,7 @@ def test_chapter_summary_issues_skips_an_inconclusive_last_segment() -> None:
 async def test_audit_chapter_summaries_reports_unanchored_chapters(
     session: AsyncSession,
 ) -> None:
-    """L'audit déterministe signale un label inventé et un dernier segment omis."""
+    """The deterministic audit flags an invented label and an omitted last segment."""
     work = Work(
         id="w1",
         title="T",
@@ -582,7 +582,7 @@ async def test_audit_chapter_summaries_reports_unanchored_chapters(
 async def test_fold_repairs_an_invented_label(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Un label inventé par le pliage est réparé (appel distinct, clé propre)."""
+    """A label invented by the fold is repaired (distinct call, own key)."""
     work = _work(n_chapters=1)
     await _store_chapters(session, work)
     bodies: list[dict] = []
@@ -607,7 +607,7 @@ async def test_fold_repairs_an_invented_label(
 async def test_fold_anchor_repair_is_idempotent(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Le rejeu d'un pliage ancre reutilise nominal et reparation (aucun appel)."""
+    """The replay of an anchored fold reuses nominal and repair (no call)."""
     work = _work(n_chapters=1)
     await _store_chapters(session, work)
     calls = {"n": 0}
@@ -633,7 +633,7 @@ async def test_fold_anchor_repair_is_idempotent(
 async def test_fold_anchor_repair_truncation_is_not_fatal(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une reparation d'ancrage tronquee garde le nominal et signale (non fatal)."""
+    """A truncated anchor repair keeps the nominal and flags (non-fatal)."""
     work = _work(n_chapters=1)
     await _store_chapters(session, work)
     calls = {"n": 0}
@@ -663,7 +663,7 @@ async def test_fold_anchor_repair_truncation_is_not_fatal(
 async def test_fold_signals_an_invented_label_it_cannot_repair(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une violation persistante est signalée, jamais fatale (invariant 9)."""
+    """A persistent violation is flagged, never fatal (invariant 9)."""
     work = _work(n_chapters=1)
     await _store_chapters(session, work)
 
@@ -680,7 +680,7 @@ async def test_fold_signals_an_invented_label_it_cannot_repair(
     assert [r.text for r in rows if r.scope == "arc"] == ["李耀遇见了「小丑男」。"]
 
 
-# --- faux positifs w006 et reprise bornée du résumé de chapitre --------------------
+# --- w006 false positives and bounded chapter summary retake ----------------
 
 _W006_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "w006_summaries.json"
 
@@ -690,12 +690,12 @@ def _w006_fixture() -> dict:
 
 
 def test_w006_generic_locutions_are_not_invented_labels() -> None:
-    """Les locutions génériques de w006 ne sont plus des labels inventés.
+    """The generic phrases of w006 are no longer invented labels.
 
-    Régression w006 : `靠近落点`, `修复后`, `为了省钱`, `跑步上学` et `他使用`
-    étaient signalés comme noms propres absents du chapitre. Le filtre de forme
-    (caractères grammaticaux, patronyme/préfixe/suffixe) les écarte sans perdre
-    les vrais positifs.
+    w006 regression: `靠近落点`, `修复后`, `为了省钱`, `跑步上学` and `他使用`
+    were flagged as proper names absent from the chapter. The shape filter
+    (grammatical characters, surname/prefix/suffix) discards them without losing
+    the true positives.
     """
     fixture = _w006_fixture()
     for ref in ("w006.c0001", "w006.c0002", "w006.c0003"):
@@ -708,7 +708,7 @@ def test_w006_generic_locutions_are_not_invented_labels() -> None:
 
 
 def test_invented_labels_keeps_a_real_invented_name() -> None:
-    """Un vrai nom propre inventé reste signalé (cité ou délimité)."""
+    """A real invented proper name stays flagged (quoted or delimited)."""
     source = "李耀遇见了对手。"
     assert summaries_mod.invented_labels("李耀遇见了「小丑男」。", source) == ["小丑男"]
     assert (
@@ -719,7 +719,7 @@ def test_invented_labels_keeps_a_real_invented_name() -> None:
 
 
 def test_invented_labels_keeps_structured_proper_names() -> None:
-    """Les noms structurés (patronyme, suffixe de faction) restent détectés."""
+    """Structured names (surname, faction suffix) stay detected."""
     source = "他遇见了对手。"
     assert summaries_mod.invented_labels("李耀，转身离开。", source) == ["李耀"]
     assert summaries_mod.invented_labels("千幻宗，派人来了。", source) == ["千幻宗"]
@@ -727,19 +727,19 @@ def test_invented_labels_keeps_structured_proper_names() -> None:
 
 
 def test_invented_labels_ignores_a_quoted_label_without_name_shape() -> None:
-    """Compromis assumé : un label cité sans marqueur de nom n'est plus signalé.
+    """Accepted compromise: a quoted label without a name marker is no longer flagged.
 
-    Le filtre privilégie l'absence de faux positifs génériques ; un objet cité
-    (« 天雷珠 ») reste donc une non-détection documentée.
+    The filter favors the absence of generic false positives; a quoted object
+    ("天雷珠") therefore remains a documented non-detection.
     """
     assert summaries_mod.invented_labels("他拾起了「天雷珠」。", "他拾起了一件法宝。") == []
 
 
 def test_invented_labels_accepts_fullwidth_punctuation_variants() -> None:
-    """Une citation reprise en demi-chasse est reconnue dans une source pleine chasse.
+    """A quote reproduced in half-width is recognized in a full-width source.
 
-    Cas w007 : la source écrit `，`/`？`, le résumé `,`/`?`. La comparaison replie
-    la ponctuation CJK et les espaces avant de conclure à un label inventé.
+    w007 case: the source writes `，`/`？`, the summary `,`/`?`. The comparison folds
+    the CJK punctuation and the spaces before concluding an invented label.
     """
     source = "李耀想起老爹的话：“梦想总是要有的，万一实现了呢？”"
     summary = "李耀想起老爹的话：“梦想总是要有的,万一实现了呢?”"
@@ -752,10 +752,10 @@ def test_invented_labels_accepts_fullwidth_punctuation_variants() -> None:
 
 
 def test_invented_labels_ignores_a_long_quoted_citation() -> None:
-    """Une longue citation (plus de six idéogrammes) n'est jamais un nom propre.
+    """A long quote (more than six ideographs) is never a proper name.
 
-    Un proverbe ou une phrase citée absente du texte ne doit pas déclencher de
-    réparation : seul un label court (`小丑男`) ou un nom structuré est examiné.
+    A proverb or a quoted sentence absent from the text must not trigger a
+    repair: only a short label (`小丑男`) or a structured name is examined.
     """
     summary = "他引用道：“这是一句完全杜撰的格言，并不存在于正文。”"
     assert summaries_mod.invented_labels(summary, "他沉默不语。") == []
@@ -776,21 +776,21 @@ def test_invented_labels_ignores_a_long_quoted_citation() -> None:
 def test_invented_labels_folds_each_cjk_punctuation_variant(
     fullwidth: str, ascii: str
 ) -> None:
-    """Chaque ponctuation CJK listée est repliée sur son équivalent ASCII."""
+    """Each listed CJK punctuation is folded onto its ASCII equivalent."""
     source = f"他喊道李耀{fullwidth}快走"
     summary = f"他喊道「李耀{ascii}快走」"
     assert summaries_mod.invented_labels(summary, source) == []
 
 
 def test_invented_labels_ignores_spaces_in_quoted_labels() -> None:
-    """Les espaces d'une citation ne changent pas la reconnaissance du label."""
+    """The spaces of a quote do not change the label recognition."""
     assert (
         summaries_mod.invented_labels("他喊道「李 耀,快走」", "他喊道李耀,快走") == []
     )
 
 
 def test_invented_labels_does_not_fold_ideographs() -> None:
-    """La normalisation porte sur la ponctuation et les espaces, pas sur les idéogrammes."""
+    """Normalization applies to punctuation and spaces, not to ideographs."""
     assert summaries_mod.invented_labels("李曜，转身离开。", "李耀，转身离开。") == ["李曜"]
 
 
@@ -815,7 +815,7 @@ async def _store_w006_chapter_two(session: AsyncSession, summary: str) -> Work:
 
 
 def _w007_chapter_two() -> Chapter:
-    """Chapitre w007 : la source emploie la ponctuation pleine chasse."""
+    """w007 chapter: the source uses full-width punctuation."""
     return Chapter(
         index=2,
         segments=[
@@ -829,7 +829,7 @@ def _w007_chapter_two() -> Chapter:
 async def test_chapter_summary_regeneration_accepts_punctuation_width_variant(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une reprise qui couvre le proverbe en demi-chasse est acceptée (w007)."""
+    """A retake that covers the proverb in half-width is accepted (w007)."""
     chapter = _w007_chapter_two()
     work = Work(id="w1", title="T", chapters=[chapter], arcs=[])
     await save_work(session, work)
@@ -863,7 +863,7 @@ async def test_chapter_summary_regeneration_accepts_punctuation_width_variant(
 async def test_chapter_summary_regeneration_covers_the_last_segment(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Le proverbe final de c0002 est couvert après une reprise bornée."""
+    """The final proverb of c0002 is covered after a bounded retake."""
     fixture = _w006_fixture()
     work = await _store_w006_chapter_two(session, fixture["summaries"]["w006.c0002"])
     bodies: list[dict] = []
@@ -906,7 +906,7 @@ async def test_chapter_summary_regeneration_covers_the_last_segment(
 async def test_chapter_summary_regeneration_failure_is_not_fatal(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une reprise persistante ne tue pas le run et garde le résumé d'origine."""
+    """A persistent retake does not kill the run and keeps the original summary."""
     fixture = _w006_fixture()
     original = fixture["summaries"]["w006.c0002"]
     work = await _store_w006_chapter_two(session, original)
@@ -933,7 +933,7 @@ async def test_chapter_summary_regeneration_failure_is_not_fatal(
     ).scalars().all()
     assert [row.text for row in rows] == [original], "le résumé d'origine est conservé"
 
-    # Rejeu : la reprise est en cache, aucun appel supplémentaire.
+    # Replay: the retake is cached, no additional call.
     await summaries_mod.build_arc_summaries(
         gateway, session, work, prompt_version="v1", model="m"
     )
@@ -943,7 +943,7 @@ async def test_chapter_summary_regeneration_failure_is_not_fatal(
 async def test_chapter_summary_regeneration_is_idempotent(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Après une reprise propre, le rejeu ne relance aucun appel."""
+    """After a clean retake, the replay launches no call."""
     fixture = _w006_fixture()
     work = await _store_w006_chapter_two(session, fixture["summaries"]["w006.c0002"])
     calls = {"n": 0}
@@ -976,7 +976,7 @@ async def test_chapter_summary_regeneration_is_idempotent(
 async def test_chapter_summary_regeneration_is_skipped_without_issues(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Un résumé sain ne déclenche aucun appel de reprise."""
+    """A healthy summary triggers no retake call."""
     clean = "李耀修理光幕仪，梦想总是要有的,万一实现了呢?"
     work = await _store_w006_chapter_two(session, clean)
     gateway = build_stub_gateway(session, never_called(), tmp_path)
@@ -991,7 +991,7 @@ async def test_chapter_summary_regeneration_is_skipped_without_issues(
 async def test_chapter_and_fold_repairs_are_counted_separately(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une reprise de chapitre et une réparation de pliage ne se cumulent pas."""
+    """A chapter retake and a fold repair do not add up."""
     fixture = _w006_fixture()
     chapter = _w006_chapter_two()
     work = Work(
@@ -1033,7 +1033,7 @@ async def test_chapter_and_fold_repairs_are_counted_separately(
 async def test_chapter_summary_regeneration_is_bounded_per_chapter(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Deux chapitres défectueux : exactement deux reprises, jamais plus."""
+    """Two defective chapters: exactly two retakes, never more."""
     fixture = _w006_fixture()
     chapters = [
         Chapter(

@@ -1,4 +1,4 @@
-"""Tests Stage 1 : hypothèses minimales, arbitrage, sélection d'échantillon."""
+"""Stage 1 tests: minimal hypotheses, arbitration, sample selection."""
 
 from __future__ import annotations
 
@@ -137,7 +137,7 @@ def _work(chapter_indices: list[int]) -> Work:
 
 
 async def _seed_orm_rows(session: AsyncSession, chapter_indices: list[int]) -> None:
-    """Lignes ORM minimales (FK `translations.segment_id` → `segments.id`)."""
+    """Minimal ORM rows (FK `translations.segment_id` -> `segments.id`)."""
     session.add(WorkRow(id="w1", title="Œuvre", source_language="zh-s", target_language="fr"))
     for chapter_index in chapter_indices:
         session.add(ChapterRow(id=f"w1.c{chapter_index:04d}", work_id="w1", index=chapter_index))
@@ -176,8 +176,8 @@ async def _seed_translation(session: AsyncSession, seg_id: str, judge: dict | No
             )
         ).scalars().first()
         assert row is not None
-        # Encodage double volontaire (format applicatif historique) : le lecteur
-        # doit le tolérer (`_decode_payload`).
+        # Deliberate double encoding (historical application format): the reader
+        # must tolerate it (`_decode_payload`).
         session.add(
             QaResult(
                 translation_id=row.id,

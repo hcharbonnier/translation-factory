@@ -1,12 +1,12 @@
-"""Limiteur de debit LLM (appels/s, par backend) et son branchement passerelle.
+"""LLM rate limiter (calls/s, per backend) and its gateway wiring.
 
-Deux niveaux :
-- la porte `RateGate` / le registre `RateLimitRegistry` (espacement strict,
-  illimite a 0, changement de debit, annulation, reinitialisation par boucle,
-  seaux independants) ;
-- le chemin reel de la passerelle (`_send_request`, SDK simule) : surcharge du
-  backend prioritaire, heritage du global, 0 illimite, seau de la connexion par
-  defaut. Aucun reseau, aucune attente d'une seconde.
+Two levels:
+- the `RateGate` door / the `RateLimitRegistry` registry (strict spacing,
+  unlimited at 0, rate change, cancellation, reset per loop,
+  independent buckets);
+- the real gateway path (`_send_request`, simulated SDK): backend override
+  priority, inheritance of the global, 0 unlimited, bucket of the default
+  connection. No network, no one-second wait.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ class _Schema(BaseModel):
     a: int
 
 
-# --------------------------------------------------------------------- porte
+# --------------------------------------------------------------------- gate
 
 
 class FakeClock:
@@ -45,7 +45,7 @@ class FakeClock:
 
 
 async def test_gate_spaces_calls_strictly() -> None:
-    """rate = 2/s : les acquisitions sont espacees de 0,5 s (pas de rafale)."""
+    """rate = 2/s: acquisitions are spaced by 0.5 s (no burst)."""
     clock = FakeClock()
     gate = RateGate(2.0, clock=clock.clock, sleep=clock.sleep)
     stamps: list[float] = []
@@ -56,7 +56,7 @@ async def test_gate_spaces_calls_strictly() -> None:
 
 
 async def test_gate_unlimited_at_zero() -> None:
-    """rate <= 0 : aucune attente, le sommeil n'est jamais appele."""
+    """rate <= 0: no wait, sleep is never called."""
     calls: list[float] = []
 
     async def forbidden_sleep(delay: float) -> None:
@@ -69,37 +69,37 @@ async def test_gate_unlimited_at_zero() -> None:
 
 
 async def test_gate_set_rate_changes_interval() -> None:
-    """Le debit suivant s'applique des l'acquisition suivante."""
+    """The following rate applies from the next acquisition."""
     clock = FakeClock()
     gate = RateGate(1.0, clock=clock.clock, sleep=clock.sleep)
     await gate.acquire()  # t = 0, next_at = 1
     gate.set_rate(2.0)
-    await gate.acquire()  # attend 1, puis next_at = 1.5
+    await gate.acquire()  # waits 1, then next_at = 1.5
     assert clock.now == pytest.approx(1.0)
-    await gate.acquire()  # attend 0,5
+    await gate.acquire()  # waits 0.5
     assert clock.now == pytest.approx(1.5)
 
 
 async def test_gate_reenabled_from_zero_starts_fresh() -> None:
-    """0 -> >0 : aucune attente heritee de la periode illimitee."""
+    """0 -> >0: no wait inherited from the unlimited period."""
     clock = FakeClock()
     gate = RateGate(0.0, clock=clock.clock, sleep=clock.sleep)
     await gate.acquire()
     assert clock.now == pytest.approx(0.0)
     gate.set_rate(1.0)
-    await gate.acquire()  # premier creneau du debit reactive
+    await gate.acquire()  # first slot of the re-enabled rate
     assert clock.now == pytest.approx(0.0)
     await gate.acquire()
     assert clock.now == pytest.approx(1.0)
 
 
 async def test_gate_concurrent_callers_are_spaced() -> None:
-    """Trois appelants concurrents obtiennent trois creneaux distincts."""
+    """Three concurrent callers get three distinct slots."""
     clock = FakeClock()
 
     async def sleep(delay: float) -> None:
         clock.now += delay
-        await asyncio.sleep(0)  # laisse les autres taches se disputer le verrou
+        await asyncio.sleep(0)  # lets the other tasks compete for the lock
 
     gate = RateGate(2.0, clock=clock.clock, sleep=sleep)
     stamps: list[float] = []
@@ -113,7 +113,7 @@ async def test_gate_concurrent_callers_are_spaced() -> None:
 
 
 async def test_gate_cancellation_does_not_consume_slot() -> None:
-    """Une annulation pendant l'attente n'avance pas `next_at`."""
+    """A cancellation during the wait does not advance `next_at`."""
     clock = FakeClock()
     blocking = asyncio.Event()
     started = asyncio.Event()
@@ -134,15 +134,15 @@ async def test_gate_cancellation_does_not_consume_slot() -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    # Le creneau annule ne doit pas avoir ete consomme : la prochaine
-    # acquisition attend jusqu'a t = 1 (et non t = 2).
+    # The cancelled slot must not have been consumed: the next
+    # acquisition waits until t = 1 (and not t = 2).
     auto["on"] = True
     await gate.acquire()
     assert clock.now == pytest.approx(1.0)
 
 
 async def test_gate_first_call_and_after_long_idle() -> None:
-    """Premier appel et appel apres une longue inactivite : aucun faux retard."""
+    """First call and call after a long idle: no false delay."""
     clock = FakeClock()
     gate = RateGate(1.0, clock=clock.clock, sleep=clock.sleep)
     await gate.acquire()
@@ -153,20 +153,20 @@ async def test_gate_first_call_and_after_long_idle() -> None:
 
 
 async def test_gate_next_at_never_goes_backwards() -> None:
-    """Une horloge qui recule ne reduit jamais `next_at`."""
+    """A clock going backward never reduces `next_at`."""
     clock = FakeClock()
     gate = RateGate(1.0, clock=clock.clock, sleep=clock.sleep)
     clock.now = 10.0
     await gate.acquire()  # next_at = 11
     clock.now = 0.0
-    await gate.acquire()  # attend jusqu'a 11, puis next_at = 12
+    await gate.acquire()  # waits until 11, then next_at = 12
     assert clock.now == pytest.approx(11.0)
-    await gate.acquire()  # attend encore 1 s
+    await gate.acquire()  # still waits 1 s
     assert clock.now == pytest.approx(12.0)
 
 
 async def test_gate_rate_zero_during_wait_does_not_divide_by_zero() -> None:
-    """Debit ramene a 0 pendant le sommeil : pas de reservation, pas de division."""
+    """Rate brought back to 0 during sleep: no reservation, no division."""
     clock = FakeClock()
     started = asyncio.Event()
     release = asyncio.Event()
@@ -182,13 +182,13 @@ async def test_gate_rate_zero_during_wait_does_not_divide_by_zero() -> None:
     await started.wait()
     gate.set_rate(0.0)
     release.set()
-    await task  # ne doit pas lever ZeroDivisionError
-    await gate.acquire()  # illimite : rend la main immediatement
+    await task  # must not raise ZeroDivisionError
+    await gate.acquire()  # unlimited: returns immediately
     assert gate.rate == 0.0
 
 
 async def test_gate_non_finite_rate_is_unlimited() -> None:
-    """NaN/infini sont traites comme illimite (jamais de sommeil, jamais NaN)."""
+    """NaN/infinity are treated as unlimited (never sleep, never NaN)."""
     calls: list[float] = []
 
     async def forbidden_sleep(delay: float) -> None:
@@ -202,7 +202,7 @@ async def test_gate_non_finite_rate_is_unlimited() -> None:
 
 
 async def test_registry_zero_during_wait_keeps_gate_identity() -> None:
-    """Passer a 0 desactive la porte sans la detruire ; reactiver la reutilise."""
+    """Switching to 0 disables the gate without destroying it; re-enabling reuses it."""
     clock = FakeClock()
     registry = RateLimitRegistry()
     gate = registry.gate("b", 1.0)
@@ -220,15 +220,15 @@ async def test_registry_zero_during_wait_keeps_gate_identity() -> None:
     await gate.acquire()  # next_at = 1
     task = asyncio.create_task(registry.acquire("b", 1.0))
     await started.wait()
-    assert registry.gate("b", 0.0) is None  # desactive, sans detruire
+    assert registry.gate("b", 0.0) is None  # disabled, without destroying
     release.set()
-    await task  # aucun creneau reserve
+    await task  # no slot reserved
     again = registry.gate("b", 1.0)
     assert again is gate, "reactiver reutilise la meme porte"
 
 
 def test_registry_resets_on_new_loop() -> None:
-    """Une nouvelle boucle efface les portes de la precedente."""
+    """A new loop clears the gates of the previous one."""
     registry = RateLimitRegistry()
 
     async def take() -> RateGate | None:
@@ -241,23 +241,23 @@ def test_registry_resets_on_new_loop() -> None:
 
 
 async def test_registry_buckets_are_independent() -> None:
-    """Deux seaux ont des portes distinctes : l'un n'attend pas l'autre."""
+    """Two buckets have distinct gates: one does not wait for the other."""
     clock = FakeClock()
     registry = RateLimitRegistry()
     gate_a = registry.gate("a", 1.0)
     gate_b = registry.gate("b", 1.0)
     assert gate_a is not None and gate_b is not None
     assert gate_a is not gate_b
-    # Reduit l'attente a un pas fictif pour le test : les portes gardent leur
-    # propre horloge, on remplace celle du registre par le faux temps.
+    # Reduces the wait to a fictitious step for the test: the gates keep their
+    # own clock, we replace the registry's with the fake time.
     gate_a._clock = clock.clock  # type: ignore[attr-defined]
     gate_a._sleep = clock.sleep  # type: ignore[attr-defined]
     gate_b._clock = clock.clock  # type: ignore[attr-defined]
     gate_b._sleep = clock.sleep  # type: ignore[attr-defined]
     await registry.acquire("a", 1.0)
-    await registry.acquire("a", 1.0)  # attend 1 s dans le seau a
+    await registry.acquire("a", 1.0)  # waits 1 s in bucket a
     assert clock.now == pytest.approx(1.0)
-    await registry.acquire("b", 1.0)  # seau b intact : pas d'attente
+    await registry.acquire("b", 1.0)  # bucket b intact: no wait
     assert clock.now == pytest.approx(1.0)
 
 
@@ -267,7 +267,7 @@ async def test_registry_unlimited_returns_none() -> None:
     await registry.acquire("b", 0.0)  # no-op
 
 
-# ------------------------------------------------------------- passerelle SDK
+# ------------------------------------------------------------- SDK gateway
 
 
 class _FakeResponse:
@@ -280,7 +280,7 @@ class _FakeResponse:
 
 
 class _JsonSchemaBoom(Exception):
-    """Refus structurel de `response_format` (declenche le repli tool_call)."""
+    """Structural refusal of `response_format` (triggers the tool_call fallback)."""
 
     status_code = 400
 
@@ -360,7 +360,7 @@ async def _gateway_with_backend(
         rate_limiters=registry,
         rate_limit_per_second=global_rate,
     )
-    # Chemin reel : le stub n'est pas branche, c'est `litellm.acompletion` qui l'est.
+    # Real path: the stub is not wired, `litellm.acompletion` is.
     gateway._transport = None
     seen = _recorder(monkeypatch, registry)
     return gateway, seen
@@ -417,7 +417,7 @@ async def test_gateway_backend_zero_is_unlimited(
     await gateway.complete(
         session=session, role="extractor", messages=_messages(), schema=_Schema, idempotency_key="k3"
     )
-    # La porte recoit bien 0 : le registre la traduit en aucune attente.
+    # The gate indeed receives 0: the registry turns it into no wait.
     assert seen == [("bk_0123456789ab", 0.0)]
 
 
@@ -443,7 +443,7 @@ async def test_gateway_default_connection_bucket(
 async def test_gateway_fallback_reemission_is_gated(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Le repli `json_schema` -> `tool_call` est une **nouvelle emission**, gatee."""
+    """The `json_schema` -> `tool_call` fallback is a **new emission**, gated."""
     backend_id = "bk_0123456789ab"
     registry = RateLimitRegistry()
     calls = {"n": 0}
@@ -495,7 +495,7 @@ async def test_gateway_fallback_reemission_is_gated(
 async def test_gateway_strict_spacing_with_fake_clock(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Deux emissions reelles d'un meme backend sont reellement espacees."""
+    """Two real emissions from the same backend are really spaced."""
     backend_id = "bk_0123456789ab"
     clock = FakeClock()
     registry = RateLimitRegistry()
@@ -547,10 +547,10 @@ async def test_gateway_strict_spacing_with_fake_clock(
 async def test_gateway_injected_transport_is_gated(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Un transport injecte (tests, mode stub) franchit la porte de debit.
+    """An injected transport (tests, stub mode) goes through the rate gate.
 
-    Depuis la revision D-M25, le transport injecte n'est plus un chemin hors
-    porte : chaque emission (et chaque retry) est soumise au debit.
+    Since revision D-M25, the injected transport is no longer a path outside
+    the gate: each emission (and each retry) is subject to the rate.
     """
     registry = RateLimitRegistry()
     seen = _recorder(monkeypatch, registry)
@@ -572,7 +572,7 @@ async def test_gateway_injected_transport_is_gated(
 async def test_temporal_worker_shares_rate_limit_registry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`build_worker` cree un seul registre, partage par ses passerelles."""
+    """`build_worker` creates a single registry, shared by its gateways."""
     from factory.config import Settings
     from factory.temporal import app as temporal_app
 

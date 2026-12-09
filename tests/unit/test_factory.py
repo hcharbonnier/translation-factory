@@ -1,10 +1,10 @@
-"""Tests de `build_gateway` : mode JSON et surcharge dev/test (D-M13).
+"""Tests for `build_gateway`: JSON mode and dev/test override (D-M13).
 
-La surcharge dev/test (un seul modèle pour tous les rôles) est appliquée à la
-résolution de config (`config_store.dev_override_model`, base avant env) ;
-`build_gateway` n'en déduit que le mode JSON. Le modèle de dev/test est un
-modèle de raisonnement qui, en `response_format: json_object`, répond en
-laissant `content` vide — d'où `json_mode=False` quand la surcharge est active.
+The dev/test override (a single model for all roles) is applied at config
+resolution (`config_store.dev_override_model`, DB before env);
+`build_gateway` only infers the JSON mode from it. The dev/test model is a
+reasoning model that, under `response_format: json_object`, answers leaving
+`content` empty - hence `json_mode=False` when the override is active.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from tests.helpers import default_models
 
 @pytest.fixture
 def no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Neutralise `load_dotenv` pour que l'environnement soit entièrement contrôlé."""
+    """Neutralize `load_dotenv` so that the environment is fully controlled."""
     monkeypatch.setattr("factory.llm.factory.load_dotenv", lambda **kw: None)
     monkeypatch.delenv("OPENAI_URL", raising=False)
     monkeypatch.delenv("OPENAI_APIKEY", raising=False)
@@ -29,7 +29,7 @@ def no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_build_gateway_dev_override_disables_json_mode(no_dotenv: None) -> None:
-    """D-M13 : surcharge active → `response_format: json_object` désactivé."""
+    """D-M13: override active -> `response_format: json_object` disabled."""
     models = ModelsConfig(
         version=1,
         roles={"extractor": RoleConfig(model="unsloth/qwen3.8-27b")},
@@ -51,8 +51,8 @@ def test_build_gateway_unlimited_concurrency_by_default(
     no_dotenv: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("FACTORY_LLM_MAX_CONCURRENCY", raising=False)
-    # `_env_file=None` : hermétique au `.env` local du développeur (la variable
-    # peut y être posée — c'est le cas en dev — sans faire partie du test).
+    # `_env_file=None`: hermetic to the developer's local `.env` (the variable
+    # may be set there - it is the case in dev - without being part of the test).
     gw = build_gateway(Settings(_env_file=None), default_models(), object())
     assert gw.limiter is None, "0 = illimité : aucune file de concurrence"
 
@@ -60,7 +60,7 @@ def test_build_gateway_unlimited_concurrency_by_default(
 def test_build_gateway_max_concurrency_from_env(
     no_dotenv: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FACTORY_LLM_MAX_CONCURRENCY : la passerelle borne ses requêtes en vol."""
+    """FACTORY_LLM_MAX_CONCURRENCY: the gateway bounds its in-flight requests."""
     monkeypatch.setenv("FACTORY_LLM_MAX_CONCURRENCY", "3")
     gw = build_gateway(Settings(_env_file=None), default_models(), object())
     assert gw.limiter is not None
@@ -85,7 +85,7 @@ def test_settings_phase_concurrency_rejects_negative(no_dotenv: None) -> None:
 def test_build_gateway_rate_limit_defaults_to_one_per_second(
     no_dotenv: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defaut global : 1 appel/s par backend, registre propre a la passerelle."""
+    """Global default: 1 call/s per backend, registry owned by the gateway."""
     monkeypatch.delenv("FACTORY_LLM_RATE_LIMIT_PER_SECOND", raising=False)
     gw = build_gateway(Settings(_env_file=None), default_models(), object())
     assert gw.rate_limit_per_second == 1.0
@@ -101,7 +101,7 @@ def test_build_gateway_rate_limit_from_env(
 
 
 def test_build_gateway_shares_injected_rate_limit_registry(no_dotenv: None) -> None:
-    """Le registre injecte (worker Temporal, gestionnaire) est partage tel quel."""
+    """The injected registry (Temporal worker, job manager) is shared as is."""
     registry = RateLimitRegistry()
     gw = build_gateway(
         Settings(_env_file=None), default_models(), object(), rate_limiters=registry
@@ -112,7 +112,7 @@ def test_build_gateway_shares_injected_rate_limit_registry(no_dotenv: None) -> N
 def test_build_gateway_without_injection_gets_a_per_gateway_registry(
     no_dotenv: None,
 ) -> None:
-    """CLI/autres appelants : un registre par passerelle, jamais partage a l'aveugle."""
+    """CLI/other callers: one registry per gateway, never shared blindly."""
     first = build_gateway(Settings(_env_file=None), default_models(), object())
     second = build_gateway(Settings(_env_file=None), default_models(), object())
     assert first.rate_limiters is not second.rate_limiters
@@ -127,7 +127,7 @@ def test_settings_rejects_negative_rate_limit(no_dotenv: None) -> None:
 
 
 def test_build_gateway_retry_defaults(no_dotenv: None) -> None:
-    """Retries applicatifs : 3 tentatives, base 1 s, plafond 30 s (D-M25 revise)."""
+    """Application retries: 3 attempts, base 1 s, cap 30 s (D-M25 revised)."""
     gw = build_gateway(Settings(_env_file=None), default_models(), object())
     assert gw._default_max_attempts == 3
     assert gw._retry_base_delay_s == 1.0
@@ -163,14 +163,14 @@ def test_settings_rejects_out_of_range_retry_values(no_dotenv: None) -> None:
 
 
 def test_build_gateway_llm_timeout_default(no_dotenv: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Sans FACTORY_LLM_TIMEOUT : borne transport par défaut (600 s, conf serveur LLM)."""
+    """Without FACTORY_LLM_TIMEOUT: default transport bound (600 s, LLM server config)."""
     monkeypatch.delenv("FACTORY_LLM_TIMEOUT", raising=False)
     gw = build_gateway(Settings(_env_file=None), default_models(), object())
     assert gw.timeout == 600.0
 
 
 def test_build_gateway_llm_timeout_from_env(no_dotenv: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """FACTORY_LLM_TIMEOUT : borne transport de la passerelle (batch supprimé, annexe 1e)."""
+    """FACTORY_LLM_TIMEOUT: gateway transport bound (batch removed, appendix 1e)."""
     monkeypatch.setenv("FACTORY_LLM_TIMEOUT", "123")
     gw = build_gateway(Settings(_env_file=None), default_models(), object())
     assert gw.timeout == 123.0

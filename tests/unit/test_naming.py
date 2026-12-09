@@ -1,5 +1,5 @@
-"""Nommage éditorial (rôle `namer`, plan nommage N2/D-N2) : lots, validation
-mécanique, dégradations sûres (jamais d'entité perdue), idempotence.
+"""Editorial naming (`namer` role, naming plan N2/D-N2): batches, mechanical
+validation, safe degradations (never a lost entity), idempotency.
 """
 
 from __future__ import annotations
@@ -55,11 +55,11 @@ def _entity(
 
 
 def _naming_handler(payload_check: list[dict] | None = None):
-    """Répond au namer : une décision par entité du lot, forme = canonique."""
+    """Responds to the namer: one decision per entity in the batch, form = canonical."""
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        assert "nommeur" in system, "prompt système du namer attendu"
+        assert "namer" in system, "prompt système du namer attendu"
         user = body["messages"][1]["content"]
         payload = json.loads(user)
         if payload_check is not None:
@@ -80,7 +80,7 @@ def _naming_handler(payload_check: list[dict] | None = None):
 
 
 def test_namer_system_prompt_formats_languages() -> None:
-    """Le prompt v5 embarque `namer.md`, formaté avec les libellés des profils."""
+    """The v5 prompt embeds `namer.md`, formatted with the profile labels."""
     prompt = naming_mod.namer_system_prompt(REPO_ROOT / "prompts", "v5", "en", "fr")
     assert prompt is not None
     assert "anglais" in prompt and "français" in prompt
@@ -88,12 +88,12 @@ def test_namer_system_prompt_formats_languages() -> None:
 
 
 def test_namer_prompt_absent_returns_none() -> None:
-    """Une version sans `namer.md` refuse poliment : le pipeline saute le nommage."""
+    """A version without `namer.md` declines politely: the pipeline skips naming."""
     assert naming_mod.namer_system_prompt(REPO_ROOT / "prompts", "v1", "en", "fr") is None
 
 
 def test_select_unnamed_excludes_decided_and_sorts() -> None:
-    """Périmètre du namer : sans décision, fréquence décroissante puis forme."""
+    """Namer scope: without a decision, decreasing frequency then form."""
     entities = [
         _entity("Beta", frequency=2),
         _entity("Alpha", frequency=5),
@@ -105,7 +105,7 @@ def test_select_unnamed_excludes_decided_and_sorts() -> None:
 
 
 def test_occurrences_first_segments_in_order() -> None:
-    """Extraits déterministes : premiers segments porteurs, ID de segment attaché."""
+    """Deterministic excerpts: first carrying segments, attached segment ID."""
     work = Work(
         id="w1",
         title="T",
@@ -132,8 +132,8 @@ def test_occurrences_first_segments_in_order() -> None:
 
 
 def test_validate_batch_drops_unknown_ids_and_collisions() -> None:
-    """Validation mécanique : ID inconnu écarté, collision intra-lot — la
-    première entité par ordre de fréquence l'emporte, jamais d'entité perdue."""
+    """Mechanical validation: unknown ID discarded, intra-batch collision - the
+    first entity by frequency order wins, never a lost entity."""
     a = _entity("Alderaan", frequency=5)
     b = _entity("Belmont", frequency=3)
     c = _entity("Cyril", frequency=1)
@@ -157,7 +157,7 @@ def test_validate_batch_drops_unknown_ids_and_collisions() -> None:
             NamingDecision(
                 entity_id=reduce_mod.entity_id("w1", "Cyril"),
                 strategie="translate",
-                target_form="Même Forme",  # collision intra-lot
+                target_form="Même Forme",  # intra-batch collision
                 confidence=0.8,
                 justification="ok",
             ),
@@ -170,7 +170,7 @@ def test_validate_batch_drops_unknown_ids_and_collisions() -> None:
 
 
 def test_validate_batch_respects_forms_already_taken() -> None:
-    """Une forme déjà tranchée (mécanique, héritée, lot précédent) n'est pas réutilisée."""
+    """An already decided form (mechanical, inherited, previous batch) is not reused."""
     a = _entity("Alderaan", frequency=5)
     result = NamingBatch(
         decisions=[
@@ -189,7 +189,7 @@ def test_validate_batch_respects_forms_already_taken() -> None:
 
 
 def test_build_naming_payload_includes_mechanical_candidates() -> None:
-    """Chaque entité porte le candidat mécanique, sa stratégie et la liste bornée."""
+    """Each entity carries the mechanical candidate, its strategy and the bounded list."""
     work = Work(id="w1", title="T", source_language="zh-s", target_language="fr")
     entity = _entity("林黛玉", frequency=2)
     payload = naming_mod.build_naming_payload(work, [entity], {})
@@ -201,7 +201,7 @@ def test_build_naming_payload_includes_mechanical_candidates() -> None:
 
 
 def test_build_naming_payload_identity_has_no_mechanical_candidate() -> None:
-    """Profil identité : forme mécanique nulle et liste vide (aucune règle)."""
+    """Identity profile: null mechanical form and empty list (no rule)."""
     work = Work(id="w1", title="T", source_language="en", target_language="fr")
     entity = _entity("Gareth", frequency=2)
     payload = naming_mod.build_naming_payload(work, [entity], {})
@@ -212,8 +212,8 @@ def test_build_naming_payload_identity_has_no_mechanical_candidate() -> None:
 
 
 def test_validate_batch_normalizes_transliterate_to_mechanical_candidate() -> None:
-    """Une translittération hors candidats est ramenée au candidat par défaut,
-    sans perdre l'entité ; l'écart est compté (validation observable)."""
+    """A transliteration outside the candidates is brought back to the default candidate,
+    without losing the entity; the deviation is counted (observable validation)."""
     entity = _entity("林黛玉", frequency=1)
     result = NamingBatch(
         decisions=[
@@ -242,7 +242,7 @@ def test_validate_batch_normalizes_transliterate_to_mechanical_candidate() -> No
 
 
 def test_validate_batch_accepts_a_mechanical_candidate_verbatim() -> None:
-    """Une forme recopiée depuis les candidats n'est pas normalisée."""
+    """A form copied from the candidates is not normalized."""
     entity = _entity("林黛玉", frequency=1)
     result = NamingBatch(
         decisions=[
@@ -264,7 +264,7 @@ def test_validate_batch_accepts_a_mechanical_candidate_verbatim() -> None:
 
 
 def test_validate_batch_forces_keep_policy_to_source_form() -> None:
-    """Politique `keep` : stratégie et forme source forcées, écart compté."""
+    """`keep` policy: forced source strategy and form, deviation counted."""
     entity = _entity("Gareth", frequency=1)
     result = NamingBatch(
         decisions=[
@@ -297,7 +297,7 @@ def test_validate_batch_forces_keep_policy_to_source_form() -> None:
 
 
 def test_validate_batch_does_not_enforce_translate_policy() -> None:
-    """`translate` n'est pas appliquée ici : la revue route les violations."""
+    """`translate` is not applied here: the review routes the violations."""
     entity = _entity("林黛玉", frequency=1)
     result = NamingBatch(
         decisions=[
@@ -327,7 +327,7 @@ def test_validate_batch_does_not_enforce_translate_policy() -> None:
 
 
 def test_lot_digest_depends_on_mechanical_candidates() -> None:
-    """La clé du lot change avec les candidats mécaniques, sans texte brut."""
+    """The batch key changes with the mechanical candidates, without raw text."""
     entity = _entity("田中太郎", frequency=1)
     zh = naming_mod._lot_digest("w1", [entity], "zh-s")
     assert zh == naming_mod._lot_digest("w1", [entity], "zh-s"), "déterministe"
@@ -337,8 +337,8 @@ def test_lot_digest_depends_on_mechanical_candidates() -> None:
 
 
 def test_decision_row_carries_confidence_and_short_form() -> None:
-    """Confiance en donnée (N5 : colonne `term_decisions.confidence`), diminutif
-    seul dans la justification — plus de marqueur « Confiance : » (N3 → N5)."""
+    """Confidence as data (N5: `term_decisions.confidence` column), short form
+    only in the justification - no more "Confiance :" marker (N3 -> N5)."""
     entity = _entity("Gareth", frequency=1, type_=EntityType.CHARACTER)
     decision = NamingDecision(
         entity_id=reduce_mod.entity_id("w1", "Gareth"),
@@ -357,7 +357,7 @@ def test_decision_row_carries_confidence_and_short_form() -> None:
     assert "Confiance" not in row.justification, (
         "N5 : la confiance vit en colonne, plus dans la justification"
     )
-    assert "Diminutif : Gareth" in row.justification
+    assert "Short form: Gareth" in row.justification
 
 
 def test_decision_row_ignores_short_form_outside_characters() -> None:
@@ -377,8 +377,8 @@ def test_decision_row_ignores_short_form_outside_characters() -> None:
 async def test_name_entities_persists_and_is_idempotent(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Le namer tranche les entités sans règle, persiste `auteur="namer"`, et un
-    re-jeu ne re-paie rien : les IDs décidés en base sortent du périmètre."""
+    """The namer decides entities without a rule, persists `auteur="namer"`, and a
+    replay pays nothing: IDs decided in the database leave the scope."""
     work = Work(id="w1", title="T", source_language="en", target_language="fr")
     await persist.save_work(session, work)
     entity = _entity("Gareth", frequency=2)
@@ -417,11 +417,11 @@ async def test_name_entities_persists_and_is_idempotent(
         "N5 : la confiance déclarée vit en colonne, plus en justification"
     )
     assert "Confiance" not in (rows[0].justification or "")
-    # En-tête du lot : la cohérence passe par les décisions déjà arrêtées.
+    # Batch header: consistency goes through already settled decisions.
     assert payloads[0]["resume_oeuvre"] is None or isinstance(payloads[0]["resume_oeuvre"], str)
     assert [e["canonical_form"] for e in payloads[0]["entites_a_trancher"]] == ["Gareth"]
 
-    # Re-jeu : rien à nommer, aucun appel LLM.
+    # Replay: nothing to name, no LLM call.
     gateway2 = build_stub_gateway(session, never_called(), tmp_path, run_id="naming-w1")
     decisions2 = await naming_mod.name_entities(
         gateway2,
@@ -433,7 +433,7 @@ async def test_name_entities_persists_and_is_idempotent(
         model="m",
         role="analyst",
     )
-    # Reprise : la décision du namer persistée reste dans le périmètre de revue.
+    # Resume: the persisted namer decision stays in the review scope.
     assert [d.entity.canonical_form for d in decisions2] == ["Gareth"]
     assert decisions2[0].target_form == "Gareth"
     assert decisions2[0].confidence == 0.9, (
@@ -446,20 +446,20 @@ async def test_name_entities_persists_and_is_idempotent(
 async def test_stored_naming_decisions_read_column_first(
     session: AsyncSession,
 ) -> None:
-    """N5 : la confiance relue vient de la colonne ; le marqueur historique de
-    la justification n'est qu'un repli pour les lignes d'avant la migration."""
+    """N5: the read-back confidence comes from the column; the historical marker in
+    the justification is only a fallback for rows from before the migration."""
     work = Work(id="w1", title="T", source_language="en", target_language="fr")
     await persist.save_work(session, work)
     entity = _entity("Gareth", frequency=2)
     await reduce_mod.persist_entities(session, work, [entity])
     gareth = reduce_mod.entity_id("w1", "Gareth")
-    # Ligne récente : colonne portée, justification sans marqueur.
+    # Recent row: column carried, justification without marker.
     session.add(
         TermDecision(
             entity_id=gareth,
             target_form="Gareth",
             strategie="namer : keep",
-            justification="Forme conservée telle quelle. Diminutif : Gareth.",
+            justification="Forme conservée telle quelle. Short form: Gareth.",
             version=1,
             auteur="namer",
             confidence=0.9,
@@ -474,18 +474,18 @@ async def test_stored_naming_decisions_read_column_first(
 async def test_stored_naming_decisions_legacy_marker_bridge(
     session: AsyncSession,
 ) -> None:
-    """Ligne persistée avant la migration 0020 (colonne `NULL`, marqueur
-    « Confiance : … » dans la justification) : reprise sans re-tranchement —
-    la confiance est recouvrée, le routage par garde sa matière (N5)."""
+    """Row persisted before migration 0020 (`NULL` column, "Confiance : ..." marker
+    in the justification): resume without re-deciding -
+    the confidence is recovered, the routing by guard keeps its material (N5)."""
     work = Work(id="w1", title="T", source_language="en", target_language="fr")
     await persist.save_work(session, work)
     entity = _entity("Gareth", frequency=2)
     belmont = _entity("Belmont", frequency=1)
-    # Toutes les entités sont persistées **avant** les décisions : la
-    # re-dérivation élaguerait les lignes `namer` déjà écrites.
+    # All entities are persisted **before** the decisions: the
+    # re-derivation would prune the already written `namer` rows.
     await reduce_mod.persist_entities(session, work, [entity, belmont])
     gareth = reduce_mod.entity_id("w1", "Gareth")
-    # Ligne d'avant 0020 : pas de colonne (None), marqueur dans la justification.
+    # Row from before 0020: no column (None), marker in the justification.
     session.add(
         TermDecision(
             entity_id=gareth,
@@ -501,8 +501,8 @@ async def test_stored_naming_decisions_legacy_marker_bridge(
     decisions = await naming_mod.stored_naming_decisions(session, work, [entity])
     assert [d.confidence for d in decisions] == [0.85]
 
-    # Sans marqueur et sans colonne (auteur `namer`, format inconnu) : dégradation
-    # sûre — `None`, jamais routée sur la confiance.
+    # Without marker and without column (`namer` author, unknown format): safe
+    # degradation - `None`, never routed on confidence.
     session.add(
         TermDecision(
             entity_id=reduce_mod.entity_id("w1", "Belmont"),
@@ -522,7 +522,7 @@ async def test_stored_naming_decisions_legacy_marker_bridge(
 async def test_name_entities_collision_across_batches(
     session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Deux lots parallèles proposant la même forme : seul le premier lot l'emporte."""
+    """Two parallel batches proposing the same form: only the first batch wins."""
     monkeypatch.setattr(naming_mod, "NAMING_CHUNK", 1)
 
     def handler(model: str, body: dict) -> str:
@@ -570,7 +570,7 @@ async def test_name_entities_collision_across_batches(
 async def test_name_entities_absent_entity_stays_undecided(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une entité absente de la réponse reste non décidée — jamais de « keep » implicite."""
+    """An entity absent from the response stays undecided - never an implicit "keep"."""
 
     def handler(model: str, body: dict) -> str:
         return json.dumps({"decisions": []})
@@ -602,7 +602,7 @@ async def test_name_entities_absent_entity_stays_undecided(
 async def test_name_entities_never_calls_when_all_decided(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Tout est déjà tranché (mécanique ou hérité) : aucun appel, retour vide."""
+    """Everything is already decided (mechanical or inherited): no call, empty return."""
     work = Work(id="w1", title="T", source_language="zh-s", target_language="fr")
     await persist.save_work(session, work)
     entity = _entity("林黛玉", frequency=1)
@@ -637,8 +637,8 @@ async def test_name_entities_never_calls_when_all_decided(
 async def test_name_entities_collision_keeps_best_ranked_only(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Deux entités, une même forme cible : seule la mieux classée est tranchée,
-    l'autre reste non décidée (dégradation sûre, jamais d'entité perdue)."""
+    """Two entities, one same target form: only the best ranked is decided,
+    the other stays undecided (safe degradation, never a lost entity)."""
 
     def handler(model: str, body: dict) -> str:
         user = body["messages"][1]["content"]
@@ -688,7 +688,7 @@ async def test_name_entities_collision_keeps_best_ranked_only(
     [("en", "anglais"), ("fr", "français"), ("ja", "japonais"), ("zh-s", "chinois simplifié")],
 )
 def test_format_namer_prompt_uses_profile_names(code: str, label: str) -> None:
-    """Le nommage s'applique à toute paire : libellés du profil, pas du texte en dur."""
+    """Naming applies to any pair: profile labels, not hardcoded text."""
     text = "œuvre en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__."
     formatted = naming_mod.format_namer_prompt(text, code, "fr")
     assert label in formatted
@@ -698,8 +698,8 @@ def test_format_namer_prompt_uses_profile_names(code: str, label: str) -> None:
 async def test_naming_context_and_key_include_translation_policy(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """La politique est dans le prompt et le payload ; un changement rejoue les
-    entites non decidees, jamais une decision deja persistee."""
+    """The policy is in the prompt and the payload; a change replays the
+    undecided entities, never an already persisted decision."""
     work = Work(
         id="w1",
         title="T",
@@ -738,7 +738,7 @@ async def test_naming_context_and_key_include_translation_policy(
     keys = set((await session.execute(select(LlmCall.idempotency_key))).scalars().all())
     assert len(keys) == 1
 
-    # Une politique qui change ne re-tranche pas l'entite deja decidee.
+    # A changing policy does not re-decide the already decided entity.
     work.translation_policy = {
         "characters": "translate",
         "organizations": "translate",
@@ -757,7 +757,7 @@ async def test_naming_context_and_key_include_translation_policy(
         role="analyst",
     )
 
-    # Entite encore non decidee : la nouvelle politique produit une cle distincte.
+    # Entity still undecided: the new policy produces a distinct key.
     await session.execute(delete(TermDecision))
     await session.commit()
     payloads.clear()
@@ -784,7 +784,7 @@ async def test_naming_context_and_key_include_translation_policy(
 async def test_measurement_only_change_does_not_replay_naming(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une convention de mesure ne rejoue pas le nommage (empreinte noms seule)."""
+    """A measurement convention does not replay naming (names fingerprint only)."""
     work = Work(
         id="w1",
         title="T",
@@ -821,7 +821,7 @@ async def test_measurement_only_change_does_not_replay_naming(
     keys = set((await session.execute(select(LlmCall.idempotency_key))).scalars().all())
     assert len(keys) == 1
 
-    # Seules les mesures changent : meme cle de nommage, rejeu depuis le cache.
+    # Only the measurements change: same naming key, replay from cache.
     work.translation_policy = {
         "characters": "keep",
         "organizations": "translate",

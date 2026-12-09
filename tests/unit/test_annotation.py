@@ -1,4 +1,4 @@
-"""Tests V-16 : feuille d'annotation aveugle + fusion au format `calibrate`."""
+"""V-16 tests: blind annotation sheet + merge in `calibrate` format."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ async def _seed(session: AsyncSession) -> None:
                 )
             )
             if seg_index == 5:
-                continue  # author_note : hors feuille
+                continue  # author_note: off the sheet
             session.add(
                 Translation(
                     segment_id=seg_id,
@@ -51,7 +51,7 @@ async def _seed(session: AsyncSession) -> None:
                     status="accepted",
                 )
             )
-    # Segment sans ligne publiée : jamais annotable.
+    # Segment without a published row: never annotatable.
     session.add(
         Segment(
             id="w1.c0001.p00099",
@@ -74,11 +74,11 @@ async def _seed_window_qa(
     legacy: bool = False,
     failing_suspects: list[str] | None = None,
 ) -> None:
-    """Paire QA **de fenêtre** ancrée sur `anchor_segment_id` (convention `_persist_qa`).
+    """Window **QA** pair anchored on `anchor_segment_id` (convention `_persist_qa`).
 
-    Le payload du juge porte les issues de toute la fenêtre (par `segment_id`) ;
-    `failing_suspects` nomme les segments suspects d'un contrôle en échec
-    (`blocking`), les autres contrôles restant sans suspect.
+    The judge payload carries the issues of the whole window (by `segment_id`);
+    `failing_suspects` names the suspect segments of a failing check
+    (`blocking`), the other checks remaining without suspect.
     """
     row = (
         await session.execute(
@@ -116,7 +116,7 @@ async def _seed_window_qa(
             "severity": "blocking",
         },
     ]
-    # Stockage double-encodé (format applicatif historique) si `legacy`.
+    # Double-encoded storage (legacy application format) if `legacy`.
     encode = (lambda v: json.dumps(json.dumps(v))) if legacy else (lambda v: json.dumps(v))
     session.add(
         QaResult(
@@ -201,8 +201,8 @@ async def test_merge_annotations_builds_calibrate_rows(
     session: AsyncSession, tmp_path
 ) -> None:
     await _seed(session)
-    # QA de fenêtre (convention `_persist_qa`) : ancrée sur p00001, issues des
-    # deux segments, contrôle en échec qui ne suspecte que p00002.
+    # Window QA (convention `_persist_qa`): anchored on p00001, issues of
+    # both segments, failing check that suspects only p00002.
     await _seed_window_qa(
         session,
         "w1.c0001.p00001",
@@ -253,7 +253,7 @@ async def test_merge_annotations_builds_calibrate_rows(
 
 
 async def test_merge_reads_own_qa_when_contexts_differ(session: AsyncSession) -> None:
-    """Conventions `evaluate_candidate` : QA propre à la ligne, contextes distincts."""
+    """`evaluate_candidate` conventions: line-specific QA, distinct contexts."""
     await _seed(session)
     for seg_id, context_hash in (
         ("w1.c0001.p00001", "a" * 64),
@@ -309,7 +309,7 @@ async def test_merge_refuses_invalid_human_and_wrong_split(session: AsyncSession
 
 
 async def test_merge_refuses_stale_sheet_after_republish(session: AsyncSession) -> None:
-    """Jamais de ré-appariement : une republication entre export et fusion est refusée."""
+    """Never re-pair: a republication between export and merge is refused."""
     await _seed(session)
     rows = await ann.export_sheet(session, "w1", sample_size=4)
     base = rows[0]

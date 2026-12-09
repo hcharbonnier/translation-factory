@@ -1,4 +1,4 @@
-"""Tests du decodeur partage de `qa_results.checks` (normalisation du double encodage)."""
+"""Tests for the shared decoder of `qa_results.checks` (double encoding normalization)."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ def test_encode_canonical_never_a_json_string() -> None:
 
 
 def test_qa_out_api_shape_is_object_for_every_storage_form() -> None:
-    """Contrat HTTP : `checks` sort en objet (dict/list), jamais en chaine JSON."""
+    """HTTP contract: `checks` comes out as an object (dict/list), never as a JSON string."""
     for raw in (json.dumps(_PAYLOAD), json.dumps(json.dumps(_PAYLOAD)), _PAYLOAD):
         out = QaOut(kind="judge", checks=raw)
         assert isinstance(out.checks, dict)

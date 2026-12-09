@@ -1,10 +1,10 @@
-"""Tests du garde-fou anti-boucle sur la sortie du juge (invariant 5).
+"""Tests for the anti-loop guard on the judge output (invariant 5).
 
-Une passe de juge qui répète la même issue des dizaines de fois est un artefact
-de génération, pas un signal : mesuré sur le rôle `judge`, une génération
-dégénérée sature le contexte du backend. Sans garde-fou, la sortie tronquée est
-« salvage » par l'adaptateur et le pipeline accepte un **verdict faux**
-(0 défaut, confiance 1.0) — plus coûteux qu'un plantage, car invisible.
+A judge pass that repeats the same issue dozens of times is a generation
+artifact, not a signal: measured on the `judge` role, a degenerate generation
+saturates the backend context. Without a guard, the truncated output is
+"salvaged" by the adapter and the pipeline accepts a **false verdict**
+(0 defect, confidence 1.0) - costlier than a crash, because invisible.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ def _issue(segment_id: str = "s1", category: QaCategory = QaCategory.ACCURACY) -
 
 
 def test_sanitize_dedupes_repeated_issues() -> None:
-    """La même clé (segment, catégorie, gravité) n'est comptée qu'une fois."""
+    """The same key (segment, category, severity) is counted only once."""
     result = JudgeResult(
         issues=[_issue() for _ in range(50)], confidence=1.0, notes="x"
     )
@@ -33,7 +33,7 @@ def test_sanitize_dedupes_repeated_issues() -> None:
 
 
 def test_sanitize_keeps_distinct_issues() -> None:
-    """Des clés distinctes sont conservées — aucune perte de signal."""
+    """Distinct keys are kept - no loss of signal."""
     issues = [
         _issue("s1", QaCategory.ACCURACY),
         _issue("s1", QaCategory.TERMINOLOGY),
@@ -46,7 +46,7 @@ def test_sanitize_keeps_distinct_issues() -> None:
 
 
 def test_sanitize_caps_total_issues() -> None:
-    """Le nombre d'issues est plafonné (fenêtre = chapitre entier)."""
+    """The number of issues is capped (window = whole chapter)."""
     issues = [
         _issue(f"s{i}", QaCategory.ACCURACY) for i in range(MAX_ISSUES_PER_PASS + 50)
     ]
@@ -56,7 +56,7 @@ def test_sanitize_caps_total_issues() -> None:
 
 
 def test_sanitize_preserves_first_description() -> None:
-    """La description retenue est celle de la première occurrence (comme l'agrégation)."""
+    """The retained description is that of the first occurrence (like the aggregation)."""
     first = _issue()
     second = first.model_copy(update={"description": "autre formulation"})
     bounded, _dropped = sanitize_judge_result(JudgeResult(issues=[first, second], confidence=1.0))
@@ -64,10 +64,11 @@ def test_sanitize_preserves_first_description() -> None:
 
 
 def test_sanitize_dedupe_keeps_max_severity() -> None:
-    """B-4 (harmonisation sans perte) : la clé de vote n'a plus de sévérité.
+    """B-4 (lossless harmonization): the vote key no longer has a severity.
 
-    Un doublon de même clé mais plus grave (`major` puis `critical`) ne doit
-    pas écraser la sévérité — sinon l'agrégation perdrait le signal `critical`.
+    A duplicate with the same key but more severe (`major` then `critical`)
+    must not overwrite the severity - otherwise the aggregation would lose the
+    `critical` signal.
     """
     first = _issue()
     graver = first.model_copy(update={"severity": QaSeverity.CRITICAL, "description": "contresens"})

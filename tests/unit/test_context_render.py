@@ -1,6 +1,6 @@
-"""Tests du rendu du contexte : guide de style structuré (R13/F9), version de
-rendu dans l'empreinte (N3), préfixe-scène sans guide complet — extrait
-voix/temps (R12/F10, F-4)."""
+"""Tests of context rendering: structured style guide (R13/F9), render
+version in the fingerprint (N3), scene prefix without full guide - voice/tense
+extract (R12/F10, F-4)."""
 
 from __future__ import annotations
 
@@ -54,11 +54,11 @@ def _context(bible: Bible) -> object:
     )
 
 
-# --- R13/F9 : guide de style structuré ---------------------------------------
+# --- R13/F9: structured style guide ---------------------------------------
 
 
 def test_style_guide_renders_register_dict_as_lines() -> None:
-    """`register_by_scene` est un dict : rendu en lignes, jamais en repr Python."""
+    """`register_by_scene` is a dict: rendered as lines, never as a Python repr."""
     ctx = _context(
         _bible(
             style={
@@ -69,33 +69,33 @@ def test_style_guide_renders_register_dict_as_lines() -> None:
         )
     )
     block = ctx.style_guide
-    assert "== GUIDE DE STYLE ==" in block
+    assert "== STYLE GUIDE ==" in block
     assert "{'dialogue'" not in block
     assert '{"dialogue"' not in block
     assert "registres par scène :" in block
     assert "  - dialogue : vivant" in block
     assert "  - narration : soutenu" in block
-    assert "voix : 3e personne" in block
+    assert "voice : 3e personne" in block
     assert "temps : passé" in block
 
 
 def test_style_guide_skips_empty_fields() -> None:
     ctx = _context(_bible(style={"voice": "voix", "chengyu": "", "poetry": ""}))
-    assert "voix : voix" in ctx.style_guide
+    assert "voice : voix" in ctx.style_guide
     assert "chengyu" not in ctx.style_guide
     assert "poésie" not in ctx.style_guide
 
 
 def test_style_guide_without_guide() -> None:
     ctx = _context(_bible())
-    assert ctx.style_guide == "== GUIDE DE STYLE ==\n(aucun guide de style)"
+    assert ctx.style_guide == "== STYLE GUIDE ==\n(no style guide)"
 
 
-# --- N3 : la version de rendu entre dans l'empreinte ---------------------------
+# --- N3: the render version enters the fingerprint ---------------------------
 
 
 def test_context_hash_covers_render_version(monkeypatch) -> None:
-    """Un changement de rendu change le `context_hash` (invariant 6)."""
+    """A rendering change changes the `context_hash` (invariant 6)."""
     bible = _bible(style={"voice": "3e personne"})
     before = _context(bible).context_hash
     monkeypatch.setattr("factory.context.assembler.CONTEXT_RENDER_VERSION", CONTEXT_RENDER_VERSION + 1)
@@ -103,7 +103,7 @@ def test_context_hash_covers_render_version(monkeypatch) -> None:
     assert before != after, "la version de rendu doit invalider l'empreinte"
 
 
-# --- R12/F10 + F-4 : préfixe-scène, guide réduit à voix/temps ------------------
+# --- R12/F10 + F-4: scene prefix, guide reduced to voice/tense ------------------
 
 
 def test_scene_prefix_excludes_style_guide() -> None:
@@ -113,14 +113,14 @@ def test_scene_prefix_excludes_style_guide() -> None:
             work_summary="Résumé de l'œuvre.",
         )
     )
-    assert "GUIDE DE STYLE" not in ctx.scene_prefix
-    assert "NOYAU DE LA BIBLE" in ctx.scene_prefix
+    assert "STYLE GUIDE" not in ctx.scene_prefix
+    assert "BIBLE CORE" in ctx.scene_prefix
     assert "Résumé de l'œuvre." in ctx.scene_prefix
-    # Le préfixe stable (traducteur) garde, lui, le guide de style complet.
-    assert "GUIDE DE STYLE" in ctx.stable_prefix
-    # Le préfixe-scène = extrait voix/temps + le corps du préfixe stable, moins
-    # les blocs réservés au traducteur : la convention horaire (universelle)
-    # reste hors du message de scène.
+    # The stable prefix (translator) keeps the full style guide, itself.
+    assert "STYLE GUIDE" in ctx.stable_prefix
+    # The scene prefix = voice/tense extract + the body of the stable prefix, minus
+    # the blocks reserved for the translator: the time convention (universal)
+    # stays out of the scene message.
     assert ctx.time_block
     assert ctx.time_block in ctx.stable_prefix
     assert ctx.time_block not in ctx.scene_prefix
@@ -130,10 +130,10 @@ def test_scene_prefix_excludes_style_guide() -> None:
 
 
 def test_scene_prefix_carries_voice_tense_extract() -> None:
-    """F-4 : `voice`/`tense` entrent dans le préfixe-scène (au moins)."""
+    """F-4: `voice`/`tense` enter the scene prefix (at least)."""
     ctx = _context(_bible(style={"voice": "3e personne", "tense": "passé", "poetry": "rime"}))
-    assert "== VOIX ET TEMPS DU RÉCIT ==" in ctx.scene_prefix
-    assert "voix : 3e personne" in ctx.scene_prefix
+    assert "== NARRATIVE VOICE AND TENSE ==" in ctx.scene_prefix
+    assert "voice : 3e personne" in ctx.scene_prefix
     assert "temps : passé" in ctx.scene_prefix
     assert "rime" not in ctx.scene_prefix, "les autres facettes restent hors du préfixe-scène"
     assert "rime" in ctx.style_guide, "le guide complet reste au traducteur et au juge"
@@ -141,15 +141,15 @@ def test_scene_prefix_carries_voice_tense_extract() -> None:
 
 def test_scene_prefix_voice_tense_block_is_omitted_when_absent() -> None:
     ctx = _context(_bible(style={"poetry": "rime"}))
-    assert "VOIX ET TEMPS DU RÉCIT" not in ctx.scene_prefix
+    assert "NARRATIVE VOICE AND TENSE" not in ctx.scene_prefix
     assert ctx.scene_prefix, "le reste du préfixe-scène est intact"
 
 
 def test_scene_hash_covers_voice_tense_content() -> None:
-    """F-4 : retoucher `voice` change le message de scène → nouvelle empreinte.
+    """F-4: editing `voice` changes the scene message -> new fingerprint.
 
-    Régime contenu (comme les citations hachées) : c'est le bloc **rendu** qui
-    entre dans la clé, pas la version agrégée du guide.
+    Contained regime (like hashed quotes): it is the **rendered** block that
+    enters the key, not the aggregated version of the guide.
     """
     before = _context(_bible(style={"voice": "3e personne", "tense": "passé"}))
     edited = _context(_bible(style={"voice": "1re personne", "tense": "passé"}))
@@ -159,7 +159,7 @@ def test_scene_hash_covers_voice_tense_content() -> None:
 
 
 def test_scene_hash_ignores_style_facets_outside_the_message() -> None:
-    """R12/F10 préservé : les facettes hors voix/temps ne re-paient pas l'analyse."""
+    """R12/F10 preserved: facets outside voice/tense do not re-pay the analysis."""
     before = _context(_bible(style={"voice": "3e personne", "poetry": "rime"}, style_version=1))
     edited = _context(
         _bible(style={"voice": "3e personne", "poetry": "vers libre"}, style_version=2)

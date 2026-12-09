@@ -1,4 +1,4 @@
-"""Tests du plafond de budget."""
+"""Tests of the budget cap."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ def test_budget_exceeded_is_not_retried_by_temporal() -> None:
     assert BudgetExceeded.__name__ in audit_activity.RETRY_POLICY.non_retryable_error_types
 
 
-# --- Plafond de tokens (optionnel, desactive par defaut) -------------------
+# --- Token cap (optional, disabled by default) -------------------
 
 
 async def test_token_cap_disabled_by_default(session: AsyncSession) -> None:
@@ -136,7 +136,7 @@ async def test_token_cap_drives_status(session: AsyncSession) -> None:
     assert await Budget(limit_usd=0.0, limit_tokens=100).status(session) == "pause"
 
 
-# --- Avertissement des modeles sans cout connu -----------------------------
+# --- Warning for models without known cost -----------------------------
 
 
 def test_unpriced_role_models_flags_unknown_and_ignores_priced() -> None:
@@ -189,7 +189,7 @@ async def test_unpriced_warning_once_across_gateways_for_same_run(
 async def test_unknown_cost_warns_once_per_run_without_aborting(
     session: AsyncSession, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Un coût inconnu n'arrête jamais le run ; il est signalé une fois par modèle."""
+    """An unknown cost never stops the run; it is flagged once per model."""
     budget = Budget(limit_usd=100.0, run_id="run-unknown")
     with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
         budget.warn_unknown_cost("openrouter/unknown")
@@ -229,7 +229,7 @@ async def test_priced_models_do_not_warn(
     assert [record for record in caplog.records if record.name == "factory.llm.budget"] == []
 
 
-# --- Borne memoire de la deduplication des avertissements -------------------
+# --- Memory bound of the warning deduplication -------------------
 
 
 async def test_unpriced_warning_state_evicts_oldest_beyond_bound(

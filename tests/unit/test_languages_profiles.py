@@ -1,9 +1,9 @@
-"""Profils de langue multilingues : schéma explicite, détection, typographie.
+"""Multilingual language profiles: explicit schema, detection, typography.
 
-Couvre le jeu prioritaire (en, es, de, it, pt, ru, ja, ko, zh-Hant, ar, hi) :
-statut explicite, métadonnées de script/sens, typographie déterministe et
-idempotente, conversion des guillemets/dialogues, repli identité, absence de
-fuite entre profils, et non-régression dorée du profil de référence ``fr``.
+Covers the priority set (en, es, de, it, pt, ru, ja, ko, zh-Hant, ar, hi):
+explicit status, script/direction metadata, deterministic and idempotent
+typography, quote/dialogue conversion, identity fallback, no leakage between
+profiles, and golden non-regression of the reference profile ``fr``.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ NBSP = "\u00a0"
 NNBSP = "\u202f"
 EM = "\u2014"
 
-#: Guillemets canoniques attendus pour une réplique simple ``"x"``.
+#: Canonical quotes expected for a simple reply ``"x"``.
 _QUOTE_EXPECTATIONS: dict[str, str] = {
     "fr": f"\u00ab{NBSP}x{NBSP}\u00bb",
     "en": "\u201cx\u201d",
@@ -45,7 +45,7 @@ _QUOTE_EXPECTATIONS: dict[str, str] = {
     "hi": "\u201cx\u201d",
 }
 
-#: Espace canonique avant ``%`` (``None`` = règle inactive, texte inchangé).
+#: Canonical space before ``%`` (``None`` = inactive rule, text unchanged).
 _PERCENT_EXPECTATIONS: dict[str, str] = {
     "fr": "50 %",
     "en": "50%",
@@ -61,7 +61,7 @@ _PERCENT_EXPECTATIONS: dict[str, str] = {
     "hi": "50%",
 }
 
-#: Séparateur de milliers attendu pour ``1,234,567``.
+#: Expected thousands separator for ``1,234,567``.
 _NUMBER_EXPECTATIONS: dict[str, str] = {
     "fr": f"1{NNBSP}234{NNBSP}567",
     "en": "1,234,567",
@@ -79,12 +79,12 @@ _NUMBER_EXPECTATIONS: dict[str, str] = {
 
 
 def _alnum(text: str) -> str:
-    """Contenu alphanumérique comparable (sémantique du texte, pas la ponctuation)."""
+    """Comparable alphanumeric content (text semantics, not punctuation)."""
     return "".join(ch for ch in text if ch.isalnum())
 
 
 # ---------------------------------------------------------------------------
-# Schéma explicite et inventaire.
+# Explicit schema and inventory.
 # ---------------------------------------------------------------------------
 
 
@@ -125,7 +125,7 @@ def test_inventory_describes_script_direction_and_typography() -> None:
 
 
 def test_arabic_and_hindi_declare_their_dialogue_quotes() -> None:
-    """Le profil source porte ses guillemets (segmenter + QA lisent ce champ)."""
+    """The source profile carries its quotes (segmenter + QA read this field)."""
     assert "\u00ab" in get_profile("ar").dialog_quotes
     assert "\u00bb" in get_profile("ar").dialog_quotes
     assert "\u201c" in get_profile("hi").dialog_quotes
@@ -133,12 +133,12 @@ def test_arabic_and_hindi_declare_their_dialogue_quotes() -> None:
 
 
 def test_arabic_and_hindi_profiles_satisfy_the_qa_adapter_contract() -> None:
-    """Contrat QA agnostique : script, résiduel, séparateurs et guillemets.
+    """QA-agnostic contract: script, residual, separators and quotes.
 
-    La branche `qa-language-agnostic` lit `script`, `residual_re`,
-    `number_separators` et le jeu de guillemets du profil ; ces valeurs doivent
-    être réelles pour `ar`/`hi` (au lieu du repli `other`), sans dépendre de la
-    typographie seule.
+    The `qa-language-agnostic` branch reads `script`, `residual_re`,
+    `number_separators` and the profile quote set; these values must be
+    real for `ar`/`hi` (instead of the `other` fallback), without depending on
+    typography alone.
     """
     ar = get_profile("ar")
     hi = get_profile("hi")
@@ -160,7 +160,7 @@ def test_direction_metadata_is_declarative() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Détection de script / de source.
+# Script / source detection.
 # ---------------------------------------------------------------------------
 
 
@@ -185,14 +185,14 @@ def test_detect_source_language_priority_set(text: str, expected: str) -> None:
 
 
 def test_script_counts_view_keeps_historical_keys() -> None:
-    """Le comptage consommé par l'ingestion garde ses clés (pas d'effet de bord)."""
+    """The counting consumed by ingestion keeps its keys (no side effect)."""
     counts = script_counts("안녕하세요 नमस्ते مرحبا")
     assert set(counts) == {"latin", "cjk", "kana", "cyrillique", "arabe"}
     assert counts["latin"] == 0
 
 
 # ---------------------------------------------------------------------------
-# Typographie : guillemets, dialogues, pourcentages, nombres.
+# Typography: quotes, dialogues, percentages, numbers.
 # ---------------------------------------------------------------------------
 
 
@@ -229,10 +229,10 @@ def test_ambiguous_or_decimal_numbers_are_untouched(code: str) -> None:
 
 
 def test_fr_legacy_number_and_percent_behaviour_is_frozen() -> None:
-    """Non-régression : le profil de référence ne reçoit aucune règle nouvelle.
+    """Non-regression: the reference profile receives no new rule.
 
-    ``fr`` conserve son pipeline historique : groupement par virgules seulement,
-    règle pourcentage inactive, ``1,234,567.89`` reste réécrit comme avant.
+    ``fr`` keeps its historical pipeline: comma grouping only, percentage
+    rule inactive, ``1,234,567.89`` still rewritten as before.
     """
     typo = TYPOGRAPHY_REGISTRY[get_profile("fr").typography]
     assert typo.format_numbers is True
@@ -247,7 +247,7 @@ def test_fr_legacy_number_and_percent_behaviour_is_frozen() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Idempotence, fuites entre profils, RTL.
+# Idempotence, cross-profile leaks, RTL.
 # ---------------------------------------------------------------------------
 
 
@@ -296,7 +296,7 @@ def test_arabic_rtl_handling_preserves_text_semantics() -> None:
 
 
 def test_arabic_glued_quote_role_is_scoped_to_arabic_profiles() -> None:
-    """Le rôle de guillemet collé aux lettres arabes n'altère pas le legacy `fr`."""
+    """The glued quote role on Arabic letters does not alter the `fr` legacy."""
     from factory.export.typography import _straight_quote_role
 
     text = 'قال"'
@@ -316,7 +316,7 @@ def test_unknown_language_falls_back_to_explicit_identity() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Chapitrage du jeu prioritaire (source).
+# Chaptering of the priority set (source).
 # ---------------------------------------------------------------------------
 
 
@@ -340,7 +340,7 @@ def test_priority_chapter_rules(code: str, line: str, number: int) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Golden de non-régression du profil de référence fr.
+# Golden non-regression of the reference profile fr.
 # ---------------------------------------------------------------------------
 
 
@@ -364,7 +364,7 @@ def test_fr_golden_non_regression(source: str, expected: str) -> None:
 
 
 def test_fr_export_heading_golden_non_regression() -> None:
-    """Golden du chemin d'export : le titre de chapitre fr passe par la typographie."""
+    """Export path golden: the fr chapter title goes through typography."""
     from factory.export.epub import _chapter_heading
     from factory.models.ir import Chapter
 

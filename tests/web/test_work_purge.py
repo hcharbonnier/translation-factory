@@ -1,8 +1,8 @@
-"""W6.4 : suppression définitive d'une œuvre archivée — purge complète en base.
+"""W6.4: permanent deletion of an archived work - complete purge in the database.
 
-Contrat : `DELETE /api/works/{id}/purge` est refusé hors archivage (409) ; sur
-une œuvre archivée, toute sa hiérarchie est supprimée (IR, bible, jobs) et les
-journaux partagés (`audit_log`, `llm_calls`, `runs`) sont conservés.
+Contract: `DELETE /api/works/{id}/purge` is refused outside archiving (409); on
+an archived work, its whole hierarchy is deleted (IR, bible, jobs) and the
+shared logs (`audit_log`, `llm_calls`, `runs`) are kept.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ async def test_purge_archived_work_cleans_database(client: httpx.AsyncClient, ap
     assert body["deleted"]["audit_findings"] == 1
     assert body["kept"] == ["audit_log", "llm_calls", "runs"]
 
-    # Hiérarchie entièrement purgée, journaux partagés intacts.
+    # Hierarchy fully purged, shared logs intact.
     async with app.state.session_factory() as session:
         for model in (
             WorkRow,
@@ -78,7 +78,7 @@ async def test_purge_archived_work_cleans_database(client: httpx.AsyncClient, ap
             count = (await session.execute(select(func.count()).select_from(model))).scalar_one()
             assert int(count) == 0, f"{model.__tablename__} : {count} ligne(s) restante(s)"
         llm_calls = (await session.execute(select(func.count()).select_from(LlmCall))).scalar_one()
-        assert int(llm_calls) == 1  # journal de coût conservé (budgetstate)
+        assert int(llm_calls) == 1  # cost log kept (budget state)
         purge_audit = (
             await session.execute(select(AuditLog).where(AuditLog.action == "work.purge"))
         ).scalars().all()
@@ -103,7 +103,7 @@ async def test_purge_requires_archived_work(client: httpx.AsyncClient, app: Any)
     assert refused.status_code == 409, refused.text
     assert "archiver" in refused.json()["detail"]
 
-    # L'œuvre est toujours là (la purge n'a rien supprimé).
+    # The work is still there (the purge deleted nothing).
     works = (await client.get("/api/works")).json()
     assert [w["id"] for w in works] == [work_id]
 

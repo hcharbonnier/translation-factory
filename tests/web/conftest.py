@@ -1,4 +1,4 @@
-"""Fixtures webui : app FastAPI sur SQLite mémoire, clients HTTP isolés par session."""
+"""Webui fixtures: FastAPI app on in-memory SQLite, HTTP clients isolated per session."""
 
 from __future__ import annotations
 
@@ -19,11 +19,11 @@ SEED = ("admin", "admin")
 
 @pytest.fixture(autouse=True)
 def _stub_models_dev(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Le registre `models.dev` est hors périmètre des tests : stub vide.
+    """The `models.dev` registry is outside the test scope: empty stub.
 
-    L'enrichissement est best-effort (D-M6) — les tests web ne doivent jamais
-    dépendre du réseau ; un test qui veut des métadonnées publiées re-stubbe
-    `fetch_models_dev` avec sa propre fixture.
+    Enrichment is best-effort (D-M6) - the web tests must never
+    depend on the network; a test that wants published metadata re-stubs
+    `fetch_models_dev` with its own fixture.
     """
 
     async def empty(*, timeout_s: float = 15.0) -> dict[str, Any]:
@@ -74,7 +74,7 @@ def csrf_of(client: httpx.AsyncClient) -> dict[str, str]:
 
 
 async def login(client: httpx.AsyncClient, username: str, password: str) -> dict[str, str]:
-    """Connecte le client (cookies posés) et renvoie les headers CSRF à jour."""
+    """Logs in the client (cookies set) and returns the up-to-date CSRF headers."""
     response = await client.post(
         "/api/auth/login", json={"username": username, "password": password}
     )
@@ -96,11 +96,11 @@ async def make_user(app, username: str, password: str, role: str) -> None:
 
 
 async def seed_llm_config(session_factory) -> None:
-    """Ensemence la config LLM en base : un backend + les 9 rôles assignés.
+    """Seeds the LLM config in the database: one backend + the 9 assigned roles.
 
-    Depuis D-M29 la base est la **seule** source de configuration de modèles
-    (plus de fichier de repli) : les tests web dont les routes résolvent un
-    rôle (ex. `translator`) doivent l'affecter.
+    Since D-M29 the database is the **only** source of model configuration
+    (no more fallback file): web tests whose routes resolve a
+    role (e.g. `translator`) must assign it.
     """
     from factory.llm import config_store as cs
 

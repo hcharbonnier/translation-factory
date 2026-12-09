@@ -1,4 +1,4 @@
-"""W4 : relecture — vue bilingue, édition humaine, re-traduction ciblée, audit, export."""
+"""W4: review - bilingual view, human editing, targeted re-translation, audit, export."""
 
 from __future__ import annotations
 
@@ -97,10 +97,10 @@ class ReviewHarness:
 async def _build_harness(
     engine: Any, tmp_path: Any, *, judge_issues: bool = False, partial_repair: bool = False
 ) -> Any:
-    """Poste de relecture stub ; `judge_issues=True` = le juge remonte un problème majeur.
+    """Stub review station; `judge_issues=True` = the judge reports a major issue.
 
-    `partial_repair=True` : la réparation renvoie une sortie **partielle** (aucun
-    segment) — repli sur le texte courant (provenance reportée, invariant 9).
+    `partial_repair=True`: the repair returns a **partial** output (no
+    segment) - fallback to the current text (reported provenance, invariant 9).
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -108,7 +108,7 @@ async def _build_harness(
         del model
         system = body["messages"][0]["content"]
         if "m\u00e9tadonn\u00e9es" in system:
-            # Étape « métadonnées » (E-4) : titre/auteur cible pour l'export DC.
+            # "Metadata" stage (E-4): target title/author for the DC export.
             return json.dumps({"title": "Le R\u00e9veil", "author": "Cao Xueqin"})
         if partial_repair and "R\u00e9paration cibl\u00e9e" in system:
             return json.dumps({"translations": []})
@@ -222,14 +222,14 @@ async def harness(engine, tmp_path) -> ReviewHarness:
 
 @pytest_asyncio.fixture
 async def flag_harness(engine, tmp_path) -> ReviewHarness:
-    """Même poste, mais le juge remonte un problème **majeur** (BF-04)."""
+    """Same station, but the judge reports a **major** issue (BF-04)."""
     async with _build_harness(engine, tmp_path, judge_issues=True) as built:
         yield built
 
 
 @pytest_asyncio.fixture
 async def partial_repair_harness(engine, tmp_path) -> ReviewHarness:
-    """Même poste, mais la réparation renvoie une sortie partielle (vide)."""
+    """Same station, but the repair returns a partial output (empty)."""
     async with _build_harness(engine, tmp_path, partial_repair=True) as built:
         yield built
 
@@ -257,7 +257,7 @@ async def test_segments_bilingual_with_qa(harness: ReviewHarness) -> None:
 
 
 async def test_flagged_segment_exposes_readable_flag_reasons(harness: ReviewHarness) -> None:
-    """Un segment flagge expose des raisons lisibles, sans texte narratif brut."""
+    """A flagged segment exposes readable reasons, without raw narrative text."""
     async with harness.session_factory() as session:
         translation = (
             await session.execute(
@@ -339,7 +339,7 @@ async def test_flagged_segment_exposes_readable_flag_reasons(harness: ReviewHarn
 
 
 async def test_warning_only_flag_is_not_blocking(harness: ReviewHarness) -> None:
-    """Un flag porté par un contrôle `warning`/le juge reste `warning`, jamais `blocking`."""
+    """A flag carried by a `warning` check/the judge stays `warning`, never `blocking`."""
     async with harness.session_factory() as session:
         translation = (
             await session.execute(select(Translation).where(Translation.segment_id == SEGMENTS[0]))
@@ -395,10 +395,10 @@ async def test_warning_only_flag_is_not_blocking(harness: ReviewHarness) -> None
 
 
 async def test_superseded_flagged_attempt_is_not_current(harness: ReviewHarness) -> None:
-    """Une tentative supplantée ne porte ni le statut courant ni les raisons de flag.
+    """A superseded attempt carries neither the current status nor the flag reasons.
 
-    L'historique la conserve (invariant 9), mais seule la tentative courante
-    alimente l'affichage : un ancien flag ne peut pas être présenté comme actuel.
+    The history keeps it (invariant 9), but only the current attempt
+    feeds the display: an old flag cannot be presented as current.
     """
     async with harness.session_factory() as session:
         translation = (
@@ -447,7 +447,7 @@ async def test_superseded_flagged_attempt_is_not_current(harness: ReviewHarness)
 
 
 async def test_stale_text_is_visible_but_carries_no_current_flag(harness: ReviewHarness) -> None:
-    """Une ligne `stale` garde son texte et son statut, jamais un flag courant."""
+    """A `stale` row keeps its text and its status, never a current flag."""
     async with harness.session_factory() as session:
         translation = (
             await session.execute(select(Translation).where(Translation.segment_id == SEGMENTS[0]))
@@ -491,10 +491,10 @@ async def test_stale_text_is_visible_but_carries_no_current_flag(harness: Review
 
 
 async def test_historical_empty_judge_pass_reads_as_unavailable(harness: ReviewHarness) -> None:
-    """Charge 0.0 / aucune issue : normalisée `unavailable=empty` au read model.
+    """Load 0.0 / no issue: normalized `unavailable=empty` in the read model.
 
-    Une passe persistée avant la règle d'indisponibilité ne doit pas être lue
-    comme un verdict propre (ni affichée avec une confiance 0.00).
+    A pass persisted before the unavailability rule must not be read
+    as a clean verdict (nor displayed with a 0.00 confidence).
     """
     async with harness.session_factory() as session:
         translation = (
@@ -523,7 +523,7 @@ async def test_historical_empty_judge_pass_reads_as_unavailable(harness: ReviewH
 
 
 async def test_judge_unavailable_is_distinct_from_clean(harness: ReviewHarness) -> None:
-    """Le lecteur web distingue un juge indisponible d'un verdict propre."""
+    """The web reader distinguishes an unavailable judge from a clean verdict."""
     async with harness.session_factory() as session:
         translation = (
             await session.execute(
@@ -557,7 +557,7 @@ async def test_judge_unavailable_is_distinct_from_clean(harness: ReviewHarness) 
     assert judge_out["checks"]["unavailable"] == "truncated"
     assert segment["flag_reasons"] == [], "un statut accepté n'expose pas de raison de flag"
 
-    # Statut flaggé : l'indisponibilité est une raison explicite, pas un verdict.
+    # Flagged status: the unavailability is an explicit reason, not a verdict.
     async with harness.session_factory() as session:
         translation = (
             await session.execute(
@@ -581,7 +581,7 @@ async def test_judge_unavailable_is_distinct_from_clean(harness: ReviewHarness) 
 
 
 async def test_malformed_qa_checks_do_not_break_segments(harness: ReviewHarness) -> None:
-    """Une charge QA historique/illisible ne produit jamais de 500."""
+    """A historical/unreadable QA payload never produces a 500."""
     async with harness.session_factory() as session:
         translation = (
             await session.execute(
@@ -640,7 +640,7 @@ async def test_human_edit_creates_new_attempt(harness: ReviewHarness) -> None:
                 .scalars()
                 .all()
             )
-        # Provenance intacte : la tentative 1 est conservée, remplacée comme finale.
+        # Provenance intact: attempt 1 is kept, replaced as final.
         assert [(r.attempt, r.model, r.status) for r in rows] == [
             (1, "m", "superseded"),
             (2, "human", "accepted"),
@@ -678,10 +678,10 @@ async def test_mark_accepted_flagged(harness: ReviewHarness) -> None:
 
 
 async def test_mark_resyncs_chapter_status(harness: ReviewHarness) -> None:
-    """Le drapeau suit la relecture : `chapters.status` reflète l'état des segments.
+    """The flag follows the review: `chapters.status` reflects the state of the segments.
 
-    Un chapitre `flagged` repasse `translated` dès que ses segments flaggés sont
-    acceptés — sinon le badge ne s'effaçait qu'à la prochaine traduction.
+    A `flagged` chapter returns to `translated` as soon as its flagged segments are
+    accepted - otherwise the badge was cleared only on the next translation.
     """
     client = harness.client()
     async with client:
@@ -703,7 +703,7 @@ async def test_mark_resyncs_chapter_status(harness: ReviewHarness) -> None:
 
 
 async def test_segment_expressions(harness: ReviewHarness) -> None:
-    """Chaque segment expose ses expressions (entités) + décision de terminologie."""
+    """Each segment exposes its expressions (entities) + terminology decision."""
     client = harness.client()
     async with client:
         await login(client, "admin", "admin")
@@ -723,12 +723,12 @@ async def test_segment_expressions(harness: ReviewHarness) -> None:
 
 
 async def test_expression_usages_context(harness: ReviewHarness) -> None:
-    """Le contexte d'utilisation liste les occurrences dans l'œuvre, traduction incluse."""
+    """The usage context lists the occurrences in the work, translation included."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
 
-        # Requête texte : index `segment_terms` vide → repli sur le source.
+        # Text query: empty `segment_terms` index -> fallback to the source.
         usages = (await client.get("/api/works/w1/expression-usages?q=林黛玉")).json()
         assert usages["expression"] == "林黛玉"
         assert usages["total"] == 1
@@ -741,7 +741,7 @@ async def test_expression_usages_context(harness: ReviewHarness) -> None:
         assert item["translation_status"] == "accepted"
         assert item["flagged"] is False
 
-        # Par entité : voie indexée (`segment_terms`).
+        # By entity: indexed path (`segment_terms`).
         async with harness.session_factory() as session:
             session.add(
                 SegmentTerm(
@@ -753,7 +753,7 @@ async def test_expression_usages_context(harness: ReviewHarness) -> None:
         assert by_entity["total"] == 1
         assert by_entity["items"][0]["segment_id"] == SEGMENTS[0]
 
-        # Un segment flaggué se signale dans le contexte d'utilisation.
+        # A flagged segment is reported in the usage context.
         await client.patch(
             f"/api/segments/{SEGMENTS[0]}", headers=headers, json={"status": "flagged"}
         )
@@ -761,23 +761,23 @@ async def test_expression_usages_context(harness: ReviewHarness) -> None:
         assert flagged["items"][0]["translation_status"] == "flagged"
         assert flagged["items"][0]["flagged"] is True
 
-        # Sans critère : refus explicite.
+        # Without criteria: explicit refusal.
         bad = await client.get("/api/works/w1/expression-usages")
         assert bad.status_code == 400
 
 
 async def test_manual_proposal_judged_before_acceptance(harness: ReviewHarness) -> None:
-    """Deux temps (W9) : la proposition manuelle est jugée avant toute acceptation.
+    """Two steps (W9): the manual proposal is judged before any acceptance.
 
-    `evaluate=true` crée un brouillon évalué (déterministe + juge, issues
-    consultables) sans toucher à la finale ; l'acceptation promeut ensuite le
-    brouillon (l'ancienne finale est remplacée — invariant 9).
+    `evaluate=true` creates an evaluated draft (deterministic + judge, issues
+    consultable) without touching the final; the acceptance then promotes the
+    draft (the former final is replaced - invariant 9).
     """
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
 
-        # 1. Proposition soumise au juge — la réponse n'attend pas les appels LLM.
+        # 1. Proposal submitted to the judge - the response does not wait for the LLM calls.
         proposed = await client.patch(
             f"/api/segments/{SEGMENTS[0]}",
             headers=headers,
@@ -789,19 +789,19 @@ async def test_manual_proposal_judged_before_acceptance(harness: ReviewHarness) 
         assert body["translation"]["model"] == "human"
         assert body["qa"] == []
 
-        # L'évaluation hors requête a tourné : les verdicts sont sur le brouillon.
+        # The out-of-request evaluation ran: the verdicts are on the draft.
         evaluated = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
         kinds = {q["kind"] for q in evaluated["qa"]}
         assert kinds == {"deterministic", "judge"}
         judge = next(q for q in evaluated["qa"] if q["kind"] == "judge")
-        assert judge["judge_model"]  # provenance du juge épinglée (invariant 9)
+        assert judge["judge_model"]  # judge provenance pinned (invariant 9)
         assert judge["score"] is not None
         assert isinstance(judge["checks"]["issues"], list)
         assert "confidence" in judge["checks"]
         det = next(q for q in evaluated["qa"] if q["kind"] == "deterministic")
         assert isinstance(det["checks"], list) and len(det["checks"]) > 0
 
-        # Rien n'est définitif : l'ancienne finale est conservée.
+        # Nothing is final: the former final is kept.
         async with harness.session_factory() as session:
             rows = (
                 (
@@ -819,7 +819,7 @@ async def test_manual_proposal_judged_before_acceptance(harness: ReviewHarness) 
             (2, "human", "draft"),
         ]
 
-        # 2. Acceptation définitive : promotion du brouillon.
+        # 2. Final acceptance: promotion of the draft.
         accepted = await client.patch(
             f"/api/segments/{SEGMENTS[0]}", headers=headers, json={"status": "accepted"}
         )
@@ -846,23 +846,23 @@ async def test_manual_proposal_judged_before_acceptance(harness: ReviewHarness) 
             (1, "m", "superseded"),
             (2, "human", "accepted"),
         ]
-        # L'évaluation a bien coûté des appels LLM, journalisés (rôle juge).
+        # The evaluation did cost LLM calls, logged (judge role).
         assert any(c.role == "judge" for c in calls)
 
 
 async def test_original_score_comparison_on_proposal(harness: ReviewHarness) -> None:
-    """Le score original est comparable à celui de la proposition (même protocole).
+    """The original score is comparable to that of the proposal (same protocol).
 
-    La ligne remplacée sans verdict reçoit la même évaluation (déterministe +
-    juge) que la proposition : `original_qa` expose la même grille de scores.
-    Une ligne déjà évaluée est réutilisée telle quelle — jamais ré-évaluée.
+    The replaced row without a verdict receives the same evaluation (deterministic +
+    judge) as the proposal: `original_qa` exposes the same score grid.
+    An already evaluated row is reused as is - never re-evaluated.
     """
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
 
-        # SEGMENTS[1] : la ligne remplacée n'a aucune QA → elle est évaluée
-        # (best effort) avant la proposition, pour rendre la comparaison juste.
+        # SEGMENTS[1]: the replaced row has no QA -> it is evaluated
+        # (best effort) before the proposal, to make the comparison fair.
         proposed = await client.patch(
             f"/api/segments/{SEGMENTS[1]}",
             headers=headers,
@@ -878,8 +878,8 @@ async def test_original_score_comparison_on_proposal(harness: ReviewHarness) -> 
         assert original["judge_model"]
         assert judge["score"] is not None
 
-        # SEGMENTS[0] : la ligne remplacée porte déjà un verdict épinglé (0.9),
-        # visible dès la réponse de la proposition et jamais ré-évalué.
+        # SEGMENTS[0]: the replaced row already carries a pinned verdict (0.9),
+        # visible from the proposal response and never re-evaluated.
         proposed0 = await client.patch(
             f"/api/segments/{SEGMENTS[0]}",
             headers=headers,
@@ -910,13 +910,13 @@ async def test_original_score_comparison_on_proposal(harness: ReviewHarness) -> 
 
 
 async def test_original_score_hidden_for_legacy_protocol(harness: ReviewHarness) -> None:
-    """Un score d'un autre protocole n'est jamais comparé (migration `0021`).
+    """A score from another protocol is never compared (migration `0021`).
 
-    La ligne remplacée porte un score historique (`score_version` NULL, échelle
-    confiance × gravité) : la comparaison le **masque** (`score=None`,
-    `score_version` exposé pour la provenance) — jamais de delta entre deux
-    grilles de notation. La proposition, elle, est notée avec le protocole
-    courant.
+    The replaced row carries a historical score (`score_version` NULL, confidence
+    x severity scale): the comparison **masks** it (`score=None`,
+    `score_version` exposed for provenance) - never a delta between two
+    scoring grids. The proposal, for its part, is scored with the current
+    protocol.
     """
     client = harness.client()
     async with client:
@@ -944,8 +944,8 @@ async def test_original_score_hidden_for_legacy_protocol(harness: ReviewHarness)
                 .scalars()
                 .one()
             )
-            judge_row.score = 0.42  # échelle historique
-            judge_row.score_version = None  # écrit avant la migration 0021
+            judge_row.score = 0.42  # historical scale
+            judge_row.score_version = None  # written before migration 0021
             await session.commit()
 
         proposed = await client.patch(
@@ -964,12 +964,12 @@ async def test_original_score_hidden_for_legacy_protocol(harness: ReviewHarness)
 
 
 async def test_proposal_lifecycle_guards(harness: ReviewHarness) -> None:
-    """Le cycle de la proposition est verrouillé (W9) : jamais de promotion à l'aveugle.
+    """The proposal lifecycle is locked (W9): never a blind promotion.
 
-    `evaluate` + `status` est refusé (la promotion est une requête séparée) ; une
-    proposition sans verdict du juge ne peut pas être promue ; `rejected`
-    l'écarte et laisse la finale précédente en place ; re-proposer supplante le
-    brouillon précédent (jamais deux propositions ouvertes).
+    `evaluate` + `status` is refused (promotion is a separate request); a
+    proposal without a judge verdict cannot be promoted; `rejected`
+    discards it and leaves the previous final in place; re-proposing supersedes the
+    previous draft (never two open proposals).
     """
     client = harness.client()
     async with client:
@@ -988,7 +988,7 @@ async def test_proposal_lifecycle_guards(harness: ReviewHarness) -> None:
         )
         assert also.status_code == 400
 
-        # Brouillon sans verdict (évaluation non terminée) : promotion impossible.
+        # Draft without a verdict (evaluation not finished): promotion impossible.
         async with harness.session_factory() as session:
             session.add(
                 Translation(
@@ -1008,7 +1008,7 @@ async def test_proposal_lifecycle_guards(harness: ReviewHarness) -> None:
         )
         assert blocked.status_code == 409
 
-        # Rejet explicite : la proposition est écartée, la finale reste courante.
+        # Explicit rejection: the proposal is discarded, the final stays current.
         rejected = await client.patch(
             f"/api/segments/{SEGMENTS[0]}", headers=headers, json={"status": "rejected"}
         )
@@ -1017,7 +1017,7 @@ async def test_proposal_lifecycle_guards(harness: ReviewHarness) -> None:
         assert body["translation"]["texte"] == "traduction 0"
         assert body["translation"]["status"] == "accepted"
 
-        # Re-proposer : le brouillon précédent est supplanté, jamais orphelin.
+        # Re-proposing: the previous draft is superseded, never orphaned.
         for texte in ("proposition 1", "proposition 2"):
             proposed = await client.patch(
                 f"/api/segments/{SEGMENTS[0]}",
@@ -1047,11 +1047,11 @@ async def test_proposal_lifecycle_guards(harness: ReviewHarness) -> None:
 
 
 async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:
-    """Re-traduction ciblée : nouvelle tentative **avec** QA et routage (BF-04).
+    """Targeted re-translation: new attempt **with** QA and routing (BF-04).
 
-    La publication machine traverse les contrôles déterministes et le juge de la
-    passe normale — jamais un `accepted` automatique. La QA de la fenêtre est
-    rattachée à la ligne publiée (BF-10) et visible en relecture.
+    The machine publication goes through the deterministic checks and the judge of the
+    normal pass - never an automatic `accepted`. The window QA is
+    attached to the published row (BF-10) and visible in review.
     """
     client = harness.client()
     async with client:
@@ -1065,7 +1065,7 @@ async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:
         assert body["translation"]["model"] != "human"
         assert body["translation"]["texte"] == "Lin Daiyu s'éveilla."
         assert len(body["history"]) == 2
-        # QA publiée sur la ligne re-traduite : déterministe + verdict du juge.
+        # QA published on the re-translated row: deterministic + judge verdict.
         assert {q["kind"] for q in body["qa"]} == {"deterministic", "judge"}
         assert {q["verdict"] for q in body["qa"]} == {"accepted"}
 
@@ -1081,27 +1081,27 @@ async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:
             )
             calls = (await session.execute(select(LlmCall))).scalars().all()
         assert {r.status for r in rows} == {"superseded", "accepted"}
-        # 1 analyse de scène (F-5 : le cadre de la tentative la porte — rejouée
-        # du cache quand la fenêtre l'a déjà produite) + 1 traduction + les
-        # passes du juge (`judge_passes`) + l'étape « métadonnées » (E-4) — la
-        # QA n'est pas contournée : les appels du juge sont journalisés.
+        # 1 scene analysis (F-5: the attempt frame carries it - replayed
+        # from cache when the window already produced it) + 1 translation + the
+        # judge passes (`judge_passes`) + the "metadata" stage (E-4) - the
+        # QA is not bypassed: the judge calls are logged.
         assert len(calls) == 6
         assert [c.role for c in calls].count("translator") == 2
         assert [c.role for c in calls].count("judge") == 3
         assert [c.role for c in calls].count("analyst") == 1
-        # Provenance : la ligne produite par le prompt de réparation porte son
-        # empreinte (plan §2.3).
+        # Provenance: the row produced by the repair prompt carries its
+        # fingerprint (plan §2.3).
         assert next(r for r in rows if r.status == "accepted").prompt_fingerprint
 
 
 async def test_retranslate_partial_repair_carries_previous_fingerprint(
     partial_repair_harness: ReviewHarness,
 ) -> None:
-    """Sortie de réparation partielle : repli sur le texte courant, provenance reportée.
+    """Partial repair output: fallback to the current text, provenance reported.
 
-    Le texte non produit par le prompt de réparation ne porte **pas** son
-    empreinte — sinon l'indicateur « produit par une version antérieure du
-    prompt » ne peut plus signaler la ligne (invariant 9, plan §2.3).
+    The text not produced by the repair prompt does **not** carry its
+    fingerprint - otherwise the "produced by an earlier version of the
+    prompt" indicator can no longer flag the row (invariant 9, plan §2.3).
     """
     client = partial_repair_harness.client()
     async with client:
@@ -1129,7 +1129,7 @@ async def test_retranslate_partial_repair_carries_previous_fingerprint(
 
 
 async def test_retranslate_with_judge_issue_is_flagged(flag_harness: ReviewHarness) -> None:
-    """Un problème majeur du juge → publication `flagged`, jamais `accepted` (BF-04)."""
+    """A major judge issue -> publication `flagged`, never `accepted` (BF-04)."""
     client = flag_harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -1157,11 +1157,11 @@ async def test_retranslate_with_judge_issue_is_flagged(flag_harness: ReviewHarne
         assert {r.status for r in rows} == {"superseded", "flagged"}
 
 
-# ------------------------------------------------------ BF-06 : gardes d'exécution
+# ------------------------------------------------------ BF-06: execution guards
 
 
 async def test_retranslate_refused_while_a_job_is_active(harness: ReviewHarness) -> None:
-    """La relecture n'écrit pas pendant qu'un job écrit : mêmes verrous que `start()` (BF-06)."""
+    """The review does not write while a job writes: same locks as `start()` (BF-06)."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -1194,7 +1194,7 @@ async def test_retranslate_refused_while_a_job_is_active(harness: ReviewHarness)
 
 
 async def test_retranslate_refused_on_archived_work(harness: ReviewHarness) -> None:
-    """Aucune mutation LLM sur une œuvre archivée (BF-06)."""
+    """No LLM mutation on an archived work (BF-06)."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -1223,7 +1223,7 @@ async def test_retranslate_refused_on_archived_work(harness: ReviewHarness) -> N
 
 
 async def test_retranslate_refused_while_budget_paused(harness: ReviewHarness) -> None:
-    """Pause budgétaire : aucune re-traduction, aucun appel LLM (BF-06)."""
+    """Budget pause: no re-translation, no LLM call (BF-06)."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -1244,10 +1244,10 @@ async def test_retranslate_refused_while_budget_paused(harness: ReviewHarness) -
 
 
 async def test_retranslate_holds_job_lock_until_completion(harness: ReviewHarness, monkeypatch) -> None:
-    """BF-06 : aucun autre job ne démarre pendant la re-traduction directe.
+    """BF-06: no other job starts during the direct re-translation.
 
-    Le premier appel LLM est bloqué : la requête de relecture a déjà créé son
-    propre job `translate`, dont le verrou doit rester actif jusqu'à sa fin.
+    The first LLM call is blocked: the review request has already created its
+    own `translate` job, whose lock must stay active until its end.
     """
     original_factory = harness.manager._gateway_factory
     assert original_factory is not None
@@ -1291,11 +1291,11 @@ async def test_retranslate_holds_job_lock_until_completion(harness: ReviewHarnes
         assert completed.status_code == 200
 
 
-# ------------------------------------------------------- BF-10 : QA partagée fenêtre
+# ------------------------------------------------------- BF-10: shared window QA
 
 async def _seed_two_segment_chapter(session_factory: Any) -> tuple[str, str]:
-    """Chapitre 3 : deux segments publiés dans la **même** fenêtre (même `context_hash`),
-    QA ancrée sur la première ligne — la convention de `_persist_qa`."""
+    """Chapter 3: two segments published in the **same** window (same `context_hash`),
+    QA anchored on the first row - the convention of `_persist_qa`."""
     ids = ("w1.c0003.p00001", "w1.c0003.p00002")
     async with session_factory() as session:
         session.add(
@@ -1362,10 +1362,10 @@ async def _seed_two_segment_chapter(session_factory: Any) -> tuple[str, str]:
 
 
 async def test_window_qa_shared_with_every_segment(harness: ReviewHarness) -> None:
-    """La QA de la fenêtre est visible sur **tous** ses segments (BF-10).
+    """The window QA is visible on **all** its segments (BF-10).
 
-    Rattachée à la ligne d'ancrage à la publication, elle est résolue par hash de
-    contexte pour les segments frères — plus aucun segment sans contrôle ni verdict.
+    Attached to the anchor row on publication, it is resolved by context hash
+    for the sibling segments - no more segment without a check or verdict.
     """
     ids = await _seed_two_segment_chapter(harness.session_factory)
     client = harness.client()
@@ -1379,11 +1379,11 @@ async def test_window_qa_shared_with_every_segment(harness: ReviewHarness) -> No
 
 
 async def test_segment_flag_reasons_are_localized_per_segment(harness: ReviewHarness) -> None:
-    """Deux segments partageant un controle deterministe exposent leurs propres preuves.
+    """Two segments sharing a deterministic check expose their own evidence.
 
-    La QA de fenetre est partagee, mais chaque ligne ne montre que l'evidence
-    localisee sur son segment (plus de raison generique quand la preuve existe) ;
-    la citation du juge et la forme attendue sont presentes dans le JSON.
+    The window QA is shared, but each row shows only the evidence
+    localized on its segment (no more generic reason when the evidence exists);
+    the judge quote and the expected form are present in the JSON.
     """
     ids = await _seed_two_segment_chapter(harness.session_factory)
     async with harness.session_factory() as session:
@@ -1506,11 +1506,11 @@ async def test_segment_flag_reasons_are_localized_per_segment(harness: ReviewHar
 async def test_targeted_retranslation_replaces_window_qa_for_every_segment(
     harness: ReviewHarness,
 ) -> None:
-    """BF-10 : une nouvelle tentative ciblée remplace la QA de toute la fenêtre.
+    """BF-10: a new targeted attempt replaces the QA of the whole window.
 
-    L'ancienne ancre reste ouverte sur le premier segment ; la seconde ligne
-    reçoit une tentative et une QA plus récentes, avec le même `context_hash`.
-    Tous les segments doivent alors exposer cette dernière publication.
+    The former anchor stays open on the first segment; the second row
+    receives a more recent attempt and QA, with the same `context_hash`.
+    All the segments must then expose this latest publication.
     """
     ids = await _seed_two_segment_chapter(harness.session_factory)
     async with harness.session_factory() as session:
@@ -1561,8 +1561,8 @@ async def test_targeted_retranslation_replaces_window_qa_for_every_segment(
             assert judge["score"] == 0.1
             assert judge["judge_model"] == "new-judge"
 
-        # Une proposition humaine promue garde sa QA propre mais ne devient
-        # jamais l'ancre machine de ses frères, même avec une tentative supérieure.
+        # A promoted human proposal keeps its own QA but never becomes
+        # the machine anchor of its siblings, even with a higher attempt.
         async with harness.session_factory() as session:
             old_anchor = (
                 await session.execute(select(Translation).where(Translation.segment_id == ids[0]))
@@ -1597,10 +1597,10 @@ async def test_targeted_retranslation_replaces_window_qa_for_every_segment(
 
 
 async def test_proposal_on_sibling_reuses_window_qa(harness: ReviewHarness) -> None:
-    """Une proposition sur un segment frère réutilise la QA de référence (BF-10).
+    """A proposal on a sibling segment reuses the reference QA (BF-10).
 
-    La ligne remplacée partage la QA de la fenêtre : elle n'est **pas** ré-évaluée
-    — un seul appel de jugement (celui de la proposition), jamais deux.
+    The replaced row shares the window QA: it is **not** re-evaluated
+    - a single judgment call (that of the proposal), never two.
     """
     ids = await _seed_two_segment_chapter(harness.session_factory)
     client = harness.client()
@@ -1621,17 +1621,17 @@ async def test_proposal_on_sibling_reuses_window_qa(harness: ReviewHarness) -> N
         assert proposed.status_code == 200
         async with harness.session_factory() as session:
             calls = (await session.execute(select(LlmCall))).scalars().all()
-        # `evaluate_candidate` = une seule évaluation (3 passes du juge) : la QA
-        # de référence partagée de la fenêtre n'est **pas** ré-évaluée (BF-10).
+        # `evaluate_candidate` = a single evaluation (3 judge passes): the shared
+        # reference QA of the window is **not** re-evaluated (BF-10).
         assert len(calls) == 3, "la QA de référence partagée n'est pas ré-évaluée"
         assert {c.role for c in calls} == {"judge"}
 
 
-# ---------------------------------------------- BF-12 : verrou optimiste d'édition
+# ---------------------------------------------- BF-12: optimistic edit lock
 
 
 async def test_edit_with_stale_expected_translation_conflicts(harness: ReviewHarness) -> None:
-    """Un identifiant de traduction périmé est refusé **sans supersession** (BF-12)."""
+    """A stale translation identifier is refused **without supersession** (BF-12)."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -1681,7 +1681,7 @@ async def test_edit_with_stale_expected_translation_conflicts(harness: ReviewHar
 
 
 async def test_concurrent_edits_with_same_expected_id_only_one_wins(harness: ReviewHarness) -> None:
-    """BF-12 : deux éditions concurrentes ne peuvent pas toutes deux passer."""
+    """BF-12: two concurrent edits cannot both pass."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -1758,7 +1758,7 @@ async def test_audit_findings_and_invalidate(harness: ReviewHarness) -> None:
 async def test_invalidate_scans_before_taking_the_write_lock(
     harness: ReviewHarness, monkeypatch
 ) -> None:
-    """Le replay lecture seule precede le verrou d'ecriture court (finding 5)."""
+    """The read-only replay precedes the short write lock (finding 5)."""
     order: list[str] = []
     original_find = invalidation.find_stale_chapters
     original_lock = review_router._lock_review_write
@@ -1785,7 +1785,7 @@ async def test_invalidate_scans_before_taking_the_write_lock(
 async def test_audit_findings_expose_severity_and_persisted_rounds(
     harness: ReviewHarness,
 ) -> None:
-    """G-1/G-4 : l'API expose la gravité et les rondes persistées (append-only)."""
+    """G-1/G-4: the API exposes the severity and the persisted rounds (append-only)."""
     async with harness.session_factory() as session:
         session.add_all(
             [
@@ -1870,9 +1870,9 @@ async def test_export_job_and_artifact_download(harness: ReviewHarness) -> None:
         artifact_id = encode_artifact_id(epub_path, harness.manager.settings.artifacts_dir)
         download = await client.get(f"/api/artifacts/{artifact_id}")
         assert download.status_code == 200
-        assert download.content[:2] == b"PK"  # conteneur EPUB (zip)
+        assert download.content[:2] == b"PK"  # EPUB container (zip)
 
-        # Identifiant hors dépôt d'artefacts → refusé (pas de lecture arbitraire).
+        # Identifier outside the artifact store -> refused (no arbitrary read).
         import base64
 
         evil = base64.urlsafe_b64encode(b"../secret.txt").decode()
@@ -1889,19 +1889,19 @@ async def test_llm_costs_endpoint(harness: ReviewHarness) -> None:
         body = response.json()
         assert (
             body["total_calls"] == 6
-        )  # 1 analyse de scène (F-5) + 1 traduction + passes du juge + métadonnées (E-4)
+        )  # 1 scene analysis (F-5) + 1 translation + judge passes + metadata (E-4)
         roles = {entry["role"] for entry in body["by_role"]}
         assert {"translator", "judge"} <= roles
         assert body["total_cost_usd"] >= 0
         direct_cost = float(body["total_cost_usd"])
         assert direct_cost == 6.0
 
-        # BF-15 : les cinq familles de production entrent une seule fois dans le
-        # coût de l'œuvre ; bench et les autres œuvres restent hors périmètre.
+        # BF-15: the five production families enter the work cost only once;
+        # bench and the other works stay out of scope.
         extra_costs = {
             "prepass-w1": 0.5,
             "seam-w1": 0.25,
-            "retranslate-w1": 0.75,  # anciens runs directs, toujours comptés
+            "retranslate-w1": 0.75,  # former direct runs, still counted
             "review-w1": 1.5,
         }
         async with harness.session_factory() as session:
@@ -2037,10 +2037,10 @@ async def test_review_rights(harness: ReviewHarness) -> None:
 
 
 async def test_author_notes_display_edit_delete(harness: ReviewHarness) -> None:
-    """E-5 : notes d'auteur listées, éditées et supprimées depuis la relecture.
+    """E-5: author notes listed, edited and deleted from the review.
 
-    La cause (`rule` / `repeated-header`) est immuable : l'édition ne porte que
-    sur le texte ; la suppression est une décision humaine tracée (audit).
+    The cause (`rule` / `repeated-header`) is immutable: the edit applies only
+    to the text; the deletion is a traced human decision (audit).
     """
     from factory.db.orm import ChapterAuthorNote
 
@@ -2095,7 +2095,7 @@ async def _active_model(
     active: bool = True,
     reasoning_options: dict[str, Any] | None = None,
 ) -> int:
-    """Ajoute un modele a l'instance de test et retourne son `llm_models.id`."""
+    """Adds a model to the test instance and returns its `llm_models.id`."""
     async with harness.session_factory() as session:
         backend = (await session.execute(select(LlmBackend))).scalars().first()
         assert backend is not None
@@ -2113,7 +2113,7 @@ async def _active_model(
 
 
 async def test_ai_proposal_returns_text_without_persisting(harness: ReviewHarness) -> None:
-    """La proposition IA remplit l'editeur mais n'ecrit aucune traduction ni QA."""
+    """The AI proposal fills the editor but writes no translation or QA."""
     model_id = await _active_model(harness)
     client = harness.client()
     async with client:
@@ -2145,7 +2145,7 @@ async def test_ai_proposal_returns_text_without_persisting(harness: ReviewHarnes
         assert body["latency_ms"] >= 0
         assert body["cost_usd"] == 1.0
         assert body["cached"] is False
-        # Aucun secret ni prompt brut dans la reponse.
+        # No secret or raw prompt in the response.
         assert "messages" not in body and "prompt" not in body and "api_key" not in body
 
         async with harness.session_factory() as session:
@@ -2173,7 +2173,7 @@ async def test_ai_proposal_returns_text_without_persisting(harness: ReviewHarnes
 
 
 async def test_ai_proposal_is_cached_on_repeat(harness: ReviewHarness) -> None:
-    """Une demande identique repart du cache : aucune nouvelle requete LLM."""
+    """An identical request is served from cache: no new LLM request."""
     model_id = await _active_model(harness)
     client = harness.client()
     async with client:
@@ -2262,7 +2262,7 @@ async def test_ai_proposal_requires_editor_and_csrf(harness: ReviewHarness) -> N
 async def test_ai_proposal_reuses_production_context_and_prompt(
     harness: ReviewHarness, monkeypatch
 ) -> None:
-    """Le contexte (bible, continuite, scene) et le prompt de traduction sont ceux de la production."""
+    """The context (bible, continuity, scene) and the translation prompt are those of production."""
     from factory.llm.roles import RoleConfig
     from factory.translation import translator as translator_mod
 
@@ -2309,7 +2309,7 @@ async def test_ai_proposal_reuses_production_context_and_prompt(
     raw_prompt = load_translate_prompt(
         harness.manager.settings.prompts_dir, captured["prompt_version"]
     )
-    # Meme transformation que la production (langues substituees, jamais le brut).
+    # Same transformation as production (languages substituted, never the raw text).
     source = _make_work()
     expected = translation_pipeline._format_prompt_text(
         raw_prompt, source.source_language, source.target_language
@@ -2318,7 +2318,7 @@ async def test_ai_proposal_reuses_production_context_and_prompt(
 
 
 def test_proposal_reasoning_never_sends_incompatible_lever() -> None:
-    """Un levier configure hors profil publie retombe sur « sans raisonnement »."""
+    """A lever configured outside the published profile falls back to "no reasoning"."""
     from factory.llm.roles import RoleConfig
     from factory.web.routers.review import _proposal_reasoning
 
@@ -2334,12 +2334,12 @@ def test_proposal_reasoning_never_sends_incompatible_lever() -> None:
     )
     assert (thinking, effort, budget, fallback, allow) == (None, "high", None, False, True)
 
-    # Profil absent : un levier configure ne peut pas etre declare compatible.
+    # Missing profile: a configured lever cannot be declared compatible.
     thinking, effort, budget, fallback, note, allow = _proposal_reasoning(None, base)
     assert (thinking, effort, budget) == (False, None, None)
     assert fallback is True and note and allow is False
 
-    # Sans levier configure, l'absence de profil ne declenche aucun fallback.
+    # Without a configured lever, the absence of a profile triggers no fallback.
     plain = RoleConfig(model="m/x", thinking=None, reasoning_effort=None, reasoning_budget=None)
     thinking, effort, budget, fallback, note, allow = _proposal_reasoning(None, plain)
     assert (thinking, effort, budget, fallback, note) == (False, None, None, False, None)

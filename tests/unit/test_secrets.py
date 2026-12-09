@@ -1,4 +1,4 @@
-"""`llm/secrets.py` — chiffrement des clés API (D-M3, plan §4)."""
+"""`llm/secrets.py` - API key encryption (D-M3, plan §4)."""
 
 from __future__ import annotations
 
@@ -54,14 +54,14 @@ def test_hint_never_reveals_short_secrets() -> None:
     assert sec.hint("ab") == "…"
     assert sec.hint("") == "…"
     assert "ab" not in sec.hint("ab")
-    # Une valeur de 4 caractères rendue par `…xxxx` serait la valeur entière :
-    # l'indice ne se déclenche qu'au-delà de la longueur de la queue (D-M11).
+    # A 4-character value rendered by `...xxxx` would be the whole value:
+    # the hint only triggers beyond the tail length (D-M11).
     assert sec.hint("abcd") == "…"
     assert sec.hint("abcde") == "…bcde"
 
 
 def test_master_key_derivation_is_stretched() -> None:
-    """CWE-916 : la dérivation n'est pas un simple hachage (itérations PBKDF2)."""
+    """CWE-916: the derivation is not a simple hash (PBKDF2 iterations)."""
     assert sec._KDF_ITERATIONS >= 600_000
     assert sec._master_bytes(MASTER) != hashlib.sha256(MASTER.encode("utf-8")).digest()
 
@@ -102,7 +102,7 @@ def test_short_master_key_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_master_key_state_distinguishes_invalid_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Un état précis par cas : l'UI doit pouvoir prévenir sans dire « absente » à tort."""
+    """A precise state per case: the UI must be able to warn without wrongly saying "missing"."""
     monkeypatch.setattr(sec, "_from_env", lambda: "")
     assert sec.master_key_state() == sec.MASTER_KEY_MISSING
     monkeypatch.setattr(sec, "_from_env", lambda: "changeme-generate-a-long-random-secret")
@@ -111,13 +111,13 @@ def test_master_key_state_distinguishes_invalid_keys(monkeypatch: pytest.MonkeyP
     assert sec.master_key_state() == sec.MASTER_KEY_TOO_SHORT
     monkeypatch.setattr(sec, "_from_env", lambda: MASTER)
     assert sec.master_key_state() == sec.MASTER_KEY_OK
-    # Une clé de 9 caractères (cas réel) est « trop courte », jamais « absente ».
+    # A 9-character key (real case) is "too short", never "missing".
     monkeypatch.setattr(sec, "_from_env", lambda: "9charkey!")
     assert sec.master_key_state() == sec.MASTER_KEY_TOO_SHORT
 
 
 def test_master_key_problem_names_the_fix() -> None:
-    """Chaque message d'échec dit quoi corriger — pas seulement « absente »."""
+    """Each failure message says what to fix - not only "missing"."""
     assert "absente" in sec.master_key_problem(sec.MASTER_KEY_MISSING)
     assert "exemple" in sec.master_key_problem(sec.MASTER_KEY_PLACEHOLDER)
     short = sec.master_key_problem(sec.MASTER_KEY_TOO_SHORT)
@@ -144,7 +144,7 @@ def test_headers_hints_never_expose_values(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_headers_legacy_plaintext_still_readable() -> None:
     assert sec.open_headers({"X-Org": "abc"}) == {"X-Org": "abc"}
-    # Une valeur plus courte que l'indice n'est jamais révélée (D-M11).
+    # A value shorter than the hint is never revealed (D-M11).
     assert sec.header_hints({"X-Org": "abc"}) == {"X-Org": "…"}
 
 

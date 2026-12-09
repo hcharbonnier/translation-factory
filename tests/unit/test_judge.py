@@ -1,4 +1,4 @@
-"""Tests du juge multi-pass (C2.1) : amorces, clés par passe, agrégation."""
+"""Multi-pass judge tests (C2.1): seeds, per-pass keys, aggregation."""
 
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def _issue_payload(description: str) -> dict:
 
 
 def test_judge_messages_carry_distinct_seeds() -> None:
-    """C2.1 : chaque passe reçoit une amorce distincte (angle tournant)."""
+    """C2.1: each pass receives a distinct seed (rotating angle)."""
     ctx = _context()
     contents = [
         judge_mod.build_judge_messages(ctx, {"s": "x"}, "PROMPT", pass_index=i, passes=3)[1][
@@ -84,18 +84,18 @@ def test_judge_messages_carry_distinct_seeds() -> None:
         for i in range(3)
     ]
     assert len(set(contents)) == 3, "amorces distinctes par passe"
-    assert "(passe 1/3)" in contents[0] and "(passe 3/3)" in contents[2]
+    assert "(pass 1/3)" in contents[0] and "(pass 3/3)" in contents[2]
 
 
 def test_judge_messages_include_measurement_conventions() -> None:
-    """Une conversion exigee par la politique n'est pas une erreur d'exactitude."""
+    """A conversion required by the policy is not an accuracy error."""
     ctx = _context({"measurements": {"distance": "metric"}})
     user = judge_mod.build_judge_messages(ctx, {"s": "x"}, "PROMPT")[1]["content"]
-    assert "CONVENTIONS D'UNITES" in user
-    assert "systeme metrique" in user
+    assert "UNIT CONVENTIONS" in user
+    assert "metric system" in user
 
     default_user = judge_mod.build_judge_messages(_context(), {"s": "x"}, "PROMPT")[1]["content"]
-    assert "CONVENTIONS D'UNITES" not in default_user
+    assert "UNIT CONVENTIONS" not in default_user
 
 
 def test_confirmation_messages_include_measurement_conventions() -> None:
@@ -104,12 +104,12 @@ def test_confirmation_messages_include_measurement_conventions() -> None:
         ctx, {"w1.c0002.p00001": "x"}, _mk_issue("unite"), "CONFIRM"
     )
     assert messages is not None
-    assert "CONVENTIONS D'UNITES" in messages[1]["content"]
-    assert "systeme metrique" in messages[1]["content"]
+    assert "UNIT CONVENTIONS" in messages[1]["content"]
+    assert "metric system" in messages[1]["content"]
 
 
 def test_judge_key_per_pass_and_model() -> None:
-    """C2.1 : clé d'idempotence par passe ; le spec du juge entre dedans (invariant 6)."""
+    """C2.1: idempotence key per pass; the judge spec enters it (invariant 6)."""
     ctx = _context()
     translations = {"w1.c0002.p00001": "trad"}
     k0 = judge_mod.judge_key(ctx, translations, "m/judge", 0, judge_prompt="PROMPT")
@@ -124,11 +124,11 @@ def test_judge_key_per_pass_and_model() -> None:
 
 
 def test_judge_key_tracks_prompt_content() -> None:
-    """Éditer `judge.md` en place re-juge : l'empreinte de contenu entre dans la clé.
+    """Editing `judge.md` in place re-judges: the content fingerprint enters the key.
 
-    §6.1 du plan qualité (arbitrage du 27/10) : la clé ne porte pas seulement le
-    **nom** de version (`v5`), sinon une édition silencieuse servirait les
-    anciens verdicts depuis le cache (invariant 6).
+    Section 6.1 of the quality plan (arbitration of 27/10): the key does not
+    carry only the version **name** (`v5`), otherwise a silent edit would serve
+    the old verdicts from the cache (invariant 6).
     """
     ctx = _context()
     translations = {"w1.c0002.p00001": "trad"}
@@ -141,10 +141,10 @@ def test_judge_key_tracks_prompt_content() -> None:
 
 
 def test_judge_result_coerces_stringified_issues() -> None:
-    """D-J15 : `qwen3.8-omni-flash` renvoie parfois `issues` sérialisé en
-    chaîne (`list_type`, pensée on comme off) — le schéma re-parse la liste,
-    contenu inchangé (coercition de structure, invariant 4) ; une chaîne non
-    JSON reste refusée (jamais de verdict creux, le juge est retenté)."""
+    """D-J15: `qwen3.8-omni-flash` sometimes returns `issues` serialized as a
+    string (`list_type`, thinking on or off) - the schema re-parses the list,
+    content unchanged (structure coercion, invariant 4); a non-JSON string is
+    still refused (never an empty verdict, the judge is retried)."""
     result = JudgeResult.model_validate(
         {"issues": json.dumps([_issue_payload("omission de X")]), "confidence": 0.7}
     )
@@ -156,20 +156,20 @@ def test_judge_result_coerces_stringified_issues() -> None:
 
 
 def test_judge_result_rejects_deep_nesting_as_validation_error() -> None:
-    """Une chaîne `issues` pathologique (bombe d'imbrication) déclenche
-    `RecursionError` dans `json.loads` — hors contrat `ValueError` de pydantic.
-    Le validateur la ramène en `ValidationError` (→ `LlmSchemaError` → retry /
-    division du lot), jamais en erreur d'infrastructure (`LlmError`)."""
+    """A pathological `issues` string (nesting bomb) triggers
+    `RecursionError` in `json.loads` - outside pydantic's `ValueError` contract.
+    The validator turns it back into a `ValidationError` (-> `LlmSchemaError` ->
+    retry / batch split), never into an infrastructure error (`LlmError`)."""
     with pytest.raises(ValidationError):
         JudgeResult.model_validate({"issues": "[" * 5000 + "]" * 5000, "confidence": 0.1})
 
 
 def test_judge_result_drops_explicit_non_defects() -> None:
-    """Hygiène structurelle : `is_defect=false` est retiré, jamais par phrase.
+    """Structural hygiene: `is_defect=false` is removed, never by sentence.
 
-    Compatibilité : une charge antérieure sans le champ reste un défaut
-    (`True` par défaut) ; un `true` explicite est conservé ; un mélange ne garde
-    que les vrais défauts — quelle que soit la langue de la description.
+    Compatibility: an earlier payload without the field stays a defect
+    (`True` by default); an explicit `true` is kept; a mix keeps only the real
+    defects - whatever the language of the description.
     """
     legacy = JudgeResult.model_validate(
         {"issues": [_issue_payload("legacy omission")], "confidence": 0.7}
@@ -195,12 +195,12 @@ def test_judge_result_drops_explicit_non_defects() -> None:
 
 
 def test_judge_strict_schema_exposes_is_defect_with_default() -> None:
-    """Le schéma strict du juge porte `is_defect` avec défaut `True`.
+    """The judge strict schema carries `is_defect` with a `True` default.
 
-    Les schémas de ce dépôt forcent toutes les propriétés en `required` (contrat
-    des décodeurs guidés) : une passe v5 émet donc toujours le champ. La
-    compatibilité des **charges historiques** qui l'omet est assurée au parsing
-    par le défaut (`missing -> True`, testé ci-dessus), pas par le schéma.
+    The schemas of this repository force all properties to `required` (guided
+    decoder contract): a v5 pass therefore always emits the field. Compatibility
+    of **historical payloads** that omit it is ensured at parsing by the default
+    (`missing -> True`, tested above), not by the schema.
     """
     issue_schema = strict_json_schema(JudgeResult)["properties"]["issues"]["items"]
     assert issue_schema["properties"]["is_defect"]["default"] is True
@@ -210,16 +210,16 @@ def test_judge_strict_schema_exposes_is_defect_with_default() -> None:
 async def test_judge_window_empty_pass_is_unavailable_not_clean(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une passe confiance 0.0 sans issue ne vote pas et ne tire pas la confiance.
+    """A pass with confidence 0.0 and no issue does not vote and does not pull confidence.
 
-    Elle est marquée `unavailable="empty"` dans la provenance ; l'agrégation ne
-    retient que les passes exploitables (médiane sur celles-ci).
+    It is marked `unavailable="empty"` in the provenance; the aggregation keeps
+    only usable passes (median over those).
     """
 
     def handler(model: str, body: dict) -> str:
         del model
         user = body["messages"][1]["content"]
-        if "(passe 2/3)" in user:
+        if "(pass 2/3)" in user:
             return json.dumps({"issues": [], "confidence": 0.0, "notes": "vide"})
         return json.dumps(
             {"issues": [_issue_payload("omission de X")], "confidence": 0.8, "notes": "ok"}
@@ -245,7 +245,7 @@ async def test_judge_window_empty_pass_is_unavailable_not_clean(
 async def test_judge_window_all_empty_passes_is_unavailable(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Toutes les passes vides : indisponible borné, jamais un « zéro défaut »."""
+    """All passes empty: bounded unavailable, never a "zero defect"."""
     gateway = build_stub_gateway(
         session,
         make_transport(lambda m, b: json.dumps({"issues": [], "confidence": 0.0})),
@@ -267,7 +267,7 @@ async def test_judge_window_all_empty_passes_is_unavailable(
 
 
 def test_aggregate_majority_and_median() -> None:
-    """Majorité stricte des issues, description de la première passe, médiane."""
+    """Strict majority of issues, description of the first pass, median."""
     results = [
         JudgeResult(issues=[_mk_issue("omission de X")], confidence=0.9, notes="passe A"),
         JudgeResult(issues=[_mk_issue("X absent")], confidence=0.8, notes="passe B"),
@@ -280,9 +280,9 @@ def test_aggregate_majority_and_median() -> None:
         ),
     ]
     agg = judge_mod.aggregate_judge_results(results)
-    # Même (segment, category, severity) = même issue pour le vote : 2 passes sur 3
-    # la signalent (descriptions différentes), la troisième passe signale une autre
-    # issue à elle seule → elle tombe.
+    # Same (segment, category, severity) = same issue for the vote: 2 passes out of 3
+    # flag it (different descriptions), the third pass flags another issue on its
+    # own -> it falls.
     assert len(agg.issues) == 1
     assert agg.issues[0].description == "omission de X", "description de la 1re passe signante"
     assert agg.confidence == pytest.approx(0.8), "médiane des confiances"
@@ -296,7 +296,7 @@ def test_aggregate_single_pass_passthrough() -> None:
 
 
 async def test_judge_window_multipass(session: AsyncSession, tmp_path: Path) -> None:
-    """N passes réelles : votes majoritaires, provenance par passe, clés distinctes."""
+    """N real passes: majority votes, per-pass provenance, distinct keys."""
     responses = [
         json.dumps({"issues": [_issue_payload("omission de X")], "confidence": 0.9, "notes": "A"}),
         json.dumps({"issues": [_issue_payload("X absent")], "confidence": 0.8, "notes": "B"}),
@@ -347,11 +347,11 @@ async def test_judge_window_multipass(session: AsyncSession, tmp_path: Path) -> 
 async def test_judge_window_journals_pass_provenance(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Chaque passe de juge journalise index de passe, total de passes et lot.
+    """Each judge pass journals the pass index, the pass total and the batch.
 
-    La provenance d'unite de travail (job, chapitre, fenetre) et la raison de
-    fenetre difficile viennent du contexte recu ; le juge n'ajoute que les
-    champs de passe, sans muter le contexte partage.
+    The work-unit provenance (job, chapter, window) and the hard-window reason
+    come from the received context; the judge only adds the pass fields,
+    without mutating the shared context.
     """
     gateway = build_stub_gateway(
         session,
@@ -397,7 +397,7 @@ async def test_judge_window_journals_pass_provenance(
 async def test_judge_window_default_passes_have_no_hard_reason(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Mode par defaut : passes et lots renseignes, aucune raison de renfort."""
+    """Default mode: passes and batches filled, no reinforcement reason."""
     gateway = build_stub_gateway(
         session,
         make_transport(
@@ -467,10 +467,10 @@ async def test_judge_window_rejects_zero_passes(session: AsyncSession, tmp_path:
 
 
 def test_aggregate_one_vote_per_key_per_pass() -> None:
-    """Une passe = un vote par clé : les doublons d'une même passe ne pèsent rien.
+    """One pass = one vote per key: duplicates of the same pass carry no weight.
 
-    3 passes, une seule signe (la même issue en double) → 1 vote < majorité
-    stricte (1.5) → l'issue tombe. Deux passes distinctes signent → conservée.
+    3 passes, only one flags (the same issue twice) -> 1 vote < strict majority
+    (1.5) -> the issue falls. Two distinct passes flag -> kept.
     """
     dup = _mk_issue("X manquant")
     agg = judge_mod.aggregate_judge_results(
@@ -494,14 +494,14 @@ def test_aggregate_one_vote_per_key_per_pass() -> None:
 
 
 def test_aggregate_vote_key_without_severity_takes_max() -> None:
-    """B-4 : clé de vote `(segment_id, category)`, sévérité retenue = max des passes.
+    """B-4: vote key `(segment_id, category)`, retained severity = max of the passes.
 
-    Deux passes qui notent le même défaut différemment (`major`, `critical`)
-    votaient sous deux clés distinctes et tombaient chacune sous la majorité —
-    « agrégation sans perte » (D-Q3) : une seule clé, le niveau le plus grave
-    l'emporte. Ici le `critical` ne vient que d'une passe : la sévérité max est
-    conservée mais **arbitrée** (revue locale : une escalade de niveau portée
-    par une minorité ne fait jamais réécrire sans confirmation).
+    Two passes that rate the same defect differently (`major`, `critical`)
+    voted under two distinct keys and each fell below the majority -
+    "lossless aggregation" (D-Q3): a single key, the most severe level wins.
+    Here the `critical` comes from only one pass: the max severity is kept but
+    **arbitrated** (local review: a level escalation carried by a minority never
+    rewrites without confirmation).
     """
     agg = judge_mod.aggregate_judge_results(
         [
@@ -533,11 +533,11 @@ def test_aggregate_vote_key_without_severity_takes_max() -> None:
 
 
 def test_aggregate_minority_severity_escalation_is_confirmed() -> None:
-    """Revue locale (judge.py) : la clé survit à la majorité, mais l'escalade
-    `critical`/`major` est portée par une minorité → `needs_confirmation` avant
-    réparation (§9 : « confirmation limitée aux critical/major à minorité de
-    passes »). Deux `minor` et un `critical` ne pouvaient plus faire réécrire
-    du texte correct de leur seul avis."""
+    """Local review (judge.py): the key survives the majority, but the
+    `critical`/`major` escalation is carried by a minority -> `needs_confirmation`
+    before repair (section 9: "confirmation limited to critical/major with a
+    minority of passes"). Two `minor` and one `critical` could no longer rewrite
+    correct text on their own opinion."""
     agg = judge_mod.aggregate_judge_results(
         [
             JudgeResult(issues=[_mk_issue("léger", severity=QaSeverity.MINOR)], confidence=0.9),
@@ -581,7 +581,7 @@ def test_aggregate_minority_severity_escalation_is_confirmed() -> None:
 
 
 def test_aggregate_critical_floor_conserved_and_marked() -> None:
-    """B-4 : un `critical` vu par 1 passe (défaut) survit, marqué `needs_confirmation`."""
+    """B-4: a `critical` seen by 1 pass (default) survives, marked `needs_confirmation`."""
     agg = judge_mod.aggregate_judge_results(
         [
             JudgeResult(issues=[_mk_issue("contresens", severity=QaSeverity.CRITICAL)], confidence=0.9),
@@ -612,7 +612,7 @@ def test_aggregate_critical_floor_conserved_and_marked() -> None:
 
 
 def test_aggregate_critical_floor_rises_in_reinforced_mode() -> None:
-    """Mode renforcé (10 passes) : plancher à 2 votes — une passe isolée est du bruit."""
+    """Reinforced mode (10 passes): floor at 2 votes - an isolated pass is noise."""
     one_vote = judge_mod.aggregate_judge_results(
         [
             JudgeResult(issues=[_mk_issue("contresens", severity=QaSeverity.CRITICAL)], confidence=0.9),
@@ -633,11 +633,11 @@ def test_aggregate_critical_floor_rises_in_reinforced_mode() -> None:
 
 
 def test_confirm_key_is_content_addressed_and_textless() -> None:
-    """Idempotence B-4 : (segment, category, version, modèle) + empreinte du prompt effectif.
+    """B-4 idempotence: (segment, category, version, model) + fingerprint of the effective prompt.
 
-    Jamais le texte brut : le défaut et le segment ne pénètrent la clé qu'en
-    digest (`prompt_fingerprint`) — éditer le prompt ou changer le texte
-    re-confirme, la stabilité des reformulations est celle du digest.
+    Never the raw text: the defect and the segment only enter the key as a
+    digest (`prompt_fingerprint`) - editing the prompt or changing the text
+    re-confirms, the stability of rewordings is that of the digest.
     """
     common = {
         "prompt_version": "v5",
@@ -696,9 +696,9 @@ def test_confirm_key_is_content_addressed_and_textless() -> None:
 
 
 def test_judge_seeds_default_three_cover_pairs() -> None:
-    """B-4 : les 3 amorces du mode par défaut couvrent exactitude+complétude,
-    terminologie+noms, résidus+fluidité (constat A5 : les résidus jouaient en
-    12e passe, jamais en mode par défaut)."""
+    """B-4: the 3 seeds of the default mode cover accuracy+completeness,
+    terminology+names, residues+fluency (finding A5: residues played on the
+    12th pass, never in default mode)."""
     first3 = " ".join(judge_mod._JUDGE_SEEDS[:3]).lower()
     for token in ("exactitude", "complétude", "terminologie", "noms", "résidus", "fluidité"):
         assert token in first3, f"{token} hors des 3 premières amorces"
@@ -712,7 +712,7 @@ def test_judge_seeds_default_three_cover_pairs() -> None:
 def test_judge_key_includes_passes_total_and_seeds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Le décompte de passes et les amorces entrent dans la clé (invariant 6)."""
+    """The pass count and the seeds enter the key (invariant 6)."""
     ctx = _context()
     translations = {"w1.c0002.p00001": "trad"}
     k3 = judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=3, judge_prompt="PROMPT")
@@ -759,19 +759,19 @@ def _context_with_work_summary() -> AssembledContext:
 
 
 def test_judge_messages_carry_work_summary() -> None:
-    """Le juge reçoit le résumé de l'œuvre : il note la cohérence diégétique."""
+    """The judge receives the work summary: it rates diegetic coherence."""
     user = judge_mod.build_judge_messages(_context_with_work_summary(), {"s": "x"}, "PROMPT")[1][
         "content"
     ]
-    assert "RÉSUMÉ DE L'ŒUVRE" in user
+    assert "WORK SUMMARY" in user
     assert "résumé global" in user
-    # Sans résumé : pas de section (message inchangé, cache du juge préservé).
+    # Without a summary: no section (message unchanged, judge cache preserved).
     user_bare = judge_mod.build_judge_messages(_context(), {"s": "x"}, "PROMPT")[1]["content"]
-    assert "RÉSUMÉ DE L'ŒUVRE" not in user_bare
+    assert "WORK SUMMARY" not in user_bare
 
 
 def test_judge_seeds_distinct_for_reinforced_mode() -> None:
-    """Mode renforcé : les 10 passes reçoivent 10 amorces distinctes (pas de modulo 4)."""
+    """Reinforced mode: the 10 passes receive 10 distinct seeds (no modulo 4)."""
     ctx = _context()
     contents = [
         judge_mod.build_judge_messages(
@@ -785,7 +785,7 @@ def test_judge_seeds_distinct_for_reinforced_mode() -> None:
 async def test_judge_window_rejects_more_passes_than_seeds(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Au-delà du nombre d'amorces : échec explicite, jamais de passe jumelle."""
+    """Beyond the number of seeds: explicit failure, never a twin pass."""
     gateway = build_stub_gateway(session, make_transport(lambda m, b: "{}"), tmp_path)
     with pytest.raises(ValueError):
         await judge_mod.judge_window(
@@ -802,9 +802,9 @@ async def test_judge_window_rejects_more_passes_than_seeds(
 
 
 def test_judge_pass_counts_single_source() -> None:
-    """Une seule définition des décomptes de passes : les constantes de `qa.judge`.
+    """A single definition of the pass counts: the constants of `qa.judge`.
 
-    `config.Settings` les importe comme défauts (plus aucune valeur en double).
+    `config.Settings` imports them as defaults (no more duplicated value).
     """
     from factory.config import Settings
 
@@ -819,23 +819,23 @@ def test_judge_pass_counts_single_source() -> None:
 
 @pytest.mark.parametrize("target_language,expected", [("fr", "français"), ("en", "anglais")])
 def test_judge_messages_declare_output_language(target_language: str, expected: str) -> None:
-    """Les messages Python du juge déclarent la langue de sortie (convention v3)."""
+    """The Python messages of the judge declare the output language (v3 convention)."""
     ctx = _context()
     user = judge_mod.build_judge_messages(
         ctx, {"s": "x"}, "PROMPT", target_language=target_language
     )[1]["content"]
-    assert "Langue de sortie" in user
+    assert "Output language" in user
     assert expected in user, "libellé du profil cible interpolé"
 
 
 async def test_judge_window_parallel_passes_aggregate_in_pass_order(
     session: AsyncSession, session_factory, tmp_path: Path
 ) -> None:
-    """Passes en parallèle (session dédiée par passe) : agrégation dans l'ordre des passes.
+    """Parallel passes (dedicated session per pass): aggregation in pass order.
 
-    Le stub répond par le numéro de passe (insensible à l'ordre d'arrivée) :
-    provenance et médiane sont celles du mode séquentiel. Chaque passe commit
-    son journal `llm_calls` sur sa propre session.
+    The stub answers by pass number (insensitive to arrival order): provenance
+    and median are those of sequential mode. Each pass commits its `llm_calls`
+    journal on its own session.
     """
     import re
 
@@ -877,7 +877,7 @@ async def test_judge_window_parallel_passes_aggregate_in_pass_order(
 async def test_judge_window_unlimited_concurrency_does_not_block(
     session: AsyncSession, session_factory, tmp_path: Path
 ) -> None:
-    """`concurrency=0` = illimité : toutes les passes partent, aucun sémaphore à 0."""
+    """`concurrency=0` = unlimited: all passes start, no semaphore at 0."""
 
     def handler(model: str, body: dict) -> str:
         return json.dumps({"issues": [], "confidence": 0.8, "notes": "ok"})
@@ -912,8 +912,8 @@ def _critical_payload() -> dict:
 async def test_judge_window_confirms_floor_critical_before_return(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """B-4 : le `critical` conservé par le plancher est arbitré par une passe de
-    confirmation dédiée (même rôle `judge`) — infirmé → écarté."""
+    """B-4: the `critical` kept by the floor is arbitrated by a dedicated
+    confirmation pass (same `judge` role) - refuted -> discarded."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -947,7 +947,7 @@ async def test_judge_window_confirms_floor_critical_before_return(
 async def test_judge_window_confirmed_floor_critical_is_kept_marked(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Confirmation positive : le défaut est conservé, la marque reste (provenance)."""
+    """Positive confirmation: the defect is kept, the mark remains (provenance)."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -981,15 +981,15 @@ async def test_judge_window_confirmed_floor_critical_is_kept_marked(
 async def test_judge_window_confirmation_truncation_retries_once_without_thinking(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Confirmation tronquée : un seul repli « pensée coupée », puis conservation
-    du défaut ; la reprise ne refacture ni l'appel nominal ni le repli."""
+    """Truncated confirmation: a single "cut thinking" fallback, then keeping
+    the defect; the resume is not billed again for the nominal call or the fallback."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
         user = body["messages"][1]["content"]
         if "(passe" in user:
-            if "(passe 1/3)" in user:
+            if "(pass 1/3)" in user:
                 return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": ""})
             return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
         assert "Vérifie ce défaut précis" in user, "message de confirmation"
@@ -1012,8 +1012,8 @@ async def test_judge_window_confirmation_truncation_retries_once_without_thinkin
         )
         assert len(outcome.result.issues) == 1
         assert outcome.result.issues[0].needs_confirmation is True
-    # 3 passes + confirmation nominale + repli, une seule fois ; la reprise est
-    # servie par les caches (passes et repli), aucun appel supplémentaire.
+    # 3 passes + nominal confirmation + fallback, only once; the resume is
+    # served by the caches (passes and fallback), no extra call.
     assert len(bodies) == 5
     confirmation_bodies = [b for b in bodies if "Vérifie ce défaut précis" in b["messages"][1]["content"]]
     assert len(confirmation_bodies) == 2
@@ -1024,15 +1024,15 @@ async def test_judge_window_confirmation_truncation_retries_once_without_thinkin
 async def test_judge_window_confirmation_schema_error_keeps_defect(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Confirmation en dégradation de schéma : défaut conservé, aucun repli,
-    jamais bloquant (avis consultatif)."""
+    """Confirmation under schema degradation: defect kept, no fallback,
+    never blocking (advisory opinion)."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
         user = body["messages"][1]["content"]
         if "(passe" in user:
-            if "(passe 1/3)" in user:
+            if "(pass 1/3)" in user:
                 return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": ""})
             return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
         raise LlmSchemaError("sortie de confirmation non conforme")
@@ -1057,9 +1057,9 @@ async def test_judge_window_confirmation_schema_error_keeps_defect(
 async def test_judge_window_confirms_minority_severity_escalation(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Revue locale : clé majoritaire mais `critical` minoritaire → la passe de
-    confirmation tourne (1 appel) ; infirmée, le défaut **reste** au niveau
-    que la majorité soutenait (`fallback_severity`), jamais supprimé."""
+    """Local review: majority key but minority `critical` -> the confirmation
+    pass runs (1 call); refuted, the defect **stays** at the level the majority
+    supported (`fallback_severity`), never removed."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -1101,7 +1101,7 @@ async def test_judge_window_confirms_minority_severity_escalation(
 
 async def test_judge_window_without_confirm_prompt_keeps_floor_critical(
     session: AsyncSession, tmp_path: Path) -> None:
-    """Prompts antérieurs à `judge_confirm.md` : conservé sans arbitrage, jamais écarté."""
+    """Prompts older than `judge_confirm.md`: kept without arbitration, never discarded."""
     calls = {"n": 0}
 
     def handler(model: str, body: dict) -> str:
@@ -1156,7 +1156,7 @@ def test_interpass_disagreement_unanimous_presence_is_zero() -> None:
 
 
 def test_interpass_disagreement_minority_major_plus_reaches_threshold() -> None:
-    """1 passe sur 3 signale un `major+` : dissidence 1/3 = seuil par défaut (re-juge)."""
+    """1 pass out of 3 flags a `major+`: dissent 1/3 = default threshold (re-judge)."""
     keys = (("s1", "accuracy", "major"),)
     passes = [_pass(0, keys), _pass(1, ()), _pass(2, ())]
     assert judge_mod.interpass_disagreement(passes) == pytest.approx(1 / 3)
@@ -1181,7 +1181,7 @@ def test_interpass_disagreement_mixed_severity_votes_once() -> None:
 
 
 def test_interpass_disagreement_isolates_batches() -> None:
-    """Un segment n'appartient qu'à un lot : la dissidence se compte par lot."""
+    """A segment belongs to only one batch: dissent is counted per batch."""
     passes = [
         _pass(0, (("s1", "accuracy", "major"),), batch_index=0),
         _pass(1, (("s1", "accuracy", "major"),), batch_index=0),
@@ -1206,7 +1206,7 @@ def test_interpass_disagreement_single_pass_batch() -> None:
 
 
 def test_interpass_disagreement_ignores_unavailable_pass() -> None:
-    """Une passe vide (`unavailable`) ne vote ni pour ni contre un défaut."""
+    """An empty pass (`unavailable`) votes neither for nor against a defect."""
     key = ("s1", "accuracy", "major")
     passes = [
         _pass(0, (key,)),
@@ -1216,7 +1216,7 @@ def test_interpass_disagreement_ignores_unavailable_pass() -> None:
     assert judge_mod.interpass_disagreement(passes) == 0.0
 
 
-# --- B-7 : contexte étendu (arc, continuité, scène compacte) ------------------
+# --- B-7: extended context (arc, continuity, compact scene) ------------------
 
 
 def _context_extended(n_segments: int = 2, chapter_index: int = 2) -> AssembledContext:
@@ -1252,7 +1252,7 @@ def _scene(*speakers: Speaker, register: str = "") -> SceneAnalysis:
 
 
 def test_judge_messages_carry_arc_continuity_and_scene() -> None:
-    """B-7 : le juge voit arc, continuité et scène compacte, en tête, avant le candidat."""
+    """B-7: the judge sees arc, continuity and compact scene, at the head, before the candidate."""
     ctx = _context_extended()
     scene = _scene(
         Speaker(
@@ -1266,36 +1266,36 @@ def test_judge_messages_carry_arc_continuity_and_scene() -> None:
     user = judge_mod.build_judge_messages(ctx, {"s": "x"}, "PROMPT", scene=scene)[1]["content"]
     assert "== ARC ==" in user
     assert "Résumé de l'arc du palladium." in user
-    assert "== CONTINUITÉ ==" in user
+    assert "== CONTINUITY ==" in user
     assert "Résumé du chapitre précédent." in user
     assert "Dernière ligne traduite." in user
-    assert "== ANALYSE DE SCÈNE (compacte) ==" in user
-    assert "Registre : solennel, récit à la troisième personne" in user
+    assert "== SCENE ANALYSIS (compact) ==" in user
+    assert "Register: solennel, récit à la troisième personne" in user
     assert "→ 贾母 (respectueux)" in user, "locuteur du lot rendu (adresse + politesse)"
     order = [
         user.index("== ARC =="),
-        user.index("== ENTITÉS PRÉSENTES"),
-        user.index("== CONTINUITÉ =="),
-        user.index("== ANALYSE DE SCÈNE"),
-        user.index("== FENÊTRE SOURCE"),
-        user.index("== TRADUCTION CANDIDATE =="),
+        user.index("== PRESENT ENTITIES"),
+        user.index("== CONTINUITY =="),
+        user.index("== SCENE ANALYSIS"),
+        user.index("== SOURCE WINDOW"),
+        user.index("== CANDIDATE TRANSLATION =="),
     ]
-    assert order == sorted(order), "arc → entités → continuité → scène → fenêtre → candidat"
+    assert order == sorted(order), "arc → entités → continuity → scène → fenêtre → candidat"
 
 
 def test_judge_messages_mute_scene_omits_block() -> None:
-    """Scène muette (vide ou `None`) : aucun bloc scène, message identique."""
+    """Silent scene (empty or `None`): no scene block, identical message."""
     ctx = _context_extended()
     user_empty = judge_mod.build_judge_messages(
         ctx, {"s": "x"}, "PROMPT", scene=SceneAnalysis()
     )[1]["content"]
-    assert "ANALYSE DE SCÈNE" not in user_empty
+    assert "SCENE ANALYSIS" not in user_empty
     user_none = judge_mod.build_judge_messages(ctx, {"s": "x"}, "PROMPT")[1]["content"]
     assert user_empty == user_none, "une scène vide et une scène absente rendent le même message"
 
 
 def test_judge_scene_block_restricts_speakers_to_lot() -> None:
-    """`slice_context` garde la tête étendue par lot ; la scène ne garde que les locuteurs du lot."""
+    """`slice_context` keeps the head extended per batch; the scene keeps only the batch speakers."""
     ctx = _context_extended()
     scene = _scene(
         Speaker(segment_id="w1.c0002.p00000", entity="林黛玉", politeness="respectueux"),
@@ -1306,12 +1306,12 @@ def test_judge_scene_block_restricts_speakers_to_lot() -> None:
     user = judge_mod.build_judge_messages(lot, {"s": "x"}, "PROMPT", scene=scene)[1]["content"]
     assert "[w1.c0002.p00001]" in user
     assert "[w1.c0002.p00000]" not in user, "le lot ne voit que ses locuteurs"
-    assert "Registre : dialogue vif" in user, "registre global conservé par lot"
-    assert "== ARC ==" in user and "== CONTINUITÉ ==" in user, "tête étendue gardée par lot"
+    assert "Register: dialogue vif" in user, "registre global conservé par lot"
+    assert "== ARC ==" in user and "== CONTINUITY ==" in user, "tête étendue gardée par lot"
 
 
 def test_judge_key_tracks_scene() -> None:
-    """Invariant 6 : changer de scène re-juge, jamais de verdict servi sous une autre scène."""
+    """Invariant 6: changing the scene re-judges, never a verdict served under another scene."""
     ctx = _context_extended()
     translations = {"w1.c0002.p00000": "trad"}
     base = judge_mod.judge_key(ctx, translations, "m/judge", 0, judge_prompt="PROMPT")
@@ -1352,7 +1352,7 @@ def test_judge_key_tracks_scene() -> None:
 
 
 def test_judge_key_tracks_message_format_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Invariant 6 : monter `JUDGE_MESSAGE_VERSION` re-juge toutes les passes mises en cache."""
+    """Invariant 6: bumping `JUDGE_MESSAGE_VERSION` re-judges all cached passes."""
     ctx = _context_extended()
     translations = {"w1.c0002.p00000": "trad"}
     key_before = judge_mod.judge_key(ctx, translations, "m/judge", 0, judge_prompt="PROMPT")
@@ -1366,7 +1366,7 @@ def test_judge_key_tracks_message_format_version(monkeypatch: pytest.MonkeyPatch
 async def test_judge_window_renders_scene_in_pass_messages(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """`judge_window` plombe la scène jusqu'aux messages de chaque passe."""
+    """`judge_window` plumbs the scene down to the messages of each pass."""
     ctx = _context_extended()
     translations = {"w1.c0002.p00000": "trad", "w1.c0002.p00001": "trad"}
     scene = _scene(
@@ -1393,7 +1393,7 @@ async def test_judge_window_renders_scene_in_pass_messages(
         scene=scene,
     )
     assert len(captured) == judge_mod.JUDGE_PASSES_DEFAULT
-    assert all("== ANALYSE DE SCÈNE (compacte) ==" in user for user in captured)
+    assert all("== SCENE ANALYSIS (compact) ==" in user for user in captured)
     assert all("Résumé de l'arc du palladium." in user for user in captured)
-    assert all("== CONTINUITÉ ==" in user for user in captured)
+    assert all("== CONTINUITY ==" in user for user in captured)
     assert outcome.result.confidence == pytest.approx(0.5)

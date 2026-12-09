@@ -1,9 +1,9 @@
-"""Extensions du banc A/B pour la campagne de tests de prompts (handover §6).
+"""Extensions of the A/B bench for the prompt test campaign (handover section 6).
 
-`--prompt` (variante hors `prompts/{version}/`, jeton de contraintes obligatoire),
-`--thinking/--no-thinking` (spec distinct par config, invariant 6), `--label`
-(coût attribuable par `run_id`) et rapport à double barre (majeure D-J8 +
-refus E.6, jamais confondus).
+`--prompt` (variant outside `prompts/{version}/`, mandatory constraints token),
+`--thinking/--no-thinking` (distinct spec per config, invariant 6), `--label`
+(cost attributable per `run_id`) and double-bar report (D-J8 major +
+E.6 refusal, never confused).
 """
 
 from __future__ import annotations
@@ -115,7 +115,7 @@ async def test_score_texts_context_is_in_message_and_in_key(
         target_language="fr",
         contexts={
             "w1.c0001.p00001": "== ENTITÉS ==\n- 李甲 → Li Jia (decided)\n\n"
-            "== CONTEXTE VOISIN (pour évaluer, ne pas noter) ==\n[précédent]\ns0\nt0"
+            "== NEIGHBOR CONTEXT (for assessment, do not score) ==\n[précédent]\ns0\nt0"
         },
     )
     user = bodies[0]["messages"][-1]["content"]
@@ -137,7 +137,7 @@ def test_build_score_messages_without_context_is_minimal() -> None:
     from factory.evaluation.translator_ab import build_score_messages
 
     messages = build_score_messages("src", "tgt", "zh-s", "fr")
-    assert messages[1]["content"] == "== SOURCE ==\nsrc\n\n== TRADUCTION ==\ntgt"
+    assert messages[1]["content"] == "== SOURCE ==\nsrc\n\n== TRANSLATION ==\ntgt"
 
 
 def test_ab_report_double_bar_counts() -> None:
@@ -268,7 +268,7 @@ async def test_score_texts_blind_and_idempotent(
     assert scores == {"w1.c0001.p00001": 8.0}
 
     user = bodies[0]["messages"][-1]["content"]
-    assert user == "== SOURCE ==\nsource 1\n\n== TRADUCTION ==\ncible 1"
+    assert user == "== SOURCE ==\nsource 1\n\n== TRANSLATION ==\ncible 1"
     assert "m/judge" not in bodies[0]["messages"][0]["content"], "aucune fuite de config"
 
     again = await score_texts(
@@ -293,7 +293,7 @@ async def test_score_texts_unlimited_concurrency_does_not_block(
     session_factory: async_sessionmaker[AsyncSession],
     tmp_path: Path,
 ) -> None:
-    """`concurrency=0` = illimité : les deux notations partent sans sémaphore à 0."""
+    """`concurrency=0` = unlimited: both scorings start without a semaphore at 0."""
 
     def handler(model: str, body: dict) -> str:
         return json.dumps({"score": 8, "justification": "ok"})

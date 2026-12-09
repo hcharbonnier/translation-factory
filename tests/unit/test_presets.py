@@ -1,8 +1,8 @@
-"""Registre de presets de backends (D-M30).
+"""Backend presets registry (D-M30).
 
-L'écran « Backends » propose les backends connus du SDK LiteLLM : chaque
-preset porte sa clé de registre, son endpoint et son protocole. Un seul
-preset (« OpenAI Compatible ») ouvre la configuration custom.
+The "Backends" screen offers the backends known to the LiteLLM SDK: each
+preset carries its registry key, its endpoint and its protocol. A single
+preset ("OpenAI Compatible") opens the custom configuration.
 """
 
 from __future__ import annotations

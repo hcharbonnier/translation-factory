@@ -1,11 +1,11 @@
-"""Les points d'entree longs resolvent les reglages effectifs avant le moteur.
+"""Long entry points resolve effective settings before the engine.
 
-Regression : `factory web` (et le worker Temporal) creaient le moteur depuis
-`get_settings()` seul, donc le pool restait dimensionne sur `.env` (capacity=30)
-alors que `app_settings` demandait une phase 50. Ces tests verifient que le
-helper de bootstrap est appele avant `make_engine`, qu'une seule instance de
-moteur est creee, et que les reglages resolus (pas ceux d'environnement)
-atteignent le moteur, le gestionnaire, le pont et la session web.
+Regression: `factory web` (and the Temporal worker) created the engine from
+`get_settings()` alone, so the pool stayed sized on `.env` (capacity=30)
+while `app_settings` requested a phase 50. These tests verify that the
+bootstrap helper is called before `make_engine`, that a single engine
+instance is created, and that the resolved settings (not the environment ones)
+reach the engine, the manager, the bridge and the web session.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ def _settings(tmp_path: Path) -> Settings:
 
 
 def test_web_resolves_effective_settings_before_engine(tmp_path: Path, monkeypatch) -> None:
-    """`cli.web` : resolve -> engine, puis settings effectifs partout."""
+    """`cli.web`: resolve -> engine, then effective settings everywhere."""
     import uvicorn
 
     import factory.cli as cli_mod
@@ -112,13 +112,13 @@ def test_web_resolves_effective_settings_before_engine(tmp_path: Path, monkeypat
     assert seen["arc_concurrency"] == 3
     assert seen["cookie_secure"] is True
     assert seen["session_ttl_hours"] == 12
-    # Logging configure tot depuis `.env`, puis reapplique le niveau effectif.
+    # Logging configured early from `.env`, then reapplies the effective level.
     assert seen["levels"] == ["INFO", "DEBUG"]
     assert seen["uvicorn"] is True
 
 
 async def test_run_worker_sizes_engine_from_effective_settings(tmp_path: Path, monkeypatch) -> None:
-    """`run_worker` : resolve -> un seul moteur, reutilise par le worker."""
+    """`run_worker`: resolve -> a single engine, reused by the worker."""
     from factory.temporal import app as temporal_app
 
     base = _settings(tmp_path)
@@ -192,7 +192,7 @@ async def test_run_worker_sizes_engine_from_effective_settings(tmp_path: Path, m
 async def test_run_job_uses_effective_settings_for_engine_and_manager(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """`_run_job` : moteur, JobManager et pont recoivent les reglages resolus."""
+    """`_run_job`: engine, JobManager and bridge receive the resolved settings."""
     import factory.cli as cli_mod
 
     base = _settings(tmp_path)

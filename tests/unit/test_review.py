@@ -1,5 +1,5 @@
-"""Tests de la revue croisée : détection de collisions (fonction pure),
-couverture complète, routage par risque et arbitrage (plan nommage N3)."""
+"""Cross review tests: collision detection (pure function),
+full coverage, risk routing and arbitration (naming plan N3)."""
 
 from __future__ import annotations
 
@@ -15,11 +15,11 @@ from factory.prepass.review import detect_collisions
 def _council_stub(
     body: dict, target_of: dict[str, str], justification: str = "choix du conseil"
 ) -> str:
-    """Réponse du conseil pour un lot de points (une décision par point).
+    """Council response for a batch of points (one decision per point).
 
-    Le lot est lu dans la requête : le stub répond pour chaque `entity_id`
-    transmis, comme le ferait le modèle. Chaque décision déclare sa stratégie
-    et sa confiance, exigées par le schéma (traçabilité alignée sur le namer).
+    The batch is read from the request: the stub responds for each transmitted
+    `entity_id`, as the model would. Each decision declares its strategy
+    and its confidence, required by the schema (traceability aligned with the namer).
     """
     payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
     return json.dumps(
@@ -67,9 +67,9 @@ def _dec(
 
 
 async def _seed(session, work, entity_ids: list[str]) -> None:
-    """Œuvre + entités persistées (FK d'`entities`/`term_decisions`, comme en prod).
+    """Work + persisted entities (FK of `entities`/`term_decisions`, as in prod).
 
-    Les IDs sont ceux que le stub du juge renvoie dans ses verdicts.
+    The IDs are those that the judge stub returns in its verdicts.
     """
     from factory.db.orm import Entity as EntityRow
     from factory.db.orm import Work as WorkRow
@@ -109,7 +109,7 @@ def test_collision_sorted_by_fr() -> None:
     assert [c.target_form for c in collisions] == ["A", "B"]
 
 async def test_review_judge_agree_no_council(session, tmp_path) -> None:
-    """Verdict d'accord : aucun appel au conseil, aucune correction."""
+    """Agreeing verdict: no council call, no correction."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -146,7 +146,7 @@ async def test_review_judge_agree_no_council(session, tmp_path) -> None:
 
 
 async def test_review_disagreement_routes_to_council(session, tmp_path) -> None:
-    """Désaccord du juge → conseil → correction persistée (append-only)."""
+    """Judge disagreement -> council -> persisted correction (append-only)."""
     from sqlalchemy import select
 
     from factory.db.orm import TermDecision
@@ -200,7 +200,7 @@ async def test_review_disagreement_routes_to_council(session, tmp_path) -> None:
 
 
 def test_council_schema_requires_strategy_and_confidence() -> None:
-    """Une décision du conseil sans stratégie ni confiance est invalide au schéma."""
+    """A council decision without strategy or confidence is invalid at the schema."""
     import pytest
     from pydantic import ValidationError
 
@@ -214,7 +214,7 @@ def test_council_schema_requires_strategy_and_confidence() -> None:
         CouncilVerdict(
             entity_id="w1.e1", target_form="Jia", strategie="translate", confidence=None
         )
-    # Stratégie hors vocabulaire : refusée, jamais persistée telle quelle.
+    # Out-of-vocabulary strategy: refused, never persisted as-is.
     with pytest.raises(ValidationError):
         CouncilVerdict(
             entity_id="w1.e1", target_form="Jia", strategie="identity", confidence=0.9
@@ -227,7 +227,7 @@ def test_council_schema_requires_strategy_and_confidence() -> None:
 
 
 async def test_persist_corrections_rejects_untraced_council(session) -> None:
-    """La persistance refuse une décision council sans stratégie ni confiance."""
+    """Persistence refuses a council decision without strategy or confidence."""
     import pytest
 
     from factory.models.ir import Work
@@ -254,7 +254,7 @@ async def test_persist_corrections_rejects_untraced_council(session) -> None:
                 )
             ],
         )
-    # Confiance hors bornes : refusée aussi (défense en profondeur).
+    # Confidence out of bounds: refused too (defense in depth).
     with pytest.raises(ValueError, match="sans stratégie ni confiance"):
         await persist_corrections(
             session,
@@ -273,11 +273,11 @@ async def test_persist_corrections_rejects_untraced_council(session) -> None:
 
 
 def test_corrections_for_source_less_verdict_degrades_safely() -> None:
-    """Verdict hors périmètre : jamais de correction council non tracée.
+    """Out-of-scope verdict: never an untraced council correction.
 
-    Sans décision source, aucune stratégie n'est dérivable : une proposition du
-    relecteur est ignorée, une décision du conseil garde sa propre traçabilité
-    (valid_from inconnu, résolu plus tard depuis l'entité en base).
+    Without a source decision, no strategy is derivable: a reviewer proposal
+    is ignored, a council decision keeps its own traceability
+    (unknown valid_from, resolved later from the entity in the DB).
     """
     from factory.models.prepass import CouncilVerdict
     from factory.prepass.review import Arbitration, ReviewVerdict, _corrections_for
@@ -305,7 +305,7 @@ def test_corrections_for_source_less_verdict_degrades_safely() -> None:
 
 
 async def test_review_idempotent_no_duplicate_correction(session, tmp_path) -> None:
-    """Revue re-jouée : la correction n'est pas dupliquée (append-only idempotent)."""
+    """Review replayed: the correction is not duplicated (append-only idempotent)."""
     from sqlalchemy import select
 
     from factory.db.orm import TermDecision
@@ -342,7 +342,7 @@ async def test_review_idempotent_no_duplicate_correction(session, tmp_path) -> N
 
 
 async def test_review_collision_residual_reported(session, tmp_path) -> None:
-    """Deux entités → même forme : la collision reste résiduelle sans correction."""
+    """Two entities -> same form: the collision stays residual without correction."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -370,10 +370,10 @@ async def test_review_collision_residual_reported(session, tmp_path) -> None:
 async def test_review_judge_chunked_and_progress_segments(
     session, tmp_path, monkeypatch
 ) -> None:
-    """La relecture passe par lots bornés (timeout de la passerelle) avec paliers.
+    """The review goes through bounded batches (gateway timeout) with milestones.
 
-    Un seul lot de TOP_N décisions faisait déborder la génération du juge :
-    chaque lot a sa clé d'idempotence et ses paliers de progression.
+    A single batch of TOP_N decisions overflowed the judge generation:
+    each batch has its idempotency key and its progress milestones.
     """
     from factory.db import persist
     from factory.models.ir import Work
@@ -427,12 +427,12 @@ async def test_review_judge_chunked_and_progress_segments(
 async def test_review_parallel_chunks_and_council_keep_order(
     session, session_factory, tmp_path, monkeypatch
 ) -> None:
-    """Lots du juge et points du conseil en parallèle : ordre déterministe.
+    """Judge batches and council points in parallel: deterministic order.
 
-    Le tri de la revue est `(-fréquence, forme canonique)` (couverture N3) :
-    à fréquences égales l'ordre est l'ordre des formes canoniques (丙 < 乙 < 甲).
-    Le stub répond par la forme canonique lue dans chaque payload (insensible à
-    l'ordre d'arrivée) : l'agrégation reste celle du mode séquentiel.
+    The review sort is `(-frequency, canonical form)` (coverage N3):
+    at equal frequencies the order is the order of the canonical forms (丙 < 乙 < 甲).
+    The stub responds by the canonical form read in each payload (insensitive to
+    arrival order): the aggregation stays that of the sequential mode.
     """
     import json
 
@@ -498,10 +498,10 @@ async def test_review_parallel_chunks_and_council_keep_order(
 
 
 async def test_review_uses_reviewer_role(session, tmp_path) -> None:
-    """La relecture de nomenclature passe par le rôle `reviewer`, pas `judge`.
+    """Nomenclature review goes through the `reviewer` role, not `judge`.
 
-    Le `judge` est un petit modèle dédié à la traduction (volume élevé, QA des
-    fenêtres) ; la relecture de la bible relève du modèle le plus capable.
+    The `judge` is a small model dedicated to translation (high volume, window
+    QA); the bible review belongs to the most capable model.
     """
     import json
 
@@ -537,73 +537,73 @@ async def test_review_uses_reviewer_role(session, tmp_path) -> None:
     assert calls[0].model == models.get("reviewer").model
 
 
-# --- N3 : couverture complète, payload enrichi, routage par risque ------------
+# --- N3: full coverage, enriched payload, risk routing ----------------------
 
 
 def test_needs_council_truth_table() -> None:
-    """Table de vérité du routage (D-N6) : chaque motif saisit le conseil seul.
+    """Routing truth table (D-N6): each reason invokes the council alone.
 
-    Le seuil de confiance est lu depuis `Settings` quand il n'est pas passé
-    (défaut 0.6, fixé avant mesure le 27/10/2026).
+    The confidence threshold is read from `Settings` when not passed
+    (default 0.6, fixed before measurement on 27/10/2026).
     """
     from factory.config import Settings
     from factory.prepass.review import needs_council
 
     assert Settings().naming_confidence_threshold == 0.6
     agree = ReviewVerdict(entity_id="w1.e1", agree=True)
-    # Accord simple : jamais le conseil.
+    # Simple agreement: never the council.
     assert not needs_council(agree, _dec("甲", "Jia"))
-    # (i) Désaccord avec proposition (comportement historique).
+    # (i) Disagreement with a proposal (historical behavior).
     assert needs_council(
         ReviewVerdict(entity_id="w1.e1", agree=False, proposed_target_form="Jia bis"),
         _dec("甲", "Jia"),
     )
-    # (ii) `keep` sur un type commun non confirmé — même en cas d'accord.
+    # (ii) `keep` on an unconfirmed common type - even when agreed.
     keep_faction = _dec("青云宗", "Qingyun", type_=EntityType.FACTION, strategie="namer : keep")
     assert needs_council(agree, keep_faction)
     confirmed = ReviewVerdict(entity_id="w1.e1", agree=True, confirm_keep=True)
     assert not needs_council(confirmed, keep_faction)
-    # Un personnage n'est pas un type commun : le keep y est conventionnel.
+    # A character is not a common type: the keep there is conventional.
     assert not needs_council(agree, _dec("甲", "Jia", strategie="namer : keep"))
-    # Une stratégie mécanique n'est jamais un keep.
+    # A mechanical strategy is never a keep.
     assert not needs_council(agree, _dec("甲", "Jia", strategie="pinyin (nom de famille d'abord)"))
-    # (iii) Confiance sous le seuil ; une décision mécanique (None) ne route jamais.
+    # (iii) Confidence below the threshold; a mechanical decision (None) never routes.
     assert needs_council(agree, _dec("甲", "Jia", confidence=0.4))
     assert not needs_council(agree, _dec("甲", "Jia", confidence=0.9))
     assert not needs_council(agree, _dec("甲", "Jia", confidence=None))
     assert needs_council(agree, _dec("甲", "Jia", confidence=0.59))
     assert not needs_council(agree, _dec("甲", "Jia", confidence=0.6))
-    # Seuil explicite : la décision à 0.4 n'est plus routée.
+    # Explicit threshold: the decision at 0.4 is no longer routed.
     assert not needs_council(agree, _dec("甲", "Jia", confidence=0.4), threshold=0.2)
-    # (iv) Collision résiduelle, même d'accord.
+    # (iv) Residual collision, even when agreed.
     assert needs_council(agree, _dec("甲", "Jia"), in_collision=True)
-    # (v) Incohérence d'entité composée (entité englobante), même d'accord.
+    # (v) Composite entity inconsistency (encompassing entity), even when agreed.
     assert needs_council(agree, _dec("甲", "Jia"), in_composite=True)
 
 
 def _policy(**overrides: str) -> dict[str, str]:
-    """Politique normalisée : `auto` partout, catégories surchargées."""
+    """Normalized policy: `auto` everywhere, categories overridden."""
     from factory.translation_policy import default_policy
 
     return {**default_policy(), **overrides}
 
 
 def test_policy_keep_routes_until_source_form_is_chosen() -> None:
-    """(vi) `keep` : stratégie `keep` **et** forme source exigées (D-N10).
+    """(vi) `keep`: `keep` strategy **and** source form required (D-N10).
 
-    Une conservation tracée n'existe que si la forme cible est la forme source ;
-    toute autre stratégie (translate, transliterate, hybrid) contredit le choix.
+    A traced keep exists only if the target form is the source form;
+    any other strategy (translate, transliterate, hybrid) contradicts the choice.
     """
     from factory.prepass.review import _council_reasons, needs_council
 
     agree = ReviewVerdict(entity_id="w1.e1", agree=True)
     policy = _policy(characters="keep")
-    # Stratégie `keep` + forme cible = forme source : rien à arbitrer.
+    # `keep` strategy + target form = source form: nothing to arbitrate.
     assert not needs_council(
         agree, _dec("甲", "甲", strategie="namer : keep"), policy=policy
     )
     assert not needs_council(agree, _dec("甲", "甲", strategie="keep"), policy=policy)
-    # Stratégie `keep` mais forme cible différente de la source : violation.
+    # `keep` strategy but target form different from the source: violation.
     assert needs_council(
         agree, _dec("甲", "Jia", strategie="namer : keep"), policy=policy
     )
@@ -617,7 +617,7 @@ def test_policy_keep_routes_until_source_form_is_chosen() -> None:
         )
         == ["politique de noms : conservation exigée"]
     )
-    # Chaque autre stratégie contredit la conservation explicite.
+    # Every other strategy contradicts the explicit keep.
     for strategie in ("translate", "transliterate", "hybrid"):
         assert needs_council(
             agree,
@@ -627,9 +627,9 @@ def test_policy_keep_routes_until_source_form_is_chosen() -> None:
 
 
 def test_policy_translate_accepts_translate_and_hybrid_only() -> None:
-    """(vi) `translate` : seules `translate` et `hybrid` respectent le choix.
+    """(vi) `translate`: only `translate` and `hybrid` respect the choice.
 
-    `keep` et `transliterate` violent une politique de traduction explicite.
+    `keep` and `transliterate` violate an explicit translation policy.
     """
     from factory.prepass.review import needs_council
 
@@ -650,18 +650,18 @@ def test_policy_translate_accepts_translate_and_hybrid_only() -> None:
 
 
 def test_policy_applies_to_entity_category_only() -> None:
-    """La politique d'une catégorie ne contraint pas les autres types."""
+    """The policy of a category does not constrain the other types."""
     from factory.prepass.review import needs_council
 
     agree = ReviewVerdict(entity_id="w1.e1", agree=True)
     policy = _policy(places="translate")
-    # Une organisation (faction) n'est pas un lieu : aucune contrainte.
+    # An organization (faction) is not a place: no constraint.
     assert not needs_council(
         agree,
         _dec("青云宗", "Qingyun", type_=EntityType.FACTION, strategie="namer : transliterate"),
         policy=policy,
     )
-    # Le lieu, lui, est soumis à la traduction exigée.
+    # The place, itself, is subject to the required translation.
     assert needs_council(
         agree,
         _dec("Aldervale", "Aldervale", type_=EntityType.PLACE, strategie="namer : transliterate"),
@@ -670,7 +670,7 @@ def test_policy_applies_to_entity_category_only() -> None:
 
 
 def test_policy_auto_adds_no_reason() -> None:
-    """`auto` ne contraint pas le routage (D-N10)."""
+    """`auto` does not constrain routing (D-N10)."""
     from factory.prepass.review import _council_reasons, needs_council
 
     agree = ReviewVerdict(entity_id="w1.e1", agree=True)
@@ -685,11 +685,11 @@ def test_policy_auto_adds_no_reason() -> None:
 
 
 def test_policy_meaningful_routes_ambiguous_strategies_to_council() -> None:
-    """`meaningful` : « le nom porte-t-il un sens ? » est un jugement (D-N10).
+    """`meaningful`: "does the name carry meaning?" is a judgment (D-N10).
 
-    Une translittération, un hybride ou une conservation sur une catégorie
-    contraignable laisse la question ouverte : le conseil tranche. Une décision
-    déjà traduite n'a rien à arbitrer.
+    A transliteration, a hybrid or a keep on a constrainable category
+    leaves the question open: the council decides. A decision
+    already translated has nothing to arbitrate.
     """
     from factory.prepass.review import _council_reasons, needs_council
 
@@ -704,11 +704,11 @@ def test_policy_meaningful_routes_ambiguous_strategies_to_council() -> None:
             )
             == ["politique de noms : sens du nom à arbitrer"]
         ), strategie
-    # Stratégie nue (hors préfixe namer) : même règle.
+    # Bare strategy (outside the namer prefix): same rule.
     assert needs_council(
         agree, _dec("甲", "Jia", strategie="transliterate"), policy=policy
     )
-    # Une traduction tranche déjà la question du sens : aucun arbitrage.
+    # A translation already decides the meaning question: no arbitration.
     assert not needs_council(
         agree,
         _dec("甲", "Jia", strategie="namer : translate"),
@@ -717,11 +717,11 @@ def test_policy_meaningful_routes_ambiguous_strategies_to_council() -> None:
 
 
 def test_policy_meaningful_ignores_unmapped_types() -> None:
-    """Les types hors personnages/organisations/lieux restent sans politique.
+    """Types outside characters/organizations/places stay without a policy.
 
-    `value_for_entity` rend `auto` pour un objet, une technique ou un titre :
-    `meaningful` ne les route pas (seule la conservation à risque historique
-    peut les concerner, motif (`ii`) indépendant de la politique).
+    `value_for_entity` returns `auto` for an item, a technique or a title:
+    `meaningful` does not route them (only the historical-risk keep
+    can concern them, reason (`ii`) independent of the policy).
     """
     from factory.prepass.review import needs_council
 
@@ -737,10 +737,10 @@ def test_policy_meaningful_ignores_unmapped_types() -> None:
 
 
 def test_policy_reasons_are_additive_and_after_existing_ones() -> None:
-    """Les motifs de politique s'ajoutent après les motifs historiques.
+    """The policy reasons are added after the historical reasons.
 
-    Un désaccord de relecteur **et** une violation de politique produisent les
-    deux motifs, dans l'ordre historique puis politique.
+    A reviewer disagreement **and** a policy violation produce the
+    two reasons, in historical then policy order.
     """
     from factory.prepass.review import _council_reasons
 
@@ -758,10 +758,10 @@ def test_policy_reasons_are_additive_and_after_existing_ones() -> None:
 
 
 def test_policy_unknown_or_partial_value_falls_back_to_auto() -> None:
-    """Valeur inconnue ou catégorie absente : dégradation sûre vers `auto`.
+    """Unknown value or absent category: safe degradation to `auto`.
 
-    `_policy_reasons` passe par `value_for_entity`, qui normalise la politique :
-    une politique brute illisible ne contraint rien (aucune exception).
+    `_policy_reasons` goes through `value_for_entity`, which normalizes the policy:
+    an unreadable raw policy constrains nothing (no exception).
     """
     from factory.prepass.review import needs_council
 
@@ -769,15 +769,15 @@ def test_policy_unknown_or_partial_value_falls_back_to_auto() -> None:
     decision = _dec("甲", "Jia", strategie="namer : keep")
     assert not needs_council(agree, decision, policy={"characters": "bogus"})
     assert not needs_council(agree, decision, policy={})
-    # Catégorie absente de la politique : `auto` pour les personnages.
+    # Category absent from the policy: `auto` for characters.
     assert not needs_council(agree, decision, policy={"places": "translate"})
 
 
 def test_no_policy_preserves_backward_compatible_routing() -> None:
-    """Sans politique (`None`), le routage est identique à l'historique.
+    """Without a policy (`None`), routing is identical to the historical one.
 
-    `None` et une politique entièrement `auto` n'ajoutent aucun motif ; une
-    décision auparavant non routée le reste.
+    `None` and a fully `auto` policy add no reason; a decision
+    previously not routed remains so.
     """
     from factory.prepass.review import _council_reasons, needs_council
 
@@ -794,10 +794,10 @@ def test_no_policy_preserves_backward_compatible_routing() -> None:
 
 
 def test_review_payload_carries_full_decision() -> None:
-    """Payload relecteur enrichi (N3) : stratégie, confiance, forme mécanique.
+    """Enriched reviewer payload (N3): strategy, confidence, mechanical form.
 
-    L'empreinte du lot en dépend (invariant 6) : deux décisions ne différant
-    que par la confiance sont relues séparément.
+    The batch fingerprint depends on it (invariant 6): two decisions differing
+    only by confidence are reviewed separately.
     """
     from factory.prepass import review as review_mod
 
@@ -827,10 +827,10 @@ def test_review_payload_carries_full_decision() -> None:
 
 
 async def test_review_covers_all_decisions(session, tmp_path) -> None:
-    """Couverture complète (N3) : plus de plafond de 200 — tout est relu.
+    """Full coverage (N3): no more cap of 200 - everything is reviewed.
 
-    205 décisions relues par lots de `JUDGE_CHUNK` (6 appels), verdicts dans
-    l'ordre de fréquence décroissante, aucun appel au conseil (tout est d'accord).
+    205 decisions reviewed in batches of `JUDGE_CHUNK` (6 calls), verdicts in
+    decreasing frequency order, no council call (everything agrees).
     """
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
@@ -872,7 +872,7 @@ async def test_review_covers_all_decisions(session, tmp_path) -> None:
 
 
 async def test_review_max_decisions_caps_by_frequency(session, tmp_path) -> None:
-    """Borne de coût (`review_max_decisions`) : les plus fréquentes d'abord, visible."""
+    """Cost bound (`review_max_decisions`): the most frequent first, visible."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -916,7 +916,7 @@ async def test_review_max_decisions_caps_by_frequency(session, tmp_path) -> None
 
 
 async def test_review_keep_on_common_type_routes_even_when_agreed(session, tmp_path) -> None:
-    """(ii) `keep` non confirmé sur une faction : le conseil tranche malgré l'accord."""
+    """(ii) unconfirmed `keep` on a faction: the council decides despite agreement."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -958,10 +958,10 @@ async def test_review_keep_on_common_type_routes_even_when_agreed(session, tmp_p
 
 
 async def test_review_policy_violation_routes_when_reviewer_agrees(session, tmp_path) -> None:
-    """(vi) Politique `translate` violée : le conseil tranche malgré l'accord.
+    """(vi) `translate` policy violated: the council decides despite agreement.
 
-    Le relecteur approuve une translittération, mais la politique explicite du
-    travail exige une traduction : le motif est objectif et additif.
+    The reviewer approves a transliteration, but the explicit policy of the
+    work requires a translation: the reason is objective and additive.
     """
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
@@ -1003,7 +1003,7 @@ async def test_review_policy_violation_routes_when_reviewer_agrees(session, tmp_
 
 
 async def test_review_policy_and_disagreement_reasons_are_additive(session, tmp_path) -> None:
-    """Désaccord **et** violation de politique : les deux motifs sont transmis."""
+    """Disagreement **and** policy violation: both reasons are transmitted."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -1056,7 +1056,7 @@ async def test_review_policy_and_disagreement_reasons_are_additive(session, tmp_
 
 
 async def test_review_confirmed_keep_skips_council(session, tmp_path) -> None:
-    """`confirm_keep` explicite : le conseil n'est pas saisi (accord informé)."""
+    """Explicit `confirm_keep`: the council is not invoked (informed agreement)."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -1094,7 +1094,7 @@ async def test_review_confirmed_keep_skips_council(session, tmp_path) -> None:
 
 
 async def test_review_low_confidence_routes_to_council(session, tmp_path) -> None:
-    """(iii) Confiance 0.4 sous le seuil : routage même d'accord (hors keep)."""
+    """(iii) Confidence 0.4 below the threshold: routing even when agreed (outside keep)."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -1128,7 +1128,7 @@ async def test_review_low_confidence_routes_to_council(session, tmp_path) -> Non
 
 
 async def test_review_collision_resolved_by_council(session, tmp_path) -> None:
-    """(iv) Collision : le conseil la reçoit comme point à trancher et la résout."""
+    """(iv) Collision: the council receives it as a point to decide and resolves it."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -1171,11 +1171,11 @@ async def test_review_collision_resolved_by_council(session, tmp_path) -> None:
 
 
 async def test_review_collision_left_identical_is_justified(session, tmp_path) -> None:
-    """Le conseil peut laisser une identité délibérée : elle reste, justifiée.
+    """The council may leave a deliberate identity: it stays, justified.
 
-    Le conseil re-tranche les deux entités vers la **même** forme : la collision
-    subsiste mais porte la justification du conseil — c'est une identité
-    délibérée, plus une collision anonyme.
+    The council re-decides both entities to the **same** form: the collision
+    remains but carries the council's justification - it is a deliberate
+    identity, no longer an anonymous collision.
     """
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
@@ -1228,7 +1228,7 @@ async def test_review_collision_left_identical_is_justified(session, tmp_path) -
 
 
 async def test_review_routed_item_without_council_decision_stays(session, tmp_path) -> None:
-    """Point routé mais non tranché par le conseil : aucun changement, aucune forme vide."""
+    """Routed point but not decided by the council: no change, no empty form."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -1261,14 +1261,14 @@ async def test_review_routed_item_without_council_decision_stays(session, tmp_pa
     assert outcome.remaining_collisions == []
 
 
-# --- N4 : cohérence des entités composées (signal mécanique) ------------------
+# --- N4: composite entity consistency (mechanical signal) --------------------
 
 
 def _composite_decisions() -> list[NomenclatureDecision]:
-    """Corpus en→fr : la taverne **sur** le lac, formes cibles divergentes.
+    """en->fr corpus: the tavern **on** the lake, diverging target forms.
 
-    Stratégies et confiances saines : le seul motif de routage possible est
-    l'incohérence d'entité composée (v) — aucun autre motif ne doit interférer.
+    Healthy strategies and confidences: the only possible routing reason is
+    the composite entity inconsistency (v) - no other reason must interfere.
     """
     lake = ResolvedEntity(
         canonical_form="Rusty Lake",
@@ -1305,7 +1305,7 @@ def _composite_decisions() -> list[NomenclatureDecision]:
 
 
 def test_composite_digest_covers_issues() -> None:
-    """L'empreinte composite entre dans la clé du lot (invariant 6)."""
+    """The composite fingerprint enters the batch key (invariant 6)."""
     from factory.prepass import composition
     from factory.prepass.review import _composite_digest
 
@@ -1324,8 +1324,8 @@ def test_composite_digest_covers_issues() -> None:
 
 
 async def test_review_composite_injected_and_routed(session, tmp_path) -> None:
-    """(v) Incohérence composée : injectée au relecteur par ID, routée au conseil
-    même d'accord, résolue par une correction cohérente."""
+    """(v) Composite inconsistency: injected to the reviewer by ID, routed to the council
+    even when agreed, resolved by a consistent correction."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport
@@ -1360,7 +1360,7 @@ async def test_review_composite_injected_and_routed(session, tmp_path) -> None:
         council_model="m",
     )
 
-    # Injection au relecteur : section dédiée, IDs stables et formes cibles.
+    # Injection to the reviewer: dedicated section, stable IDs and target forms.
     composite_section = json.loads(
         reviewer_users[0]
         .split("Incohérences d'entités composées détectées : ")[1]
@@ -1376,7 +1376,7 @@ async def test_review_composite_injected_and_routed(session, tmp_path) -> None:
             "forme_cible_courte": "Lac Rouillé",
         }
     ]
-    # Routage : seule l'englobante est saisie, motif unique, matière complète.
+    # Routing: only the encompassing entity is invoked, single reason, full material.
     assert len(council_payloads) == 1
     items = {item["entity_id"]: item for item in council_payloads[0]}
     assert set(items) == {tavern_eid}, "seule l'entité englobante est routée"
@@ -1390,18 +1390,18 @@ async def test_review_composite_injected_and_routed(session, tmp_path) -> None:
             "alias_court": "Rusty Lake",
         }
     ]
-    # La correction du conseil rétablit la cohérence : plus d'incohérence résiduelle.
+    # The council correction restores consistency: no more residual inconsistency.
     assert [c.entity_id for c in outcome.corrections] == [tavern_eid]
     assert outcome.corrections[0].target_form == "Taverne du Lac Rouillé"
     assert outcome.remaining_composite_issues == []
 
 
 async def test_review_composite_left_unresolved_remains(session, tmp_path) -> None:
-    """Point composé non tranché : l'incohérence reste et reste visible.
+    """Undecided composite point: the inconsistency remains and stays visible.
 
-    Jamais de réécriture automatique (D-N7) : sans décision du conseil, la
-    forme divergente subsiste et `remaining_composite_issues` la porte —
-    un run suivant la représente au conseil.
+    Never an automatic rewrite (D-N7): without a council decision, the
+    diverging form persists and `remaining_composite_issues` carries it -
+    a following run re-presents it to the council.
     """
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
@@ -1440,7 +1440,7 @@ async def test_review_composite_left_unresolved_remains(session, tmp_path) -> No
 
 
 async def test_review_decision_report_only_agrees_without_writing(session, tmp_path) -> None:
-    """Aperçu de relecture : verdict borné, aucune décision écrite (D-N8)."""
+    """Review preview: bounded verdict, no decision written (D-N8)."""
     from sqlalchemy import select
 
     from factory.db.orm import TermDecision
@@ -1480,7 +1480,7 @@ async def test_review_decision_report_only_agrees_without_writing(session, tmp_p
 
 
 async def test_review_decision_returns_council_but_never_persists(session, tmp_path) -> None:
-    """Le conseil peut trancher, mais l'aperçu ne persiste jamais sa correction."""
+    """The council may decide, but the preview never persists its correction."""
     from sqlalchemy import select
 
     from factory.db.orm import TermDecision
@@ -1546,11 +1546,11 @@ async def test_review_decision_returns_council_but_never_persists(session, tmp_p
 
 
 async def test_review_decision_collision_uses_full_bible_table(session, tmp_path) -> None:
-    """La collision est détectée contre la table complète, pas le seul point relu.
+    """The collision is detected against the full table, not only the reviewed point.
 
-    La décision modifiée reprend la forme cible d'une autre entité : même si le
-    relecteur approuve, le conseil est saisi (motif collision) et sa correction
-    reste un avis, jamais persistée.
+    The modified decision takes the target form of another entity: even if the
+    reviewer approves, the council is invoked (collision reason) and its correction
+    stays an opinion, never persisted.
     """
     from sqlalchemy import select
 
@@ -1614,8 +1614,8 @@ async def test_review_decision_collision_uses_full_bible_table(session, tmp_path
 
 
 async def test_review_composite_consistent_not_routed(session, tmp_path) -> None:
-    """Formes cohérentes (« Lac Rouillé » ⊂ « Taverne du Lac Rouillé ») : ni
-    section injectée, ni appel au conseil."""
+    """Consistent forms ("Lac Rouillé" ⊂ "Taverne du Lac Rouillé"): neither
+    injected section nor council call."""
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
     from tests.helpers import build_stub_gateway, make_transport

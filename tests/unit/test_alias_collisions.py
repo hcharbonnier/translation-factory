@@ -1,4 +1,4 @@
-"""Tests deterministes des collisions d'alias residuelles (hors LLM)."""
+"""Deterministic tests of residual alias collisions (without LLM)."""
 
 from __future__ import annotations
 
@@ -161,7 +161,7 @@ def test_measure_work_clean_corpus() -> None:
 
 
 def _write_pilot_source(path: Path) -> None:
-    """Ecrit un mini corpus source avec le schema ORM courant."""
+    """Writes a mini source corpus with the current ORM schema."""
 
     from sqlalchemy import create_engine
 

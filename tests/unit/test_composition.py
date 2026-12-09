@@ -1,9 +1,9 @@
-"""Entités composées (plan nommage N4, D-N7) : détection pure, sans LLM.
+"""Composite entities (naming plan N4, D-N7): pure detection, without LLM.
 
-Liens par contenance sur la table d'alias (Aho-Corasick, frontières de mots du
-profil source via `term_rules`), incohérences par comparaison normalisée
-(`qa.term_check` : `normalize` puis repli `fold`). Jamais de réécriture
-automatique : les incohérences ne sont que signalées.
+Containment links on the alias table (Aho-Corasick, source profile word
+boundaries via `term_rules`), inconsistencies by normalized comparison
+(`qa.term_check`: `normalize` then `fold` fallback). Never automatic
+rewriting: inconsistencies are only flagged.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from factory.prepass.composition import CompositeIssue, CompositeLink
 
 
 def _rusty_links() -> list[CompositeLink]:
-    """« Rusty Lake » (composante) ⊂ « Rusty Lake Tavern » (composé) — profil en."""
+    """The component "Rusty Lake" is contained in the composite "Rusty Lake Tavern" - en profile."""
     return composition.find_composites(
         [("Rusty Lake", "w1.lake"), ("Rusty Lake Tavern", "w1.tavern")],
         source_language="en",
@@ -21,7 +21,7 @@ def _rusty_links() -> list[CompositeLink]:
 
 
 def test_link_between_composed_entities() -> None:
-    """Un lien de composition : entités distinctes, alias contenus."""
+    """A composition link: distinct entities, contained aliases."""
     links = composition.find_composites(
         [
             ("Rusty Lake", "w1.lake"),
@@ -41,7 +41,7 @@ def test_link_between_composed_entities() -> None:
 
 
 def test_word_boundaries_on_latin_source() -> None:
-    """« Han » n'est pas une composante de « Hannah » (script latin, `term_rules`)."""
+    """Han is not a component of Hannah (Latin script, `term_rules`)."""
     assert (
         composition.find_composites(
             [("Hannah", "w1.hannah"), ("Han", "w1.han")], source_language="en"
@@ -51,10 +51,10 @@ def test_word_boundaries_on_latin_source() -> None:
 
 
 def test_boundaries_follow_the_source_profile() -> None:
-    """Sources sans espaces (CJK) : contenance. Mêmes formes, profil latin : refus.
+    """Sources without spaces (CJK): containment. Same forms, Latin profile: refusal.
 
-    Le comportement vient de `term_rules.word_boundaries`, jamais d'une table
-    par paire de langues.
+    The behavior comes from `term_rules.word_boundaries`, never from a table
+    per language pair.
     """
     cjk_pairs = [("重剑派", "w1.sect"), ("重剑", "w1.sword")]
     assert composition.find_composites(cjk_pairs, source_language="zh-s") == [
@@ -71,7 +71,7 @@ def test_boundaries_follow_the_source_profile() -> None:
 
 
 def test_no_link_within_one_entity_or_on_equal_forms() -> None:
-    """Les variantes internes ne composent pas ; deux entités égales non plus."""
+    """Internal variants do not compose; two equal entities neither."""
     assert (
         composition.find_composites(
             [("Lin Daiyu", "w1.daiyu"), ("Daiyu", "w1.daiyu")], source_language="en"
@@ -87,7 +87,7 @@ def test_no_link_within_one_entity_or_on_equal_forms() -> None:
 
 
 def test_deterministic_deduplicated_stable_order() -> None:
-    """Doublons et ordre d'entrée n'influencent pas la sortie (tri stable)."""
+    """Duplicates and input order do not influence the output (stable sort)."""
     once = composition.find_composites(
         [
             ("Rusty", "w1.rusty"),
@@ -100,7 +100,7 @@ def test_deterministic_deduplicated_stable_order() -> None:
         [
             ("Rusty Lake Tavern", "w1.tavern"),
             ("Rusty Lake", "w1.lake"),
-            ("Rusty Lake", "w1.lake"),  # canonique aussi alias : doublon
+            ("Rusty Lake", "w1.lake"),  # canonical also an alias: duplicate
             ("Rusty", "w1.rusty"),
         ],
         source_language="en",
@@ -140,12 +140,12 @@ def _check(
 
 
 def test_consistent_composition_not_flagged() -> None:
-    """« Lac Rouillé » ⊂ « Taverne du Lac Rouillé » : rien à signaler."""
+    """Lac Rouillé is contained in Taverne du Lac Rouillé: nothing to flag."""
     assert _check("Lac Rouillé", "Taverne du Lac Rouillé") == []
 
 
 def test_inconsistent_composition_flagged() -> None:
-    """La taverne oublie le lac : incohérence, avec IDs et formes."""
+    """The tavern forgets the lake: inconsistency, with IDs and forms."""
     assert _check("Lac Rouillé", "Taverne de Rusty Lake") == [
         CompositeIssue(
             entity_long="w1.tavern",
@@ -159,19 +159,19 @@ def test_inconsistent_composition_flagged() -> None:
 
 
 def test_fold_repli_covers_diacritics_and_separators() -> None:
-    """Comparaison repliée : « Taverne du Lac Rouille » ≈ « Lac Rouillé »."""
+    """Folded comparison: "Taverne du Lac Rouille" ~ "Lac Rouillé"."""
     assert _check("Lac Rouillé", "Taverne du Lac Rouille") == [], (
         "le repli fold égalise diacritiques et séparateurs"
     )
 
 
 def test_inflection_plural_tolerated() -> None:
-    """« Taverne des Lacs Rouillés » contient « Lac Rouillé » (flexion plurielle)."""
+    """Taverne des Lacs Rouillés contains Lac Rouillé (plural inflection)."""
     assert _check("Lac Rouillé", "Taverne des Lacs Rouillés") == []
 
 
 def test_word_boundary_prevents_false_containment() -> None:
-    """« Art » dans « partage » n'est pas une contenance (frontières cible)."""
+    """Art inside partage is not a containment (target boundaries)."""
     links = [
         CompositeLink(
             entity_long="w1.house",
@@ -187,14 +187,14 @@ def test_word_boundary_prevents_false_containment() -> None:
 
 
 def test_undecided_side_is_not_comparable() -> None:
-    """Un côté sans forme cible (non décidé) : aucun signalement."""
+    """One side without a target form (undecided): no finding."""
     assert composition.check_composite_consistency(
         _rusty_links(), {"w1.lake": "Lac Rouillé"}, target_language="fr"
     ) == []
 
 
 def test_cjk_target_containment_without_boundaries() -> None:
-    """Cible sans espaces : la composante est une sous-chaîne normalisée."""
+    """Target without spaces: the component is a normalized substring."""
     links = [
         CompositeLink(
             entity_long="w1.sect",
@@ -220,7 +220,7 @@ def test_cjk_target_containment_without_boundaries() -> None:
 
 
 def test_issues_payload_renders_by_id() -> None:
-    """Rendu normalisé pour le relecteur et le conseil : IDs et formes."""
+    """Normalized rendering for the reviewer and the council: IDs and forms."""
     issue = CompositeIssue(
         entity_long="w1.tavern",
         entity_short="w1.lake",

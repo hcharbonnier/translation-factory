@@ -1,4 +1,4 @@
-"""Tests de l'index d'alias Aho-Corasick (invariant 3 : matching exact)."""
+"""Tests of the Aho-Corasick alias index (invariant 3: exact matching)."""
 
 from __future__ import annotations
 
@@ -50,17 +50,17 @@ def test_multiple_occurrences_same_alias() -> None:
 
 
 def test_no_false_positive_substring_of_longer() -> None:
-    # "林" seul ne doit pas matcher si seul "林黛玉" est dans l'index.
+    # "林" alone must not match if only "林黛玉" is in the index.
     index = AliasIndex([("林黛玉", "e1")])
     assert index.entities_in("林") == set()
     assert index.entities_in("林黛玉") == {"e1"}
 
 
-# --- D-2 : frontières de mots par script ------------------------------------
+# --- D-2: word boundaries by script ------------------------------------
 
 
 def test_word_boundaries_han_never_hannah() -> None:
-    """D-2 : « Han » ne matche pas dans « Hannah » (frontières de mot)."""
+    """D-2: "Han" does not match inside "Hannah" (word boundaries)."""
     index = AliasIndex([("Han", "e1")])
     assert index.entities_in("Han parla.") == {"e1"}
     assert index.entities_in("Hannah parla.") == set()
@@ -69,21 +69,21 @@ def test_word_boundaries_han_never_hannah() -> None:
 
 
 def test_word_boundaries_ma_ry_never_mary() -> None:
-    """D-2 : « Ma Ry » ne matche pas dans « Mary » (espaces internes gardés)."""
+    """D-2: "Ma Ry" does not match inside "Mary" (internal spaces kept)."""
     index = AliasIndex([("Ma Ry", "e1"), ("Mary", "e2")])
     assert index.entities_in("Ma Ry parla.") == {"e1"}
     assert index.entities_in("Mary parla.") == {"e2"}
 
 
 def test_spaceless_script_stays_substring() -> None:
-    """D-2 : les formes CJK restent des sous-chaînes (pas de frontières)."""
+    """D-2: CJK forms stay substrings (no boundaries)."""
     index = AliasIndex([("黛玉", "e1")])
     assert index.entities_in("贾母道林黛玉来了") == {"e1"}
 
 
 def test_source_language_profile_governs_boundaries() -> None:
-    """La règle du profil source (`TermRules.word_boundaries`) s'applique à l'index."""
-    # Profil sans frontières de mots : la sous-chaîne reste reine, même en latin.
+    """The source profile rule (`TermRules.word_boundaries`) applies to the index."""
+    # Profile without word boundaries: substring still rules, even in Latin.
     loose = AliasIndex([("Han", "e1")], source_language="zh-s")
     assert loose.entities_in("Hannah parla.") == {"e1"}
     strict = AliasIndex([("Han", "e1")], source_language="en")

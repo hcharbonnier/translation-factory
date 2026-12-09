@@ -1,10 +1,10 @@
-"""Pipeline complet : **séquence de jobs ordinaires** pilotée par un coordinateur.
+"""Full pipeline: **sequence of ordinary jobs** driven by a coordinator.
 
-Le job `pipeline` ne fait plus tourner les étapes en processus : il crée, une
-étape à la fois, un job ordinaire (même ligne `jobs`, même progression, même
-SSE) et attend son état final. Les sauts « déjà fait et valide » restent
-identiques à l'ancienne chaîne (`pipeline_plan` / `pipeline_stage_skip_reason`),
-recalculés depuis la base juste avant chaque étape.
+The `pipeline` job no longer runs the stages in-process: it creates, one
+stage at a time, an ordinary job (same `jobs` row, same progress, same
+SSE) and waits for its final state. The "already done and valid" skips stay
+identical to the former chain (`pipeline_plan` / `pipeline_stage_skip_reason`),
+recomputed from the database just before each stage.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ async def seed_work(session_factory: Any, work_id: str, *, chapters: int = 1) ->
 async def seed_translated_chapter(
     session_factory: Any, work_id: str, *, status: str = "translated"
 ) -> None:
-    """Œuvre avec un chapitre traduit : un segment avec traduction finale (`accepted`)."""
+    """Work with a translated chapter: one segment with a final translation (`accepted`)."""
     async with session_factory() as session:
         session.add(
             WorkRow(id=work_id, title="T", source_language="zh-s", target_language="fr")
@@ -91,7 +91,7 @@ async def seed_frozen_prepass(
     finished_at: datetime | None = None,
     coverage: list[int] | None = None,
 ) -> None:
-    """Manifeste de gel de pré-passe (`_freeze`, fin de pré-passe réussie)."""
+    """Pre-pass freeze manifest (`_freeze`, successful end of pre-pass)."""
     async with session_factory() as session:
         if coverage is None:
             coverage = sorted(
@@ -132,7 +132,7 @@ def make_stage(
     release: asyncio.Event | None = None,
     side_effect: Any = None,
 ) -> Any:
-    """Étape factice : journalise `(nom, params reçus)` et peut échouer ou attendre."""
+    """Fake stage: logs `(name, received params)` and can fail or wait."""
 
     async def stage(ctx: Any) -> dict[str, Any]:
         calls.append((name, dict(ctx.params)))
@@ -166,7 +166,7 @@ def named(stages: dict[str, Any], calls: list[tuple[str, dict[str, Any]]]) -> di
 
 
 async def sequence_children(manager: JobManager, coordinator_id: int) -> list[Job]:
-    """Jobs créés par la séquence (ids postérieurs au coordinateur)."""
+    """Jobs created by the sequence (ids after the coordinator)."""
     jobs = await manager.list_jobs((await manager.get(coordinator_id)).work_id)
     return [
         job for job in jobs if job.id > coordinator_id and job.stage != "pipeline"
@@ -198,8 +198,8 @@ async def test_sequence_creates_ordinary_child_jobs_in_order_with_per_stage_para
     done = await manager.get(job.id)
 
     assert done.status == "done"
-    # L'œuvre a déjà des chapitres : `ingest` (destructrice) n'est jamais rejouée ;
-    # `force` neutralise les sauts — les quatre étapes de production tournent.
+    # The work already has chapters: `ingest` (destructive) is never replayed;
+    # `force` neutralizes the skips - the four production stages run.
     assert [name for name, _ in calls] == ["prepass", "translate", "audit", "export"]
     params = dict(calls)
     assert params["prepass"] == {"concurrency": 2}
@@ -207,7 +207,7 @@ async def test_sequence_creates_ordinary_child_jobs_in_order_with_per_stage_para
     assert params["export"] == {"glossary": False}
     assert params["audit"] == {}
 
-    # Chaque étape est un job ordinaire, dans l'ordre, avec ses paramètres.
+    # Each stage is an ordinary job, in order, with its parameters.
     children = await sequence_children(manager, job.id)
     assert [child.stage for child in children] == [
         "prepass",
@@ -239,7 +239,7 @@ async def test_sequence_runs_ingest_when_work_has_no_chapter(engine) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
 
     async def ingest_output() -> None:
-        # Parité avec la vraie ingestion : l'IR naît avec des chapitres `ingested`.
+        # Parity with the real ingestion: the IR is born with `ingested` chapters.
         async with session_factory() as session:
             session.add(
                 Chapter(id="w-empty.c0001", work_id="w-empty", index=1, status="ingested")
@@ -285,13 +285,13 @@ async def test_sequence_stops_at_first_error_and_reports_the_stage(engine) -> No
     assert [name for name, _ in calls] == ["prepass", "translate"]
     assert "translate" in (failed.error or "")
     assert "panne simulée" in (failed.error or "")
-    # Aucune étape ultérieure ne démarre — aucun job enfant créé après l'échec.
+    # No later stage starts - no child job created after the failure.
     children = await sequence_children(manager, job.id)
     assert [child.stage for child in children] == ["prepass", "translate"]
 
 
 async def test_sequence_skips_steps_done_and_valid(engine) -> None:
-    """Tout est déjà fait et valide → la séquence n'exécute rien (aucune reprise à zéro)."""
+    """Everything is already done and valid -> the sequence runs nothing (no restart from zero)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_translated_chapter(session_factory, "w-done")
     await seed_frozen_prepass(session_factory, "w-done")
@@ -323,7 +323,7 @@ async def test_sequence_skips_steps_done_and_valid(engine) -> None:
 
 
 async def test_sequence_skips_are_recomputed_after_each_child(engine) -> None:
-    """L'audit est recalcule **apres** la traduction (entrées changées)."""
+    """The audit is recomputed **after** the translation (inputs changed)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_translated_chapter(session_factory, "w-edit")
     await seed_frozen_prepass(session_factory, "w-edit")
@@ -365,7 +365,7 @@ async def test_sequence_skips_are_recomputed_after_each_child(engine) -> None:
 
 
 async def test_sequence_rederives_prepass_after_reingestion(engine) -> None:
-    """Un manifeste de gel antérieur au remplacement d'IR ne couvre plus le texte."""
+    """A freeze manifest older than the IR replacement no longer covers the text."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-reingest")
     await seed_frozen_prepass(
@@ -390,7 +390,7 @@ async def test_sequence_rederives_prepass_after_reingestion(engine) -> None:
 
 
 async def test_sequence_retranslates_stale_chapters(engine) -> None:
-    """Chapitre `stale` (invalidation) : la traduction reste à faire malgré les finales."""
+    """`stale` chapter (invalidation): the translation remains to be done despite the finals."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_translated_chapter(session_factory, "w-stale", status="stale")
     await seed_frozen_prepass(session_factory, "w-stale")
@@ -414,7 +414,7 @@ async def test_sequence_retranslates_stale_chapters(engine) -> None:
 
 
 async def test_sequence_rejects_partial_prepass_coverage(engine) -> None:
-    """BF-03 : une pré-passe échantillonnée (pilote) n'est jamais « déjà faite »."""
+    """BF-03: a sampled pre-pass (pilot) is never "already done"."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-partial", chapters=3)
     await seed_frozen_prepass(session_factory, "w-partial", coverage=[1])
@@ -432,7 +432,7 @@ async def test_sequence_rejects_partial_prepass_coverage(engine) -> None:
 
 
 async def test_sequence_accepts_coverage_matching_restricted_run(engine) -> None:
-    """BF-03 : la couverture existante suffit pour le **run demandé** : pré-passe sautée."""
+    """BF-03: the existing coverage is enough for the **requested run**: pre-pass skipped."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-restrict", chapters=3)
     await seed_frozen_prepass(session_factory, "w-restrict", coverage=[1])
@@ -452,7 +452,7 @@ async def test_sequence_accepts_coverage_matching_restricted_run(engine) -> None
 
 
 async def test_second_sequence_is_refused_while_one_is_active(engine) -> None:
-    """Au plus une séquence active par œuvre (le coordinateur verrouille `pipeline`)."""
+    """At most one active sequence per work (the coordinator locks `pipeline`)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-one")
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -481,7 +481,7 @@ async def test_second_sequence_is_refused_while_one_is_active(engine) -> None:
 async def test_manual_stage_refused_during_sequence_and_own_child_allowed(
     engine,
 ) -> None:
-    """Le lancement manuel reste confiné ; seul l'enfant du coordinateur passe."""
+    """The manual launch stays confined; only the coordinator's child passes."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-lock")
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -512,7 +512,7 @@ async def test_manual_stage_refused_during_sequence_and_own_child_allowed(
 async def test_parent_job_id_must_be_a_sequence_coordinator_of_the_same_work(
     engine,
 ) -> None:
-    """L'id parent interne ne permet pas de contourner un conflit inter-œuvres."""
+    """The internal parent id does not allow bypassing a cross-work conflict."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-parent")
     await seed_work(session_factory, "w-other")
@@ -599,7 +599,7 @@ async def test_pause_and_resume_proxy_to_the_current_child(engine) -> None:
     resumed = await manager.resume(job.id)
     assert resumed.status == "running"
     assert (await manager.get(child.id)).status == "running"
-    # La tâche de l'enfant est restée vivante : la reprise ne la rejoue pas.
+    # The child task stayed alive: the resume does not replay it.
     assert [name for name, _ in calls] == ["prepass", "translate"]
 
     release.set()
@@ -638,14 +638,14 @@ async def test_recovery_fails_active_sequence_without_stranding_child(engine) ->
         job for job in await manager.list_jobs("w-recover") if job.status in ("pending", "running")
     ]
 
-    # L'œuvre reste immédiatement re-lançable.
+    # The work stays immediately re-runnable.
     job = await manager.start_sequence("w-recover", params={})
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "done"
 
 
 class FakeTemporal:
-    """Pont Temporal minimal : `translate` durable se termine immédiatement."""
+    """Minimal Temporal bridge: the durable `translate` finishes immediately."""
 
     def __init__(self) -> None:
         self.params: dict[str, Any] | None = None
@@ -674,7 +674,7 @@ class FakeTemporal:
 
 
 async def test_recovery_cancels_temporal_child_workflow(engine) -> None:
-    """Un enfant durable ne doit pas survivre au redémarrage sous une ligne failed."""
+    """A durable child must not survive the restart under a failed row."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-rec-temp")
     async with session_factory() as session:
@@ -708,7 +708,7 @@ async def test_recovery_cancels_temporal_child_workflow(engine) -> None:
 
     recovered = await manager.recover()
     assert set(recovered) == {coordinator_id, child_id}
-    # Le workflow Temporal est annulé **avant** la fermeture de la ligne.
+    # The Temporal workflow is cancelled **before** closing the row.
     assert bridge.stopped == ["book-w-rec-temp"]
     assert (await manager.get(coordinator_id)).status == "failed"
     assert (await manager.get(child_id)).status == "failed"
@@ -718,7 +718,7 @@ async def test_recovery_cancels_temporal_child_workflow(engine) -> None:
         if job.status in ("pending", "running", "paused", "stopping")
     ]
 
-    # L'œuvre reste immédiatement re-lançable (l'ancien enfant est fermé).
+    # The work stays immediately re-runnable (the former child is closed).
     job = await manager.start_sequence(
         "w-rec-temp", params={"translate": {"force": True}}
     )
@@ -729,7 +729,7 @@ async def test_recovery_cancels_temporal_child_workflow(engine) -> None:
 async def test_stop_during_in_flight_child_creation_cancels_the_child(
     engine, monkeypatch
 ) -> None:
-    """Un arrêt commité pendant `start()` ferme l'enfant créé : aucun orphelin."""
+    """A stop committed during `start()` closes the created child: no orphan."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-race-start")
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -750,7 +750,7 @@ async def test_stop_during_in_flight_child_creation_cancels_the_child(
         parent = kwargs.get("parent_job_id")
         if parent is not None and not raced:
             raced = True
-            # Simule l'arrêt du coordinateur commité pendant l'attente de `start()`.
+            # Simulates the coordinator stop committed during the wait of `start()`.
             await manager._update(parent, status="canceled", finished=True)
         return child
 
@@ -786,7 +786,7 @@ def make_direct_ctx(
 
 
 async def test_in_process_runner_keeps_skip_semantics(engine, tmp_path) -> None:
-    """Les appelants directs de `run_pipeline_stage` gardent les mêmes sauts."""
+    """The direct callers of `run_pipeline_stage` keep the same skips."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_translated_chapter(session_factory, "w-direct-done")
     await seed_frozen_prepass(session_factory, "w-direct-done")
@@ -811,7 +811,7 @@ async def test_in_process_runner_keeps_skip_semantics(engine, tmp_path) -> None:
 
 
 async def test_in_process_runner_keeps_fail_fast_semantics(engine, tmp_path) -> None:
-    """Les appelants directs gardent l'arrêt à la première étape en échec."""
+    """The direct callers keep the stop at the first failing stage."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-direct-fail")
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -829,7 +829,7 @@ async def test_in_process_runner_keeps_fail_fast_semantics(engine, tmp_path) -> 
 
 
 async def test_sequence_accepts_temporal_translate_as_ordinary_child(engine) -> None:
-    """La séquence accepte `translate.temporal` : elle attend la ligne finale du job."""
+    """The sequence accepts `translate.temporal`: it waits for the final job row."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-temporal")
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -863,7 +863,7 @@ async def test_sequence_accepts_temporal_translate_as_ordinary_child(engine) -> 
 
 
 async def test_temporal_runner_does_not_start_workflow_after_cancel(engine) -> None:
-    """Une ligne déjà annulée ne peut pas lancer un workflow Temporal."""
+    """An already cancelled row cannot launch a Temporal workflow."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-temp-cancel")
     async with session_factory() as session:
@@ -889,7 +889,7 @@ async def test_temporal_runner_does_not_start_workflow_after_cancel(engine) -> N
 
 
 async def test_sequence_failure_stops_active_child(engine, monkeypatch) -> None:
-    """Une erreur de la séquence ferme l'enfant actif (aucun orphelin)."""
+    """A sequence error closes the active child (no orphan)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-seq-boom")
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -918,7 +918,7 @@ async def test_sequence_failure_stops_active_child(engine, monkeypatch) -> None:
 
 
 async def test_stop_sequence_does_not_overwrite_completed_coordinator(engine) -> None:
-    """Un arrêt tardif ne réécrit jamais un coordinateur `done` en `canceled`."""
+    """A late stop never rewrites a `done` coordinator as `canceled`."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-seq-done-stop")
     async with session_factory() as session:
@@ -945,7 +945,7 @@ async def test_stop_sequence_does_not_overwrite_completed_coordinator(engine) ->
 
 
 async def test_paused_before_start_does_not_run_stage(engine) -> None:
-    """Un job mis en pause avant le démarrage de sa tâche ne s'exécute pas."""
+    """A job paused before the start of its task does not run."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-paused-start")
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -992,7 +992,7 @@ async def test_pipeline_plan_accepts_temporal_while_in_process_runner_refuses(
 
 
 async def test_translation_stale_window_detected_for_seam(engine) -> None:
-    """Une couture dont le hash ne se rejoue plus n'est jamais « a jour »."""
+    """A seam whose hash is no longer replayed is never "up to date"."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_translated_chapter(session_factory, "w-seam")
     async with session_factory() as session:
@@ -1008,7 +1008,7 @@ async def test_translation_stale_window_detected_for_seam(engine) -> None:
 async def test_sequence_runs_translate_when_only_context_hash_is_stale(
     engine, monkeypatch
 ) -> None:
-    """Un hash périmé sans marque `stale` ne fait jamais sauter la traduction."""
+    """A stale hash without a `stale` mark never makes the translation skip."""
 
     async def fake_models(session: Any) -> Any:
         del session

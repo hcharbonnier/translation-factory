@@ -1,11 +1,11 @@
-"""Tests du transport de la sortie structurée : `output_mode` (invariant 4).
+"""Structured output transport tests: `output_mode` (invariant 4).
 
-Un modèle qui ne sait pas émettre de *tool call* écrit l'appel en texte, boucle
-sans s'arrêter et sature le contexte du backend (« Context size has been
-exceeded ») — c'est le mode de plantage du rôle `judge` (rapport
-`docs/rapport.md` §7). Le transport de la sortie est
-donc un réglage **par rôle** : `tool_call`, `json_schema` (même schéma strict,
-aucun *tool call* requis) ou `auto` (repli automatique).
+A model that cannot emit a *tool call* writes the call as text, loops
+without stopping and saturates the backend context ("Context size has been
+exceeded") - this is the crash mode of the `judge` role (report
+`docs/rapport.md` §7). The output transport is
+therefore a **per-role** setting: `tool_call`, `json_schema` (same strict schema,
+no *tool call* required) or `auto` (automatic fallback).
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def _gateway(tmp_path: Path, models: ModelsConfig, backend: _StubBackend) -> Llm
 
 
 class _StubBackend:
-    """Backend stub (frontière SDK) : journalise les params et répond selon un script."""
+    """Backend stub (SDK boundary): logs the params and responds according to a script."""
 
     def __init__(self, *, refuse_json_schema: bool = False, message: dict[str, Any] | None = None):
         self.bodies: list[dict] = []
@@ -67,13 +67,13 @@ class _StubBackend:
         return content, Usage(input_tokens=10, output_tokens=5), 1, 0.0
 
 
-# --- construction de la requête ------------------------------------------------
+# --- request construction ----------------------------------------------------
 
 
 async def test_json_schema_mode_sends_response_format(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """`json_schema` : le schéma strict part dans `response_format`, sans `tools`."""
+    """`json_schema`: the strict schema goes into `response_format`, without `tools`."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -92,14 +92,14 @@ async def test_json_schema_mode_sends_response_format(
     assert response_format["type"] == "json_schema"
     assert response_format["json_schema"]["strict"] is True
     schema = response_format["json_schema"]["schema"]
-    # MÊME schéma strict que le transport function calling.
+    # SAME strict schema as the function calling transport.
     assert schema.get("additionalProperties") is False
     assert schema.get("required") == ["a"]
     assert schema.get("properties") == {"a": {"type": "integer"}}
 
 
 async def test_tool_call_mode_keeps_tools(session: AsyncSession, tmp_path: Path) -> None:
-    """`tool_call` (défaut) : comportement historique inchangé."""
+    """`tool_call` (default): unchanged historical behavior."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -120,7 +120,7 @@ async def test_tool_call_mode_keeps_tools(session: AsyncSession, tmp_path: Path)
 
 
 async def test_auto_mode_prefers_json_schema(session: AsyncSession, tmp_path: Path) -> None:
-    """`auto` : `json_schema` d'abord — le transport qui ne dépend d'aucun tool call."""
+    """`auto`: `json_schema` first - the transport that depends on no tool call."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -135,13 +135,13 @@ async def test_auto_mode_prefers_json_schema(session: AsyncSession, tmp_path: Pa
     assert "tools" not in bodies[0]
 
 
-# --- repli automatique --------------------------------------------------------
+# --- automatic fallback ------------------------------------------------------
 
 
 async def test_auto_falls_back_to_tool_call_on_unsupported_field(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """`auto` : un backend qui refuse `response_format` est rejoué en function calling."""
+    """`auto`: a backend that refuses `response_format` is replayed in function calling."""
     client = _StubBackend(refuse_json_schema=True)
     gateway = _gateway(tmp_path, _models("auto"), client)
     async with gateway:
@@ -156,7 +156,7 @@ async def test_auto_falls_back_to_tool_call_on_unsupported_field(
 
 
 async def test_auto_fallback_is_remembered(session: AsyncSession, tmp_path: Path) -> None:
-    """Le refus est mémorisé : les appels suivants n'interrogent plus le champ."""
+    """The refusal is remembered: subsequent calls no longer query the field."""
     client = _StubBackend(refuse_json_schema=True)
     gateway = _gateway(tmp_path, _models("auto"), client)
     async with gateway:
@@ -175,7 +175,7 @@ async def test_auto_fallback_is_remembered(session: AsyncSession, tmp_path: Path
 async def test_json_schema_mode_does_not_fall_back(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """`json_schema` strict : pas de repli — le mode est un choix explicite."""
+    """Strict `json_schema`: no fallback - the mode is an explicit choice."""
     client = _StubBackend(refuse_json_schema=True)
     gateway = _gateway(tmp_path, _models("json_schema"), client)
     async with gateway:
@@ -187,13 +187,13 @@ async def test_json_schema_mode_does_not_fall_back(
     assert all("response_format" in b for b in client.bodies), "aucun repli de transport"
 
 
-# --- extraction multi-candidats ----------------------------------------------
+# --- multi-candidate extraction ----------------------------------------------
 
 
 async def test_structured_output_reads_reasoning_when_content_empty(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Certains modèles logent le JSON dans `reasoning` et laissent `content` vide."""
+    """Some models place the JSON in `reasoning` and leave `content` empty."""
     client = _StubBackend(message={"role": "assistant", "content": "", "reasoning": '{"a": 42}'})
     gateway = _gateway(tmp_path, _models("json_schema"), client)
     async with gateway:
@@ -206,7 +206,7 @@ async def test_structured_output_reads_reasoning_when_content_empty(
 async def test_structured_output_prefers_exploitable_candidate(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Un `content` sans objet JSON complet ne prime pas sur un candidat exploitable."""
+    """A `content` without a complete JSON object does not take precedence over a usable candidate."""
     client = _StubBackend(
         message={"role": "assistant", "content": '{"a": 1', "reasoning": '{"a": 7}'}
     )
@@ -218,15 +218,15 @@ async def test_structured_output_prefers_exploitable_candidate(
     assert parsed.a == 7
 
 
-# --- schéma -------------------------------------------------------------------
+# --- schema ------------------------------------------------------------------
 
 
 def test_json_schema_payload_is_strict() -> None:
-    """Le payload `response_format` porte un schéma strict, identique à celui du tool."""
+    """The `response_format` payload carries a strict schema, identical to the tool's."""
     from factory.llm.structured import build_json_schema_response, build_tool
 
     response = build_json_schema_response(A, "extractor")
     tool = build_tool(A, "extractor")
     assert response["json_schema"]["schema"] == tool["function"]["parameters"]
     assert response["json_schema"]["name"] == "extractor_output"
-    assert json.dumps(response)  # sérialisable
+    assert json.dumps(response)  # serializable

@@ -39,8 +39,8 @@ def test_normalize_and_head_ignore_whitespace() -> None:
 
 def test_translation_window_marker() -> None:
     runner = _load_runner()
-    assert runner._is_translation_window("== FENETRE SOURCE (a traduire) ==")
-    assert runner._is_translation_window("== FENÊTRE SOURCE ==")
+    assert runner._is_translation_window("== SOURCE WINDOW (a traduire) ==")
+    assert runner._is_translation_window("== SOURCE WINDOW ==")
     assert not runner._is_translation_window("Traduis le titre de l'oeuvre")
 
 
@@ -190,11 +190,11 @@ def test_prompt_observer_flags_prior_and_leaks() -> None:
     )
     observer.observe(
         "translator",
-        [{"role": "user", "content": "== FENETRE SOURCE ==\nPRIOR WORK SUMMARY TEXT"}],
+        [{"role": "user", "content": "== SOURCE WINDOW ==\nPRIOR WORK SUMMARY TEXT"}],
     )
     observer.observe(
         "translator",
-        [{"role": "user", "content": "== FENETRE SOURCE ==\nOLD SUMMARY TEXT"}],
+        [{"role": "user", "content": "== SOURCE WINDOW ==\nOLD SUMMARY TEXT"}],
     )
     summary = observer.summary()
     assert summary["roles"]["translator"]["window_calls"] == 2
@@ -221,8 +221,8 @@ def test_prompt_observer_detects_clipped_prior_by_label() -> None:
             {
                 "role": "user",
                 "content": (
-                    "== FENETRE SOURCE ==\n"
-                    "RESUME DE L'OEUVRE PRECEDENTE\n"
+                    "== SOURCE WINDOW ==\n"
+                    "PREVIOUS WORK SUMMARY\n"
                     "CLIPPED MIDDLE EXCERPT"
                 ),
             }
@@ -264,7 +264,7 @@ def test_prompt_observer_flags_narration_leak() -> None:
     )
     observer.observe(
         "translator",
-        [{"content": "== FENETRE SOURCE ==\nDISTINCTIVE NARRATION TEXT"}],
+        [{"content": "== SOURCE WINDOW ==\nDISTINCTIVE NARRATION TEXT"}],
     )
     assert observer.summary()["roles"]["translator"]["leaks"] == {"source:w006": 1}
 
@@ -278,7 +278,7 @@ def test_prior_probes_include_middle() -> None:
 def test_prior_label_selects_series_kind() -> None:
     runner = _load_runner()
     assert runner._prior_label("sequel") == runner._fold_for_match(
-        "RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE"
+        "PREVIOUS WORK SUMMARY"
     )
     assert runner._prior_label("same_universe") == runner._fold_for_match(
         "RÉSUMÉ DE L'UNIVERS PARTAGÉ"

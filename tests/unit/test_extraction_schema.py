@@ -1,8 +1,8 @@
-"""Schéma d'extraction (rôle `extractor`) : tolérance de normalisation.
+"""Extraction schema (`extractor` role): normalization tolerance.
 
-Le modèle confond parfois `type` et `role` (`role: "place"`) — la valeur est
-normalisée en `mention` au lieu de faire échouer la sortie entière (champ
-heuristique, jamais une décision).
+The model sometimes confuses `type` and `role` (`role: "place"`) - the value is
+normalized to `mention` instead of failing the whole output (heuristic
+field, never a decision).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ def test_valid_roles_pass_unchanged() -> None:
 
 
 def test_type_confused_with_role_is_normalized_to_mention() -> None:
-    """Cas observé en production : `role: "place"` (un type, pas un rôle)."""
+    """Case observed in production: `role: "place"` (a type, not a role)."""
     entity = ExtractedEntity(form="洛阳城", type="place", role="place")
     assert entity.role == "mention"
 
@@ -35,7 +35,7 @@ def test_non_string_role_still_rejected() -> None:
 
 
 def test_style_guide_register_by_scene_stringified_dict_is_coerced() -> None:
-    """Cas observe : le modele rend le dictionnaire serialise en chaine JSON."""
+    """Observed case: the model renders the dictionary serialized as a JSON string."""
     content = StyleGuideContent(
         voice="voix",
         tense="passe",

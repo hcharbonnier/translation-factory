@@ -1,4 +1,4 @@
-"""W3 : éditeur de bible — versions `human`, invalidation, aperçu d'impact, synonymes."""
+"""W3: bible editor - `human` versions, invalidation, impact preview, synonyms."""
 
 from __future__ import annotations
 
@@ -213,7 +213,7 @@ async def _post_multi(
 
 
 def test_synonyms_key_single_endpoint_is_legacy() -> None:
-    """Sans `model_spec`, la clé reste byte-identique à l'ancien contrat."""
+    """Without `model_spec`, the key stays byte-identical to the former contract."""
     entity_id, decision_version, prompt_version = "e1", 3, "v5"
     context, prompt_text = "contexte", "prompt"
     expected = (
@@ -230,7 +230,7 @@ def test_synonyms_key_single_endpoint_is_legacy() -> None:
 
 
 def test_synonyms_key_model_spec_is_distinct_and_bounded() -> None:
-    """Le hash du modèle effectif est présent, borne la clé et évite les collisions."""
+    """The effective model hash is present, bounds the key and avoids collisions."""
     first = synonyms_idempotency_key(
         "e1", 1, "v5", "ctx", "prompt", model_spec="bk_a:m/one"
     )
@@ -254,7 +254,7 @@ def test_synonyms_key_model_spec_is_distinct_and_bounded() -> None:
 
 
 async def test_build_proposal_config_applies_effective_reasoning(harness: BibleHarness) -> None:
-    """Les règles D-J35 puis le résolveur effectif bornent l'effort du modèle cible."""
+    """The D-J35 rules then the effective resolver bound the target model effort."""
     backend_id = await _first_backend_id(harness)
     async with harness.session_factory() as session:
         row = await cs.upsert_model(
@@ -283,7 +283,7 @@ async def test_build_proposal_config_applies_effective_reasoning(harness: BibleH
 
 
 async def test_suggest_synonyms_multi_reraises_job_canceled(harness: BibleHarness) -> None:
-    """L'annulation coopérative n'est jamais convertie en proposition `error`."""
+    """Cooperative cancellation is never converted into an `error` proposal."""
     backend_id = await _first_backend_id(harness)
     model_id = await _seed_model(harness, "m/cancel", backend_id=backend_id)
     settings = harness.app.state.orchestrator.settings
@@ -337,8 +337,8 @@ async def test_bible_read_endpoint(harness: BibleHarness) -> None:
         assert entity["frequency"] == 5
         assert entity["current_decision"]["target_form"] == "Lin Daiyu"
         assert entity["current_decision"]["version"] == 1
-        # N5 (migration 0020) : la confiance déclarée est exposée par le contrat ;
-        # `None` pour la décision mécanique du seed.
+        # N5 (migration 0020): the declared confidence is exposed by the contract;
+        # `None` for the mechanical seed decision.
         assert entity["current_decision"]["confidence"] is None
 
 
@@ -380,7 +380,7 @@ async def test_edit_creates_human_version_and_invalidates(harness: BibleHarness)
                 .scalars()
                 .all()
             )
-        # Append-only : la v1 (nomenclature) est conservée, la v2 est `human`.
+        # Append-only: v1 (nomenclature) is kept, v2 is `human`.
         assert [(r.version, r.auteur) for r in rows] == [(1, "nomenclature"), (2, "human")]
         assert rows[0].target_form == "Lin Daiyu"
         assert rows[1].target_form == "Lin Daiyu (Daiyu)"
@@ -427,7 +427,7 @@ async def test_optimistic_lock_conflict(harness: BibleHarness) -> None:
                 .scalars()
                 .all()
             )
-        assert [r.version for r in rows] == [1, 2]  # pas d'écrasement
+        assert [r.version for r in rows] == [1, 2]  # no overwrite
 
 
 async def test_impact_preview_without_writes(harness: BibleHarness) -> None:
@@ -450,7 +450,7 @@ async def test_impact_preview_without_writes(harness: BibleHarness) -> None:
                 .scalars()
                 .all()
             )
-        assert len(rows) == 1  # aucune écriture
+        assert len(rows) == 1  # no write
         assert await _statuses(harness) == ["accepted", "accepted"]
 
 
@@ -470,11 +470,11 @@ async def test_synonyms_traced_and_cached(harness: BibleHarness) -> None:
         async with harness.session_factory() as session:
             calls = (await session.execute(select(LlmCall))).scalars().all()
         assert len(calls) == 1
-        assert calls[0].role == "analyst"  # jamais `translator` (invariant 5)
-        assert calls[0].prompt_version == "v5"  # bascule v5 (namer, N2/N9)
+        assert calls[0].role == "analyst"  # never `translator` (invariant 5)
+        assert calls[0].prompt_version == "v5"  # v5 switch (namer, N2/N9)
         assert calls[0].bible_version == 1
 
-        # Même requête → cache par clé d'idempotence (plan §9) : aucun nouvel appel.
+        # Same request -> cache by idempotency key (plan §9): no new call.
         again = await client.post(
             "/api/works/w1/bible/entities/e1/synonyms",
             headers=headers,
@@ -486,7 +486,7 @@ async def test_synonyms_traced_and_cached(harness: BibleHarness) -> None:
             calls = (await session.execute(select(LlmCall))).scalars().all()
         assert len(calls) == 1
 
-        # Contexte différent → nouvelle clé → nouvel appel tracé.
+        # Different context -> new key -> new traced call.
         await client.post(
             "/api/works/w1/bible/entities/e1/synonyms",
             headers=headers,
@@ -498,7 +498,7 @@ async def test_synonyms_traced_and_cached(harness: BibleHarness) -> None:
 
 
 async def test_synonyms_multi_one_call_per_active_model(harness: BibleHarness) -> None:
-    """Chaque modèle actif d'un backend activé est interrogé, quel que soit son rôle."""
+    """Each active model of an enabled backend is queried, whatever its role."""
     backend_id = await _first_backend_id(harness)
     id_one = await _seed_model(harness, "m/one", backend_id=backend_id)
     id_two = await _seed_model(harness, "m/two", backend_id=backend_id)
@@ -527,11 +527,11 @@ async def test_synonyms_multi_one_call_per_active_model(harness: BibleHarness) -
     assert {c.backend_id for c in calls} == {backend_id}
     assert len({c.idempotency_key for c in calls}) == 2
     assert all(c.idempotency_key and len(c.idempotency_key) <= 128 for c in calls)
-    # Un seul run pour l'action (budget partagé entre ses modèles), mais propre
-    # à la requête (pas d'accumulation d'un clic à l'autre).
+    # A single run for the action (budget shared between its models), but specific
+    # to the request (no accumulation from one click to the next).
     assert len({c.run_id for c in calls}) == 1
     assert all(c.run_id and c.run_id.startswith("synonyms-multi-w1-") for c in calls)
-    # Aucun job n'est créé : l'action est une proposition éphémère directe.
+    # No job is created: the action is a direct ephemeral proposal.
     assert jobs == []
     assert len(audits) == 1
     detail = audits[0].detail
@@ -542,7 +542,7 @@ async def test_synonyms_multi_one_call_per_active_model(harness: BibleHarness) -
 
 
 async def test_synonyms_multi_does_not_require_translator_role(harness: BibleHarness) -> None:
-    """L'action ne dépend que du rôle analyste, pas du traducteur configuré."""
+    """The action depends only on the analyst role, not on the configured translator."""
     backend_id = await _first_backend_id(harness)
     await _seed_model(harness, "m/one", backend_id=backend_id)
     async with harness.session_factory() as session:
@@ -557,7 +557,7 @@ async def test_synonyms_multi_does_not_require_translator_role(harness: BibleHar
 
 
 async def test_synonyms_multi_explicit_selection_and_cache(harness: BibleHarness) -> None:
-    """Sélection explicite = seuls ces modèles ; un même clic est servi par cache."""
+    """Explicit selection = only those models; the same click is served from cache."""
     backend_id = await _first_backend_id(harness)
     await _seed_model(harness, "m/one", backend_id=backend_id)
     id_two = await _seed_model(harness, "m/two", backend_id=backend_id)
@@ -572,7 +572,7 @@ async def test_synonyms_multi_explicit_selection_and_cache(harness: BibleHarness
     assert all(p["cached"] is True for p in again.json()["proposals"])
     assert [p["model_id"] for p in again.json()["proposals"]] == [id_two]
 
-    # Un id répété est dédupliqué : un seul appel, une seule proposition.
+    # A repeated id is deduplicated: one call, one proposal.
     deduped = await _post_multi(harness, model_ids=[id_two, id_two])
     assert deduped.status_code == 200, deduped.text
     assert [p["model_id"] for p in deduped.json()["proposals"]] == [id_two]
@@ -583,7 +583,7 @@ async def test_synonyms_multi_explicit_selection_and_cache(harness: BibleHarness
 
 
 async def test_synonyms_multi_duplicate_model_across_backends(harness: BibleHarness) -> None:
-    """Deux backends servant le même nom restent deux appels et deux clés."""
+    """Two backends serving the same name remain two calls and two keys."""
     first_backend = await _first_backend_id(harness)
     second_backend = await _seed_backend(harness, "second-backend")
     await _seed_model(harness, "m/same", backend_id=first_backend)
@@ -605,7 +605,7 @@ async def test_synonyms_multi_duplicate_model_across_backends(harness: BibleHarn
 
 
 async def test_synonyms_multi_excludes_inactive_and_disabled(harness: BibleHarness) -> None:
-    """Un modèle inactif ou un backend désactivé n'est jamais interrogé."""
+    """An inactive model or a disabled backend is never queried."""
     backend_id = await _first_backend_id(harness)
     active_id = await _seed_model(harness, "m/active", backend_id=backend_id)
     inactive_id = await _seed_model(harness, "m/inactive", backend_id=backend_id, active=False)
@@ -627,7 +627,7 @@ async def test_synonyms_multi_excludes_inactive_and_disabled(harness: BibleHarne
 
 
 async def test_synonyms_multi_partial_failure_is_isolated(harness: BibleHarness, tmp_path: Any) -> None:
-    """Un modèle en panne ne prive pas les autres de leur proposition."""
+    """A failing model does not deprive the others of their proposal."""
     await _seed_model(harness, "m/good")
     await _seed_model(harness, "m/bad")
 
@@ -657,7 +657,7 @@ async def test_synonyms_multi_partial_failure_is_isolated(harness: BibleHarness,
         ).scalars().all()
     statuses = {c.model: c.status for c in calls}
     assert statuses == {"m/good": "ok", "m/bad": "error"}
-    # L'audit porte la provenance des deux appels, y compris la ligne `error`.
+    # The audit carries the provenance of both calls, including the `error` row.
     assert len(audits) == 1
     assert audits[0].detail["ok"] == 1
     assert audits[0].detail["errors"] == 1
@@ -666,7 +666,7 @@ async def test_synonyms_multi_partial_failure_is_isolated(harness: BibleHarness,
 
 
 async def test_synonyms_multi_truncation_is_isolated(harness: BibleHarness, tmp_path: Any) -> None:
-    """Une troncature déterministe reste localisée à son modèle."""
+    """A deterministic truncation stays localized to its model."""
     await _seed_model(harness, "m/good")
     await _seed_model(harness, "m/trunc")
 
@@ -687,7 +687,7 @@ async def test_synonyms_multi_truncation_is_isolated(harness: BibleHarness, tmp_
 
 
 async def test_synonyms_multi_all_fail_returns_502(harness: BibleHarness, tmp_path: Any) -> None:
-    """Budget épuisé pour tous : HTTP 502, jamais un 200 vide trompeur."""
+    """Budget exhausted for all: HTTP 502, never a misleading empty 200."""
     await _seed_model(harness, "m/one")
     await _seed_model(harness, "m/two")
 
@@ -723,8 +723,8 @@ async def test_bible_entity_history_diffs(harness: BibleHarness) -> None:
         assert [d["version"] for d in body["decision_history"]] == [1, 2]
         assert body["decision_history"][0]["auteur"] == "nomenclature"
         assert body["decision_history"][1]["auteur"] == "human"
-        # N5 : la confiance est exposée sur chaque version (None hors namer),
-        # et l'édition humaine n'en déclare pas.
+        # N5: the confidence is exposed on each version (None outside namer),
+        # and the human edit does not declare one.
         assert body["decision_history"][0]["confidence"] is None
         assert body["decision_history"][1]["confidence"] is None
         assert "confidence" not in body["diffs"][0]["changes"], (
@@ -776,10 +776,10 @@ async def test_unknown_entity(harness: BibleHarness) -> None:
 
 
 async def test_bible_rename_preview_endpoint(harness: BibleHarness) -> None:
-    """GET rename-preview (N7) : périmètre + impact borne haute, sans écriture.
+    """GET rename-preview (N7): scope + high-bound impact, without writing.
 
-    Le repli « identité » est le seul sélectionnable ; les chapitres traduits
-    passent en borne haute (la v+1 à venir fait bifurquer `bible_version`).
+    The "identity" fallback is the only selectable one; the translated chapters
+    go to the high bound (the upcoming v+1 forks `bible_version`).
     """
     async with harness.session_factory() as session:
         session.add(
@@ -822,9 +822,9 @@ async def test_bible_rename_preview_endpoint(harness: BibleHarness) -> None:
 
 
 async def test_bible_rename_preview_scope_undecided(harness: BibleHarness) -> None:
-    """GET rename-preview?scope=undecided (N6) : entités **sans décision
-    courante** seules, forme cible inconnue (`target_form=None`), sans
-    écriture — le périmètre `identity` par défaut reste inchangé."""
+    """GET rename-preview?scope=undecided (N6): entities **without a current
+    decision** only, unknown target form (`target_form=None`), without
+    writing - the default `identity` scope stays unchanged."""
     async with harness.session_factory() as session:
         session.add(
             EntityRow(
@@ -851,8 +851,8 @@ async def test_bible_rename_preview_scope_undecided(harness: BibleHarness) -> No
         assert body["entities"][0]["target_form"] is None
         assert body["entities"][0]["version"] == 0
         assert body["stale_chapters"] == [1, 2], "empreintes stockées périmées : borne haute"
-        # Périmètre par défaut (`identity`) : les décisions existantes ne sont
-        # pas des « non décidées » — la vue reste celle de N7.
+        # Default scope (`identity`): the existing decisions are not
+        # "undecided" - the view stays that of N7.
         identity = (await client.get("/api/works/w1/bible/rename-preview")).json()
         assert identity["selected"] == 0
         assert (
@@ -861,9 +861,9 @@ async def test_bible_rename_preview_scope_undecided(harness: BibleHarness) -> No
 
 
 async def test_bible_proposals_preview_and_apply(harness: BibleHarness) -> None:
-    """Ratification en masse (N6) : aperçu des propositions namer puis v+1
-    `auteur="human"` à l'identique (confiance NULL, N5), invalidation via le
-    chemin d'édition partagé, journal d'activité."""
+    """Bulk ratification (N6): preview of the namer proposals then v+1
+    `auteur="human"` identically (confidence NULL, N5), invalidation via the
+    shared edit path, activity log."""
     async with harness.session_factory() as session:
         session.add(
             EntityRow(
@@ -926,9 +926,9 @@ async def test_bible_proposals_preview_and_apply(harness: BibleHarness) -> None:
                 .all()
             )
             assert [(r.version, r.auteur, r.target_form) for r in rows] == [
-                (1, "nomenclature", "Lin Daiyu"),  # e1 : décision mécanique intacte
+                (1, "nomenclature", "Lin Daiyu"),  # e1: mechanical decision intact
                 (1, "namer", "Daiyu Cadette"),
-                (2, "human", "Daiyu Cadette"),  # ratification : forme inchangée
+                (2, "human", "Daiyu Cadette"),  # ratification: form unchanged
             ]
             ratified = rows[-1]
             assert ratified.confidence is None, "une édition humaine ne porte pas de confiance (N5)"
@@ -944,11 +944,11 @@ async def test_bible_proposals_preview_and_apply(harness: BibleHarness) -> None:
             assert len(audit_rows) == 1, "l'action en masse est journalisée"
             assert audit_rows[0].detail["reason"] == "relecture des propositions"
 
-        # Tout est ratifié : l'aperçu ne propose plus rien.
+        # Everything is ratified: the preview no longer proposes anything.
         second = await client.get("/api/works/w1/bible/proposals")
         assert second.json()["selected"] == 0
 
-        # Périmètre restreint à une entité sans proposition : rien à ratifier.
+        # Scope restricted to an entity without proposal: nothing to ratify.
         scoped = await client.post(
             "/api/works/w1/bible/proposals/apply",
             headers=headers,
@@ -961,10 +961,10 @@ async def test_bible_proposals_preview_and_apply(harness: BibleHarness) -> None:
 async def test_bible_proposals_apply_locked_to_previewed_versions(
     harness: BibleHarness,
 ) -> None:
-    """Verrou optimiste **ancré sur l'aperçu** : seules les versions
-    prévisualisées peuvent être ratifiées. Une proposition apparue ou changée
-    depuis l'aperçu est écartée sans écriture — jamais gelée `human` à
-    l'insu du relecteur (D-N8)."""
+    """Optimistic lock **anchored on the preview**: only the previewed
+    versions can be ratified. A proposal that appeared or changed
+    since the preview is discarded without writing - never frozen `human`
+    without the reviewer's knowledge (D-N8)."""
     async with harness.session_factory() as session:
         session.add(
             EntityRow(
@@ -1010,8 +1010,8 @@ async def test_bible_proposals_apply_locked_to_previewed_versions(
             ("e5", 1),
         ]
 
-        # Carte vide : rien n'a été prévisualisé, rien n'est ratifié — une
-        # carte vide ne désactive jamais le verrou ancré sur l'aperçu.
+        # Empty map: nothing was previewed, nothing is ratified - an
+        # empty map never disables the lock anchored on the preview.
         empty = await client.post(
             "/api/works/w1/bible/proposals/apply",
             headers=headers,
@@ -1021,7 +1021,7 @@ async def test_bible_proposals_apply_locked_to_previewed_versions(
         assert empty.json()["applied"] == 0
         assert empty.json()["skipped"] == 2, "aucune proposition sans prévisualisation"
 
-        # La carte renvoyée ne porte que e4 : e5 n'est pas ratifiée.
+        # The returned map carries only e4: e5 is not ratified.
         ratified = await client.post(
             "/api/works/w1/bible/proposals/apply",
             headers=headers,
@@ -1031,8 +1031,8 @@ async def test_bible_proposals_apply_locked_to_previewed_versions(
         assert ratified.json()["applied"] == 1
         assert ratified.json()["skipped"] == 1, "e5 : absente de la carte renvoyée"
 
-        # e5 est corrigée par le conseil après l'aperçu : la version
-        # prévisualisée (v1) ne correspond plus — écartée sans écriture.
+        # e5 is corrected by the council after the preview: the previewed
+        # version (v1) no longer matches - discarded without writing.
         async with harness.session_factory() as session:
             session.add(
                 TermDecisionRow(
@@ -1068,9 +1068,9 @@ async def test_bible_proposals_apply_locked_to_previewed_versions(
 async def test_bible_proposals_apply_refused_while_naming_job_active(
     harness: BibleHarness,
 ) -> None:
-    """409 tant qu'un job qui écrit des décisions namer tourne (pré-passe ou
-    re-nommage) : les propositions bougent pendant le run et la revue ciblée
-    peut ne pas les avoir relues. Un job terminé ne bloque plus rien."""
+    """409 as long as a job that writes namer decisions runs (pre-pass or
+    re-naming): the proposals move during the run and the targeted review
+    may not have reread them. A finished job no longer blocks anything."""
     async with harness.session_factory() as session:
         session.add(
             EntityRow(
@@ -1088,8 +1088,8 @@ async def test_bible_proposals_apply_refused_while_naming_job_active(
                 auteur="namer",
             )
         )
-        # Job CLI de pré-passe en cours : non réclamé par le manager (visible
-        # et verrouillé), représentatif d'un nommage qui écrit en parallèle.
+        # CLI prepass job in progress: not reclaimed by the manager (visible
+        # and locked), representative of a naming that writes in parallel.
         session.add(Job(work_id="w1", stage="prepass", status="running", triggered_by="cli", params={}))
         await session.commit()
 
@@ -1104,7 +1104,7 @@ async def test_bible_proposals_apply_refused_while_naming_job_active(
         assert refused.status_code == 409
         assert "job de nommage en cours" in refused.json()["detail"]
 
-        # Le job se termine : la ratification passe.
+        # The job finishes: the ratification passes.
         async with harness.session_factory() as session:
             row = (await session.execute(select(Job))).scalars().one()
             row.status = "done"
@@ -1117,8 +1117,8 @@ async def test_bible_proposals_apply_refused_while_naming_job_active(
         assert allowed.status_code == 200
         assert allowed.json()["applied"] == 1
 
-        # Un pipeline enchaîne la pré-passe : il écrit des décisions namer,
-        # le garde-fou s'applique à lui aussi.
+        # A pipeline chains the prepass: it writes namer decisions,
+        # the guard applies to it too.
         async with harness.session_factory() as session:
             session.add(
                 Job(

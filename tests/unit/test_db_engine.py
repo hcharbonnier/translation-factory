@@ -1,5 +1,5 @@
-"""Moteur SQLite dev/pilote : pragmas de concurrence (WAL, timeout de verrou),
-rattrapage des colonnes de migration (`SQLITE_COLUMN_PATCHES`)."""
+"""SQLite dev/pilot engine: concurrency pragmas (WAL, lock timeout),
+migration column catch-up (`SQLITE_COLUMN_PATCHES`)."""
 
 from __future__ import annotations
 
@@ -31,9 +31,9 @@ def _pool_timeout(engine: AsyncEngine) -> float:
 
 
 async def test_sqlite_engine_enables_wal_and_busy_timeout(tmp_path) -> None:
-    """WAL + verrou patient : les écritures concurrentes attendent au lieu de
-    lever `database is locked` (régression pilote J1 : `jobs.progress` écrit sur
-    une connexion distincte pendant une transaction d'écriture ouverte)."""
+    """WAL + patient lock: concurrent writes wait instead of
+    raising `database is locked` (J1 pilot regression: `jobs.progress` written on
+    a distinct connection during an open write transaction)."""
     engine = make_engine(url=f"sqlite+aiosqlite:///{tmp_path / 'pilot.db'}")
     try:
         async with engine.connect() as conn:
@@ -47,9 +47,9 @@ async def test_sqlite_engine_enables_wal_and_busy_timeout(tmp_path) -> None:
 
 
 def test_sqlite_column_patches_cover_recent_migrations() -> None:
-    """Doctrine : toute colonne ajoutee par une migration recente figure dans
-    `SQLITE_COLUMN_PATCHES` (sinon une base dev existante reste en retard).
-    Regression corrigee : `0032` (politique de traduction) avait ete oubliee."""
+    """Doctrine: every column added by a recent migration appears in
+    `SQLITE_COLUMN_PATCHES` (otherwise an existing dev database lags behind).
+    Regression fixed: `0032` (translation policy) had been forgotten."""
     patched = {(table, column) for table, column, _ddl, _fixes in SQLITE_COLUMN_PATCHES}
     expected = {
         ("llm_calls", "request_payload"),
@@ -71,18 +71,18 @@ def test_sqlite_column_patches_cover_recent_migrations() -> None:
 
 
 async def test_sqlite_column_patches_upgrade_legacy_tables(tmp_path) -> None:
-    """D-J11 (01/11) : une base dev SQLite créée avant la migration `0011`
-    conserve sa table `jobs` sans `progress` — `create_all` ne modifie jamais
-    une table existante. `ensure_schema` doit rattraper **chaque** patch de
-    `SQLITE_COLUMN_PATCHES` (ici le rejeu de `0011`, manquant au lancement de
-    `translate` sur `pilot.db` : « no such column: jobs.progress »), et rester
-    idempotent (rejeu sans erreur, colonnes inchangées)."""
+    """D-J11 (01/11): a SQLite dev database created before migration `0011`
+    keeps its `jobs` table without `progress` - `create_all` never modifies
+    an existing table. `ensure_schema` must catch up **each** patch of
+    `SQLITE_COLUMN_PATCHES` (here the replay of `0011`, missing when launching
+    `translate` on `pilot.db`: "no such column: jobs.progress"), and stay
+    idempotent (replay without error, unchanged columns)."""
     path = tmp_path / "legacy.db"
     engine = make_engine(url=f"sqlite+aiosqlite:///{path}")
     try:
         async with engine.begin() as conn:
-            # Table `jobs` dans son état d'avant `0011` (sans `progress`), une
-            # ligne pour vérifier que le rattrapage ne détruit pas les données.
+            # `jobs` table in its pre-`0011` state (without `progress`), one
+            # row to verify that the catch-up does not destroy data.
             await conn.exec_driver_sql(
                 "CREATE TABLE jobs (id VARCHAR(64) PRIMARY KEY, "
                 "work_id VARCHAR(64), stage VARCHAR(32), status VARCHAR(32), "
@@ -117,9 +117,9 @@ async def _indexes(conn, table: str) -> set[str]:
 
 
 async def test_sqlite_index_patches_on_fresh_database(tmp_path) -> None:
-    """Base neuve : `create_all` cree la table et ses index ; le rejeu des
-    index doit alors etre un no-op (aucune erreur `index already exists`), y
-    compris au second passage."""
+    """New database: `create_all` creates the table and its indexes; replaying the
+    indexes must then be a no-op (no `index already exists` error), including
+    on the second pass."""
     path = tmp_path / "fresh.db"
     engine = make_engine(url=f"sqlite+aiosqlite:///{path}")
     try:
@@ -136,9 +136,9 @@ async def test_sqlite_index_patches_on_fresh_database(tmp_path) -> None:
 
 
 async def test_sqlite_index_patches_upgrade_legacy_tables(tmp_path) -> None:
-    """`create_all` ne cree pas les index d'une table deja presente : une base
-    dev anterieure a `0029` doit recevoir l'index composite via
-    `SQLITE_INDEX_PATCHES`, sans duplication au second passage."""
+    """`create_all` does not create the indexes of an already present table: a dev
+    database older than `0029` must receive the composite index via
+    `SQLITE_INDEX_PATCHES`, without duplication on the second pass."""
     path = tmp_path / "legacy-index.db"
     engine = make_engine(url=f"sqlite+aiosqlite:///{path}")
     try:
@@ -185,8 +185,8 @@ def test_pool_dimensions_edge_cases() -> None:
 
 
 async def test_pool_default_phase_matches_historical_sqlite(tmp_path) -> None:
-    """Defauts (phase 4, arc 2 -> pointe 10) : le pool reste exactement le
-    comportement historique 10 + 20, avec le timeout SQLite porte a 120 s."""
+    """Defaults (phase 4, arc 2 -> peak 10): the pool stays exactly the
+    historical behavior 10 + 20, with the SQLite timeout raised to 120 s."""
     engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'default.db'}", phase=4, arc=2))
     try:
         assert engine.pool.size() == 10
@@ -198,8 +198,8 @@ async def test_pool_default_phase_matches_historical_sqlite(tmp_path) -> None:
 
 
 async def test_pool_phase_50_arc_2_derives_sqlite_capacity(tmp_path) -> None:
-    """Phase 50, arc 2 -> pointe 102. SQLite monte le pool jusqu'au plafond
-    documente (pool_size 100 + overflow 20 = 120), sans le depasser."""
+    """Phase 50, arc 2 -> peak 102. SQLite raises the pool up to the documented
+    ceiling (pool_size 100 + overflow 20 = 120), without exceeding it."""
     engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'phase.db'}", phase=50, arc=2))
     try:
         assert engine.pool.size() == 100
@@ -213,8 +213,8 @@ async def test_pool_phase_50_arc_2_derives_sqlite_capacity(tmp_path) -> None:
 
 
 async def test_pool_arc_concurrency_zero_is_clamped_to_one(tmp_path) -> None:
-    """`arc = max(1, arc_concurrency)` : une valeur nulle (ou negative) ne
-    produit pas une pointe nulle ; arc 0 vaut arc 1 -> pointe 5."""
+    """`arc = max(1, arc_concurrency)`: a zero (or negative) value does not
+    produce a zero peak; arc 0 equals arc 1 -> peak 5."""
     engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'arc.db'}", phase=4, arc=0))
     try:
         assert engine.pool.size() == 5
@@ -225,9 +225,9 @@ async def test_pool_arc_concurrency_zero_is_clamped_to_one(tmp_path) -> None:
 
 
 async def test_pool_unlimited_phase_uses_full_cap_sqlite(tmp_path) -> None:
-    """Phase 0 (aucune limite de phase) : le pool est une borne finie et
-    utilise le plafond backend complet, 100 + 50 = 150 sur SQLite, avec un
-    timeout de 120 s. Aucune promesse de connexions infinies."""
+    """Phase 0 (no phase limit): the pool is a finite bound and
+    uses the full backend ceiling, 100 + 50 = 150 on SQLite, with a
+    120 s timeout. No promise of infinite connections."""
     engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'unlimited.db'}", phase=0, arc=2))
     try:
         assert engine.pool.size() == 100
@@ -239,8 +239,8 @@ async def test_pool_unlimited_phase_uses_full_cap_sqlite(tmp_path) -> None:
 
 
 async def test_pool_unlimited_phase_uses_full_cap_postgres() -> None:
-    """Phase 0 sur PostgreSQL : plafond backend complet 20 + 20 = 40, timeout
-    60 s ; au-dela les unites patientent puis peuvent echouer."""
+    """Phase 0 on PostgreSQL: full backend ceiling 20 + 20 = 40, timeout
+    60 s; beyond that the units wait then may fail."""
     engine = make_engine(
         _settings("postgresql+psycopg://u:p@localhost:5432/factory", phase=0, arc=2)
     )
@@ -254,8 +254,8 @@ async def test_pool_unlimited_phase_uses_full_cap_postgres() -> None:
 
 
 async def test_pool_postgres_uses_modest_cap() -> None:
-    """PostgreSQL partage `max_connections` : le pool reste modeste (20 + 20)
-    meme a phase 50 ; au-dela, les sessions patientent sur le pool."""
+    """PostgreSQL shares `max_connections`: the pool stays modest (20 + 20)
+    even at phase 50; beyond that, sessions wait on the pool."""
     engine = make_engine(
         _settings("postgresql+psycopg://u:p@localhost:5432/factory", phase=50, arc=2)
     )
@@ -269,8 +269,8 @@ async def test_pool_postgres_uses_modest_cap() -> None:
 
 
 async def test_pool_explicit_url_without_settings_uses_safe_defaults(tmp_path) -> None:
-    """URL explicite sans `Settings` (tests, outillage) : defauts surs 10 + 20
-    et timeout 30, independants de l'environnement du processus."""
+    """Explicit URL without `Settings` (tests, tooling): safe defaults 10 + 20
+    and timeout 30, independent of the process environment."""
     engine = make_engine(url=f"sqlite+aiosqlite:///{tmp_path / 'explicit.db'}")
     try:
         assert engine.pool.size() == 10
@@ -282,8 +282,8 @@ async def test_pool_explicit_url_without_settings_uses_safe_defaults(tmp_path) -
 
 
 async def test_pool_settings_none_uses_get_settings(tmp_path, monkeypatch) -> None:
-    """`make_engine()` sans URL ni Settings resout `get_settings()` et derive le
-    pool depuis les reglages effectifs."""
+    """`make_engine()` without URL or Settings resolves `get_settings()` and derives the
+    pool from the effective settings."""
     settings = _settings(f"sqlite+aiosqlite:///{tmp_path / 'env.db'}", phase=50, arc=2)
     monkeypatch.setattr(db_engine, "get_settings", lambda: settings)
     engine = make_engine()
@@ -296,7 +296,7 @@ async def test_pool_settings_none_uses_get_settings(tmp_path, monkeypatch) -> No
 
 
 async def test_pool_config_logged_once_without_secret(monkeypatch, caplog) -> None:
-    """Le log de demarrage est emis une seule fois, sans URL ni secret."""
+    """The startup log is emitted once, without URL or secret."""
     monkeypatch.setattr(db_engine, "_logged_pool_configs", set())
     settings = _settings(
         "postgresql+psycopg://user:supersecret@db:5432/factory", phase=50, arc=2
@@ -323,9 +323,9 @@ async def test_pool_config_logged_once_without_secret(monkeypatch, caplog) -> No
 
 
 async def test_pool_phase_0_queues_within_small_capacity(tmp_path, monkeypatch) -> None:
-    """Phase 0 avec un petit plafond monkeypatche (2 + 1 = 3) : 8 sessions
-    courtes passent toutes sans timeout et le nombre de sessions simultanees ne
-    depasse jamais la capacite (le pool fournit l'attente, pas un semaphore)."""
+    """Phase 0 with a small monkeypatched ceiling (2 + 1 = 3): 8 short
+    sessions all pass without timeout and the number of simultaneous sessions never
+    exceeds the capacity (the pool provides the wait, not a semaphore)."""
     monkeypatch.setattr(db_engine, "_SQLITE_POOL_SIZE_CAP", 2)
     monkeypatch.setattr(db_engine, "_SQLITE_MAX_OVERFLOW_CAP", 1)
     engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'queue.db'}", phase=0, arc=2))
@@ -355,8 +355,8 @@ async def test_pool_phase_0_queues_within_small_capacity(tmp_path, monkeypatch) 
 
 
 async def test_pool_capacity_one_second_checkout_waits(tmp_path, monkeypatch) -> None:
-    """Capacite 1 : un second checkout attend puis reussit apres la liberation
-    du premier, dans le timeout du pool (pas de deadlock)."""
+    """Capacity 1: a second checkout waits then succeeds after the release
+    of the first, within the pool timeout (no deadlock)."""
     monkeypatch.setattr(db_engine, "_SQLITE_POOL_SIZE_CAP", 1)
     monkeypatch.setattr(db_engine, "_SQLITE_MAX_OVERFLOW_CAP", 0)
     engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'wait.db'}", phase=0, arc=1))
@@ -386,8 +386,8 @@ async def test_pool_capacity_one_second_checkout_waits(tmp_path, monkeypatch) ->
 
 
 async def test_pool_capacity_one_timeout_is_bounded(tmp_path, monkeypatch) -> None:
-    """Capacite 1 avec un timeout court : le second checkout echoue avec le
-    timeout QueuePool documente, pas un deadlock."""
+    """Capacity 1 with a short timeout: the second checkout fails with the
+    documented QueuePool timeout, not a deadlock."""
     monkeypatch.setattr(db_engine, "_SQLITE_POOL_SIZE_CAP", 1)
     monkeypatch.setattr(db_engine, "_SQLITE_MAX_OVERFLOW_CAP", 0)
     monkeypatch.setattr(db_engine, "_SQLITE_POOL_TIMEOUT", 0.2)
@@ -405,11 +405,11 @@ async def test_pool_capacity_one_timeout_is_bounded(tmp_path, monkeypatch) -> No
 
 
 async def test_pool_phase_50_serves_50_concurrent_sessions(tmp_path) -> None:
-    """Regression du rapport `QueuePool limit of size 10 overflow 20 reached`.
+    """Regression of the report `QueuePool limit of size 10 overflow 20 reached`.
 
-    L'ancien pool code en dur (10 + 20 = 30) leve un timeout au 31e checkout
-    concurrent ; le pool derive de `llm_phase_concurrency=50, arc=2` sert 50
-    sessions simultanees (capacite 120 pour une pointe de 102).
+    The old hardcoded pool (10 + 20 = 30) raises a timeout at the 31st concurrent
+    checkout; the pool derived from `llm_phase_concurrency=50, arc=2` serves 50
+    simultaneous sessions (capacity 120 for a peak of 102).
     """
     url = f"sqlite+aiosqlite:///{tmp_path / 'concurrency.db'}"
 

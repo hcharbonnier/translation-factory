@@ -1,8 +1,8 @@
-"""Audit de dérive stylistique déterministe (G-2).
+"""Deterministic stylistic drift audit (G-2).
 
-Le z-score borné par arc exige une dispersion interprétable : avec 9 arcs dont
-un seul est extrême, |z| = √8 ≈ 2,83 > 2,5 (seuil pré-enregistré) — c'est le
-minimum pour qu'un unique outlier soit détectable au seuil.
+The bounded z-score per arc requires an interpretable dispersion: with 9 arcs of
+which only one is extreme, |z| = sqrt(8) ~ 2.83 > 2.5 (pre-registered threshold) - it is the
+minimum for a single outlier to be detectable at the threshold.
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ async def style_db(tmp_path: Path):
 
 
 async def test_deterministic_style_drift_flags_outlier_arc(style_db) -> None:
-    """9 arcs, un seul au rythme long : un `style_drift` warning, sans re-traduction."""
+    """9 arcs, only one with long rhythm: a `style_drift` warning, without re-translation."""
     async with style_db() as session:
         result = await audit_work(
             session, "w9", Bible(work_id="w9", version=1), AliasIndex([])
@@ -100,13 +100,13 @@ async def test_deterministic_style_drift_flags_outlier_arc(style_db) -> None:
     assert drifts[0].severity == "warning"
     assert drifts[0].segment_id is None
     assert result.segments_checked == ARCS
-    # Aucune autre famille de signalement sur ce corpus minimal.
+    # No other family of findings on this minimal corpus.
     assert result.term_variants == []
     assert result.new_entities == []
 
 
 async def test_style_drift_is_deterministic(style_db) -> None:
-    """Deux exécutions sur le même état produisent exactement les mêmes constats."""
+    """Two runs on the same state produce exactly the same findings."""
     async with style_db() as session:
         first = await audit_work(session, "w9", Bible(work_id="w9", version=1), AliasIndex([]))
     async with style_db() as session:
@@ -115,7 +115,7 @@ async def test_style_drift_is_deterministic(style_db) -> None:
 
 
 async def test_no_style_finding_below_three_measured_arcs(style_db) -> None:
-    """Sous `style_drift_min_arcs`, aucune comparaison : pas de faux verdict."""
+    """Below `style_drift_min_arcs`, no comparison: no false verdict."""
     async with style_db() as session:
         result = await audit_work(
             session,
@@ -128,7 +128,7 @@ async def test_no_style_finding_below_three_measured_arcs(style_db) -> None:
 
 
 async def test_style_findings_are_not_persisted_by_read_only_audit(style_db) -> None:
-    """`audit_work` reste une lecture : aucune ligne `audit_findings` n'est écrite."""
+    """`audit_work` stays a read: no `audit_findings` row is written."""
     from factory.db.orm import AuditFindingRow
 
     async with style_db() as session:

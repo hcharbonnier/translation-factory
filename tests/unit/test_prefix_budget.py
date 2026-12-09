@@ -1,10 +1,10 @@
-"""Budget de préfixe et noyau composite (D-8) ; troncature des résumés (D-7).
+"""Prefix budget and composite core (D-8); summary truncation (D-7).
 
-Le préfixe stable (guide + résumé de série + résumé d'œuvre + noyau) tient un
-budget de tokens : la périphérie du noyau cède **en premier** (l'ordre composite
-garde le cœur), puis les résumés — et chaque retrait est annoncé (jamais de
-troncature silencieuse, A-8). Les résumés tronquent **par la tête** : la fin
-(jamais la fin de l'arc) est conservée.
+The stable prefix (guide + series summary + work summary + core) holds a
+token budget: the core periphery yields **first** (the composite order
+keeps the heart), then the summaries - and each removal is announced (never
+silent truncation, A-8). Summaries truncate **from the head**: the end
+(never the end of the arc) is preserved.
 """
 
 from __future__ import annotations
@@ -137,7 +137,7 @@ def _assemble(bible: Bible, **kwargs: object):
 
 
 def test_core_orders_protagonists_first_then_composite_score() -> None:
-    """D-8 : `role == protagonist` d'abord, puis chapitres × poids du type."""
+    """D-8: `role == protagonist` first, then chapters x type weight."""
     decisions = [
         TermDecision(id=str(i), entity_id=f"e{i}", target_form=f"T{i}", version=1)
         for i in range(1, 4)
@@ -196,27 +196,27 @@ def test_core_lines_carry_alias_and_strategy() -> None:
 
 
 def test_prefix_budget_drops_peripheral_core_and_says_so() -> None:
-    """Dégradation visible : la périphérie cède, la note l'annonce (A-8)."""
+    """Visible degradation: the periphery yields, the note announces it (A-8)."""
     decisions = [
         TermDecision(id=str(i), entity_id=f"e{i:03d}", target_form=f"t{i:03d}", version=1)
         for i in range(1, 60)
     ]
     bible = _bible(decisions=decisions, guide_text="voix " + "posée " * 1000)
     ctx = _assemble(bible)
-    assert "NOTE : noyau de bible réduit" in ctx.stable_prefix
+    assert "NOTE: bible core reduced" in ctx.stable_prefix
     assert "budget de préfixe" in ctx.stable_prefix
     kept = ctx.stable_prefix.count("→")
     assert 0 < kept < 50
-    # Déterministe : le même budget rend le même noyau.
+    # Deterministic: the same budget yields the same core.
     assert _assemble(bible).stable_prefix == ctx.stable_prefix
 
 
 def test_budget_degradation_is_covered_exactly_by_the_hash() -> None:
-    """Invariant 6 : le noyau **retenu** porte l'empreinte, ni plus ni moins.
+    """Invariant 6: the **retained** core carries the fingerprint, no more, no less.
 
-    Sous budget dégradé, deux limites de noyau qui convergent vers le même
-    noyau tenu rendent la même empreinte (pas de sur-invalidation) ; hors
-    dégradation, la limite change le noyau rendu → l'empreinte change.
+    Under a degraded budget, two core limits that converge to the same
+    retained core yield the same fingerprint (no over-invalidation); outside
+    degradation, the limit changes the yielded core -> the fingerprint changes.
     """
     decisions = [
         TermDecision(id=str(i), entity_id=f"e{i:03d}", target_form=f"t{i:03d}", version=1)
@@ -240,7 +240,7 @@ def test_work_summary_budget_is_proportional_to_the_arc_count() -> None:
 
 
 def test_summary_truncation_keeps_the_end_of_the_arc() -> None:
-    """D-7 : la troncature est **par la tête** — jamais la fin de l'arc."""
+    """D-7: truncation is **from the head** - never the end of the arc."""
     text = "SENTINELLE. " + "milieu lointain. " * 400 + "Fin de l'arc."
     bible = _bible(decisions=[], work_summary=text, arc_count=1)
     ctx = _assemble(bible)
@@ -248,20 +248,20 @@ def test_summary_truncation_keeps_the_end_of_the_arc() -> None:
     assert "SENTINELLE" not in ctx.work_summary
 
 
-# --- Plancher du résumé de série (fix 08/12/2026) ------------------------------
+# --- Series summary floor (fix 08/12/2026) ----------------------------------
 
 
 def _prior_text(length: int) -> str:
-    """Résumé de série réaliste : phrases latines séparées, longueur exacte."""
+    """Realistic series summary: separated Latin sentences, exact length."""
     unit = "Le tome precedent raconte une longue histoire. "
     return (unit * (length // len(unit) + 1))[:length]
 
 
-#: Guide de style qui sature le préfixe sans dépasser le budget après repli :
-#: ~3000 tokens de guide, résumés d'œuvre et de série encore à plein.
+#: Style guide that saturates the prefix without exceeding the budget after fallback:
+#: ~3000 guide tokens, work and series summaries still full.
 _SATURATED_GUIDE = "voix posee " * 545
-#: Guide de style qui dépasse à lui seul le budget : force le dépassement
-#: résiduel documenté (guide jamais dégradé + planchers).
+#: Style guide that alone exceeds the budget: forces the documented residual
+#: overage (guide never degraded + floors).
 _OVER_SATURATED_GUIDE = "voix posee " * 700
 
 
@@ -269,11 +269,11 @@ _OVER_SATURATED_GUIDE = "voix posee " * 700
 def test_prior_summary_keeps_a_usable_minimum_under_saturated_prefix(
     prior_len: int,
 ) -> None:
-    """Un résumé de série présent ne descend jamais sous son plancher utilisable.
+    """A present series summary never drops below its usable floor.
 
-    L'ancien repli partagé laissait 104 à 183 caractères visibles (recalage sur
-    une fin de phrase) pour des résumés de 729 à 3047 caractères. Le plancher
-    `PRIOR_MIN_CHARS` réserve la place : le résumé d'œuvre cède avant lui.
+    The former shared fallback left 104 to 183 visible characters (snapping to
+    a sentence end) for summaries of 729 to 3047 characters. The `PRIOR_MIN_CHARS`
+    floor reserves the room: the work summary yields before it.
     """
     prior = _prior_text(prior_len)
     work = _prior_text(2000)
@@ -289,31 +289,31 @@ def test_prior_summary_keeps_a_usable_minimum_under_saturated_prefix(
     assert len(ctx.prior_work_summary) >= expected
     if prior_len >= PRIOR_MIN_CHARS:
         assert len(ctx.prior_work_summary) >= PRIOR_MIN_CHARS
-    # Le résumé d'œuvre cède **en premier**, et plus que le résumé de série.
+    # The work summary yields **first**, and more than the series summary.
     assert len(ctx.work_summary) < len(work)
     assert len(ctx.work_summary) <= WORK_MIN_CHARS
     assert len(ctx.work_summary) <= len(ctx.prior_work_summary)
-    # Ordre de dégradation explicite : les deux notes, l'œuvre avant la série.
+    # Explicit degradation order: both notes, the work before the series.
     prefix = ctx.blocks[0]
-    assert "résumé de l'œuvre tronqué" in prefix
+    assert "work summary truncated" in prefix
     if len(ctx.prior_work_summary) < len(prior):
-        assert prefix.index("résumé de l'œuvre tronqué") < prefix.index(
-            "résumé de série tronqué"
+        assert prefix.index("work summary truncated") < prefix.index(
+            "series summary truncated"
         )
     else:
-        # Résumé plus court que le plancher : conservé entier, donc pas de note.
-        assert "résumé de série tronqué" not in prefix
-    # Le préfixe total reste borné (réservation comprise).
+        # Summary shorter than the floor: kept whole, so no note.
+        assert "series summary truncated" not in prefix
+    # The total prefix stays bounded (reservation included).
     assert estimate_tokens(prefix) <= PREFIX_BUDGET_TOKENS
 
 
 def test_prior_summary_short_is_never_collapsed() -> None:
-    """Régression : un résumé de 729 caractères n'est plus réduit à 104 à 183.
+    """Regression: a 729-character summary is no longer reduced to 104 to 183.
 
-    Le scénario sature le guide **sans résumé d'œuvre** : sous la pré-fix, le
-    repli partagé atteint sa borne de 200 caractères et `truncate_head` laisse
-    165 caractères visibles. La pré-fix est émulée ci-dessous ; l'assertion
-    finale échouerait donc sur le code d'avant le correctif.
+    The scenario saturates the guide **without a work summary**: under the pre-fix, the
+    shared fallback reaches its 200-character bound and `truncate_head` leaves
+    165 visible characters. The pre-fix is emulated below; the final
+    assertion would therefore fail on the code before the fix.
     """
     prior = _prior_text(729)
     bible = _bible(
@@ -321,12 +321,12 @@ def test_prior_summary_short_is_never_collapsed() -> None:
         guide_text=_OVER_SATURATED_GUIDE,
         prior_summary=prior,
     )
-    # Émulation exacte de l'ancien repli : budget disponible puis fenêtre 200.
+    # Exact emulation of the former fallback: available budget then 200 window.
     budget_avail = PREFIX_BUDGET_TOKENS - estimate_tokens(
         time_policy_block(None, "fr")
     )
     pre_fix_tokens = estimate_tokens(_block_style_guide(bible)) + estimate_tokens(
-        "== RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE ==\n" + prior
+        "== PREVIOUS WORK SUMMARY ==\n" + prior
     )
     over = pre_fix_tokens - budget_avail
     pre_fix_limit = max(WORK_MIN_CHARS, len(prior) - 3 * over)
@@ -335,13 +335,13 @@ def test_prior_summary_short_is_never_collapsed() -> None:
     assert 104 <= len(old) <= 183, "l'ancien repli doit reproduire l'effondrement"
 
     ctx = _assemble(bible)
-    # Sous le plancher, un résumé court est conservé **entier** (la pré-fix
-    # aurait rendu `old`, de longueur 165).
+    # Below the floor, a short summary is kept **whole** (the pre-fix
+    # would have yielded `old`, of length 165).
     assert ctx.prior_work_summary == prior
 
 
 def test_degradation_order_is_core_then_work_then_prior() -> None:
-    """Ordre explicite : noyau périphérique, puis œuvre, puis série."""
+    """Explicit order: peripheral core, then work, then series."""
     decisions = [
         TermDecision(id=str(i), entity_id=f"e{i}", target_form=f"T{i}", version=1)
         for i in range(1, 30)
@@ -353,21 +353,21 @@ def test_degradation_order_is_core_then_work_then_prior() -> None:
         prior_summary=_prior_text(3047),
     )
     prefix = _assemble(bible).blocks[0]
-    assert "noyau de bible réduit" in prefix
-    assert "résumé de l'œuvre tronqué" in prefix
-    assert "résumé de série tronqué" in prefix
+    assert "bible core reduced" in prefix
+    assert "work summary truncated" in prefix
+    assert "series summary truncated" in prefix
     assert (
-        prefix.index("noyau de bible réduit")
-        < prefix.index("résumé de l'œuvre tronqué")
-        < prefix.index("résumé de série tronqué")
+        prefix.index("bible core reduced")
+        < prefix.index("work summary truncated")
+        < prefix.index("series summary truncated")
     )
 
 
 def test_prior_reservation_overage_is_bounded() -> None:
-    """Quand le guide seul dépasse le budget, le dépassement reste majoré.
+    """When the guide alone exceeds the budget, the overage stays bounded.
 
-    Borne : tokens(guide) + plancher série + plancher œuvre + en-têtes, notes
-    et bloc horaire. Le résumé de série est plafonné, rien ne croît sans borne.
+    Bound: tokens(guide) + series floor + work floor + headers, notes
+    and time block. The series summary is capped, nothing grows unbounded.
     """
     bible = _bible(
         decisions=[],
@@ -388,7 +388,7 @@ def test_prior_reservation_overage_is_bounded() -> None:
 
 
 def test_truncate_head_default_matches_min_chars_zero() -> None:
-    """`min_chars=0` (défaut) laisse tous les appelants existants identiques."""
+    """`min_chars=0` (default) leaves all existing callers identical."""
     cases = [
         ("SENTINELLE. " + "milieu lointain. " * 400 + "Fin de l'arc.", 500),
         ("A" * 1000, 200),
@@ -403,7 +403,7 @@ def test_truncate_head_default_matches_min_chars_zero() -> None:
 
 
 def test_truncate_head_floor_bounds() -> None:
-    """Le repli dur ne dépasse pas `limit` et ne passe pas sous le plancher."""
+    """The hard fallback does not exceed `limit` and does not drop below the floor."""
     text = "A" * 3000 + ". " + "B" * 990
     for min_chars in (0, 50, 200, 1000):
         kept, _ = truncate_head(text, 1000, min_chars=min_chars)
@@ -412,7 +412,7 @@ def test_truncate_head_floor_bounds() -> None:
 
 
 def test_truncate_head_minimum_falls_back_to_a_hard_tail() -> None:
-    """Le plancher ne se perd pas dans le recalage sur une fin de phrase."""
+    """The floor is not lost in the snapping to a sentence end."""
     text = "A" * 3000 + ". " + "B" * 990
     without_floor = truncate_head(text, 1000)[0]
     assert len(without_floor) < 1000, "le recalage doit mordre sous le plancher"

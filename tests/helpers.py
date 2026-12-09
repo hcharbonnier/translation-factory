@@ -1,4 +1,4 @@
-"""Aides de test : construction d'une passerelle LLM stub (sans réseau)."""
+"""Test helpers: construction of a stub LLM gateway (no network)."""
 
 from __future__ import annotations
 
@@ -23,10 +23,10 @@ def default_models() -> ModelsConfig:
         "judge": RoleConfig(model="openai/gpt-5"),
         "council": RoleConfig(model="anthropic/claude-opus-4-1"),
         "chapter_rule_generator": RoleConfig(model="anthropic/claude-sonnet-4-5"),
-        # Relecture de la nomenclature (pré-passe) : rôle distinct du `judge`.
+        # Naming review (pre-pass): a role distinct from `judge`.
         "reviewer": RoleConfig(model="anthropic/claude-opus-4-1"),
-        # Seconde chance (segments flaggés) : modèle tiers. Gate fermé par défaut
-        # (`Settings.second_chance`) : inerte en test sauf expérience explicite.
+        # Second chance (flagged segments): a third-party model. Gate closed by default
+        # (`Settings.second_chance`): inert in tests unless an explicit experiment.
         "second_chance_translator": RoleConfig(model="unsloth/qwen3.8-27b"),
     }
     return ModelsConfig(version=1, roles=roles)
@@ -42,10 +42,10 @@ def make_transport(
 
 
 def alias_batch_response(verdicts: list[tuple[str, str, bool]]) -> str:
-    """Réponse stub d'un lot de validation de variantes (D-3).
+    """Stub response for a batch of variant validation (D-3).
 
-    `verdicts` = (forme courte, forme longue, même entité ?) — les verdicts
-    sont rattachés à leur paire par les formes exactes, jamais par l'ordre.
+    `verdicts` = (short form, long form, same entity?) - the verdicts
+    are attached to their pair by the exact forms, never by order.
     """
     import json
 
@@ -87,8 +87,8 @@ def build_stub_gateway(
     clock: Any = None,
     limiter: Any = None,
 ) -> LlmGateway:
-    # `session` est conservé pour compatibilité : la passerelle reçoit la session
-    # par appel (`complete(session=...)`), pas au constructeur.
+    # `session` is kept for compatibility: the gateway receives the session
+    # per call (`complete(session=...)`), not in the constructor.
     del session
     return LlmGateway(
         models=models if models is not None else default_models(),

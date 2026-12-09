@@ -1,10 +1,10 @@
-"""BF-07 : chaque stage local expose des points de pause/arrêt coopératifs.
+"""BF-07: each local stage exposes cooperative pause/stop points.
 
-Ingestion, audit, export et bench n'appellent pas `ctx.checkpoint` directement :
-leur progression est bornée par `_checkpointed_progress` — chaque palier de
-progression est la frontière d'une unité de travail où la pause et l'arrêt sont
-consultés **avant** de poursuivre. Un stage sans aucun point de pause laissait
-une pause demandée sans effet, puis le job repasserait `done`.
+Ingestion, audit, export and bench do not call `ctx.checkpoint` directly:
+their progress is bounded by `_checkpointed_progress` - each progress
+milestone is the boundary of a work unit where pause and stop are
+consulted **before** continuing. A stage without any pause point left
+a requested pause without effect, then the job would go back to `done`.
 """
 
 from __future__ import annotations
@@ -42,14 +42,14 @@ def _handler(model: str, body: dict[str, Any]) -> str:
     del model
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    if "traducteur littéraire" in system or "Réparation ciblée" in system:
-        block = user.split("== FENÊTRE SOURCE")[-1]
+    if "literary translator" in system or "Targeted repair" in system:
+        block = user.split("== SOURCE WINDOW")[-1]
         ids = re.findall(r"\[([A-Za-z0-9._]+)\]", block)
         return json.dumps(
             {"translations": [{"id": i, "target": "Il vint."} for i in ids]},
             ensure_ascii=False,
         )
-    if "Analyse de scène" in system:
+    if "Scene analysis" in system:
         return json.dumps(
             {
                 "register": "narration",
@@ -60,7 +60,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
             },
             ensure_ascii=False,
         )
-    if "correcteur bilingue" in system:
+    if "bilingual proofreader" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
@@ -191,10 +191,10 @@ async def test_export_stage_exposes_pause_points(engine, tmp_path: Path) -> None
 async def test_export_stage_refuses_empty_export(
     engine, tmp_path: Path
 ) -> None:
-    """Zero chapitre final : echec explicite, aucune ecriture (pas d'ecrasement)."""
+    """Zero final chapter: explicit failure, no write (no overwrite)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await _seed_work(session_factory)
-    # Cause du cas mesure : tous les chapitres sont `stale` (invalidation delta).
+    # Cause of the measured case: all chapters are `stale` (delta invalidation).
     async with session_factory() as session:
         await session.execute(
             update(ChapterRow).where(ChapterRow.work_id == "w-cp").values(status="stale")
@@ -211,7 +211,7 @@ async def test_export_stage_refuses_empty_export(
     assert not (out / "w-cp.epub").exists()
     assert not (out / "w-cp.jsonl").exists()
 
-    # Une exportation valide anterieure n'est jamais detruite par une sortie vide.
+    # A previous valid export is never destroyed by an empty output.
     out.mkdir(parents=True, exist_ok=True)
     epub = out / "w-cp.epub"
     jsonl = out / "w-cp.jsonl"

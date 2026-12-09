@@ -1,4 +1,4 @@
-"""Tests du prompt d'extraction versionné (`prompts/{version}/extract.md`)."""
+"""Tests of the versioned extraction prompt (`prompts/{version}/extract.md`)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ PROMPTS_DIR = REPO_ROOT / "prompts"
 
 def test_system_prompt_loaded_from_versioned_file() -> None:
     prompt = map_mod.system_prompt_for(PROMPTS_DIR, "v3", "zh-s", "fr")
-    assert "extracteur" in prompt
+    assert "extractor" in prompt
     assert "chinois simplifié" in prompt and "français" in prompt
     assert "__SOURCE_LANGUAGE__" not in prompt, "placeholders remplacés"
 
@@ -31,10 +31,10 @@ def test_extract_prompt_en_without_politeness() -> None:
 
 
 def test_version_without_prompt_file_falls_back_to_builtin(tmp_path: Path) -> None:
-    """Repli v1/v2 : sans `extract.md`, le prompt système historique est utilisé."""
+    """v1/v2 fallback: without `extract.md`, the historical system prompt is used."""
     (tmp_path / "v9").mkdir()
     prompt = map_mod.system_prompt_for(tmp_path, "v9", "zh-s", "fr")
-    assert prompt.startswith("Tu es un extracteur")
+    assert prompt.startswith("You are an extractor")
 
 
 def test_build_map_messages_uses_provided_system_prompt() -> None:
@@ -60,11 +60,11 @@ def test_extract_json_address_forms_optional() -> None:
     assert form_schema["enum"] == ["tu", "vous"]
 
 
-# --- C-1 : genre, honorifiques, auto-désignations (schéma v5) ----------------
+# --- C-1: gender, honorifics, self-designations (schema v5) ----------------
 
 
 def test_extract_prompt_gender_placeholders_follow_profile_flags() -> None:
-    """C-1 : les drapeaux de profil pilotent le prompt (jamais la paire)."""
+    """C-1: the profile flags drive the prompt (never the pair)."""
     text = (PROMPTS_DIR / "v5" / "extract.md").read_text(encoding="utf-8")
     assert "__GENDERED_SOURCE__" in text
     assert "__HAS_GRAMMATICAL_GENDER__" in text
@@ -79,7 +79,7 @@ def test_extract_prompt_gender_placeholders_follow_profile_flags() -> None:
 
 
 def test_extract_json_mirrors_c1_d4_d5_fields() -> None:
-    """Le miroir `extract.json` porte les champs du schéma d'extraction (C-1/D-4/D-5)."""
+    """The `extract.json` mirror carries the extraction schema fields (C-1/D-4/D-5)."""
     import json
 
     schema = json.loads((PROMPTS_DIR / "v5" / "extract.json").read_text(encoding="utf-8"))
@@ -101,7 +101,7 @@ def test_extract_json_mirrors_c1_d4_d5_fields() -> None:
     assert "self_refs" in schema["properties"]
     self_ref_props = schema["properties"]["self_refs"]["items"]["properties"]
     assert {"entity", "form", "register"} <= set(self_ref_props)
-    # Miroir du modèle Pydantic réellement consommé par le map (outil structuré).
+    # Mirror of the Pydantic model actually consumed by the map (structured tool).
     from typing import get_args
 
     from factory.models.prepass import ChapterExtraction
@@ -111,9 +111,9 @@ def test_extract_json_mirrors_c1_d4_d5_fields() -> None:
     entity_model = get_args(fields["entities"].annotation)[0]
     for field in ("gender", "gender_evidence", "disambiguator", "alias_of"):
         assert field in entity_model.model_fields
-    # L'énum de genre est dupliquée (JSON miroir ↔ `Literal` du modèle consommé) :
-    # les deux bords sont épinglés, sinon une dérive d'un seul côté passe inaperçue
-    # et casse (ou accepte) des sorties d'extraction entières.
+    # The gender enum is duplicated (JSON mirror <-> `Literal` of the consumed model):
+    # both edges are pinned, otherwise a drift on one side goes unnoticed
+    # and breaks (or accepts) whole extraction outputs.
     gender_args = list(get_args(entity_model.model_fields["gender"].annotation))
     assert gender_args == entity_props["gender"]["enum"], (
         "le Literal du modèle et l'énum du JSON miroir divergent"
@@ -124,11 +124,11 @@ def test_extract_json_mirrors_c1_d4_d5_fields() -> None:
     )
 
 
-# --- D-9 : balayage delta (`delta-extract.json` ↔ `DeltaExtraction`) --------
+# --- D-9: delta sweep (`delta-extract.json` <-> `DeltaExtraction`) --------
 
 
 def test_delta_extract_json_mirrors_model() -> None:
-    """Le miroir `delta-extract.json` épingle le schéma du balayage delta (D-9)."""
+    """The `delta-extract.json` mirror pins the delta sweep schema (D-9)."""
     import json
 
     schema = json.loads((PROMPTS_DIR / "v5" / "delta-extract.json").read_text(encoding="utf-8"))
@@ -165,7 +165,7 @@ def test_delta_prompt_ships_and_formats_languages() -> None:
 
     text = load_delta_extract_prompt(PROMPTS_DIR, "v5")
     assert text is not None
-    assert "Balayage delta" in text
+    assert "Delta sweep" in text
     formatted = format_delta_prompt(text, "zh-s", "fr")
     assert "__SOURCE_LANGUAGE__" not in formatted
     assert "chinois simplifié" in formatted and "français" in formatted

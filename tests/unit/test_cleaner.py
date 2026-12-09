@@ -1,4 +1,4 @@
-"""Tests du nettoyeur : pubs, filigranes, liens, notes d'auteur, crédits (E-5b)."""
+"""Tests of the cleaner: ads, watermarks, links, author notes, credits (E-5b)."""
 
 from factory.ingestion.cleaner import (
     CAUSE_REPEATED,
@@ -125,7 +125,7 @@ def test_repeated_headers_2_of_20_not_detected() -> None:
     texts[0] = "Night fell over the city.\nStory line 0."
     texts[1] = "Night fell over the city.\nStory line 1."
     repeated = detect_repeated_headers(texts)
-    # 18/20 ≥ 80 % : l'en-tête répété est du paratexte ; 2/20 : le leurre non.
+    # 18/20 >= 80 %: the repeated header is paratext; 2/20: the decoy is not.
     assert repeated == {header_key("Chapter head kept.")}
     cleaned, removed = strip_repeated_headers(texts[0], repeated)
     assert cleaned == "Night fell over the city.\nStory line 0."
@@ -155,7 +155,7 @@ def test_repeated_header_tag_variant_shares_key() -> None:
     assert removed == [RemovedLine(CREDIT_EN_TAGGED, CAUSE_REPEATED)]
 
 
-# --- Notes d'auteur par profil source (E-5) : en / fr, jamais dans `other`. ---
+# --- Author notes per source profile (E-5): en / fr, never in `other`. ---
 
 
 def test_removes_author_note_en() -> None:
@@ -176,7 +176,7 @@ def test_removes_author_note_en_multiline() -> None:
 
 
 def test_author_note_marker_only_line_traced() -> None:
-    # Marqueur seul : la ligne du marqueur est la trace (jamais de note vide).
+    # Marker only: the marker line is the trace (never an empty note).
     cleaned, notes = clean("Note from the author\n\nHe slept.", "en")
     assert cleaned == "He slept."
     assert notes == [RemovedLine("Note from the author", CAUSE_RULE)]
@@ -189,7 +189,7 @@ def test_removes_editor_note_en() -> None:
 
 
 def test_keeps_story_with_author_note_words_en() -> None:
-    # « The author's note was harsh. » : phrase du récit, pas un marqueur.
+    # "The author's note was harsh.": a story sentence, not a marker.
     witness = "The author's note was harsh.\nA translator's note sat in the margin."
     cleaned, notes = clean(witness, "en")
     assert cleaned == witness

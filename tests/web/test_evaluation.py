@@ -1,4 +1,4 @@
-"""W6.3 : évaluation — banc d'essai (job) et calibration du juge."""
+"""W6.3: evaluation - benchmark (job) and judge calibration."""
 
 from __future__ import annotations
 
@@ -274,7 +274,7 @@ async def test_probe_reports_reject_traversal(harness: Harness) -> None:
 async def test_probe_reports_skip_unsupported_schema_version(
     harness: Harness, schema_version: Any
 ) -> None:
-    """Un schema inconnu est ignore : la webui ne devine pas un contrat futur."""
+    """An unknown schema is ignored: the webui does not guess a future contract."""
     _write_probe_report(harness, "2026-12-01", "names", "ok")
     _write_probe_report(
         harness, "2026-12-02", "names", "ok", schema_version=schema_version

@@ -1,4 +1,4 @@
-"""Tests unitaires du JSONL d'export (E-7) : schema, ordre, ancres, echappement."""
+"""Unit tests of the export JSONL (E-7): schema, order, anchors, escaping."""
 
 from __future__ import annotations
 
@@ -106,14 +106,14 @@ def test_schema_fields_and_stable_order() -> None:
     assert records
     assert list(records[0]) == list(JSONL_FIELDS)
     assert all(record["schema"] == JSONL_SCHEMA for record in records)
-    # Chapitre croissant, puis index de segment croissant (titres inclus).
+    # Increasing chapter, then increasing segment index (titles included).
     assert [(r["chapter"], r["segment"]) for r in records] == [
         (1, 0),
         (1, 1),
         (2, 0),
         (2, 1),
     ]
-    # Arc resolu de facon deterministe, malgre l'ordre d'entree des arcs.
+    # Arc resolved deterministically, despite the input order of the arcs.
     assert [(r["arc"], r["arc_name"]) for r in records] == [
         (1, "Volume 1"),
         (1, "Volume 1"),
@@ -181,17 +181,17 @@ def test_write_records_sorts_escapes_and_is_idempotent(tmp_path: Path) -> None:
     lines = data.decode("utf-8").splitlines()
     assert len(lines) == len(records)
     parsed = [json.loads(line) for line in lines]
-    key = lambda r: (r["chapter"], r["segment"], r["id"])  # noqa: E731 - cle de tri locale
+    key = lambda r: (r["chapter"], r["segment"], r["id"])  # noqa: E731 - local sort key
     assert parsed == sorted(parsed, key=key)
     assert [r["id"] for r in parsed] == [r["id"] for r in sorted(records, key=key)]
 
-    # Echappement : NUL et guillemets ne cassent pas la ligne, unicode reste lisible.
+    # Escaping: NUL and quotes do not break the line, unicode stays readable.
     body = next(line for line in lines if "w1.c0001.p00001" in line)
     assert "\\u0000" in body
     assert "林黛玉" in body
     assert json.loads(body)["target"]
 
-    # Re-ecriture des memes lignes : octets identiques.
+    # Rewriting the same lines: identical bytes.
     write_records(first, parsed)
     assert first.read_bytes() == data
 

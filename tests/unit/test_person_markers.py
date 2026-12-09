@@ -1,4 +1,4 @@
-"""Marqueurs de personne et genre réduit (C-2, D-Q1) : vote pondéré, append-only."""
+"""Person markers and reduced gender (C-2, D-Q1): weighted vote, append-only."""
 
 from __future__ import annotations
 
@@ -49,11 +49,11 @@ def _char(form: str, **kwargs: object) -> ExtractedEntity:
     )
 
 
-# --- reduce_gender : vote majoritaire pondéré par les preuves ---------------
+# --- reduce_gender: majority vote weighted by evidence ----------------------
 
 
 def test_reduce_gender_weighted_by_evidence() -> None:
-    """La preuve source double le poids : un vote nu ne l'emporte pas sur une preuve."""
+    """Source evidence doubles the weight: a bare vote does not beat evidence."""
     votes = [
         (1, "masculine", 1),
         (1, "feminine", 2),
@@ -62,7 +62,7 @@ def test_reduce_gender_weighted_by_evidence() -> None:
 
 
 def test_reduce_gender_transition_wins_at_date() -> None:
-    """Une transition explicite l'emporte à date : le dernier régime fait foi."""
+    """An explicit transition wins at date: the latest regime is authoritative."""
     votes = [
         (1, "masculine", 2),
         (2, "masculine", 1),
@@ -75,24 +75,24 @@ def test_reduce_gender_transition_wins_at_date() -> None:
 
 
 def test_reduce_gender_tie_is_unknown_then_reported() -> None:
-    """Égalité de poids sur un chapitre : `unknown`, jamais un pile-ou-face."""
+    """Equal weight on a chapter: `unknown`, never a coin flip."""
     assert reduce_mod.reduce_gender([(1, "masculine", 1), (1, "feminine", 1)]) == (None, None)
-    # Le régime suivant reprend : l'`unknown` n'est pas un régime.
+    # The next regime takes over: the `unknown` is not a regime.
     votes = [(1, "masculine", 1), (1, "feminine", 1), (2, "masculine", 2)]
     assert reduce_mod.reduce_gender(votes) == ("masculine", 2)
 
 
 def test_reduce_gender_no_votes_is_undecided() -> None:
-    """Rien observé = rien décidé (jamais deviné, invariant 2)."""
+    """Nothing observed = nothing decided (never guessed, invariant 2)."""
     assert reduce_mod.reduce_gender([]) == (None, None)
     assert reduce_mod.reduce_gender([(1, "unknown", 1)]) == (None, None)
 
 
-# --- gender_at_date : régime à date, décision humaine -----------------------
+# --- gender_at_date: regime at date, human decision -------------------------
 
 
 def test_gender_at_date_human_erase_is_a_decision() -> None:
-    """C-5 : `gender=None` humain efface le régime — les votes ne reviennent pas."""
+    """C-5: a human `gender=None` erases the regime - the votes do not come back."""
     markers = [
         PersonMarker(
             id=1,
@@ -115,15 +115,15 @@ def test_gender_at_date_human_erase_is_a_decision() -> None:
             auteur="human",
         ),
     ]
-    # Anti-spoiler : avant l'effacement, l'observation reste en vigueur.
+    # Anti-spoiler: before the erasure, the observation remains in force.
     assert gender_at_date(markers, "w1.e1", 1) == "masculine"
-    # À date, l'effacement est une décision : jamais re-tranchée par les votes.
+    # At date, the erasure is a decision: never re-decided by the votes.
     assert gender_at_date(markers, "w1.e1", 2) == "unknown"
     assert genders_at_date(markers, 2) == {"w1.e1": "unknown"}
 
 
 def test_gender_at_date_last_human_decision_wins() -> None:
-    """Le dernier marqueur humain l'emporte, y compris pour effacer un choix antérieur."""
+    """The last human marker wins, including to erase a previous choice."""
     markers = [
         PersonMarker(
             id=1,
@@ -150,13 +150,13 @@ def test_gender_at_date_last_human_decision_wins() -> None:
     assert gender_at_date(markers, "w1.e1", 5) == "unknown"
 
 
-# --- persistance : marqueurs append-only + genre sur l'entité ---------------
+# --- persistence: append-only markers + gender on the entity -----------------
 
 
 async def test_person_markers_persisted_and_gender_reduced(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Genre observé → marqueurs append-only (votes) + `entities.gender` réduit."""
+    """Observed gender -> append-only markers (votes) + reduced `entities.gender`."""
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     work = Work(id="w1", title="T")
     await persist.save_work(session, work)
@@ -184,7 +184,7 @@ async def test_person_markers_persisted_and_gender_reduced(
     assert entity.gender == "masculine"
     assert entity.gender_from_chapter == 1
 
-    # Re-jeu : append-only, aucune écriture nouvelle.
+    # Replay: append-only, no new write.
     written_again = await reduce_mod.persist_person_markers(
         session, work, extractions, resolved
     )
@@ -194,7 +194,7 @@ async def test_person_markers_persisted_and_gender_reduced(
 async def test_person_markers_self_ref_and_honorific(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Auto-désignation (registre) et honorifique (locuteur) sont datés."""
+    """Self-designation (register) and honorific (speaker) are dated."""
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     work = Work(id="w1", title="T")
     await persist.save_work(session, work)

@@ -1,4 +1,4 @@
-"""Tests unitaires de la typographie française (M5, invariant 7 : déterministe, hors LLM)."""
+"""Unit tests of French typography (M5, invariant 7: deterministic, outside the LLM)."""
 
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ IN_CLOSE = "\u201d"  # ”
 def test_fix_apostrophes() -> None:
     assert typ.fix_apostrophes("l'épée") == f"l{AP}épée"
     assert typ.fix_apostrophes("d'abord et s'asseoir") == f"d{AP}abord et s{AP}asseoir"
-    assert typ.fix_apostrophes("épée") == "épée"  # pas d'apostrophe
-    assert typ.fix_apostrophes("it's") == f"it{AP}s"  # règle locale (lettre + lettre)
+    assert typ.fix_apostrophes("épée") == "épée"  # no apostrophe
+    assert typ.fix_apostrophes("it's") == f"it{AP}s"  # local rule (letter + letter)
 
 
 def test_convert_quotes_single() -> None:
@@ -50,7 +50,7 @@ def test_convert_quotes_chinese_corner() -> None:
 
 
 def test_convert_quotes_after_apostrophe_opens() -> None:
-    """w004 : l'ouverture après une apostrophe d'élision n'est jamais un fermant."""
+    """w004: an opening after an elision apostrophe is never a closing mark."""
     src = "l'\"accumulateur spirituel\""
     expected = f"l'{OPEN}{NBSP}accumulateur spirituel{NBSP}{CLOSE}"
     assert typ.convert_quotes(src) == expected
@@ -86,7 +86,7 @@ def test_apply_typography_quote_after_apostrophe_keeps_apostrophe() -> None:
 
 
 def test_apply_typography_quote_after_apostrophe_uses_profile_pair() -> None:
-    """La paire de guillemets reste portée par le profil cible, pas en dur."""
+    """The quote pair stays carried by the target profile, not hardcoded."""
     assert typ.apply_typography("l'\"X\"", language="fr") == (
         f"l'{OPEN}{NBSP}X{NBSP}{CLOSE}"
     )
@@ -94,7 +94,7 @@ def test_apply_typography_quote_after_apostrophe_uses_profile_pair() -> None:
 
 
 def test_convert_quotes_closing_after_apostrophe_stays_closing() -> None:
-    """Fragment cité fini par une apostrophe : le fermant ne devient pas un ouvrant."""
+    """Quoted fragment ending with an apostrophe: the closing mark does not become an opening."""
     src = "\"l'\""
     expected = f"{OPEN}{NBSP}l'{NBSP}{CLOSE}"
     assert typ.convert_quotes(src) == expected
@@ -107,7 +107,7 @@ def test_convert_quotes_closing_after_apostrophe_after_pair() -> None:
 
 
 def test_convert_quotes_segment_final_closing_quote_stays_closing() -> None:
-    """Segment commencé dans un paragraphe précédent : le fermant final reste fermant."""
+    """Segment started in a previous paragraph: the final closing stays closing."""
     src = 'Il partit."'
     expected = f"Il partit.{NBSP}{CLOSE}"
     assert typ.convert_quotes(src) == expected
@@ -136,16 +136,16 @@ def test_fix_spacing() -> None:
     assert typ.fix_spacing("bonjour : oui") == f"bonjour{NBSP}: oui"
     assert typ.fix_spacing("fin ! oui") == f"fin{NNBSP}! oui"
     assert typ.fix_spacing("liste ; puis ?") == f"liste{NNBSP}; puis{NNBSP}?"
-    assert typ.fix_spacing("http://exemple.fr") == "http://exemple.fr"  # '://' préservé
-    assert typ.fix_spacing("10:30") == "10:30"  # horodatage préservé
+    assert typ.fix_spacing("http://exemple.fr") == "http://exemple.fr"  # '://' preserved
+    assert typ.fix_spacing("10:30") == "10:30"  # timestamp preserved
 
 
 def test_normalize_dashes() -> None:
     assert typ.normalize_dashes("a--b") == f"a {EM} b"
     assert typ.normalize_dashes(f"a{EM}b") == f"a {EM} b"
     assert typ.normalize_dashes("fin---suite") == f"fin {EM} suite"
-    assert typ.normalize_dashes("1990\u20132000") == "1990\u20132000"  # plage (chiffres)
-    assert typ.normalize_dashes("porte-manteau") == "porte-manteau"  # trait d'union
+    assert typ.normalize_dashes("1990\u20132000") == "1990\u20132000"  # range (digits)
+    assert typ.normalize_dashes("porte-manteau") == "porte-manteau"  # hyphen
 
 
 def test_format_ellipsis() -> None:
@@ -155,7 +155,7 @@ def test_format_ellipsis() -> None:
 
 def test_format_numbers() -> None:
     assert typ.format_numbers("1,234,567") == f"1{NNBSP}234{NNBSP}567"
-    assert typ.format_numbers("1,234") == "1,234"  # ambiguïté décimale : préservé
+    assert typ.format_numbers("1,234") == "1,234"  # decimal ambiguity: preserved
     assert typ.format_numbers("3.14") == "3.14"
     assert typ.format_numbers("Il a 1,000,000 pièces") == f"Il a 1{NNBSP}000{NNBSP}000 pièces"
 
@@ -163,7 +163,7 @@ def test_format_numbers() -> None:
 def test_format_ordinals() -> None:
     assert typ.format_ordinals("the 1st floor") == "the 1er floor"
     assert typ.format_ordinals("2nd, 3rd, 4th") == "2e, 3e, 4e"
-    assert typ.format_ordinals("chapter 11") == "chapter 11"  # sans suffixe : préservé
+    assert typ.format_ordinals("chapter 11") == "chapter 11"  # no suffix: preserved
 
 
 def test_title_case() -> None:
@@ -200,7 +200,7 @@ def test_apply_typography_title() -> None:
 
 
 def test_apply_typography_identity_declared() -> None:
-    """`other`/`none` = identité **déclarée** : texte inchangé, idempotent (E-1)."""
+    """`other`/`none` = **declared** identity: unchanged text, idempotent (E-1)."""
     src = '"Il dit : l\'épée--trancha." 1,234,567 le retour du roi'
     for lang in ("other", "none"):
         once = typ.apply_typography(src, language=lang)
@@ -209,25 +209,25 @@ def test_apply_typography_identity_declared() -> None:
 
 
 def test_apply_typography_en() -> None:
-    """Profil anglais (E-1) : guillemets « » → “ ”, casse de phrase, pas de
-    séparateur de milliers ni d'ordinaux français."""
+    """English profile (E-1): French guillemets -> curly quotes, sentence case, no
+    thousands separator nor French ordinals."""
     src = '"Il dit : l\'épée--trancha." 1,234,567 the 1st floor'
     out = typ.apply_typography(src, language="en")
     assert out.startswith("\u201c") and "trancha.\u201d" in out
     assert f"l{AP}épée {EM} trancha" in out
-    assert "1,234,567" in out  # ambiguïté décimale : conservé (E-2)
-    assert "1st" in out  # pas d'ordinal français en cible anglaise
+    assert "1,234,567" in out  # decimal ambiguity: kept (E-2)
+    assert "1st" in out  # no French ordinal in English target
     assert typ.apply_typography(out, language="en") == out
 
 
 def test_apply_typography_en_glues_quotes() -> None:
-    """Hors fr, l'espace parasite avant ``:`` et l'espace interne des guillemets sont retirés."""
+    """Outside fr, the stray space before ``:`` and the inner space of quotes are removed."""
     out = typ.apply_typography('"Bonjour : oui"', language="en")
     assert out == "\u201cBonjour: oui\u201d"
 
 
 def test_apply_typography_sentence_case_titles() -> None:
-    """Casse de titre `sentence` (E-1) : première lettre seulement."""
+    """`sentence` title case (E-1): first letter only."""
     assert typ.apply_typography("le retour du roi", language="en", is_title=True) == (
         "Le retour du roi"
     )
@@ -238,7 +238,7 @@ def test_apply_typography_sentence_case_titles() -> None:
 
 
 def test_apply_typography_dash_dialogue_es() -> None:
-    """Profil espagnol (dialogue_style `dash`) : tiret initial converti, collé."""
+    """Spanish profile (dialogue_style `dash`): initial dash converted, glued."""
     out = typ.apply_typography("-Hola, dijo.", language="es")
     assert out == "\u2014Hola, dijo."
     out2 = typ.apply_typography("\u2014 Hola.", language="es")
@@ -247,43 +247,43 @@ def test_apply_typography_dash_dialogue_es() -> None:
 
 
 def test_apply_typography_dash_dialogue_ru_spaced() -> None:
-    """Russe : tiret de dialogue espacé (convention « — Привет »)."""
+    """Russian: spaced dialogue dash (convention "- Privet")."""
     out = typ.apply_typography("-Привет!", language="ru")
     assert out == "\u2014 Привет!"
     assert typ.apply_typography(out, language="ru") == out
 
 
 def test_apply_typography_leading_minus_number_not_dialogue() -> None:
-    """Signe moins initial devant un nombre : jamais converti en tiret de dialogue."""
+    """Initial minus sign before a number: never converted to a dialogue dash."""
     assert typ.apply_typography("-5 puntos", language="es") == "-5 puntos"
     assert typ.apply_typography("-5 градусов", language="ru") == "-5 градусов"
     assert typ.apply_typography("- 5 mètres", language="fr") == "- 5 mètres"
 
 
 def test_apply_typography_ja_quotes() -> None:
-    """Profil japonais : guillemets droits/curly → 「…」, pas d'espace interne."""
+    """Japanese profile: straight/curly quotes -> corner brackets, no inner space."""
     out = typ.apply_typography('"こんにちは"', language="ja")
     assert out == "\u300cこんにちは\u300d"
     out2 = typ.apply_typography("\u300e こん \u300f", language="ja")
-    assert out2 == "\u300eこん\u300f"  # espaces internes retirés (collé)
+    assert out2 == "\u300eこん\u300f"  # inner spaces removed (glued)
     assert typ.apply_typography(out, language="ja") == out
 
 
 def test_apply_typography_zh_straight_quotes_cjk_glued() -> None:
-    """Guillemets droits collés à du CJK : rôle par profondeur, pas « fermant » partout."""
+    """Straight quotes glued to CJK: role by depth, not "closing" everywhere."""
     out = typ.apply_typography('他说"你好"。', language="zh-s")
     assert out == "他说\u201c你好\u201d。"
     assert typ.apply_typography(out, language="zh-s") == out
 
 
 def test_apply_typography_fr_default_and_explicit() -> None:
-    """Le défaut (language='fr') et le 'fr' explicite reproduisent le pipeline historique."""
+    """The default (language='fr') and the explicit 'fr' reproduce the historical pipeline."""
     src = '"Il dit : l\'épée--trancha."'
     expected = f"{OPEN}{NBSP}Il dit{NBSP}: l{AP}épée {EM} trancha.{NBSP}{CLOSE}"
     assert typ.apply_typography(src) == expected
     assert typ.apply_typography(src, language="fr") == expected
     once = typ.apply_typography(src)
-    assert typ.apply_typography(once) == once  # idempotence du pipeline fr
+    assert typ.apply_typography(once) == once  # idempotence of the fr pipeline
 
 
 def _golden_case_id(path: Path, suffix: str) -> str:
@@ -291,27 +291,27 @@ def _golden_case_id(path: Path, suffix: str) -> str:
 
 
 def _read_fixture(path: Path) -> str:
-    """Lit une fixture exacte : UTF-8 valide et aucun CR (politique LF du depot)."""
+    """Reads an exact fixture: valid UTF-8 and no CR (repo LF policy)."""
     raw = path.read_bytes()
     assert b"\r" not in raw, f"{path}: byte CR interdit (conversion CRLF)"
     return raw.decode("utf-8")
 
 
 def test_golden_fixtures_exist() -> None:
-    """Les paires (input, expected) couvrent au moins le profil de reference et un autre."""
+    """The (input, expected) pairs cover at least the reference profile and another one."""
     profiles = {path.parent.name for path in _GOLDEN_CASES}
     assert {"fr", "en", "other"} <= profiles
 
 
 def test_golden_fixtures_are_paired() -> None:
-    """Chaque entree a sa sortie attendue, et reciproquement (pas de fichier orphelin)."""
+    """Each input has its expected output, and vice versa (no orphan file)."""
     inputs = {_golden_case_id(path, ".in.txt") for path in _GOLDEN_CASES}
     outputs = {_golden_case_id(path, ".out.txt") for path in _GOLDEN_OUTPUTS}
     assert inputs == outputs
 
 
 def test_golden_fixtures_are_utf8_lf_with_exact_spacing_bytes() -> None:
-    """Octets verifies : UTF-8 sans CR, et espaces uniquement ASCII, U+00A0 ou U+202F."""
+    """Verified bytes: UTF-8 without CR, and spaces only ASCII, U+00A0 or U+202F."""
     allowed_spaces = {" ", NBSP, NNBSP}
     for path in (*_GOLDEN_CASES, *_GOLDEN_OUTPUTS):
         text = _read_fixture(path)
@@ -329,7 +329,7 @@ def test_golden_fixtures_are_utf8_lf_with_exact_spacing_bytes() -> None:
     ids=lambda path: _golden_case_id(path, ".in.txt"),
 )
 def test_typography_golden(in_path: Path) -> None:
-    """Sortie exacte par profil, puis idempotence : appliquer deux fois = une fois."""
+    """Exact output per profile, then idempotence: applying twice = once."""
     profile = in_path.parent.name
     expected_path = in_path.with_name(f"{in_path.name.removesuffix('.in.txt')}.out.txt")
     assert expected_path.is_file(), f"sortie attendue manquante : {expected_path}"
