@@ -71,7 +71,7 @@ def test_judge_v5_localization_quote_and_confidence() -> None:
     content = _judge_v5()
     assert "`segment_id`" in content and "Never an invented ID" in content
     assert "`quote`" in content and "exact and short" in content
-    assert "P(verdict correct)" in content, "confidence = probabilité de verdict correct"
+    assert "P(correct verdict)" in content, "confidence = probabilité de verdict correct"
     assert "`issues` is **empty**" in content, "règle « issues vide si aucun défaut »"
 
 
