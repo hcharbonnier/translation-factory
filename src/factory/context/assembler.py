@@ -1,26 +1,25 @@
-"""Assemblage déterministe du contexte de traduction (invariant 3).
+"""Deterministic assembly of the translation context (invariant 3).
 
-Cinq blocs, dans l'ordre :
-1. préfixe stable (guide de style + résumé de l'œuvre + noyau de bible) — stable
-   sur l'œuvre, en tête pour le prompt caching ;
-2. bloc d'arc (résumé de l'arc issu du pré-passe) ;
-3. entités présentes (décisions + fiches à date + matrice d'appel) ;
-4. continuité (résumé du chapitre précédent + dernières lignes traduites) ;
-5. fenêtre source avec IDs.
+Five blocks, in order:
+1. stable prefix (style guide + work summary + bible core) - stable
+   over the work, at the head for prompt caching;
+2. arc block (arc summary from the pre-pass);
+3. present entities (decisions + dated cards + address matrix);
+4. continuity (previous chapter summary + last translated lines);
+5. source window with IDs.
 
-Le **résumé de l'œuvre** (`scope="work"`, fold des résumés d'arc du pré-passe)
-est injecté dans le préfixe stable : stable sur toute l'œuvre, il donne au
-traducteur le cadre global (intrigue, personnages, ton) que ni le résumé d'arc
-ni le résumé du chapitre précédent ne portent — en particulier au chapitre 1 et
-aux frontières d'arc. Absent de la bible, la section est omise (le préfixe et
-l'empreinte restent identiques à l'ancien format).
+The **work summary** (`scope="work"`, fold of the arc summaries from the pre-pass)
+is injected into the stable prefix: stable over the whole work, it gives the
+translator the global frame (plot, characters, tone) that neither the arc summary
+nor the previous chapter summary carries - in particular at chapter 1 and at arc
+boundaries. Absent from the bible, the section is omitted (the prefix and the
+fingerprint remain identical to the old format).
 
-Le `context_hash` est calculé sur les blocs 1–5 + version de prompt + config de
-rôle, en s'appuyant uniquement sur des IDs et des versions (invariant 1 : jamais
-de texte brut dans une clé de cache). L'empreinte scène (`scene_hash`) couvre les
-entrées **réelles** du message de scène (R12/F10 : sans le guide de style — F-4 :
-l'extrait voix/temps injecté est couvert par son empreinte de contenu —, sans
-le modèle traducteur).
+The `context_hash` is computed on blocks 1-5 + prompt version + role config,
+relying only on IDs and versions (invariant 1: never raw text in a cache key).
+The scene fingerprint (`scene_hash`) covers the **real** entries of the scene
+message (R12/F10: without the style guide - F-4: the injected voice/tense excerpt
+is covered by its content fingerprint - and without the translator model).
 """
 
 from __future__ import annotations
@@ -64,87 +63,86 @@ from factory.translation_policy import (
 CORE_DECISION_LIMIT = 50
 LAST_LINES_LIMIT = 3
 
-#: Version du **rendu** des blocs du contexte (`_block_*`).
+#: Version of the **rendering** of the context blocks (`_block_*`).
 #:
-#: Les clés d'idempotence portent des IDs et des versions (invariant 1) : le
-#: `context_hash` couvre les *entrées* des blocs, pas la façon de les rendre.
-#: Comme `prepass.map.MAP_INPUT_VERSION` pour l'entrée du map, cette version
-#: entre dans l'empreinte : un changement de rendu change le prompt, il doit
-#: donc changer les clés et re-traiter (invariant 6), pas servir des résultats
-#: produits par l'ancien format.
+#: Idempotency keys carry IDs and versions (invariant 1): the
+#: `context_hash` covers the *inputs* of the blocks, not the way to render them.
+#: Like `prepass.map.MAP_INPUT_VERSION` for the map input, this version
+#: enters the fingerprint: a rendering change changes the prompt, it must
+#: therefore change the keys and re-process (invariant 6), not serve results
+#: produced by the old format.
 #:
-#: - `1` = rendu historique (guide de style en repr Python de dict ; préfixe de
-#:   scène identique au préfixe de traduction) ;
-#: - `2` = guide de style structuré (sections, `register_by_scene` en lignes —
-#:   F9/R13) et préfixe-scène sans guide de style (F10/R12).
-# : 3 = A-1/A-2 + D-1/F-3/A-7 (hash alias/noyau/résumés, anti-spoiler,
-#   type de segment et typos de rendu ; montée groupée documentée par les plans).
-# : 4 = pré-passe v2 (J5) : fiche de faits bornée (D-5), guide de style sur
-#   extraits (D-6), facettes statut/camp.
-# : 5 = rendu de genre et matrice d'appel dirigée (J6, C-3/P9) : ligne
-#   `genre :` / pronoms attendus, lien d'alias daté consommé (D-1), état de fin
-#   d'arc (D-7), noyau composite et budget de préfixe (D-8).
-# : 6 = F-4 (J7, campagne 2) : le préfixe-scène porte l'extrait voix/temps du
-#   guide de style. Les autres changements de rendu de la campagne 2 (F-8)
-#   montent **cumulativement** dans cette version — la re-traduction est groupée
-#   en fin de campagne, aucun changement intermédiaire n'a besoin d'une clé
-#   distincte.
-# : 7 = convention horaire (06/12) : bloc toujours injecté au traducteur (règle
-#   universelle des heures en chiffres), donc tout le préfixe stable change.
-#   Montée de rendu explicite en plus de la clé `times` du `context_hash` ;
-#   `scene_prefix` et le juge restent sans ce bloc.
+#: - `1` = historical rendering (style guide as a Python dict repr; scene
+#:   prefix identical to the translation prefix);
+#: - `2` = structured style guide (sections, `register_by_scene` as lines -
+#:   F9/R13) and scene prefix without the style guide (F10/R12).
+# : 3 = A-1/A-2 + D-1/F-3/A-7 (alias/core/summary hashes, anti-spoiler,
+#   segment type and rendering typos; grouped bump documented by the plans).
+# : 4 = pre-pass v2 (J5): bounded fact card (D-5), style guide on
+#   excerpts (D-6), status/camp facets.
+# : 5 = gender rendering and directed address matrix (J6, C-3/P9): line
+#   `gender:` / expected pronouns, dated alias link consumed (D-1), arc end
+#   state (D-7), composite core and prefix budget (D-8).
+# : 6 = F-4 (J7, campaign 2): the scene prefix carries the voice/tense excerpt
+#   of the style guide. The other rendering changes of campaign 2 (F-8)
+#   bump **cumulatively** into this version - re-translation is grouped
+#   at the end of the campaign, no intermediate change needs a distinct key.
+# : 7 = time convention (06/12): block always injected into the translator
+#   (universal rule of times in digits), so the whole stable prefix changes.
+#   Explicit rendering bump in addition to the `times` key of the `context_hash`;
+#   `scene_prefix` and the judge remain without this block.
 CONTEXT_RENDER_VERSION = 7
 
-#: Budget de base du résumé de l'œuvre dans le préfixe stable (caractères).
+#: Base budget of the work summary in the stable prefix (characters).
 #:
-#: Le résumé de l'œuvre est un fold des résumés d'arc (plafonné à
-#: `prepass.summaries.MAX_SUMMARY_CHARS`) : envoyé en entier à chaque chapitre,
-#: il gonflerait le préfixe stable hors de toute proportion avec l'ancrage
-#: global qu'il apporte. Troncature déterministe **par la tête** (D-7).
+#: The work summary is a fold of the arc summaries (capped at
+#: `prepass.summaries.MAX_SUMMARY_CHARS`): sent in full at each chapter,
+#: it would inflate the stable prefix out of all proportion with the global
+#: anchoring it brings. Deterministic truncation **from the head** (D-7).
 WORK_SUMMARY_CHARS = 2000
-#: Plafond de résumé d'œuvre **proportionnel** (D-7) : +N caractères par arc
-#: supplémentaire, plafonné. Valeurs de départ pré-enregistrées, à calibrer.
+#: **Proportional** work summary cap (D-7): +N characters per additional
+#: arc, capped. Pre-registered starting values, to calibrate.
 WORK_SUMMARY_CHARS_PER_ARC = 400
 WORK_SUMMARY_MAX_CHARS = 3200
-#: Plancher du résumé d'œuvre dans le repli partagé (caractères) : inchangé
-#: depuis la pré-fix. La coupe peut encore passer sous ce seuil après recalage
-#: sur une fin de phrase (aucun `min_chars` n'est imposé à l'œuvre).
+#: Floor of the work summary in the shared fallback (characters): unchanged
+#: since the pre-fix. The cut can still fall below this threshold after snapping
+#: to a sentence end (no `min_chars` is imposed on the work).
 WORK_MIN_CHARS = 200
-#: Budget du résumé de série (œuvre de référence, lu à travers).
+#: Budget of the series summary (reference work, read through).
 PRIOR_SUMMARY_CHARS = 2000
-#: Plancher **utilisable** du résumé de série sous budget de préfixe (D-8,
-#: 08/12/2026) : dès qu'un résumé de série est présent, le repli partagé ne le
-#: réduit plus sous ce seuil. Le noyau puis le résumé d'œuvre cèdent avant lui
-#: (le guide de style reste jamais dégradé). Sans ce plancher, `truncate_head`
-#: recalait la coupe sur une fin de phrase et ne laissait que 104 à 183
-#: caractères visibles pour des résumés de 729 à 3047 caractères. Valeur de
-#: départ pré-enregistrée, à calibrer.
+#: **Usable** floor of the series summary under prefix budget (D-8,
+#: 08/12/2026): as soon as a series summary is present, the shared fallback no
+#: longer reduces it below this threshold. The core then the work summary yield
+#: before it (the style guide is never degraded). Without this floor, `truncate_head`
+#: snapped the cut to a sentence end and left only 104 to 183
+#: visible characters for summaries of 729 to 3047 characters. Starting value
+#: pre-registered, to calibrate.
 PRIOR_MIN_CHARS = 1000
-#: Budget du préfixe stable en tokens (D-8) : guide de style + résumé de série +
-#: résumé de l'œuvre + noyau de bible. Au-delà, dégradation déterministe —
-#: noyau périphérique d'abord, puis résumés — jamais de troncature silencieuse.
-#: Valeur de départ pré-enregistrée, à calibrer.
+#: Budget of the stable prefix in tokens (D-8): style guide + series summary +
+#: work summary + bible core. Beyond it, deterministic degradation -
+#: peripheral core first, then summaries - never silent truncation.
+#: Starting value pre-registered, to calibrate.
 PREFIX_BUDGET_TOKENS = 4000
-#: Entités actives rendues dans l'état de fin d'arc (D-7), bornées au critère
-#: composite du noyau (D-8).
+#: Active entities rendered in the arc end state (D-7), bounded to the composite
+#: criterion of the core (D-8).
 ARC_STATE_ENTITY_LIMIT = 20
 
-# Types de segments signalant une fenêtre difficile (C2.2 : escalade d'effort).
+# Segment types signaling a hard window (C2.2: effort escalation).
 HARD_SEGMENT_TYPES = (SegmentType.POEM, SegmentType.SYSTEM)
 
-#: Part de segments durs à partir de laquelle une fenêtre est escaladée (F-9,
-#: T9) : une fenêtre n'est plus déclarée difficile par **un seul** segment
-#: `poem`/`system`, mais quand ces segments pèsent réellement dans le chapitre.
-#: Valeur de départ pré-enregistrée le 06/11/2026 (plan §6.3).
+#: Share of hard segments from which a window is escalated (F-9,
+#: T9): a window is no longer declared hard by a **single** `poem`/`system`
+#: segment, but when these segments really weigh in the chapter.
+#: Starting value pre-registered on 06/11/2026 (plan section 6.3).
 HARD_WINDOW_SHARE = 0.2
-#: Part à partir de laquelle l'escalade va jusqu'au sommet de l'échelle (deux
-#: crans au lieu d'un) — proportionnalité de l'effort, pas seulement du signal.
+#: Share from which the escalation goes to the top of the scale (two
+#: steps instead of one) - proportionality of effort, not only of the signal.
 HARD_WINDOW_FULL_SHARE = 0.5
 
 
 @dataclass(frozen=True)
 class Window:
-    """Fenêtre de traduction : les segments d'un chapitre (IDs + source)."""
+    """Translation window: the segments of a chapter (IDs + source)."""
 
     work_id: str
     chapter_index: int
@@ -161,24 +159,24 @@ class Window:
 
 @dataclass(frozen=True)
 class Continuity:
-    """Bloc de continuité : résumé du chapitre précédent + dernières lignes traduites."""
+    """Continuity block: previous chapter summary + last translated lines."""
 
     prev_summary_ref: str | None = None
     prev_summary_version: int | None = None
     prev_summary_text: str | None = None
-    # `(segment_id, texte, traduit)` — F-8 : un repli sur la source est étiqueté
-    # « source non traduite », jamais présenté comme une traduction.
+    # `(segment_id, text, translated)` - F-8: a fallback to the source is labeled
+    # "untranslated source", never presented as a translation.
     last_translated: tuple[tuple[str, str, bool], ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
 class ArcSummary:
-    """Résumé d'arc : texte + référence + version (pour l'empreinte du contexte).
+    """Arc summary: text + reference + version (for the context fingerprint).
 
-    Le résumé d'arc est injecté dans le prompt de **chaque** chapitre de l'arc :
-    sa version doit donc figurer dans le `context_hash` — sans elle, une
-    correction du résumé ne ré-invalidait pas les traductions de l'arc (trou
-    de l'invariant 6, comme celui du résumé de chapitre).
+    The arc summary is injected into the prompt of **every** chapter of the arc:
+    its version must therefore appear in the `context_hash` - without it, a
+    correction of the summary did not invalidate the arc translations (hole
+    of invariant 6, like the one of the chapter summary).
     """
 
     ref: str | None = None
@@ -188,12 +186,12 @@ class ArcSummary:
 
 @dataclass(frozen=True)
 class WorkSummary:
-    """Résumé d'œuvre : texte + référence + version (pour l'empreinte du contexte).
+    """Work summary: text + reference + version (for the context fingerprint).
 
-    Fold des résumés d'arc (pré-passe), injecté dans le **préfixe stable** :
-    sa version doit figurer dans le `context_hash` — sans elle, une correction
-    du résumé d'œuvre ne ré-invalidait pas les traductions (invariant 6, comme
-    pour le résumé de chapitre et le résumé d'arc).
+    Fold of the arc summaries (pre-pass), injected into the **stable prefix**:
+    its version must appear in the `context_hash` - without it, a correction
+    of the work summary did not invalidate the translations (invariant 6, as
+    for the chapter summary and the arc summary).
     """
 
     ref: str | None = None
@@ -202,10 +200,10 @@ class WorkSummary:
 
 
 def arc_summary_for(bible: Bible, work_id: str, arc: Arc | None) -> ArcSummary:
-    """Résumé d'arc depuis la bible (`scope="arc"`, ref `{work_id}.a{index:02d}`).
+    """Arc summary from the bible (`scope="arc"`, ref `{work_id}.a{index:02d}`).
 
-    Plusieurs versions d'une même ref (append-only) : la **dernière** l'emporte,
-    comme dans `_latest_summaries` du pré-passe.
+    Several versions of the same ref (append-only): the **last** one wins,
+    as in `_latest_summaries` of the pre-pass.
     """
     if arc is None:
         return ArcSummary()
@@ -220,9 +218,9 @@ def arc_summary_for(bible: Bible, work_id: str, arc: Arc | None) -> ArcSummary:
 
 
 def work_summary_for(bible: Bible, work_id: str) -> WorkSummary:
-    """Résumé d'œuvre depuis la bible (`scope="work"`, ref `{work_id}`).
+    """Work summary from the bible (`scope="work"`, ref `{work_id}`).
 
-    Même régime que `arc_summary_for` : dernière version de la ref.
+    Same regime as `arc_summary_for`: last version of the ref.
     """
     best: Summary | None = None
     for s in bible.summaries:
@@ -238,46 +236,46 @@ class AssembledContext:
     work_id: str
     chapter_index: int
     window: Window
-    blocks: list[str]  # 5 blocs de texte, dans l'ordre
+    blocks: list[str]  # 5 text blocks, in order
     context_hash: str
     present_entity_ids: list[str]
     translator_model: str
     prompt_version: str
     bible_version: int
-    #: Bloc « guide de style » seul (hors noyau de bible) : le juge le reçoit,
-    #: il note l'axe `style` de la grille MQM.
+    #: "Style guide" block alone (outside the bible core): the judge receives it,
+    #: it scores the `style` axis of the MQM grid.
     style_guide: str = ""
-    #: Résumé de l'œuvre (tronqué au budget du préfixe) : le juge le reçoit pour
-    #: noter la cohérence avec la diégèse globale.
+    #: Work summary (truncated to the prefix budget): the judge receives it to
+    #: score consistency with the global diegesis.
     work_summary: str = ""
-    #: Série littéraire : résumé de l'œuvre de référence (tronqué) — le juge le
-    #: reçoit pour noter la cohérence de suite / d'univers.
+    #: Literary series: summary of the reference work (truncated) - the judge
+    #: receives it to score sequel / universe consistency.
     prior_work_summary: str = ""
-    #: Préfixe de l'analyse de scène : identique au préfixe stable **moins le
-    #: guide de style**, plus l'extrait **voix/temps** (F-4) — le guide complet
-    #: reste l'affaire du traducteur et du juge (R12/F10 : ~1 370 tok sans
-    #: utilité mesurée côté analyste), mais la voix et le temps du récit
-    #: conditionnent l'analyse de registre.
+    #: Scene analysis prefix: identical to the stable prefix **minus the
+    #: style guide**, plus the **voice/tense** excerpt (F-4) - the full guide
+    #: remains the translator's and judge's business (R12/F10: ~1 370 tok without
+    #: measured utility on the analyst side), but the voice and tense of the narrative
+    #: condition the register analysis.
     scene_prefix: str = ""
-    #: Empreinte des **entrées réelles** du message de scène (clé de
-    #: `translation.scene.scene_key`) : mêmes refs/versions que le
-    #: `context_hash`, moins le guide de style (absent du préfixe-scène — la
-    #: version agrégée de la bible la maxe, elle est remplacée par la composante
-    #: décisions + faits, plus l'empreinte de contenu de l'extrait voix/temps
-    #: F-4) et moins le modèle traducteur (l'appel est identifié par le modèle
-    #: analyste). Sans cette empreinte dédiée, une retouche de style changeait
-    #: la clé de scène et re-payait l'analyse pour un message identique.
+    #: Fingerprint of the **real inputs** of the scene message (key of
+    #: `translation.scene.scene_key`): same refs/versions as the
+    #: `context_hash`, minus the style guide (absent from the scene prefix - the
+    #: aggregated version of the bible maxes it, it is replaced by the decisions +
+    #: facts component, plus the content fingerprint of the voice/tense excerpt
+    #: F-4) and minus the translator model (the call is identified by the analyst
+    #: model). Without this dedicated fingerprint, a style touch changed
+    #: the scene key and re-paid the analysis for an identical message.
     scene_hash: str = ""
-    #: Conventions d'unites de l'oeuvre (politique de mesures non par defaut) :
-    #: bloc contraignant ajoute au prefixe stable, et transmis au juge pour
-    #: qu'une conversion exigee ne soit pas signalee comme une erreur.
-    #: Vide quand toutes les dimensions valent ``original`` (aucun changement de
-    #: prefixe ni de `context_hash` pour les oeuvres existantes).
+    #: Unit conventions of the work (non-default measurement policy):
+    #: binding block added to the stable prefix, and passed to the judge so
+    #: that a required conversion is not flagged as an error.
+    #: Empty when all dimensions are ``original`` (no change of
+    #: prefix or `context_hash` for existing works).
     measurement_block: str = ""
-    #: Convention horaire de l'oeuvre (toujours injectee : la regle "une heure
-    #: s'ecrit en chiffres" est universelle). Bloc contraignant du prefixe
-    #: stable, transmis au traducteur et au chemin de reparation ; absent du
-    #: prompt du namer et de l'analyse de scene.
+    #: Time convention of the work (always injected: the rule "a time
+    #: is written in digits" is universal). Binding block of the stable
+    #: prefix, passed to the translator and to the repair path; absent from the
+    #: namer prompt and from the scene analysis.
     time_block: str = ""
 
     @property
@@ -294,7 +292,7 @@ def _entity_by_id(bible: Bible) -> dict[str, Entity]:
 
 
 def _decision_by_entity(bible: Bible, chapter_index: int | None = None) -> dict[str, TermDecision]:
-    """Dernière décision valide à la date demandée, par entité."""
+    """Last decision valid at the requested date, per entity."""
     out: dict[str, TermDecision] = {}
     for decision in bible.decisions:
         if chapter_index is not None:
@@ -309,7 +307,7 @@ def _decision_by_entity(bible: Bible, chapter_index: int | None = None) -> dict[
 
 
 def _aliases_by_entity(bible: Bible, chapter_index: int | None = None) -> dict[str, list[str]]:
-    """Alias visibles à date, forme canonique en première position."""
+    """Aliases visible at date, canonical form in first position."""
     by_entity: dict[str, list[str]] = {}
     for alias in bible.aliases:
         if chapter_index is not None:
@@ -337,13 +335,13 @@ def _alias_visible(alias: Alias, chapter_index: int) -> bool:
 
 
 def _present_entities_at_date(alias_index: AliasIndex, window: Window, bible: Bible) -> list[str]:
-    """Filtre post-détection : ni alias futur ni entité non révélée n'entre au contexte.
+    """Post-detection filter: neither future alias nor unrevealed entity enters the context.
 
-    D-1 (reste) : une entité liée par `alias_of` **révèle** sa cible à partir du
-    chapitre de révélation — la détection de « le vieux mendiant » amène alors
-    aussi la fiche de « l'Empereur ». Avant la révélation, les deux entités
-    restent distinctes (l'anti-spoiler ne consomme jamais un lien futur) : le
-    filtre date sur la révélation, pas sur la première occurrence des surfaces.
+    D-1 (remainder): an entity linked by `alias_of` **reveals** its target from the
+    revelation chapter - the detection of "the old beggar" then also brings
+    the card of "the Emperor". Before the revelation, both entities
+    remain distinct (the anti-spoiler never consumes a future link): the
+    filter dates on the revelation, not on the first occurrence of the surfaces.
     """
     entities = {entity.id: entity for entity in bible.entities}
     aliases = {(alias.entity_id, alias.alias_form): alias for alias in bible.aliases}
@@ -379,14 +377,14 @@ def _entity_visible(entity: Entity, chapter_index: int) -> bool:
 
 
 def _genders_a_date(bible: Bible, chapter_index: int) -> dict[str, str | None]:
-    """Régimes de genre par entité au chapitre demandé (C-3, invariant 3).
+    """Gender regimes per entity at the requested chapter (C-3, invariant 3).
 
-    Matière : les marqueurs de personne datés (`genders_at_date`, un seul
-    balayage) — jamais de fuite d'un régime ultérieur. Repli : le régime
-    courant de la colonne `entities.gender` pour les entités sans marqueurs
-    (héritage de série, constructions directes), à date de son entrée. Un
-    `unknown` explicite (décision humaine d'effacement) n'est pas un « non
-    observé » : il ne déclenche pas le repli.
+    Material: the dated person markers (`genders_at_date`, a single
+    sweep) - never a leak of a later regime. Fallback: the current
+    regime of the `entities.gender` column for entities without markers
+    (series inheritance, direct constructions), at the date of its entry. An
+    explicit `unknown` (human erasure decision) is not an "unobserved"
+    value: it does not trigger the fallback.
     """
     resolved = genders_at_date(bible.person_markers, chapter_index)
     genders: dict[str, str | None] = {}
@@ -401,11 +399,11 @@ def _genders_a_date(bible: Bible, chapter_index: int) -> dict[str, str | None]:
 
 
 def _gender_line(gender: str | None, target_language: str) -> str | None:
-    """Ligne `genre :` + pronoms attendus (C-3) ; rien si non décidé.
+    """Line `gender:` + expected pronouns (C-3); nothing if undecided.
 
-    Les pronoms viennent du profil de la **cible** (`GenderRules.pronouns`) :
-    ce sont eux que la traduction doit respecter (C-6). Un genre `unknown` ou
-    non décidé ne rend aucune ligne — jamais deviné.
+    The pronouns come from the **target** profile (`GenderRules.pronouns`):
+    they are the ones the translation must respect (C-6). An `unknown` or
+    undecided gender renders no line - never guessed.
     """
     label = GENDER_LABELS.get(gender or "")
     if label is None:
@@ -413,16 +411,16 @@ def _gender_line(gender: str | None, target_language: str) -> str | None:
     rules = get_profile(target_language).gender_rules
     pronouns = rules.pronouns.get(gender or "", ()) if rules is not None else ()
     if pronouns:
-        return f"    genre : {label} — pronoms attendus : {', '.join(pronouns)}"
-    return f"    genre : {label}"
+        return f"    gender: {label} - expected pronouns: {', '.join(pronouns)}"
+    return f"    gender: {label}"
 
 
 def _identity_line(bible: Bible, entity: Entity, chapter_index: int) -> str | None:
-    """Lien d'alias daté consommé (D-1) : alias de X, dès la révélation.
+    """Dated alias link consumed (D-1): alias of X, from the revelation on.
 
-    Avant `alias_of_from_chapter`, rien n'est rendu : les deux entités restent
-    distinctes (anti-spoiler) — la date est celle de la révélation de
-    l'identité, jamais la première occurrence de la surface (D-4).
+    Before `alias_of_from_chapter`, nothing is rendered: both entities remain
+    distinct (anti-spoiler) - the date is that of the revelation of the
+    identity, never the first occurrence of the surface (D-4).
     """
     if not entity.alias_of or entity.alias_of_from_chapter is None:
         return None
@@ -430,7 +428,7 @@ def _identity_line(bible: Bible, entity: Entity, chapter_index: int) -> str | No
         return None
     target = _entity_by_id(bible).get(entity.alias_of)
     label = target.canonical_form if target is not None else entity.alias_of
-    return f"    identité : alias de {label} (révélé au chapitre {entity.alias_of_from_chapter})"
+    return f"    identity: alias of {label} (revealed in chapter {entity.alias_of_from_chapter})"
 
 
 def _entity_card_lines(
@@ -443,22 +441,22 @@ def _entity_card_lines(
     aliases_by_entity: dict[str, list[str]],
     genders: dict[str, str | None],
 ) -> list[str]:
-    """Fiche d'entité partagée : décision, alias, genre, identité, statut/camp, faits.
+    """Shared entity card: decision, alias, gender, identity, status/camp, facts.
 
-    Rendue pour les entités présentes (bloc 3) et pour l'état de fin d'arc
-    (D-7) — une seule implémentation de la fiche.
+    Rendered for present entities (block 3) and for the arc end state
+    (D-7) - a single implementation of the card.
     """
     label = entity.canonical_form
     etype = entity.type.value
     dec = decisions.get(entity.id)
-    fr = dec.target_form if dec is not None else "(non décidé)"
-    # Les alias sont les formes **réellement présentes dans le texte** ;
-    # la forme canonique n'en est qu'une. Sans eux, l'analyse de scène ne
-    # peut pas produire l'`entity` « alias exact » que son schéma exige,
-    # et le traducteur ne peut pas relier la forme du texte à la
-    # décision de terminologie.
+    fr = dec.target_form if dec is not None else "(undecided)"
+    # Aliases are the forms **actually present in the text**;
+    # the canonical form is only one of them. Without them, the scene analysis
+    # cannot produce the `entity` "exact alias" that its schema requires,
+    # and the translator cannot link the form of the text to the
+    # terminology decision.
     forms = aliases_by_entity.get(entity.id, [])
-    alias_part = f" — alias : {', '.join(forms)}" if forms else ""
+    alias_part = f" - alias: {', '.join(forms)}" if forms else ""
     lines = [f"- {label} → {fr} ({etype}){alias_part}"]
     gender = genders.get(entity.id)
     gender_line = _gender_line(gender, target_language)
@@ -471,23 +469,23 @@ def _entity_card_lines(
     statut = next((f.statut for f in facts if f.statut), None)
     camp = next((f.camp for f in facts if f.camp), None)
     if statut:
-        lines.append(f"    statut : {statut}")
+        lines.append(f"    status: {statut}")
     if camp:
-        lines.append(f"    camp : {camp}")
+        lines.append(f"    camp: {camp}")
     for fact in facts:
-        lines.append(f"    fait : {fact.fact}")
+        lines.append(f"    fact: {fact.fact}")
     return lines
 
 
 def _core_decisions(
     bible: Bible, limit: int = CORE_DECISION_LIMIT, chapter_index: int | None = None
 ) -> list[TermDecision]:
-    """Décisions du noyau, ordonnées par le critère composite (D-8), filtrées à date.
+    """Core decisions, ordered by the composite criterion (D-8), filtered at date.
 
-    Critère : chapitres distincts × poids du type (`ENTITY_TYPE_WEIGHTS`),
-    priorité `role == protagonist` ; ex æquo par ID d'entité (déterministe).
-    La périphérie est en **queue** : le budget de préfixe (D-8) la retire en
-    premier, sans jamais toucher le cœur.
+    Criterion: distinct chapters x type weight (`ENTITY_TYPE_WEIGHTS`),
+    priority `role == protagonist`; tie by entity ID (deterministic).
+    The periphery is at the **tail**: the prefix budget (D-8) removes it
+    first, without ever touching the heart.
     """
     freq: dict[str, int] = {}
     for alias in bible.aliases:
@@ -509,12 +507,11 @@ def _core_decisions(
 
 
 def _facts_a_date(bible: Bible, entity_id: str, chapter_index: int) -> list[CharacterFact]:
-    """Faits de l'entité révélés à date, fiche **bornée** (D-5).
+    """Entity facts revealed at date, **bounded** card (D-5).
 
-    Dernière version de chaque fait courant, du plus récent au plus ancien à
-    date ; au-delà de `FACT_CARD_LIMIT`, le surplus ancien est écarté (borne
-    visible et partagée avec le fold de la pré-passe — jamais un plafond
-    silencieux).
+    Last version of each current fact, from the most recent to the oldest at
+    date; beyond `FACT_CARD_LIMIT`, the old surplus is discarded (visible
+    bound shared with the pre-pass fold - never a silent cap).
     """
     facts = [
         f
@@ -537,10 +534,10 @@ def _address_rules_a_date(bible: Bible, present: set[str], chapter_index: int) -
         if r.to_chapter is not None and chapter_index > r.to_chapter:
             continue
         matching.append(r)
-    # Une seule règle par couple pour le chapitre. Les plages légitimes d'un couple
-    # sont disjointes (compressées par le pré-passe) ; un chevauchement vient d'une
-    # édition append-only (W6) : la ligne `human` l'emporte sur la projection
-    # `prepass`, puis la plus haute version.
+    # A single rule per pair for the chapter. The legitimate ranges of a pair
+    # are disjoint (compressed by the pre-pass); an overlap comes from an
+    # append-only edit (W6): the `human` row wins over the `prepass`
+    # projection, then the highest version.
     winners: dict[tuple[str, str], AddressRule] = {}
     for r in matching:
         key = (r.entity_a, r.entity_b)
@@ -551,12 +548,12 @@ def _address_rules_a_date(bible: Bible, present: set[str], chapter_index: int) -
 
 
 def _relations_a_date(bible: Bible, present: set[str], chapter_index: int) -> list[EntityRelation]:
-    """Relations entre entités présentes, révélées à date (invariant 3).
+    """Relations between present entities, revealed at date (invariant 3).
 
-    Une seule version par (subject, object, libellé) : la **dernière** (les
-    versions antérieures d'un même libellé sont des révisions, append-only).
-    Deux libellés successifs (`enemy` puis `ally`) coexistent et se lisent comme
-    une évolution, chacun daté de son `from_chapter`.
+    A single version per (subject, object, label): the **last** one (the
+    earlier versions of the same label are revisions, append-only).
+    Two successive labels (`enemy` then `ally`) coexist and read as
+    an evolution, each dated from its `from_chapter`.
     """
     latest: dict[tuple[str, str, str], EntityRelation] = {}
     for r in bible.relations:
@@ -575,16 +572,16 @@ def _relations_a_date(bible: Bible, present: set[str], chapter_index: int) -> li
 
 
 def _evidence_a_date(rel: EntityRelation, chapter_index: int) -> list[str]:
-    """Citations de preuve révélées au plus tard au chapitre traduit.
+    """Evidence quotes revealed no later than the translated chapter.
 
-    Une citation extraite du chapitre 200 n'entre jamais dans le prompt d'un
-    chapitre antérieur (invariant 3 : pas de spoiler futur).
+    A quote extracted from chapter 200 never enters the prompt of an
+    earlier chapter (invariant 3: no future spoiler).
     """
     return [ev.quote for ev in rel.evidence if ev.chapter <= chapter_index]
 
 
 def window_risk_notes(window: Window, bible: Bible) -> list[SegmentRisk]:
-    """Notes de risque du pré-passe persistées pour les segments de la fenêtre."""
+    """Risk notes of the pre-pass persisted for the segments of the window."""
     ids = set(window.segment_ids)
     return sorted(
         (r for r in bible.risks if r.segment_id in ids),
@@ -593,11 +590,11 @@ def window_risk_notes(window: Window, bible: Bible) -> list[SegmentRisk]:
 
 
 def hard_segment_share(window: Window) -> float:
-    """Part des segments `poem`/`system` dans la fenêtre (F-9, T9).
+    """Share of `poem`/`system` segments in the window (F-9, T9).
 
-    Le signal de difficulté est **proportionnel** : un poème isolé dans une
-    fenêtre longue ne fait pas basculer tout le chapitre ; une fenêtre où ils
-    pèsent au moins `HARD_WINDOW_SHARE` est escaladée. Fenêtre vide → 0.
+    The difficulty signal is **proportional**: an isolated poem in a
+    long window does not flip the whole chapter; a window where they
+    weigh at least `HARD_WINDOW_SHARE` is escalated. Empty window -> 0.
     """
     total = len(window.segments)
     if not total:
@@ -607,15 +604,15 @@ def hard_segment_share(window: Window) -> float:
 
 
 def hard_window_steps(window: Window, bible: Bible) -> int:
-    """Crans d'escalade d'effort d'une fenêtre (C2.2, F-9) : 0, 1 ou 2.
+    """Effort escalation steps of a window (C2.2, F-9): 0, 1 or 2.
 
-    - 0 : ni part de segments durs suffisante, ni note de risque persistée ;
-    - 1 : signal présent (`HARD_WINDOW_SHARE`) ou note de risque ;
-    - 2 : part `poem`/`system` ≥ `HARD_WINDOW_FULL_SHARE` — l'effort va au
-      sommet de l'échelle du rôle (`escalate_effort(..., steps=2)`).
+    - 0: neither sufficient share of hard segments, nor persisted risk note;
+    - 1: signal present (`HARD_WINDOW_SHARE`) or risk note;
+    - 2: `poem`/`system` share >= `HARD_WINDOW_FULL_SHARE` - the effort goes to
+      the top of the role scale (`escalate_effort(..., steps=2)`).
 
-    Une note de risque est déjà un signal **localisé** : elle vaut toujours au
-    moins un cran, jamais deux à elle seule.
+    A risk note is already a **localized** signal: it is always worth at
+    least one step, never two on its own.
     """
     share = hard_segment_share(window)
     risk = bool(window_risk_notes(window, bible))
@@ -625,12 +622,12 @@ def hard_window_steps(window: Window, bible: Bible) -> int:
 
 
 def is_hard_window(window: Window, bible: Bible) -> bool:
-    """Signal de difficulté d'une fenêtre (C2.2), décidé avant assemblage.
+    """Difficulty signal of a window (C2.2), decided before assembly.
 
-    Part de segments `poem`/`system` au seuil `HARD_WINDOW_SHARE` OU notes de
-    risque du pré-passe persistées pour la fenêtre. Indépendant de
-    `scene.risk_segments` (post-analyse de scène), qui peut escalader la passe
-    initiale par un second appel ciblé (F-9) et la réparation.
+    Share of `poem`/`system` segments at the `HARD_WINDOW_SHARE` threshold OR
+    risk notes of the pre-pass persisted for the window. Independent of
+    `scene.risk_segments` (post scene analysis), which can escalate the initial
+    pass by a second targeted call (F-9) and the repair.
     """
     return hard_window_steps(window, bible) > 0
 
@@ -638,16 +635,16 @@ def is_hard_window(window: Window, bible: Bible) -> bool:
 def effective_translator(
     cfg: RoleConfig, window: Window, bible: Bible
 ) -> tuple[RoleConfig, str | None]:
-    """Spec effectif du traducteur pour la fenêtre (C2.2) + effort à envoyer.
+    """Effective translator spec for the window (C2.2) + effort to send.
 
-    Fenêtre difficile → escalade **proportionnelle** (`hard_window_steps`) :
-    un cran (`escalate_effort`, échelle None/low/mid → `high`, `high` →
-    `xhigh`) pour un signal modéré, deux crans (sommet de l'échelle) quand les
-    segments durs pèsent la moitié de la fenêtre. Le spec escaladé entre dans
-    les clés d'idempotence et dans le `context_hash` via
-    `assemble_context(translator_model=...)` — la clé diffère de la passe basse
-    (invariant 6). Partagé avec `audit.invalidation._recompute_hash` : mêmes
-    entrées, mêmes sorties, sinon tout paraît stale en permanence.
+    Hard window -> **proportional** escalation (`hard_window_steps`):
+    one step (`escalate_effort`, scale None/low/mid -> `high`, `high` ->
+    `xhigh`) for a moderate signal, two steps (top of the scale) when the
+    hard segments weigh half the window. The escalated spec enters the
+    idempotency keys and the `context_hash` via
+    `assemble_context(translator_model=...)` - the key differs from the low pass
+    (invariant 6). Shared with `audit.invalidation._recompute_hash`: same
+    inputs, same outputs, otherwise everything looks stale permanently.
     """
     steps = hard_window_steps(window, bible)
     if not steps:
@@ -655,29 +652,29 @@ def effective_translator(
     return escalate_effort(cfg, steps=steps)
 
 
-#: Champs du guide de style (`StyleGuideContent`), dans l'ordre de rendu, avec
-#: leur libellé. Les champs inconnus (évolution future du modèle) sont rendus
-#: ensuite, par ordre alphabétique.
+#: Style guide fields (`StyleGuideContent`), in rendering order, with
+#: their label. Unknown fields (future evolution of the model) are rendered
+#: afterwards, in alphabetical order.
 _STYLE_GUIDE_FIELDS: tuple[tuple[str, str], ...] = (
-    ("voice", "voix"),
-    ("tense", "temps"),
-    ("register_by_scene", "registres par scène"),
-    # D-6 : libellé neutre (l'ancienne clé zh-specific `chengyu` reste lisible —
-    # `_block_style_guide` la normalise en `idioms_fixed_expressions`).
-    ("idioms_fixed_expressions", "expressions idiomatiques et figées"),
-    ("poetry", "poésie"),
-    ("onomatopoeia", "onomatopées"),
-    ("system_messages", "messages système"),
-    ("address_and_names", "noms et formes d'appel"),
+    ("voice", "voice"),
+    ("tense", "tense"),
+    ("register_by_scene", "registers by scene"),
+    # D-6: neutral label (the old zh-specific `chengyu` key remains readable -
+    # `_block_style_guide` normalizes it to `idioms_fixed_expressions`).
+    ("idioms_fixed_expressions", "idioms and fixed expressions"),
+    ("poetry", "poetry"),
+    ("onomatopoeia", "onomatopoeia"),
+    ("system_messages", "system messages"),
+    ("address_and_names", "names and address forms"),
 )
 
 
 def _style_field_lines(label: str, value: object) -> list[str]:
-    """Rendu d'un champ du guide de style : section pour un mapping, ligne sinon.
+    """Rendering of a style guide field: section for a mapping, line otherwise.
 
-    R13/F9 : `register_by_scene` est un `dict[str, str]` — l'ancien rendu
-    `f"{key}: {value}"` l'injectait en repr Python (`{'dialogue': '…'}`), illisible
-    pour le modèle. Chaque sous-clé devient une ligne.
+    R13/F9: `register_by_scene` is a `dict[str, str]` - the old rendering
+    `f"{key}: {value}"` injected it as a Python repr (`{'dialogue': '...'}`), unreadable
+    for the model. Each sub-key becomes a line.
     """
     if isinstance(value, dict):
         lines = [f"{label} :"]
@@ -689,20 +686,20 @@ def _style_field_lines(label: str, value: object) -> list[str]:
 
 
 def _block_style_guide(bible: Bible) -> str:
-    """Bloc « guide de style » : voix, temps, registres, conventions.
+    """Block "style guide": voice, tense, registers, conventions.
 
-    Isolé du noyau de bible pour être transmis au **juge**, qui note l'axe
-    `style` de la grille MQM : sans référentiel, cet axe n'était pas
-    évaluable (le juge ne recevait que les entités et la fenêtre).
+    Isolated from the bible core to be passed to the **judge**, which scores the
+    `style` axis of the MQM grid: without a reference, this axis was not
+    evaluable (the judge only received the entities and the window).
     """
-    parts = ["== GUIDE DE STYLE =="]
+    parts = ["== STYLE GUIDE =="]
     content = dict(bible.style_guide.content) if bible.style_guide is not None else {}
-    # Lecture tolérante des anciens guides (D-6) : la clé historique `chengyu`
-    # est l'ancien nom de `idioms_fixed_expressions`.
+    # Tolerant reading of old guides (D-6): the historical `chengyu` key
+    # is the old name of `idioms_fixed_expressions`.
     if "idioms_fixed_expressions" not in content and "chengyu" in content:
         content["idioms_fixed_expressions"] = content.pop("chengyu")
     if not content:
-        parts.append("(aucun guide de style)")
+        parts.append("(no style guide)")
         return "\n".join(parts)
     known = {key for key, _ in _STYLE_GUIDE_FIELDS}
     for key, label in _STYLE_GUIDE_FIELDS:
@@ -715,21 +712,21 @@ def _block_style_guide(bible: Bible) -> str:
     return "\n".join(parts)
 
 
-#: Facettes du guide de style utiles à l'analyse de scène (F-4) : voix et temps
-#: du récit — « au moins voice/tense » (plan J7), le guide complet reste hors du
-#: préfixe-scène (R12/F10).
-_SCENE_STYLE_FIELDS: tuple[tuple[str, str], ...] = (("voice", "voix"), ("tense", "temps"))
+#: Style guide facets useful to the scene analysis (F-4): voice and tense
+#: of the narrative - "at least voice/tense" (plan J7), the full guide remains outside the
+#: scene prefix (R12/F10).
+_SCENE_STYLE_FIELDS: tuple[tuple[str, str], ...] = (("voice", "voice"), ("tense", "tense"))
 
 
 def _style_voice_tense_block(bible: Bible) -> str:
-    """Extrait voix/temps du guide de style pour le préfixe-scène (F-4).
+    """Voice/tense excerpt of the style guide for the scene prefix (F-4).
 
-    Rendu **strictement identique** pour le message de scène et l'empreinte de
-    contenu qui le couvre (`scene_hash`) : une seule source de vérité, jamais
-    deux rendus qui pourraient diverger.
+    Rendering **strictly identical** for the scene message and the content
+    fingerprint that covers it (`scene_hash`): a single source of truth, never
+    two renderings that could diverge.
     """
     content = dict(bible.style_guide.content) if bible.style_guide is not None else {}
-    lines = ["== VOIX ET TEMPS DU RÉCIT =="]
+    lines = ["== NARRATIVE VOICE AND TENSE =="]
     for key, label in _SCENE_STYLE_FIELDS:
         value = content.get(key)
         if value:
@@ -743,14 +740,14 @@ def _core_line(
     chapter_index: int | None,
     aliases_by_entity: dict[str, list[str]],
 ) -> str:
-    """Ligne du noyau avec alias et stratégie (D-8) : la terminologie imposée."""
+    """Core line with alias and strategy (D-8): the imposed terminology."""
     ent = _entity_by_id(bible).get(decision.entity_id)
     label = ent.canonical_form if ent is not None else decision.entity_id
     etype = ent.type.value if ent is not None else "?"
     forms = aliases_by_entity.get(decision.entity_id, [])
-    alias_part = f" — alias : {', '.join(forms)}" if forms else ""
+    alias_part = f" - alias: {', '.join(forms)}" if forms else ""
     strategy_part = (
-        f" — stratégie : {decision.strategie}" if decision.strategie else ""
+        f" - strategy: {decision.strategie}" if decision.strategie else ""
     )
     return f"- {label} → {decision.target_form} ({etype}){alias_part}{strategy_part}"
 
@@ -758,21 +755,21 @@ def _core_line(
 def _clip_summary(
     text: str, limit: int = WORK_SUMMARY_CHARS, *, min_chars: int = 0
 ) -> str:
-    """Troncature déterministe **par la tête** (D-7) : la fin du résumé est gardée.
+    """Deterministic truncation **from the head** (D-7): the end of the summary is kept.
 
-    Implémentation partagée (`languages.truncate_head`) avec la borne de repli
-    des pliages — jamais deux troncatures qui divergeraient. `min_chars` borne
-    le plancher après recalage sur une fin de phrase (repli sur une queue dure).
+    Shared implementation (`languages.truncate_head`) with the fallback bound
+    of the folds - never two truncations that would diverge. `min_chars` bounds
+    the floor after snapping to a sentence end (fallback to a hard tail).
     """
     return truncate_head(text, limit, min_chars=min_chars)[0]
 
 
 def _work_summary_budget(bible: Bible) -> int:
-    """Plafond **proportionnel** du résumé d'œuvre (D-7) : base + par arc.
+    """**Proportional** cap of the work summary (D-7): base + per arc.
 
-    Le budget croît avec le nombre d'arcs repliés dans le résumé, plafonné :
-    une œuvre courte garde le budget de base, une longue saga obtient la place
-    proportionnelle à sa masse — sans gonfler sans borne.
+    The budget grows with the number of arcs folded into the summary, capped:
+    a short work keeps the base budget, a long saga gets room
+    proportional to its mass - without inflating without bound.
     """
     arcs = {s.ref_id for s in bible.summaries if s.scope == "arc"}
     return min(
@@ -783,19 +780,19 @@ def _work_summary_budget(bible: Bible) -> int:
 
 def _prior_work_label(bible: Bible) -> str:
     return (
-        "RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE"
+        "PREVIOUS WORK SUMMARY"
         if bible.prior_kind is not None and bible.prior_kind.value == "sequel"
-        else "CONTEXTE DU MÊME UNIVERS"
+        else "SAME-UNIVERSE CONTEXT"
     )
 
 
 @dataclass(frozen=True)
 class PrefixParts:
-    """Préfixe stable décomposé (D-8) : sections tronquées, noyau tenu, notes.
+    """Decomposed stable prefix (D-8): truncated sections, held core, notes.
 
-    `core_decisions` porte exactement les décisions **rendues** (après
-    dégradation du budget) : leur ref entre dans le `context_hash` — une
-    dégradation change donc la clé, jamais servie d'un ancien budget.
+    `core_decisions` carries exactly the **rendered** decisions (after
+    budget degradation): their ref enters the `context_hash` - a
+    degradation therefore changes the key, never served from an old budget.
     """
 
     style_guide: str
@@ -808,7 +805,7 @@ class PrefixParts:
     prior_text: str = ""
 
 
-_CORE_HEADER = "== NOYAU DE LA BIBLE (terminologie obligatoire) =="
+_CORE_HEADER = "== BIBLE CORE (mandatory terminology) =="
 
 
 def _render_prefix_parts(parts: PrefixParts, *, with_style: bool) -> str:
@@ -819,7 +816,7 @@ def _render_prefix_parts(parts: PrefixParts, *, with_style: bool) -> str:
         blocks.append(parts.prior_block)
     if parts.work_block:
         blocks.append(parts.work_block)
-    core = [_CORE_HEADER, *(parts.core_lines or ["(aucune décision)"])]
+    core = [_CORE_HEADER, *(parts.core_lines or ["(no decision)"])]
     blocks.append("\n".join(core))
     if parts.notes:
         blocks.append("\n".join(parts.notes))
@@ -834,29 +831,29 @@ def _build_prefix_parts(
     chapter_index: int,
     budget_tokens: int = PREFIX_BUDGET_TOKENS,
 ) -> PrefixParts:
-    """Préfixe stable sous **budget de tokens** (D-8) : dégradation visible.
+    """Stable prefix under **token budget** (D-8): visible degradation.
 
-    `budget_tokens` peut etre reduit pour reserver la place d'un bloc
-    contraignant ajoute au prefixe (conventions de mesures et convention
-    horaire).
+    `budget_tokens` can be reduced to reserve room for a binding block
+    added to the prefix (measurement conventions and time
+    convention).
 
-    Quatre composantes : guide de style (jamais dégradé), résumé de série,
-    résumé de l'œuvre, noyau de bible. Au-delà de `PREFIX_BUDGET_TOKENS`, la
-    périphérie du noyau cède **en premier** (l'ordre composite garde le cœur),
-    puis le résumé de l'œuvre, puis le résumé de série, qui conserve toutefois
-    un plancher utilisable (`PRIOR_MIN_CHARS`) : au-delà, il ne cède plus, même
-    si le préfixe reste au-dessus du budget (réservation bornée par
-    `PRIOR_SUMMARY_CHARS`). Chaque retrait est annoncé par une note : jamais de
-    troncature silencieuse (A-8).
+    Four components: style guide (never degraded), series summary,
+    work summary, bible core. Beyond `PREFIX_BUDGET_TOKENS`, the
+    periphery of the core yields **first** (the composite order keeps the heart),
+    then the work summary, then the series summary, which nevertheless keeps
+    a usable floor (`PRIOR_MIN_CHARS`): beyond it, it no longer yields, even
+    if the prefix remains above the budget (reservation bounded by
+    `PRIOR_SUMMARY_CHARS`). Each removal is announced by a note: never
+    silent truncation (A-8).
 
-    Borne du dépassement : si le guide de style (jamais dégradé) plus les
-    planchers dépasse encore le budget, le préfixe reste au-dessus. Le
-    dépassement est alors majoré par `tokens(guide) + tokens(bloc série au
-    plancher PRIOR_MIN_CHARS) + tokens(bloc œuvre au plancher WORK_MIN_CHARS) +
-    en-têtes, notes et blocs contraignants - PREFIX_BUDGET_TOKENS`. Le résumé de
-    série est plafonné à `PRIOR_SUMMARY_CHARS`, donc rien ne croît sans borne ;
-    rapporté à la pré-fix, la réservation ajoute au plus `PRIOR_MIN_CHARS`
-    caractères.
+    Overrun bound: if the style guide (never degraded) plus the
+    floors still exceeds the budget, the prefix remains above it. The
+    overrun is then bounded by `tokens(guide) + tokens(series block at
+    the PRIOR_MIN_CHARS floor) + tokens(work block at the WORK_MIN_CHARS floor) +
+    headers, notes and binding blocks - PREFIX_BUDGET_TOKENS`. The series summary
+    is capped at `PRIOR_SUMMARY_CHARS`, so nothing grows without bound;
+    compared to the pre-fix, the reservation adds at most `PRIOR_MIN_CHARS`
+    characters.
     """
     style = _block_style_guide(bible)
     work_text = (
@@ -873,7 +870,7 @@ def _build_prefix_parts(
         if bible.prior_summary is not None and bible.prior_summary.text
         else ""
     )
-    work_block = "\n".join(["== RÉSUMÉ DE L'ŒUVRE ==", work_text]) if work_text else ""
+    work_block = "\n".join(["== WORK SUMMARY ==", work_text]) if work_text else ""
     prior_block = (
         "\n".join([f"== {_prior_work_label(bible)} ==", prior_text]) if prior_text else ""
     )
@@ -891,13 +888,13 @@ def _build_prefix_parts(
         notes = []
         if dropped:
             notes.append(
-                f"NOTE : noyau de bible réduit à {len(core_lines)} entrées"
-                " (budget de préfixe, D-8)."
+                f"NOTE: bible core reduced to {len(core_lines)} entries"
+                " (prefix budget, D-8)."
             )
         if work_degraded:
-            notes.append("NOTE : résumé de l'œuvre tronqué (budget de préfixe, D-8).")
+            notes.append("NOTE: work summary truncated (prefix budget, D-8).")
         if prior_degraded:
-            notes.append("NOTE : résumé de série tronqué (budget de préfixe, D-8).")
+            notes.append("NOTE: series summary truncated (prefix budget, D-8).")
         parts = PrefixParts(
             style_guide=style,
             prior_block=prior_block,
@@ -911,17 +908,17 @@ def _build_prefix_parts(
         return _render_prefix_parts(parts, with_style=True), parts
 
     text, parts = render()
-    # 1. Noyau périphérique d'abord (la queue de l'ordre composite).
+    # 1. Peripheral core first (the tail of the composite order).
     while core_lines and estimate_tokens(text) > budget_tokens:
         core_lines.pop()
         decisions.pop()
         dropped = True
         text, parts = render()
-    # 2. Puis les résumés : l'œuvre cède avant la série. Le résumé de série
-    #    garde un plancher utilisable : une fois PRIOR_MIN_CHARS atteint, il ne
-    #    cède plus (le préfixe peut alors rester au-dessus du budget, voir la
-    #    borne documentée dans la docstring). Le résumé d'œuvre garde son
-    #    plancher historique WORK_MIN_CHARS.
+    # 2. Then the summaries: the work yields before the series. The series summary
+    #    keeps a usable floor: once PRIOR_MIN_CHARS is reached, it no longer
+    #    yields (the prefix can then remain above the budget, see the
+    #    bound documented in the docstring). The work summary keeps its
+    #    historical floor WORK_MIN_CHARS.
     for _which in ("work", "prior"):
         floor = PRIOR_MIN_CHARS if _which == "prior" else WORK_MIN_CHARS
         while estimate_tokens(text) > budget_tokens:
@@ -938,7 +935,7 @@ def _build_prefix_parts(
                 break
             if _which == "work":
                 work_text = shrunk
-                work_block = "\n".join(["== RÉSUMÉ DE L'ŒUVRE ==", work_text])
+                work_block = "\n".join(["== WORK SUMMARY ==", work_text])
                 work_degraded = True
             else:
                 prior_text = shrunk
@@ -953,10 +950,10 @@ def _build_prefix_parts(
 def _address_matrix_lines(
     bible: Bible, present: Sequence[str], chapter_index: int
 ) -> list[str]:
-    """Matrice d'appel **dirigée** (P9) : forme employée par A vers B, niveau."""
+    """**Directed** address matrix (P9): form used by A toward B, level."""
     rules = _address_rules_a_date(bible, set(present), chapter_index)
     if not rules:
-        return ["(aucune règle d'appel applicable)"]
+        return ["(no applicable address rule)"]
     entities = _entity_by_id(bible)
     lines = []
     for r in rules:
@@ -969,13 +966,13 @@ def _address_matrix_lines(
     return lines
 
 
-#: Cache borné de l'état de fin d'arc : `(bible, arc précédent, langue)`.
-#: Clé = identité (`id`) + version de la bible : un même objet est **immuable**
-#: entre les fenêtres d'un balayage (les éditions repassent par des bibles
-#: relues) — l'état n'est donc calculé qu'une fois par (bible, arc), pas par
-#: fenêtre. La valeur porte une `weakref` : la bible n'est jamais retenue en
-#: mémoire (R7) et un `id` réutilisé après collecte est un raté, jamais un faux
-#: positif (référence morte → recalcul).
+#: Bounded cache of the arc end state: `(bible, previous arc, language)`.
+#: Key = identity (`id`) + bible version: the same object is **immutable**
+#: between the windows of a sweep (edits go through re-read bibles) - the
+#: state is therefore computed only once per (bible, arc), not per
+#: window. The value carries a `weakref`: the bible is never retained in
+#: memory (R7) and an `id` reused after collection is a miss, never a false
+#: positive (dead reference -> recompute).
 _ARC_STATE_CACHE_LIMIT = 32
 _ARC_STATE_CACHE: dict[
     tuple[int, int, int, int, int, str],
@@ -986,10 +983,10 @@ _ARC_STATE_CACHE: dict[
 def _arc_end_state_lines(
     bible: Bible, prev_arc: Arc, target_language: str
 ) -> list[str]:
-    """État de fin d'arc structuré (D-7), mémoïsé par bible.
+    """Structured arc end state (D-7), memoized per bible.
 
-    Le rendu ne dépend que de `(bible, arc précédent, langue cible)` : il est
-    partagé par toutes les fenêtres d'un même balayage (`_render_arc_end_state`).
+    The rendering depends only on `(bible, previous arc, target language)`: it is
+    shared by all the windows of the same sweep (`_render_arc_end_state`).
     """
     key = (
         id(bible),
@@ -1012,13 +1009,13 @@ def _arc_end_state_lines(
 def _render_arc_end_state(
     bible: Bible, prev_arc: Arc, target_language: str
 ) -> list[str]:
-    """État de fin d'arc structuré (D-7) : entités actives, fiches, matrice.
+    """Structured arc end state (D-7): active entities, cards, matrix.
 
-    Point de départ des arcs parallèles (invariant 8) : calculé à la fin de
-    l'arc précédent depuis la bible **à cette date** (jamais depuis ses
-    traductions), il amorce l'arc suivant sans spoiler au-delà de la date.
-    Entités actives : mention dont la plage chevauche l'arc, visibles à sa fin ;
-    bornées au critère composite (D-8) — jamais un plafond silencieux.
+    Starting point of parallel arcs (invariant 8): computed at the end of
+    the previous arc from the bible **at that date** (never from its
+    translations), it seeds the next arc without spoiling beyond the date.
+    Active entities: mention whose range overlaps the arc, visible at its end;
+    bounded to the composite criterion (D-8) - never a silent cap.
     """
     end = prev_arc.chapter_end
     decisions = _decision_by_entity(bible, end)
@@ -1053,7 +1050,7 @@ def _render_arc_end_state(
 
     active.sort(key=rank)
     kept = active[:ARC_STATE_ENTITY_LIMIT]
-    lines = [f"== ÉTAT DE FIN DE L'ARC PRÉCÉDENT (jusqu'au chapitre {end}) =="]
+    lines = [f"== END STATE OF PREVIOUS ARC (through chapter {end}) =="]
     if kept:
         for ent in kept:
             lines.extend(
@@ -1068,9 +1065,9 @@ def _render_arc_end_state(
                 )
             )
     else:
-        lines.append("(aucune entité active à la fin de l'arc)")
+        lines.append("(no entity active at the end of the arc)")
     lines.append("")
-    lines.append("Matrice d'appel :")
+    lines.append("Address matrix:")
     lines.extend(_address_matrix_lines(bible, [ent.id for ent in kept], end))
     return lines
 
@@ -1083,10 +1080,10 @@ def _block_arc(
     parts = ["== ARC =="]
     if arc is not None:
         name = arc.name or f"arc {arc.index}"
-        parts.append(f"Nom : {name} (chapitres {arc.chapter_start}–{arc.chapter_end})")
+        parts.append(f"Name: {name} (chapters {arc.chapter_start}-{arc.chapter_end})")
     else:
-        parts.append("(arc inconnu)")
-    parts.append(f"Résumé : {arc_summary or '(aucun résumé d’arc)'}")
+        parts.append("(unknown arc)")
+    parts.append(f"Summary: {arc_summary or '(no arc summary)'}")
     if end_state_lines:
         parts.append("")
         parts.extend(end_state_lines)
@@ -1106,12 +1103,12 @@ def _block_entities(
     decisions = _decision_by_entity(bible, chapter_index)
     aliases_by_entity = _aliases_by_entity(bible, chapter_index)
     genders = _genders_a_date(bible, chapter_index)
-    parts = ["== ENTITÉS PRÉSENTES (terminologie obligatoire) =="]
+    parts = ["== PRESENT ENTITIES (mandatory terminology) =="]
     if present:
         for eid in present:
             ent = entities.get(eid)
             if ent is None:
-                parts.append(f"- {eid} → (non décidé) (?)")
+                parts.append(f"- {eid} → (undecided) (?)")
                 continue
             parts.extend(
                 _entity_card_lines(
@@ -1125,74 +1122,74 @@ def _block_entities(
                 )
             )
     else:
-        parts.append("(aucune entité connue dans la fenêtre)")
+        parts.append("(no known entity in the window)")
     parts.append("")
-    parts.append("== MATRICE D'APPEL (A → B : forme employée par A vers B) ==")
+    parts.append("== ADDRESS MATRIX (A -> B: form used by A toward B) ==")
     parts.extend(_address_matrix_lines(bible, present, chapter_index))
     parts.append("")
-    parts.append("== REPÈRES DE TRADUCTION ==")
+    parts.append("== TRANSLATION CUES ==")
     if relations or risks:
         for rel in relations:
             a = entities.get(rel.subject_id)
             b = entities.get(rel.object_id)
             la = a.canonical_form if a is not None else rel.subject_id
             lb = b.canonical_form if b is not None else rel.object_id
-            born = f" (dès le chapitre {rel.from_chapter})" if rel.from_chapter is not None else ""
+            born = f" (from chapter {rel.from_chapter})" if rel.from_chapter is not None else ""
             quotes = _evidence_a_date(rel, chapter_index)
             ev = f" — {' ; '.join(quotes)}" if quotes else ""
             parts.append(f"- {la} → {lb} : {rel.relation}{born}{ev}")
         for risk in risks:
             parts.append(f"- [{risk.segment_id}] risque : {risk.note}")
     else:
-        parts.append("(aucun repère)")
+        parts.append("(no cue)")
     return "\n".join(parts)
 
 
 def _block_continuity(continuity: Continuity, prior_text: str | None = None) -> str:
-    parts = ["== CONTINUITÉ =="]
+    parts = ["== CONTINUITY =="]
     if continuity.prev_summary_text:
-        parts.append(f"Résumé du chapitre précédent : {continuity.prev_summary_text}")
+        parts.append(f"Previous chapter summary: {continuity.prev_summary_text}")
     elif prior_text:
-        # Série littéraire : en chapitre 1 d'une suite (ou début d'arc sans
-        # résumé local), la continuité vient de l'œuvre précédente — le début
-        # n'est jamais nu (invariant 3).
-        parts.append(f"Résumé de l'œuvre précédente : {prior_text}")
+        # Literary series: at chapter 1 of a sequel (or start of an arc without
+        # a local summary), the continuity comes from the previous work - the start
+        # is never bare (invariant 3).
+        parts.append(f"Previous work summary: {prior_text}")
     else:
-        parts.append("Résumé du chapitre précédent : (début de l’œuvre)")
-    # F-8 : au **premier passage** (rien n'est encore traduit avant la fenêtre —
-    # N-1 en cours ou arcs parallèles), la section entière est omise : du source
-    # nu n'aide pas la continuité de style. Le mélange (partiellement traduit)
-    # reste affiché, repli étiqueté.
+        parts.append("Previous chapter summary: (start of the work)")
+    # F-8: on the **first pass** (nothing is translated yet before the window -
+    # N-1 in progress or parallel arcs), the whole section is omitted: bare
+    # source does not help style continuity. The mix (partially translated)
+    # remains displayed, labeled fallback.
     has_translated = any(translated for _id, _text, translated in continuity.last_translated)
     if continuity.last_translated and has_translated:
-        parts.append("Dernières lignes traduites (verbatim) :")
+        parts.append("Last translated lines (verbatim):")
         for seg_id, fr, translated in continuity.last_translated:
-            # F-8 : un repli sur la source est étiqueté, jamais présenté comme
-            # une traduction (arcs parallèles : N-1 pas encore traduit).
-            label = "" if translated else " (source non traduite)"
+            # F-8: a fallback to the source is labeled, never presented as
+            # a translation (parallel arcs: N-1 not translated yet).
+            label = "" if translated else " (untranslated source)"
             parts.append(f"[{seg_id}]{label} {fr}")
     return "\n".join(parts)
 
 
 def _block_window(window: Window) -> str:
-    parts = ["== FENÊTRE SOURCE (à traduire) =="]
+    parts = ["== SOURCE WINDOW (to translate) =="]
     for seg in window.segments:
         parts.append(f"[{seg.id}|{seg.type.value}] {seg.source_text}")
     return "\n".join(parts)
 
 
 def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> AssembledContext:
-    """Restreint le contexte à un sous-ensemble de segments (lot de travail).
+    """Restrict the context to a subset of segments (work batch).
 
-    Le contexte parent est réutilisé tel quel — préfixe stable, arc, entités
-    présentes, continuité : ils décrivent l'œuvre et la fenêtre, pas le lot — ;
-    seule la **fenêtre source** est restreinte aux segments demandés (dans
-    l'ordre du contexte parent).
+    The parent context is reused as-is - stable prefix, arc, entities
+    present, continuity: they describe the work and the window, not the batch -;
+    only the **source window** is restricted to the requested segments (in
+    the order of the parent context).
 
-    Le `context_hash` reste celui de la fenêtre complète : il couvre le source
-    et la bible, donc toute modification de l'un ou l'autre change la clé
-    d'idempotence. Les limites du lot sont elles aussi couvertes : la clé d'une
-    passe de juge inclut l'empreinte des traductions du lot (invariant 1).
+    The `context_hash` remains that of the full window: it covers the source
+    and the bible, so any modification of one or the other changes the
+    idempotency key. The batch limits are also covered: the key of a
+    judge pass includes the fingerprint of the batch translations (invariant 1).
     """
     wanted = list(segment_ids)
     kept = tuple(seg for seg in context.window.segments if seg.id in set(wanted))
@@ -1217,9 +1214,9 @@ def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> Asse
         work_summary=context.work_summary,
         prior_work_summary=context.prior_work_summary,
         scene_prefix=context.scene_prefix,
-        # Même régime que le `context_hash` : l'empreinte reste celle de la
-        # fenêtre complète (l'analyse de scène ne tourne que sur des fenêtres
-        # entières, jamais sur un lot).
+        # Same regime as the `context_hash`: the fingerprint remains that of the
+        # full window (the scene analysis only runs on full windows,
+        # never on a batch).
         scene_hash=context.scene_hash,
         measurement_block=context.measurement_block,
         time_block=context.time_block,
@@ -1228,11 +1225,11 @@ def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> Asse
 
 @dataclass(frozen=True)
 class ArcEndState:
-    """État de fin d'arc (D-7) : ref de l'arc précédent + texte rendu.
+    """Arc end state (D-7): ref of the previous arc + rendered text.
 
-    Dérivé de la bible à la date de fin d'arc (pas de version stockée) : la ref
-    du `context_hash` digère le texte rendu — toute variation visible
-    re-traite, une variation invisible non (invariant 6 sans sur-invalidation).
+    Derived from the bible at the arc end date (no stored version): the ref
+    of the `context_hash` digests the rendered text - any visible variation
+    re-processes, an invisible one does not (invariant 6 without over-invalidation).
     """
 
     ref: str | None = None
@@ -1246,12 +1243,12 @@ def _gender_identity_refs(
     target_language: str,
     genders: dict[str, str | None],
 ) -> dict[str, object]:
-    """Refs `gv` (genre) et `ao` (lien d'alias daté) — clés **que si** rendues.
+    """Refs `gv` (gender) and `ao` (dated alias link) - keys **only if** rendered.
 
-    Le genre n'a pas de version de ligne (`entities` est mise à jour en place) :
-    la ref digère la ligne **rendue** (C-3), comme le `h` des alias — toute
-    variante visible change la clé, une variante invisible non. Le lien d'alias
-    porte sa cible et sa date (D-1 : consommés à la révélation, pas avant).
+    Gender has no row version (`entities` is updated in place):
+    the ref digests the **rendered** line (C-3), like the `h` of aliases - any
+    visible variant changes the key, an invisible one does not. The alias link
+    carries its target and its date (D-1: consumed at the revelation, not before).
     """
     refs: dict[str, object] = {}
     if entity is None:
@@ -1296,35 +1293,35 @@ def _context_hashes(
     measurements: Mapping[str, str] | None = None,
     times: Mapping[str, str] | None = None,
 ) -> tuple[str, str]:
-    """Empreintes du contexte : `(context_hash, scene_hash)`.
+    """Context fingerprints: `(context_hash, scene_hash)`.
 
-    `context_hash` : blocs 1–5 + version de prompt + config de rôle.
+    `context_hash`: blocks 1-5 + prompt version + role config.
 
-    Calculée uniquement sur des IDs et des versions (invariant 1). Les refs des
-    relations (subject, object, version + empreintes des citations révélées),
-    des risques (segment_id, version), des faits (version max par entité à date),
-    des plages d'appel (bornes de chapitres), du **résumé d'arc** et du
-    **résumé d'œuvre** (ref, version) sont incluses : sans elles, un changement
-    de risque, de relation, de fait, de matrice ou de résumé ne ré-invalidait
-    pas (trou invariant 6). Les citations sont hachées (sha256), jamais mises en
-    clair dans la clé.
+    Computed only on IDs and versions (invariant 1). The refs of the
+    relations (subject, object, version + fingerprints of the revealed quotes),
+    of the risks (segment_id, version), of the facts (max version per entity at date),
+    of the address ranges (chapter bounds), of the **arc summary** and of the
+    **work summary** (ref, version) are included: without them, a change
+    of risk, relation, fact, matrix or summary did not re-invalidate
+    (invariant 6 hole). The quotes are hashed (sha256), never put in
+    clear in the key.
 
-    `context_render` porte la **version de rendu** des blocs
-    (`CONTEXT_RENDER_VERSION`) : les entrées sont couvertes par les refs, pas la
-    façon de les rendre — un changement de format de bloc doit re-traiter, comme
-    un changement d'entrée (invariant 6).
+    `context_render` carries the **rendering version** of the blocks
+    (`CONTEXT_RENDER_VERSION`): the inputs are covered by the refs, not the
+    way to render them - a block format change must re-process, like
+    an input change (invariant 6).
 
-    `scene_hash` couvre les **entrées réelles du message de scène** (R12/F10) :
-    mêmes refs, mais **sans le guide de style complet** (absent du préfixe-scène
-    — la version agrégée de la bible la maxe, elle est remplacée par la
-    composante décisions + faits) et **sans le modèle traducteur** (l'appel de
-    scène est identifié par le modèle analyste dans `scene_key`). L'extrait
-    voix/temps injecté (F-4) entre par son **empreinte de contenu** (`vt`, même
-    régime que les citations hachées) : une retouche de `voice`/`tense` re-paie
-    l'analyse (le message change), une retouche des autres facettes du guide
-    non (message identique — R12/F10 préservé). Le modèle traducteur et la
-    version agrégée restent couverts par `context_hash` (le préfixe stable porte
-    le guide de style).
+    `scene_hash` covers the **real inputs of the scene message** (R12/F10):
+    same refs, but **without the full style guide** (absent from the scene prefix
+    - the aggregated version of the bible maxes it, it is replaced by the
+    decisions + facts component) and **without the translator model** (the scene
+    call is identified by the analyst model in `scene_key`). The injected
+    voice/tense excerpt (F-4) enters by its **content fingerprint** (`vt`, same
+    regime as the hashed quotes): a touch of `voice`/`tense` re-pays
+    the analysis (the message changes), a touch of the other facets of the guide
+    does not (identical message - R12/F10 preserved). The translator model and the
+    aggregated version remain covered by `context_hash` (the stable prefix carries
+    the style guide).
     """
     fact_versions: dict[str, int] = {}
     for f in facts:
@@ -1358,7 +1355,7 @@ def _context_hashes(
         (
             {
                 "id": eid,
-                # Le type est rendu dans la fiche (`({type})`) : ref exacte.
+                # The type is rendered in the card (`({type})`): exact ref.
                 "t": entity_map[eid].type.value if eid in entity_map else None,
                 "v": decisions[eid].version if eid in decisions else 0,
                 "fv": fact_versions.get(eid, 0),
@@ -1411,8 +1408,8 @@ def _context_hashes(
         "chapter_index": window.chapter_index,
         "window": [s.source_hash for s in window.segments],
         "entities": entity_refs,
-        # Noyau : la ref digère la ligne **rendue** (D-8 : alias et stratégie
-        # des entités non présentes — hors des `a` refs de `entities`).
+        # Core: the ref digests the **rendered** line (D-8: alias and strategy
+        # of entities not present - outside the `a` refs of `entities`).
         "core": [
             {
                 "id": decision.entity_id,
@@ -1449,8 +1446,8 @@ def _context_hashes(
             if arc_summary.ref is not None or arc_summary.text is not None
             else None
         ),
-        # État de fin d'arc (D-7) : la clé n'existe que si l'état est injecté —
-        # dérivé de la bible, sa ref digère le texte rendu (invariant 6 exact).
+        # Arc end state (D-7): the key exists only if the state is injected -
+        # derived from the bible, its ref digests the rendered text (exact invariant 6).
         **(
             {
                 "arc_state": {
@@ -1461,9 +1458,9 @@ def _context_hashes(
             if arc_state is not None and arc_state.text
             else {}
         ),
-        # Résumé d'œuvre : la clé n'existe que si la section est injectée (même
-        # condition que `_block_prefix`) — sans résumé, ni le prompt ni
-        # l'empreinte ne changent, donc pas de stale fantôme (invariant 6).
+        # Work summary: the key exists only if the section is injected (same
+        # condition as `_block_prefix`) - without a summary, neither the prompt nor
+        # the fingerprint change, so no phantom stale (invariant 6).
         **(
             {
                 "work_summary": {
@@ -1475,9 +1472,9 @@ def _context_hashes(
             if work_summary.text
             else {}
         ),
-        # Série littéraire : résumé de l'œuvre de référence (lu à travers). Même
-        # régime — et la nature de la relation entre dans la clé : le libellé du
-        # bloc et la continuité du chapitre 1 en dépendent.
+        # Literary series: summary of the reference work (read through). Same
+        # regime - and the nature of the relation enters the key: the label of the
+        # block and the chapter 1 continuity depend on it.
         **(
             {
                 "prior_work": {
@@ -1493,21 +1490,21 @@ def _context_hashes(
     }
     context_payload = {
         **refs,
-        # Conventions de mesures : la cle n'existe que si la politique n'est pas
-        # par defaut ; une oeuvre sans choix explicite garde exactement le hash
-        # historique (invariant 6), un changement de dimension l'invalide.
+        # Measurement conventions: the key exists only if the policy is not
+        # default; a work without an explicit choice keeps exactly the historical
+        # hash (invariant 6), a dimension change invalidates it.
         **({"measurements": dict(measurements)} if measurements is not None else {}),
-        # Convention horaire : la cle existe toujours (bloc toujours injecte) —
-        # un changement de format explicite ou de profil cible l'invalide.
+        # Time convention: the key always exists (block always injected) -
+        # an explicit format change or a target profile change invalidates it.
         **({"times": dict(times)} if times is not None else {}),
         "bible_version": bible_version,
         "prompt_version": prompt_version,
         "translator_model": translator_model,
         "context_render": CONTEXT_RENDER_VERSION,
     }
-    # Composante décisions + faits de la version de bible (hors guide de style) :
-    # même régime que la version agrégée de `db.persist.load_bible`, moins le
-    # style — couvre le noyau de bible du préfixe-scène sans le guide.
+    # Decisions + facts component of the bible version (outside the style guide):
+    # same regime as the aggregated version of `db.persist.load_bible`, minus the
+    # style - covers the bible core of the scene prefix without the guide.
     data_version = max(
         max((d.version for d in decisions.values()), default=0),
         max((f.version for f in facts), default=0),
@@ -1516,10 +1513,10 @@ def _context_hashes(
         "kind": "scene",
         **refs,
         "bible_data_version": data_version,
-        # Extrait voix/temps du préfixe-scène (F-4) : empreinte de contenu du
-        # bloc **tel que rendu** — une retouche de `voice`/`tense` change le
-        # message de scène, elle doit re-payer l'analyse ; les autres facettes
-        # du guide, absentes du message, ne le doivent pas (R12/F10).
+        # Voice/tense excerpt of the scene prefix (F-4): content fingerprint of the
+        # block **as rendered** - a touch of `voice`/`tense` changes the
+        # scene message, it must re-pay the analysis; the other facets
+        # of the guide, absent from the message, must not (R12/F10).
         "vt": {"h": hashlib.sha256(voice_tense_block.encode("utf-8")).hexdigest()},
         "prompt_version": prompt_version,
         "context_render": CONTEXT_RENDER_VERSION,
@@ -1546,20 +1543,20 @@ def assemble_context(
     target_language: str = "fr",
     translation_policy: Mapping[str, Any] | None = None,
 ) -> AssembledContext:
-    """Assemble les cinq blocs du contexte et calcule le `context_hash`.
+    """Assemble the five context blocks and compute the `context_hash`.
 
-    `prev_arc` : l'arc qui précède l'arc courant — son **état de fin** (D-7)
-    amorce l'arc (point de départ des arcs parallèles, invariant 8). Les deux
-    chemins d'appel (traduction et invalidation) passent par ici : la parité de
-    l'empreinte est structurelle, pas conventionnelle.
+    `prev_arc`: the arc preceding the current arc - its **end state** (D-7)
+    seeds the arc (starting point of parallel arcs, invariant 8). Both
+    call paths (translation and invalidation) go through here: the parity of
+    the fingerprint is structural, not conventional.
 
-    `translation_policy` : politique de l'oeuvre. Ses conventions de mesures
-    n'entrent dans le prefixe stable et dans le `context_hash` que si au moins
-    une dimension n'est pas ``original`` ; une politique par defaut (ou absente)
-    reproduit exactement le prefixe et le hash historiques. La convention
-    horaire, elle, est **toujours** injectee (regle universelle des heures en
-    chiffres) : introduire ce bloc change deliberement le prefixe et le
-    `context_hash` de toute oeuvre, donc re-traduit l'existant.
+    `translation_policy`: policy of the work. Its measurement conventions
+    enter the stable prefix and the `context_hash` only if at least
+    one dimension is not ``original``; a default policy (or absent)
+    reproduces exactly the historical prefix and hash. The time
+    convention, for its part, is **always** injected (universal rule of times in
+    digits): introducing this block deliberately changes the prefix and the
+    `context_hash` of every work, hence re-translates existing content.
     """
     present = _present_entities_at_date(alias_index, window, bible)
     decisions = _decision_by_entity(bible, window.chapter_index)
@@ -1567,20 +1564,20 @@ def assemble_context(
     relations = _relations_a_date(bible, set(present), window.chapter_index)
     risks = window_risk_notes(window, bible)
     arc_sum = arc_summary if arc_summary is not None else ArcSummary()
-    # Résumé d'œuvre dérivé de la bible ; le préfixe (D-8) tronque sous budget.
+    # Work summary derived from the bible; the prefix (D-8) truncates under budget.
     work_sum = work_summary_for(bible, window.work_id)
-    # Conventions d'unites : bloc contraignant dans le prefixe stable uniquement
-    # quand la politique n'est pas par defaut. Le payload de hash suit la meme
-    # condition : une oeuvre existante garde prefixe et hash historiques. Le
-    # budget du prefixe est reduit d'autant pour ne pas depasser D-8.
+    # Unit conventions: binding block in the stable prefix only
+    # when the policy is not default. The hash payload follows the same
+    # condition: an existing work keeps historical prefix and hash. The
+    # prefix budget is reduced accordingly to not exceed D-8.
     measurement_block = (
         measurement_policy_block(translation_policy)
         if has_measurement_policy(translation_policy)
         else ""
     )
     measurements = measurements_for(translation_policy) if measurement_block else None
-    # Convention horaire : toujours presente (regle universelle des chiffres).
-    # Le format effectif resolu entre dans le hash avec le choix stocke.
+    # Time convention: always present (universal rule of digits).
+    # The resolved effective format enters the hash with the stored choice.
     time_block = time_policy_block(translation_policy, target_language)
     times = {
         "setting": times_for(translation_policy),
@@ -1607,7 +1604,7 @@ def assemble_context(
         else WorkSummary()
     )
     prior_kind = bible.prior_kind.value if bible.prior_kind is not None else None
-    # D-7 : état de fin de l'arc précédent, dérivé de la bible à sa date.
+    # D-7: end state of the previous arc, derived from the bible at its date.
     state_lines: list[str] = []
     arc_state: ArcEndState | None = None
     if prev_arc is not None:
@@ -1619,8 +1616,8 @@ def assemble_context(
     work_for_hash = WorkSummary(
         ref=work_sum.ref, version=work_sum.version, text=parts.work_text
     )
-    # F-4 : extrait voix/temps du guide, en tête du préfixe-scène (à la place
-    # du guide complet). Rendu unique partagé avec l'empreinte `scene_hash`.
+    # F-4: voice/tense excerpt of the guide, at the head of the scene prefix (in place
+    # of the full guide). Single rendering shared with the `scene_hash` fingerprint.
     voice_tense = _style_voice_tense_block(bible)
     prefix = _render_prefix_parts(parts, with_style=True)
     if measurement_block:

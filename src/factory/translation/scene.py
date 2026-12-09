@@ -1,9 +1,9 @@
-"""Analyse de scène (rôle `analyst`) : locuteurs, registre, implicites, références, risques.
+"""Scene analysis (`analyst` role): speakers, register, implicits, references, risks.
 
-Étape en amont de la traduction (invariant 4 : analyse de scène avant traduction).
-N'utilise que le contexte assemblé (fiches à date : rien de non révélé n'est divulgué).
-Idempotent : clé sur l'empreinte scène (`scene_hash`, qui porte la version de
-prompt) + modèle analyste + empreinte de contenu du prompt (`scene.md`).
+Upstream step of translation (invariant 4: scene analysis before translation).
+Uses only the assembled context (dated cards: nothing unrevealed is disclosed).
+Idempotent: key on the scene fingerprint (`scene_hash`, which carries the prompt
+version) + analyst model + prompt content fingerprint (`scene.md`).
 """
 
 from __future__ import annotations
@@ -25,16 +25,16 @@ def load_scene_prompt(prompts_dir: str | Path, version: str) -> str:
 
 
 def scene_key(context: AssembledContext, analyst_model: str, *, scene_prompt: str) -> str:
-    """Clé d'idempotence de l'analyse de scène (empreinte scène + modèle analyste).
+    """Idempotency key of the scene analysis (scene fingerprint + analyst model).
 
-    L'empreinte `AssembledContext.scene_hash` couvre les entrées **réelles** du
-    message de scène (R12/F10 : sans le guide de style complet — F-4 : l'extrait
-    voix/temps injecté est couvert par son empreinte de contenu) — une retouche
-    des facettes du guide absentes du message ne doit pas re-payer l'analyse
-    pour un message identique. Le modèle traducteur
-    n'entre pas dans la clé : l'appel est porté par le modèle analyste, lié ici.
-    L'empreinte de **contenu** du prompt (`scene_prompt`) invalide l'analyse lors
-    d'une édition en place de `prompts/{version}/scene.md` (invariant 6, §6.1).
+    The `AssembledContext.scene_hash` fingerprint covers the **real** entries of
+    the scene message (R12/F10: without the full style guide - F-4: the injected
+    voice/tense excerpt is covered by its content fingerprint) - an edit of the
+    guide facets absent from the message must not re-pay the analysis for an
+    identical message. The translator model does not enter the key: the call is
+    carried by the analyst model, bound here. The **content** fingerprint of the
+    prompt (`scene_prompt`) invalidates the analysis on an in-place edit of
+    `prompts/{version}/scene.md` (invariant 6, section 6.1).
     """
     return idempotency_key(
         "scene", context.scene_hash, analyst_model, prompt_fingerprint(scene_prompt)
@@ -42,38 +42,38 @@ def scene_key(context: AssembledContext, analyst_model: str, *, scene_prompt: st
 
 
 def build_scene_messages(context: AssembledContext, scene_prompt: str) -> list[dict[str, str]]:
-    # R12/F10 : l'analyse de scène reçoit le préfixe-scène, guide de style réduit
-    # à l'extrait voix/temps (F-4) — le guide complet (~1 370 tok) représentait
-    # 15 % de l'entrée de l'appel sans jamais y être utile ; il reste l'affaire
-    # du traducteur et du juge.
+    # R12/F10: the scene analysis receives the scene prefix, style guide reduced
+    # to the voice/tense excerpt (F-4) - the full guide (~1 370 tok) represented
+    # 15% of the call input without ever being useful there; it remains the
+    # translator's and judge's business.
     user = (
         f"{context.scene_prefix}\n\n{context.variable_blocks}\n\n"
-        "Analyse la scène de la fenêtre source (bloc FENÊTRE SOURCE) et réponds en JSON."
+        "Analyze the scene of the source window (SOURCE WINDOW block) and respond in JSON."
     )
     return [{"role": "system", "content": scene_prompt}, {"role": "user", "content": user}]
 
 
 def scene_to_text(scene: SceneAnalysis) -> str:
-    """Rend l'analyse de scène en texte pour injection dans le prompt de traduction."""
-    lines = ["== ANALYSE DE SCÈNE =="]
+    """Render the scene analysis as text for injection into the translation prompt."""
+    lines = ["== SCENE ANALYSIS =="]
     if scene.register_info:
-        lines.append(f"Registre : {scene.register_info}")
+        lines.append(f"Register: {scene.register_info}")
     if scene.speakers:
-        lines.append("Locuteurs :")
+        lines.append("Speakers:")
         for s in scene.speakers:
             target = f" → {s.addressed_to}" if s.addressed_to else ""
             lines.append(f"  [{s.segment_id}] {s.entity}{target} ({s.politeness})")
     if scene.implicits:
-        lines.append("Implicites :")
+        lines.append("Implicits:")
         for i in scene.implicits:
             lines.append(f"  - {i}")
     if scene.references:
-        lines.append("Références :")
+        lines.append("References:")
         for r in scene.references:
             note = f" — {r.note}" if r.note else ""
             lines.append(f"  [{r.segment_id}] {r.reference} ({r.intent}){note}")
     if scene.risk_segments:
-        lines.append(f"Segments à risque : {', '.join(scene.risk_segments)}")
+        lines.append(f"At-risk segments: {', '.join(scene.risk_segments)}")
     return "\n".join(lines)
 
 
@@ -88,11 +88,11 @@ async def analyze_scene(
     analyst_model_plain: str | None = None,
     bible_version: int | None = None,
 ) -> SceneAnalysis:
-    """Analyse de scène (rôle `analyst`).
+    """Scene analysis (`analyst` role).
 
-    `analyst_model_plain` : spec du rôle **sans trace de raisonnement** — le
-    repli d'une troncature (la trace peut boucler : w009, 21/10). C'est un
-    *appel différent*, il porte donc sa propre clé d'idempotence (invariant 6).
+    `analyst_model_plain`: role spec **without reasoning trace** - the fallback
+    of a truncation (the trace can loop: w009, 21/10). This is a *different
+    call*, so it carries its own idempotency key (invariant 6).
     """
     messages = build_scene_messages(context, scene_prompt)
     replays = (

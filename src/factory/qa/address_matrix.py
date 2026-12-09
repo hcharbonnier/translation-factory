@@ -1,33 +1,33 @@
-"""Résolution déterministe de la matrice d'appel (T-V) par segment.
+"""Deterministic resolution of the address matrix (T-V) per segment.
 
-La matrice d'appel est **dirigée** : `AddressRule.entity_a` est le locuteur,
-`entity_b` le destinataire. Deux couples symétriques (A -> B « tu », B -> A
-« vous ») doivent donc rester distincts. Sans analyse de scène, appliquer les
-deux règles à un même texte rend toute sortie fautive : une seule forme de
-seconde personne ne peut satisfaire à la fois « tu » et « vous » (les rondes de
-réparation oscillent alors sans converger, constat w004).
+The address matrix is **directed**: `AddressRule.entity_a` is the speaker,
+`entity_b` the addressee. Two symmetric pairs (A -> B "tu", B -> A
+"vous") must therefore remain distinct. Without scene analysis, applying the
+two rules to the same text makes any output faulty: a single second-person form
+cannot satisfy both "tu" and "vous" (the repair rounds then oscillate without
+converging, finding w004).
 
-Ce module centralise la résolution commune à la QA (`qa.deterministic`) et à
-l'audit (`audit.arc_audit`) :
+This module centralizes the resolution shared by QA (`qa.deterministic`) and
+the audit (`audit.arc_audit`):
 
-1. **direction attribuée** (segment de dialogue) : le locuteur est reconnu par la
-   structure du dialogue (nom avant l'ouverture des guillemets ou juste après
-   leur fermeture) et **seule** la règle locuteur -> destinataire s'applique ;
-   une règle inverse n'est jamais appliquée ;
-2. **conflit matrice / registre explicite du source** : si la source marque
-   morphologiquement le registre (chinois : `你` informel, `您` formel) et qu'il
-   contredit la règle dirigée, on **s'abstient** : sans scène, le conflit n'est
-   pas tranchable et trancher au hasard fabriquerait des faux positifs ou ferait
-   osciller les rondes. La QA avec scène, elle, applique la matrice datée ;
-3. **registre du source seul** : à défaut de direction, il tranche (c'est le
-   signal déterministe le plus fort quand aucune scène n'est disponible) ;
-4. **ambiguïté assumée** : si ni direction ni registre ne tranchent et que deux
-   formes symétriques s'opposent, le segment n'est pas jugé (aucun faux positif
-   fabriqué, aucun blocage artificiel).
+1. **assigned direction** (dialogue segment): the speaker is recognized by the
+   dialogue structure (name before the opening quotes or just after
+   their closing) and **only** the speaker -> addressee rule applies;
+   a reverse rule is never applied;
+2. **matrix / explicit source register conflict**: if the source marks
+   the register morphologically (Chinese: `你` informal, `您` formal) and it
+   contradicts the directed rule, we **abstain**: without a scene, the conflict is
+   not decidable and deciding at random would fabricate false positives or make
+   the rounds oscillate. QA with a scene, for its part, applies the dated matrix;
+3. **source register alone**: failing a direction, it decides (it is the
+   strongest deterministic signal when no scene is available);
+4. **assumed ambiguity**: if neither direction nor register decides and two
+   symmetric forms oppose each other, the segment is not judged (no false
+   positive fabricated, no artificial block).
 
-Aucune règle de langue n'est codée en dur hormis la table **fermée et datée**
-des marqueurs de registre des sources chinoises (paire de référence), qui reste
-la seule source qui oppose informel et formel de façon morphologique.
+No language rule is hardcoded except the **closed and dated** table
+of register markers of Chinese sources (reference pair), which remains
+the only source that opposes informal and formal morphologically.
 """
 
 from __future__ import annotations
@@ -39,15 +39,15 @@ from factory.context.alias_index import AliasIndex
 from factory.languages import TYPOGRAPHY_REGISTRY, get_profile, normalize_language_code
 from factory.models.bible import AddressRule
 
-#: Registre explicite du **source** par étiquette canonique T-V. Liste fermée
-#: (07/12/2026, constat w004) portée par les sources chinoises : `你` est
-#: informel, `您` formel. Une source sans entrée ne fournit aucun signal.
+#: Explicit **source** register per canonical T-V label. Closed list
+#: (07/12/2026, finding w004) carried by Chinese sources: `你` is
+#: informal, `您` formal. A source without an entry provides no signal.
 _SOURCE_REGISTER_MARKERS: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     "zh-s": (("tu", re.compile("你")), ("vous", re.compile("您"))),
     "zh-t": (("tu", re.compile("你")), ("vous", re.compile("您"))),
 }
 
-#: Paires de guillemets reconnues pour délimiter le discours rapporté.
+#: Quote pairs recognized to delimit reported speech.
 _QUOTE_PAIRS: tuple[tuple[str, str], ...] = (
     ('"', '"'),
     ("\u201c", "\u201d"),
@@ -58,16 +58,16 @@ _QUOTE_PAIRS: tuple[tuple[str, str], ...] = (
     ("\u201e", "\u201c"),
 )
 
-#: Bornes de proposition pour isoler l'étiquette de discours du reste du récit.
-#: Le deux-points n'en fait pas partie : il termine l'étiquette (« 李耀说: »).
+#: Clause boundaries to isolate the speech label from the rest of the narrative.
+#: The colon is not one of them: it ends the label ("李耀说: ").
 _CLAUSE_BOUNDARY = re.compile(r"[，,。！？!?；;…\n]")
 
 
 def source_register(source_text: str, source_language: str) -> str | None:
-    """Registre T-V explicitement marqué par le source (`tu`/`vous`), ou `None`.
+    """T-V register explicitly marked by the source (`tu`/`vous`), or `None`.
 
-    Ambigu (les deux marqueurs présents) ou source sans table : `None`, jamais
-    une devinette.
+    Ambiguous (both markers present) or source without a table: `None`, never
+    a guess.
     """
     code = normalize_language_code(source_language) or source_language
     markers = _SOURCE_REGISTER_MARKERS.get(code)
@@ -80,7 +80,7 @@ def source_register(source_text: str, source_language: str) -> str | None:
 
 
 def _source_quotes(source_language: str) -> set[str]:
-    """Guillemets déclarés par le profil source et sa typographie."""
+    """Quotes declared by the source profile and its typography."""
     profile = get_profile(source_language)
     quotes = set(profile.dialog_quotes)
     typography = TYPOGRAPHY_REGISTRY.get(profile.typography)
@@ -92,7 +92,7 @@ def _source_quotes(source_language: str) -> set[str]:
 def _dialogue_span(
     text: str, source_language: str
 ) -> tuple[int, int] | None:
-    """Première paire de guillemets du segment : `(ouverture, fin fermeture)`."""
+    """First quote pair of the segment: `(opening, closing end)`."""
     quotes = _source_quotes(source_language)
     best: tuple[int, int] | None = None
     for opening, closing in _QUOTE_PAIRS:
@@ -115,15 +115,15 @@ def _speaker_and_addressee(
     alias_index: AliasIndex,
     source_language: str,
 ) -> tuple[str, str] | None:
-    """Direction `(locuteur, destinataire)` lue dans la structure du dialogue.
+    """Direction `(speaker, addressee)` read from the dialogue structure.
 
-    Le locuteur est le **premier** nom du couple dans la proposition qui porte
-    l'étiquette de discours, avant l'ouverture des guillemets
-    (`李耀对肥龙说:` -> 李耀, jamais 肥龙 qui n'est que le destinataire) ; à
-    défaut, le premier nom de la proposition qui suit la fermeture
-    (`"..."李耀说`). Le destinataire est une autre entité du couple, présente
-    dans la réplique ou dans le segment. `None` si la direction ne peut pas être
-    attribuée sans deviner.
+    The speaker is the **first** name of the pair in the clause carrying
+    the speech label, before the opening quotes
+    (`李耀对肥龙说:` -> 李耀, never 肥龙 who is only the addressee); failing
+    that, the first name of the clause following the closing
+    (`"..."李耀说`). The addressee is another entity of the pair, present
+    in the reply or in the segment. `None` if the direction cannot be
+    assigned without guessing.
     """
     span = _dialogue_span(source_text, source_language)
     if span is None:
@@ -148,8 +148,8 @@ def _speaker_and_addressee(
         m for m in relevant if before_start <= m.start and m.end <= opening
     ]
     after = [m for m in relevant if closing <= m.start and m.end <= after_end]
-    # Sujet d'abord : le premier nom de la proposition est le locuteur. Un nom
-    # plus proche des guillemets peut n'être que l'objet (« 对肥龙说 »).
+    # Subject first: the first name of the clause is the speaker. A name
+    # closer to the quotes may only be the object (" 对肥龙说 ").
     speaker = None
     if before:
         speaker = min(before, key=lambda m: m.start).entity_id
@@ -182,23 +182,23 @@ def resolve_segment_address(
     *,
     infer_direction: bool = True,
 ) -> tuple[str, str | None, str | None] | None:
-    """Forme T-V attendue et direction pour un segment, ou `None` si ambigu.
+    """Expected T-V form and direction for a segment, or `None` if ambiguous.
 
-    `rules` ne contient que les règles **applicables au segment** (les deux
-    entités y sont présentes, bornes de chapitres respectées). Retourne
-    `(forme, locuteur, destinataire)` ; la direction peut être `None` quand
-    seule la forme est certaine (registre du source).
+    `rules` contains only the rules **applicable to the segment** (both
+    entities are present, chapter bounds respected). Returns
+    `(form, speaker, addressee)`; the direction can be `None` when
+    only the form is certain (source register).
 
-    `infer_direction` : la structure du dialogue n'est exploitée que pour un
-    segment de type dialogue. Un récit qui cite deux noms entre guillemets
-    (`"老爹"`) n'a pas de locuteur attribuable : sans ce garde-fou, une
-    direction inventée pourrait fabriquer un faux positif.
+    `infer_direction`: the dialogue structure is exploited only for a
+    segment of type dialogue. A narrative that quotes two names between quotes
+    (`"老爹"`) has no assignable speaker: without this guard, an
+    invented direction could fabricate a false positive.
 
-    Ordre de décision : direction attribuée -> **seule** la règle de ce sens
-    s'applique ; si cette règle contredit le registre explicite du source, on
-    **s'abstient** (conflit non tranchable sans scène). Direction inconnue ->
-    registre du source, sinon l'unique forme applicable, sinon abstention.
-    Une règle inverse n'est jamais appliquée.
+    Decision order: assigned direction -> **only** the rule of that direction
+    applies; if this rule contradicts the explicit source register, we
+    **abstain** (conflict not decidable without a scene). Unknown direction ->
+    source register, otherwise the only applicable form, otherwise abstention.
+    A reverse rule is never applied.
     """
     valid_forms = {r.form for r in rules if r.form in ("tu", "vous")}
     if not valid_forms:
@@ -223,16 +223,16 @@ def resolve_segment_address(
             None,
         )
         if matrix_form is None:
-            # Direction connue mais aucune règle pour ce sens : ne jamais
-            # appliquer la règle inverse. Le registre source est le seul
-            # signal restant ; sans lui, on s'abstient.
+            # Direction known but no rule for that direction: never
+            # apply the reverse rule. The source register is the only
+            # remaining signal; without it, we abstain.
             if register is not None:
                 return register, speaker, addressee
             return None
         if register is not None and register != matrix_form:
-            # Conflit explicite matrice datée <-> registre du source : on ne
-            # tranche pas au hasard (pas de faux positif ni d'oscillation) ;
-            # le compromis est documenté dans le rapport.
+            # Explicit conflict dated matrix <-> source register: we do not
+            # decide at random (no false positive nor oscillation);
+            # the trade-off is documented in the report.
             return None
         return matrix_form, speaker, addressee
     if register is not None:
@@ -245,7 +245,7 @@ def resolve_segment_address(
 def register_violates(
     expected: str, text: str, markers: dict[str, re.Pattern[str]]
 ) -> bool:
-    """La traduction contredit-elle le registre attendu (`tu`/`vous`) ?"""
+    """Does the translation contradict the expected register (`tu`/`vous`)?"""
     tu = markers.get("tu")
     vous = markers.get("vous")
     has_tu = bool(tu and tu.search(text))

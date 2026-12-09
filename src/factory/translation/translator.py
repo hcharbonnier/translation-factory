@@ -1,8 +1,8 @@
-"""Passe de traduction forte (rôle `translator`) : sortie `[{id, target}]`.
+"""Strong translation pass (`translator` role): output `[{id, target}]`.
 
-Traduction directe source→cible (invariant 4), raisonnement, température basse, sortie
-structurée en JSON schema, alignement par segment. Les termes de la bible sont
-obligatoires (invariant 2). Idempotent : clé sur le `context_hash` + modèle.
+Direct source-to-target translation (invariant 4), reasoning, low temperature,
+structured JSON schema output, per-segment alignment. Bible terms are mandatory
+(invariant 2). Idempotent: key on the `context_hash` + model.
 """
 
 from __future__ import annotations
@@ -36,46 +36,46 @@ from factory.translation.scene import scene_to_text
 
 TRANSLATE_PROMPT_FILE = "translate.md"
 
-#: Fragment de contraintes de traduction, partagé par `translate.md` et `repair.md`.
+#: Translation constraints fragment, shared by `translate.md` and `repair.md`.
 #:
-#: F2 : la réparation devait suivre « les mêmes règles que la passe de traduction »
-#: sans les porter — elle réintroduisait donc des défauts (balisage perdu,
-#: guillemets typographiques) que les contrôles déterministes signalaient ensuite.
-#: Un seul fragment versionné : les deux prompts ne peuvent plus dériver.
+#: F2: repair had to follow "the same rules as the translation pass" without
+#: carrying them - it therefore reintroduced defects (lost markup, typographic
+#: quotes) that deterministic checks then flagged. A single versioned fragment:
+#: the two prompts can no longer drift.
 CONSTRAINTS_PROMPT_FILE = "translate-constraints.md"
 
-#: Jeton d'inclusion du fragment dans les prompts (`translate.md`, `repair.md`).
+#: Inclusion token of the fragment in the prompts (`translate.md`, `repair.md`).
 CONSTRAINTS_TOKEN = "__TRANSLATE_CONSTRAINTS__"
 
-# --- F-7 : fenêtrage adaptatif de la traduction ---
+# --- F-7: adaptive windowing of translation ---
 
-#: Version du découpage en sous-fenêtres : entre dans les clés des divisions,
-#: un changement de règle ne réutilise jamais un ancien résultat.
+#: Version of the sub-window split: enters the division keys, a rule change
+#: never reuses an old result.
 TRANSLATE_WINDOWING_VERSION = 1
 
-#: Enveloppe JSON par segment traduit (clé, ponctuation de structure).
+#: JSON envelope per translated segment (key, structural punctuation).
 TRANSLATE_OUTPUT_SEGMENT_OVERHEAD_TOKENS = 64
-#: La cible peut être plus longue que la source (han → latin : ×3–5 en
-#: caractères, ~1× en tokens estimés) — marge prise ici.
+#: The target can be longer than the source (han -> latin: x3-5 in characters,
+#: ~1x in estimated tokens) - margin taken here.
 TRANSLATE_OUTPUT_EXPANSION = 1.5
-#: Marge de sécurité sur le plafond de sortie.
+#: Safety margin on the output cap.
 TRANSLATE_OUTPUT_SAFETY_RATIO = 0.8
-#: Repli quand ni le rôle ni le modèle ne publient de plafond de sortie.
+#: Fallback when neither the role nor the model publishes an output cap.
 TRANSLATE_DEFAULT_OUTPUT_CAP = 16_384
 
 
 class TranslateWindowingError(ValueError):
-    """Le budget de sortie du traducteur n'est pas exploitable (config)."""
+    """The translator output budget is not usable (config)."""
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class ValidatedTranslation:
-    """Sortie validée avant toute construction de dictionnaire (A-3).
+    """Validated output before any dictionary construction (A-3).
 
-    La première occurrence d'un ID valide est conservée ; les doublons et les IDs
-    inventés restent visibles pour le bilan au lieu d'être écrasés en silence.
+    The first occurrence of a valid ID is kept; duplicates and invented IDs
+    remain visible for the report instead of being silently overwritten.
     """
 
     translations: dict[str, str]
@@ -85,16 +85,16 @@ class ValidatedTranslation:
 
 
 def normalize_segment_id(value: str) -> str:
-    """Normalise un ID reçu : tolérance d'alignement, jamais de contenu.
+    """Normalize a received ID: alignment tolerance, never content.
 
-    Un modèle qui renvoie les IDs **entre crochets** — la forme visuelle `[id]`
-    de la source, observée sur `gemini-3.1-pro` (30/10, banc A/B) — est
-    apparié après retrait des crochets. D-J11 : gemini parfois **annote** la
-    clé d'un suffixe `|type` (observé chapitre 12 du banc, ex.
-    `[wpilot.c0012.p00005|dialogue]`) ; un ID segment ne contient jamais `|`
-    (`WORK_ID_PATTERN` `[A-Za-z0-9_-]`), seul le préfixe avant le premier `|`
-    est retenu. Les IDs restent des IDs : aucune transformation de texte de
-    traduction n'est permise ici.
+    A model that returns IDs **in brackets** - the visual form `[id]` of the
+    source, observed on `gemini-3.1-pro` (30/10, A/B bench) - is matched after
+    removing the brackets. D-J11: gemini sometimes **annotates** the key with a
+    `|type` suffix (observed chapter 12 of the bench, e.g.
+    `[wpilot.c0012.p00005|dialogue]`); a segment ID never contains `|`
+    (`WORK_ID_PATTERN` `[A-Za-z0-9_-]`), only the prefix before the first `|`
+    is kept. IDs remain IDs: no transformation of translation text is allowed
+    here.
     """
     seg_id = value.strip()
     if seg_id.startswith("[") and seg_id.endswith("]"):
@@ -107,11 +107,11 @@ def normalize_segment_id(value: str) -> str:
 def validate_translation_output(
     expected_ids: list[str], output: TranslationOutput
 ) -> ValidatedTranslation:
-    """Filtre une sortie structurée sur les IDs de la fenêtre, sans texte comme clé.
+    """Filter a structured output on the window IDs, without text as key.
 
-    Les IDs reçus passent par `normalize_segment_id` (crochets tolérés) avant
-    appariement ; la première occurrence d'un ID valide est conservée, les
-    doublons et les IDs inventés restent visibles (`_log_alignment_anomalies`).
+    Received IDs pass through `normalize_segment_id` (brackets tolerated) before
+    matching; the first occurrence of a valid ID is kept, duplicates and invented
+    IDs remain visible (`_log_alignment_anomalies`).
     """
     expected = set(expected_ids)
     translations: dict[str, str] = {}
@@ -142,16 +142,17 @@ def _log_alignment_anomalies(validated: ValidatedTranslation) -> None:
 
 
 def load_constraints_fragment(prompts_dir: str | Path, version: str) -> str:
-    """Fragment de contraintes de traduction (`prompts/{version}/translate-constraints.md`)."""
+    """Translation constraints fragment (`prompts/{version}/translate-constraints.md`)."""
     path = Path(prompts_dir) / version / CONSTRAINTS_PROMPT_FILE
     return path.read_text(encoding="utf-8").strip()
 
 
 def expand_constraints(prompt_text: str, prompts_dir: str | Path, version: str) -> str:
-    """Développe `__TRANSLATE_CONSTRAINTS__` dans un prompt.
+    """Expand `__TRANSLATE_CONSTRAINTS__` in a prompt.
 
-    Sans le jeton, le texte est rendu inchangé (prompts v1–v3 figés). Avec le
-    jeton, le fragment doit exister : un prompt ne part jamais avec un jeton nu.
+    Without the token, the text is returned unchanged (frozen v1-v3 prompts).
+    With the token, the fragment must exist: a prompt never leaves with a bare
+    token.
     """
     if CONSTRAINTS_TOKEN not in prompt_text:
         return prompt_text
@@ -166,14 +167,14 @@ def load_translate_prompt(prompts_dir: str | Path, version: str) -> str:
 def translation_key(
     context: AssembledContext, analyst_model: str, translator_model: str, *, translate_prompt: str
 ) -> str:
-    """Clé d'idempotence de la passe de traduction (appel LLM, par fenêtre).
+    """Idempotency key of the translation pass (LLM call, per window).
 
-    Le `context_hash` capture déjà la fenêtre, les entités, la continuité, la version
-    de bible, la version de prompt et le modèle traducteur ; on y ajoute le modèle
-    analyste (l'analyse de scène conditionne la traduction) et l'empreinte de
-    **contenu** du prompt effectif (`translate_prompt`, fragment de contraintes
-    développé inclus) : une édition en place de `prompts/{version}/` re-traduit
-    (invariant 6, §6.1) — jamais le texte brut dans la clé, seulement ce digest.
+    The `context_hash` already captures the window, entities, continuity, bible
+    version, prompt version and translator model; the analyst model is added
+    (the scene analysis conditions translation) along with the **content**
+    fingerprint of the effective prompt (`translate_prompt`, expanded constraints
+    fragment included): an in-place edit of `prompts/{version}/` re-translates
+    (invariant 6, section 6.1) - never raw text in the key, only this digest.
     """
     return idempotency_key(
         "translate",
@@ -192,11 +193,11 @@ def translation_row_key(
     *,
     translate_prompt: str,
 ) -> str:
-    """Clé d'idempotence d'une ligne de traduction (par segment, UNIQUE en base).
+    """Idempotency key of a translation row (per segment, UNIQUE in the database).
 
-    Matériel de la clé d'appel (`translation_key`) + `segment_id` — dont
-    l'empreinte de contenu du prompt : la ligne ne peut pas survivre à une
-    édition du prompt sous laquelle elle n'a pas été produite.
+    Material of the call key (`translation_key`) + `segment_id` - including the
+    prompt content fingerprint: the row cannot survive an edit of the prompt
+    under which it was not produced.
     """
     return idempotency_key(
         "translate",
@@ -213,7 +214,7 @@ def _estimated_output_tokens(text: str) -> int:
 
 
 def estimate_output_tokens(segments: Sequence[Segment]) -> int:
-    """Tokens de sortie estimés d'une fenêtre (source × expansion + enveloppe)."""
+    """Estimated output tokens of a window (source x expansion + envelope)."""
     return sum(
         int(_estimated_output_tokens(segment.source_text) * TRANSLATE_OUTPUT_EXPANSION)
         + TRANSLATE_OUTPUT_SEGMENT_OVERHEAD_TOKENS
@@ -224,15 +225,15 @@ def estimate_output_tokens(segments: Sequence[Segment]) -> int:
 def plan_translation_windows(
     segments: Sequence[Segment], *, role: RoleConfig, limits: ModelWindowLimits
 ) -> tuple[tuple[Segment, ...], ...]:
-    """Découpage a priori des sous-fenêtres de traduction (F-7).
+    """A priori split of translation sub-windows (F-7).
 
-    Modèle `plan_judge_batches` : les segments sont emballés par ordre tant que
-    la **sortie estimée** reste sous le budget (plafond du rôle ∧ plafond du
-    modèle, marge de sécurité). Un segment seul au-dessus du budget reste dans
-    sa propre fenêtre — le repli par division sur `LlmTruncatedError` est le
-    filet : aucune estimation ne borne mathématiquement la verbosité d'un
-    modèle. Déterministe : la partition ne dépend que des textes sources et des
-    plafonds — le replay d'invalidation la rejoue à l'identique.
+    Model `plan_judge_batches`: segments are packed in order as long as the
+    **estimated output** stays under the budget (role cap AND model cap, safety
+    margin). A single segment above the budget remains in its own window - the
+    division fallback on `LlmTruncatedError` is the net: no estimate
+    mathematically bounds a model's verbosity. Deterministic: the partition
+    depends only on the source texts and caps - the invalidation replay replays
+    it identically.
     """
     ordered = sorted(segments, key=lambda segment: segment.index)
     if not ordered:
@@ -243,10 +244,10 @@ def plan_translation_windows(
         if value is not None
     ]
     output_cap = min(output_caps) if output_caps else TRANSLATE_DEFAULT_OUTPUT_CAP
-    # Budget de raisonnement effectif (profil `budget_tokens`, explicite ou
-    # defaut resolu) : il consomme le meme plafond de sortie que la reponse.
-    # Un profil `effort` n'a pas de montant de tokens : aucune reserve (comportement
-    # historique), la marge de securite couvre l'incertitude.
+    # Effective reasoning budget (`budget_tokens` profile, explicit or resolved
+    # default): it consumes the same output cap as the response. An `effort`
+    # profile has no token amount: no reserve (historical behavior), the safety
+    # margin covers the uncertainty.
     reasoning_reserve = positive_int(role.reasoning_budget) or 0
     budget = int(output_cap * TRANSLATE_OUTPUT_SAFETY_RATIO) - reasoning_reserve
     if budget <= 0:
@@ -271,10 +272,10 @@ def plan_translation_windows(
 
 
 def translation_division_key(base_key: str, segment_ids: Sequence[str]) -> str:
-    """Clé d'une division de fenêtre (F-7) : plan + composition ordonnée (IDs).
+    """Key of a window division (F-7): plan + ordered composition (IDs).
 
-    Même régime que `JudgeBatchPlan.batch_key` : aucune division ne partage la
-    clé d'une autre, aucun texte brut n'entre dans le matériau (invariant 1).
+    Same regime as `JudgeBatchPlan.batch_key`: no division shares another's key,
+    no raw text enters the material (invariant 1).
     """
     membership = json.dumps(list(segment_ids), ensure_ascii=False, separators=(",", ":"))
     return idempotency_key(base_key, str(TRANSLATE_WINDOWING_VERSION), membership)
@@ -287,18 +288,19 @@ def build_translate_messages(
     *,
     target_language: str = "fr",
 ) -> list[dict[str, str]]:
-    """Messages de traduction ; la langue de sortie est déclarée (v3).
+    """Translation messages; the output language is declared (v3).
 
-    R11 : la forme JSON n'est plus décrite en prose — le transport contraint déjà
-    la sortie (schéma strict, `output_mode`) et décrire le schéma dans le prompt
-    provoquait un écho du schéma dans les champs de sortie (§2.2).
+    R11: the JSON form is no longer described in prose - the transport already
+    constrains the output (strict schema, `output_mode`) and describing the
+    schema in the prompt caused the schema to echo in the output fields
+    (section 2.2).
     """
     target_name = get_profile(target_language).name
     user = (
         f"{context.stable_prefix}\n\n{context.variable_blocks}\n\n"
         f"{scene_to_text(scene)}\n\n"
-        f"Langue de sortie : {target_name}.\n"
-        "Traduis la fenêtre source (bloc FENÊTRE SOURCE). Réponds UNIQUEMENT avec le JSON."
+        f"Output language: {target_name}.\n"
+        "Translate the source window (SOURCE WINDOW block). Respond ONLY with the JSON."
     )
     return [{"role": "system", "content": translate_prompt}, {"role": "user", "content": user}]
 
@@ -318,24 +320,23 @@ async def translate_window(
     bible_version: int | None = None,
     call_context: CallContext | None = None,
 ) -> dict[str, str]:
-    """Traduit la fenêtre ; retourne {segment_id: texte cible}.
+    """Translate the window; return {segment_id: target text}.
 
-    `reasoning_effort` est l'escalade d'effort de la fenêtre difficile (C2.2) ;
-    elle est déjà reflétée par `translator_model` (spec effectif) dans la clé —
-    l'override ne fait qu'appliquer le levier côté requête. Les IDs sont validés
-    avant toute persistance ; une seconde requête bornée ne vise que les manquants.
+    `reasoning_effort` is the effort escalation of the hard window (C2.2); it is
+    already reflected by `translator_model` (effective spec) in the key - the
+    override only applies the lever on the request side. IDs are validated before
+    any persistence; a second bounded request targets only the missing ones.
 
-    F-7 : la fenêtre est d'abord tentée en une passe ; sur `LlmTruncatedError`
-    (replays épuisés), elle est **divisée en deux** et chaque moitié reprend
-    avec sa propre clé (`translation_division_key`) — un chapitre long ne
-    échoue plus entièrement ; une unité indivisible re-lève la troncature.
+    F-7: the window is first attempted in one pass; on `LlmTruncatedError`
+    (replays exhausted), it is **split in two** and each half resumes with its own
+    key (`translation_division_key`) - a long chapter no longer fails entirely;
+    an indivisible unit re-raises the truncation.
 
-    Frontiere d'etape : la session est commitee avant chaque reprise et chaque
-    partie divisee (les lignes `llm_calls` deja flushees sont validees). Elle
-    doit donc etre dediee a la traduction et configuree avec
-    `expire_on_commit=False` (comme `make_session_factory`). Une unite en
-    echec ne laisse aucune ligne `translations` : seuls les journaux des
-    unites terminees restent acquis (reprise).
+    Step boundary: the session is committed before each resume and each divided
+    part (already flushed `llm_calls` rows are validated). It must therefore be
+    dedicated to translation and configured with `expire_on_commit=False` (like
+    `make_session_factory`). A failing unit leaves no `translations` row: only
+    the logs of completed units remain acquired (resume).
     """
     return await _translate_divided(
         gateway,
@@ -373,18 +374,18 @@ async def translate_segment_proposal(
     bible_version: int | None = None,
     call_context: CallContext | None = None,
 ) -> tuple[str, LlmCall]:
-    """Une passe de traduction sur **un** segment, pour une proposition IA.
+    """One translation pass on **one** segment, for an AI proposal.
 
-    Même prompt et même sortie structurée que la production ; aucune
-    persistance de traduction n'est faite par la couche appelante. `key` est
-    fournie par l'appelant (IDs, versions, empreintes — jamais de texte brut) :
-    une demande répétée est servie par le cache d'idempotence du gateway. Une
-    réponse qui omet le segment est rejouée **une fois** sous une clé dérivée
-    (même régime borné que `_translate_call`), puis échoue explicitement.
+    Same prompt and same structured output as production; no translation
+    persistence is done by the calling layer. `key` is provided by the caller
+    (IDs, versions, fingerprints - never raw text): a repeated request is served
+    by the gateway idempotency cache. A response that omits the segment is
+    replayed **once** under a derived key (same bounded regime as
+    `_translate_call`), then fails explicitly.
 
-    Frontiere d'etape : la session est commitee avant la reprise, apres
-    validation de la ligne `llm_calls` du premier appel. Elle doit donc etre
-    dediee a cette proposition et configuree avec `expire_on_commit=False`.
+    Step boundary: the session is committed before the resume, after validation
+    of the `llm_calls` row of the first call. It must therefore be dedicated to
+    this proposal and configured with `expire_on_commit=False`.
     """
     segment_ids = list(context.window.segment_ids)
     if len(segment_ids) != 1:
@@ -413,10 +414,10 @@ async def translate_segment_proposal(
     if segment_id not in validated.translations:
         retry_messages = [dict(message) for message in messages]
         retry_messages[-1]["content"] += (
-            "\n\nLa réponse précédente était incomplète. "
-            "Traduis uniquement le segment manquant, identifié par : "
+            "\n\nThe previous response was incomplete. "
+            "Translate only the missing segment, identified by: "
             + segment_id
-            + ". Ne renvoie aucun autre segment."
+            + ". Return no other segment."
         )
         retry_plan = CallPlan(
             role="translator",
@@ -431,11 +432,10 @@ async def translate_segment_proposal(
             ),
             reasoning_effort=reasoning_effort,
         )
-        # Frontiere d'etape : la ligne `llm_calls` du premier appel est
-        # flushee. On la commit avant l'appel de reprise, sinon le verrou
-        # d'ecriture SQLite est tenu pendant tout le second appel. Seule la
-        # provenance du journal est commitee ; la proposition n'est pas
-        # persistee ici.
+        # Step boundary: the `llm_calls` row of the first call is flushed. It is
+        # committed before the resume call, otherwise the SQLite write lock is
+        # held during the whole second call. Only the log provenance is
+        # committed; the proposal is not persisted here.
         await session.commit()
         retry_output, retry_call = await gateway.complete_resilient(
             session=session,
@@ -475,13 +475,13 @@ async def _translate_divided(
     bible_version: int | None,
     call_context: CallContext | None = None,
 ) -> dict[str, str]:
-    """Traduit un sous-ensemble ; division par deux sur `LlmTruncatedError` (F-7).
+    """Translate a subset; split in two on `LlmTruncatedError` (F-7).
 
-    Repli par division (modèle `plan_judge_batches`) : chaque moitié est un
-    appel **différent**, avec sa propre clé — la composition ordonnée des IDs
-    entre dans le matériau (jamais de texte brut, invariant 1). La continuité
-    reste celle de la fenêtre parente (le `context_hash` aussi : les lignes
-    sont persistées sous la fenêtre de traduction, pas sous la division).
+    Division fallback (model `plan_judge_batches`): each half is a **different**
+    call, with its own key - the ordered composition of IDs enters the material
+    (never raw text, invariant 1). Continuity remains that of the parent window
+    (so does the `context_hash`: rows are persisted under the translation
+    window, not under the division).
     """
     key = windowing_key or base_key
     sub_context = (
@@ -512,9 +512,9 @@ async def _translate_divided(
             "sortie tronquée : division de la fenêtre (%d segments) en deux moitiés",
             len(segment_ids),
         )
-        # Frontiere d'etape : la tentative tronquee a deja flushe sa ligne
-        # `llm_calls`. On la commit avant que la premiere partie ne lance son
-        # propre appel LLM, pour ne pas tenir le verrou d'ecriture SQLite.
+        # Step boundary: the truncated attempt has already flushed its
+        # `llm_calls` row. It is committed before the first part launches its own
+        # LLM call, to avoid holding the SQLite write lock.
         await session.commit()
         results: dict[str, str] = {}
         for part in (segment_ids[:half], segment_ids[half:]):
@@ -536,11 +536,10 @@ async def _translate_divided(
                     call_context=call_context,
                 )
             )
-            # Commit par partie : l'appel LLM suivant ne doit pas tourner
-            # pendant que la ligne de journal de cette partie tient le verrou.
-            # Les parties precedentes restent commitees (reprise) ; un echec
-            # ulterieur ne persiste aucune ligne `translations`, seulement la
-            # provenance du journal.
+            # Commit per part: the next LLM call must not run while this part's
+            # log row holds the lock. Previous parts remain committed (resume);
+            # a later failure persists no `translations` row, only the log
+            # provenance.
             await session.commit()
         return results
 
@@ -560,7 +559,7 @@ async def _translate_call(
     bible_version: int | None,
     call_context: CallContext | None = None,
 ) -> dict[str, str]:
-    """Une passe de traduction (une clé) : appel, validation, rejeu des manquants."""
+    """One translation pass (one key): call, validation, replay of the missing ones."""
     messages = build_translate_messages(
         context, scene, translate_prompt, target_language=target_language
     )
@@ -591,10 +590,10 @@ async def _translate_call(
     )
     retry_messages = [dict(message) for message in messages]
     retry_messages[-1]["content"] += (
-        "\n\nLa réponse précédente était incomplète. "
-        "Traduis uniquement les segments manquants, identifiés par : "
+        "\n\nThe previous response was incomplete. "
+        "Translate only the missing segments, identified by: "
         + ", ".join(validated.missing_ids)
-        + ". Ne renvoie aucun autre segment."
+        + ". Return no other segment."
     )
     retry_plan = CallPlan(
         role="translator",
@@ -608,11 +607,10 @@ async def _translate_call(
         ),
         reasoning_effort=reasoning_effort,
     )
-    # Frontiere d'etape : la ligne `llm_calls` du premier appel est flushee.
-    # On la commit avant l'appel de reprise, sinon le verrou d'ecriture SQLite
-    # est tenu pendant tout le second appel. Seule la provenance du journal est
-    # commitee ; les lignes `translations` sont persistees par l'appelant apres
-    # le retour de tous les appels LLM.
+    # Step boundary: the `llm_calls` row of the first call is flushed. It is
+    # committed before the resume call, otherwise the SQLite write lock is held
+    # during the whole second call. Only the log provenance is committed; the
+    # `translations` rows are persisted by the caller after all LLM calls return.
     await session.commit()
     retry_output, _retry_call = await gateway.complete_resilient(
         session=session,

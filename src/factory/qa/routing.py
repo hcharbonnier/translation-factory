@@ -1,15 +1,15 @@
-"""Routage QA (invariant 5) : accepted / flagged / reparation ciblee.
+"""QA routing (invariant 5): accepted / flagged / targeted repair.
 
-Regles :
-- tout controle deterministe **bloquant** en echec -> `repair` (defaut objectif) ;
-  un echec **warning** (controle non calibre) ne repare jamais : il signale
-  (`flagged`) - jamais de reecriture declenchee par un controle non calibre (lot B-6) ;
-- le juge est **consultatif** (D-J30) : un defaut `critical` ou `major` du juge
-  signale (`flagged`), il ne declenche jamais de reparation ;
-- confiance du juge basse ou trop de defauts `minor` -> `flagged` (score conserve) ;
-- sinon -> `accepted`.
+Rules:
+- any **blocking** deterministic check in failure -> `repair` (objective defect);
+  a **warning** failure (uncalibrated check) never repairs: it signals
+  (`flagged`) - never a rewrite triggered by an uncalibrated check (batch B-6);
+- the judge is **advisory** (D-J30): a `critical` or `major` defect of the judge
+  signals (`flagged`), it never triggers a repair;
+- low judge confidence or too many `minor` defects -> `flagged` (score kept);
+- otherwise -> `accepted`.
 
-Le `flagged` n'implique aucun humain : c'est une donnee de comparaison (invariant 5).
+The `flagged` implies no human: it is a comparison datum (invariant 5).
 """
 
 from __future__ import annotations
@@ -29,16 +29,16 @@ from factory.models.qa import (
 if TYPE_CHECKING:
     from factory.config import Settings
 
-#: Valeurs **pre-enregistrees** de repli (27/10/2026). Les seuils effectifs
-#: viennent des reglages types (`config.Settings`, base) ; sans reglage
-#: disponible, le routage retombe sur ces constantes — memes valeurs.
+#: **Pre-registered** fallback values (27/10/2026). The effective thresholds
+#: come from the typed settings (`config.Settings`, database); without an available
+#: setting, routing falls back on these constants - same values.
 CONFIDENCE_THRESHOLD = 0.6
 MINOR_ISSUE_THRESHOLD = 3
 
-#: Poids MQM standard (lot B-2) : la pénalité est un compte de points MQM,
-#: plus un mélange bespoke gravité × confiance. `cosmetic` ne coûte rien
-#: (notation conservée, sans effet sur le score). Valeurs **de repli** : les
-#: poids effectifs viennent des reglages types (`mqm_weight_*`).
+#: Standard MQM weight (batch B-2): the penalty is an MQM point count,
+#: no longer a bespoke severity x confidence blend. `cosmetic` costs nothing
+#: (rating kept, without effect on the score). **Fallback** values: the
+#: effective weights come from the typed settings (`mqm_weight_*`).
 MQM_SEVERITY_WEIGHT: dict[QaSeverity, float] = {
     QaSeverity.CRITICAL: 25.0,
     QaSeverity.MAJOR: 5.0,
@@ -46,28 +46,28 @@ MQM_SEVERITY_WEIGHT: dict[QaSeverity, float] = {
     QaSeverity.COSMETIC: 0.0,
 }
 
-#: Volume de référence pour la normalisation : la densité de pénalité est
-#: exprimée en **points MQM pour 100 unités source** (mots en alphabetique,
-#: caractères en CJK — `count_source_units`).
+#: Reference volume for normalization: the penalty density is
+#: expressed in **MQM points per 100 source units** (words in alphabetic,
+#: characters in CJK - `count_source_units`).
 SCORE_REFERENCE_UNITS = 100
 
-#: Seuil d'échec : densité de points MQM pour 100 unités source à partir de
-#: laquelle le score tombe à 0. **Fixé avant mesure** (plan qualité B-2) ;
-#: recalibré par `evaluation/calibration.py` sur jeu annoté, ce qui change
-#: `SCORE_VERSION` (jamais de comparaison entre deux versions de score).
+#: Failure threshold: MQM point density per 100 source units from
+#: which the score drops to 0. **Fixed before measurement** (quality plan B-2);
+#: recalibrated by `evaluation/calibration.py` on an annotated set, which changes
+#: `SCORE_VERSION` (never a comparison between two score versions).
 MQM_FAIL_THRESHOLD = 10.0
 
-#: Version du protocole de score écrite dans `qa_results.score_version` :
-#: `None` = score historique (mélange confiance × gravité, fenêtre) ;
-#: `"mqm1-window"` = MQM normalisé par le volume source de la fenêtre (B-2) ;
-#: `"mqm1-segment"` = MQM normalisé par le volume source **du segment** (B-3).
-#: Jamais de comparaison entre deux versions (plan qualité §6.1).
+#: Version of the score protocol written in `qa_results.score_version`:
+#: `None` = historical score (confidence x severity blend, window);
+#: `"mqm1-window"` = MQM normalized by the source volume of the window (B-2);
+#: `"mqm1-segment"` = MQM normalized by the source volume **of the segment** (B-3).
+#: Never a comparison between two versions (quality plan section 6.1).
 SCORE_VERSION = "mqm1-window"
 SEGMENT_SCORE_VERSION = "mqm1-segment"
 
 
 def _effective_settings(settings: Settings | None) -> Settings | None:
-    """Reglages fournis, sinon ceux de l'application ; `None` si indisponibles."""
+    """Provided settings, otherwise the application ones; `None` if unavailable."""
     if settings is not None:
         return settings
     try:
@@ -79,7 +79,7 @@ def _effective_settings(settings: Settings | None) -> Settings | None:
 
 
 def _setting_value[T](settings: Settings | None, name: str, fallback: T) -> T:
-    """Valeur d'un reglage, ou `fallback` si le reglage est absent."""
+    """Value of a setting, or `fallback` if the setting is absent."""
     if settings is None:
         return fallback
     value = getattr(settings, name, None)
@@ -87,7 +87,7 @@ def _setting_value[T](settings: Settings | None, name: str, fallback: T) -> T:
 
 
 def severity_weights(settings: Settings | None = None) -> dict[QaSeverity, float]:
-    """Poids MQM effectifs, lus dans les reglages (repli constantes)."""
+    """Effective MQM weights, read from the settings (fallback constants)."""
     resolved = _effective_settings(settings)
     return {
         QaSeverity.CRITICAL: float(
@@ -114,10 +114,10 @@ def severity_weights(settings: Settings | None = None) -> dict[QaSeverity, float
 
 
 def count_source_units(text: str, *, is_cjk: bool) -> int:
-    """Volume source : caractères (hors espaces) pour le CJK, mots ailleurs.
+    """Source volume: characters (excluding spaces) for CJK, words elsewhere.
 
-    Unité par profil (`LanguageProfile.is_cjk`, plan qualité B-2) — aucune
-    règle par paire de langues.
+    Unit per profile (`LanguageProfile.is_cjk`, quality plan B-2) - no
+    per-language-pair rule.
     """
     if is_cjk:
         return sum(1 for ch in text if not ch.isspace())
@@ -132,12 +132,12 @@ def route(
     minor_issue_threshold: int | None = None,
     settings: Settings | None = None,
 ) -> RoutingDecision:
-    """Décide le routage d'une traduction candidate à partir des résultats QA.
+    """Decide the routing of a candidate translation from the QA results.
 
-    `confidence_threshold` et `minor_issue_threshold` sont paramétrables pour la
-    calibration (C2.1, `evaluation/calibration.py`) ; à défaut, les valeurs
-    viennent de `settings` (reglages types en base), elles-memes a defaut des
-    constantes pre-enregistrees de ce module.
+    `confidence_threshold` and `minor_issue_threshold` are configurable for
+    calibration (C2.1, `evaluation/calibration.py`); failing that, the values
+    come from `settings` (typed settings in the database), themselves failing that
+    the pre-registered constants of this module.
     """
     resolved = _effective_settings(settings)
     if confidence_threshold is None:
@@ -154,8 +154,8 @@ def route(
         return RoutingDecision.REPAIR
     if judge is not None:
         if any(i.severity in (QaSeverity.CRITICAL, QaSeverity.MAJOR) for i in judge.issues):
-            # D-J30 : le juge est consultatif - un defaut majeur signale, il ne
-            # declenche jamais de reparation (seul le deterministe bloquant repare).
+            # D-J30: the judge is advisory - a major defect signals, it
+            # never triggers a repair (only the blocking deterministic part repairs).
             return RoutingDecision.FLAGGED
         if judge.confidence < confidence_threshold:
             return RoutingDecision.FLAGGED
@@ -163,7 +163,7 @@ def route(
         if minor > minor_issue_threshold:
             return RoutingDecision.FLAGGED
     if any(not c.passed for c in deterministic):
-        # Seulement des échecs `warning` : signalés, jamais réparés (B-6).
+        # Only `warning` failures: signaled, never repaired (B-6).
         return RoutingDecision.FLAGGED
     return RoutingDecision.ACCEPTED
 
@@ -175,21 +175,21 @@ def repair_targets(
     *,
     risk_segments: Sequence[str] = (),
 ) -> list[str]:
-    """Cibles de reparation **localisees** (F-6) : jamais la fenetre entiere.
+    """**Localized** repair targets (F-6): never the whole window.
 
-    Seuls les **controles deterministes en echec** peuvent cibler une
-    reparation (D-J30) : les issues du juge sont consultatives et n'entrent
-    jamais dans les cibles.
+    Only the **failing deterministic checks** can target a
+    repair (D-J30): the judge issues are advisory and never enter
+    the targets.
 
-    - les suspects nommes par les controles en echec sont les cibles
-      (comportement inchange) ;
-    - sans suspect nomme, un echec deterministe s'attribue aux **locus
-      probables** deterministes - les segments a risque de l'analyse de scene
-      presents dans la fenetre (declares avant traduction ; l'attribution ne
-      relance jamais un appel LLM) ;
-    - sans locus : le defaut degrade en `warning` : la liste est **vide**, la
-      fenetre se publie `flagged` avec son score, sans reparation (jamais de
-      reecriture systematique - invariant 5).
+    - the suspects named by the failing checks are the targets
+      (unchanged behavior);
+    - without a named suspect, a deterministic failure is attributed to the
+      deterministic **probable loci** - the at-risk segments of the scene analysis
+      present in the window (declared before translation; the attribution never
+      relaunches an LLM call);
+    - without a locus: the defect degrades to `warning`: the list is **empty**, the
+      window publishes `flagged` with its score, without repair (never a
+      systematic rewrite - invariant 5).
     """
     window_set = set(window_ids)
     named = {
@@ -197,8 +197,8 @@ def repair_targets(
     }
     if named:
         return sorted(named)
-    # Un echec deterministe sans segment nomme : locus probables, sinon warning.
-    # Les issues du juge (`issues`) sont ignorees : avis consultatif seulement.
+    # A deterministic failure without a named segment: probable loci, otherwise warning.
+    # The judge issues (`issues`) are ignored: advisory opinion only.
     if any(not c.passed for c in checks):
         risk = set(risk_segments)
         return [sid for sid in window_ids if sid in risk]
@@ -212,21 +212,21 @@ def segment_statuses(
     *,
     settings: Settings | None = None,
 ) -> dict[str, RoutingDecision]:
-    """Verdict **par segment** (lot B-3) : `accepted` ou `flagged`, jamais `repair`.
+    """**Per-segment** verdict (batch B-3): `accepted` or `flagged`, never `repair`.
 
-    Un segment est `accepted` s'il n'a aucune issue `major+`, n'est suspecté par
-    aucun contrôle déterministe, et reste sous le seuil de `minor`
-    (`minor_issue_threshold`, reglage type — constante en repli) ; sinon
-    `flagged`. Un échec déterministe **sans
-    suspect nommé** flagge la fenêtre entière, et un verdict de **fenêtre**
-    défavorable (`route` : confiance basse…) **sans aucun signal localisable**
-    flagge pareillement la fenêtre entière : aucun segment ne se publie
-    `accepted` sous un verdict de fenêtre `flagged`/`repair` (graduation B-6) —
-    la fenêtre reste alors douteuse dans son ensemble, et la seconde chance la
-    reprend comme avant B-3. Un signal **localisé** (même `minor`) ne doute que
-    de son segment : les segments sans signal restent `accepted`. Le verdict de
-    fenêtre reste un agrégat pour le routage de réparation (`route`) : le
-    `repair` n'existe pas au niveau segment (B-3 §4).
+    A segment is `accepted` if it has no `major+` issue, is not suspected by
+    any deterministic check, and remains below the `minor` threshold
+    (`minor_issue_threshold`, typed setting - constant as fallback); otherwise
+    `flagged`. A deterministic failure **without a
+    named suspect** flags the whole window, and an unfavorable **window**
+    verdict (`route`: low confidence...) **without any localizable signal**
+    likewise flags the whole window: no segment publishes itself
+    `accepted` under a `flagged`/`repair` window verdict (graduation B-6) -
+    the window then remains doubtful as a whole, and second chance takes it
+    back as before B-3. A **localized** signal (even `minor`) doubts only
+    its segment: the segments without a signal remain `accepted`. The window
+    verdict remains an aggregate for repair routing (`route`): `repair` does
+    not exist at the segment level (B-3 section 4).
     """
     flagged_all = any(not c.passed and not c.segment_ids for c in deterministic)
     minor_limit = int(
@@ -275,16 +275,16 @@ def score(
     fail_threshold: float | None = None,
     settings: Settings | None = None,
 ) -> float:
-    """Score MQM normalisé 0→1 (lot B-2) : 1 − densité de pénalité / seuil d'échec.
+    """Normalized MQM score 0->1 (batch B-2): 1 - penalty density / failure threshold.
 
-    `penalty = Σ poids(sévérité)` (poids MQM, reglages types — constante en
-    repli), normalisée par le volume source (`source_units` ; sans volume
-    fourni, référence `SCORE_REFERENCE_UNITS`), exprimée en points pour
-    `SCORE_REFERENCE_UNITS` unités puis bornée par le seuil d'échec
-    (`fail_threshold`, reglage type `mqm_fail_threshold` en repli). La
-    `confidence` du juge n'entre **plus** dans le score : c'est un signal
-    séparé (`route`, relecture). Signature conservée : un appel `score(judge)`
-    reste valide (normalisation sur volume nominal).
+    `penalty = SUM weight(severity)` (MQM weights, typed settings - constant as
+    fallback), normalized by the source volume (`source_units`; without a provided
+    volume, reference `SCORE_REFERENCE_UNITS`), expressed in points per
+    `SCORE_REFERENCE_UNITS` units then bounded by the failure threshold
+    (`fail_threshold`, typed setting `mqm_fail_threshold` as fallback). The
+    judge `confidence` **no longer** enters the score: it is a separate
+    signal (`route`, review). Signature kept: a `score(judge)` call
+    remains valid (normalization on nominal volume).
     """
     if judge is None:
         return 1.0
@@ -303,9 +303,9 @@ def score(
     return max(0.0, min(1.0, 1.0 - min(1.0, density / limit)))
 
 
-#: Rang d'ordre de préférence entre deux candidats de traduction d'une fenêtre :
-#: `accepted` > `flagged` > `repair` (un verdict qui demande encore une réparation
-#: est le pire des trois : il n'est même pas publiable en l'état).
+#: Preference rank between two candidate translations of a window:
+#: `accepted` > `flagged` > `repair` (a verdict that still requests a repair
+#: is the worst of the three: it is not even publishable as-is).
 _DECISION_RANK: dict[RoutingDecision, int] = {
     RoutingDecision.REPAIR: 0,
     RoutingDecision.FLAGGED: 1,
@@ -323,23 +323,23 @@ def is_better(
     baseline_accepted: int,
     min_gain: float = 0.0,
 ) -> bool:
-    """Un candidat est-il meilleur que le candidat de référence (seconde chance) ?
+    """Is a candidate better than the reference candidate (second chance)?
 
-    Règle de sélection : on garde le **meilleur** candidat, jamais contre le
-    verdict du juge. Ordre : `accepted` > `flagged` > `repair` ; à décision
-    égale, le **nombre de segments `accepted`** (B-3, constat T8 : un candidat
-    qui améliore 1 segment et en dégrade 5 n'est pas meilleur) ; puis le score
-    doit dépasser la référence d'au moins `min_gain` (à gain nul, toute
-    amélioration stricte suffit). À stricte égalité, `False` : le candidat de
-    référence (le premier traduit) est conservé — la seconde chance n'est
-    retenue que si elle **améliore** quelque chose (statu quo sinon).
+    Selection rule: keep the **best** candidate, never against the
+    judge verdict. Order: `accepted` > `flagged` > `repair`; at equal decision,
+    the **number of `accepted` segments** (B-3, finding T8: a candidate
+    that improves 1 segment and degrades 5 is not better); then the score
+    must exceed the reference by at least `min_gain` (at zero gain, any
+    strict improvement suffices). At strict equality, `False`: the reference
+    candidate (the first translated) is kept - second chance is retained
+    only if it **improves** something (status quo otherwise).
 
-    Un score `None` signifie **juge indisponible** (jamais `1.0` fabriqué) : un
-    candidat non noté ne peut pas être prouvé meilleur qu'une référence **notée**
-    — la référence est conservée (sinon un `accepted` déterministe non jugé
-    remplacerait un `flagged` jugé et ferait perdre ses défauts). Quand les deux
-    scores sont `None`, la décision et le compte d'acceptés restent seuls
-    départageurs, et une stricte égalité conserve la référence.
+    A `None` score means **judge unavailable** (never a fabricated `1.0`): an
+    unscored candidate cannot be proven better than a **scored** reference
+    - the reference is kept (otherwise an unscored deterministic `accepted`
+    would replace a judged `flagged` and lose its defects). When both
+    scores are `None`, the decision and the accepted count remain the only
+    tie-breakers, and a strict equality keeps the reference.
     """
     if candidate_score is None and baseline_score is not None:
         return False
