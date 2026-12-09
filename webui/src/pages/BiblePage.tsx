@@ -1,4 +1,4 @@
-/** Éditeur de bible (lexique) : entités, décisions de terminologie, annexes. */
+/** Bible editor (glossary): entities, terminology decisions, appendices. */
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -58,7 +58,7 @@ const TYPES = ["character", "place", "faction", "item", "technique", "title"];
 
 const APPLIED_FEEDBACK_MS = 1800;
 
-/** Filtre « décision » (N6) : non décidées, stratégie `keep`, ou auteur. */
+/** "Decision" filter (N6): undecided, `keep` strategy, or author. */
 const DECISION_FILTERS = [
   "all",
   "undecided",
@@ -72,7 +72,7 @@ const DECISION_FILTERS = [
 
 const GENDER_FILTERS = ["all", "masculine", "feminine", "neuter", "plural", "unknown"] as const;
 
-/** Lit un filtre de l'URL en le normalisant sur ses valeurs connues. */
+/** Reads a filter from the URL, normalizing it to its known values. */
 function filterParam<T extends readonly string[]>(
   value: string | null,
   values: T,
@@ -110,7 +110,7 @@ interface DecisionForm {
   reason: string;
 }
 
-/** Exemples d'usage source d'une entite, ancres dans un extrait borne. */
+/** Source usage examples of an entity, anchored in a bounded excerpt. */
 function OccurrencesPanel({ workId, entityId }: { workId: string; entityId: string }) {
   const { t } = useI18n();
   const occurrences = useInfiniteQuery({
@@ -284,9 +284,9 @@ export function EntityEditor({
     setApplied(null);
   }, [entity.id, entity.current_decision?.version]);
 
-  // "Use" ne fait que pre-remplir le champ : aucun enregistrement, aucun appel API.
-  // Le retour visuel (libelle du bouton, anneau sur le champ, region live) confirme
-  // la prise en compte meme quand le champ est hors ecran.
+  // "Use" only pre-fills the field: no save, no API call.
+  // The visual feedback (button label, ring on the field, live region) confirms
+  // it was taken into account even when the field is off-screen.
   const applyCandidate = (key: string, form: string) => {
     setForm((f) => ({ ...f, target_form: form }));
     setApplied({ key, form });
@@ -362,8 +362,8 @@ export function EntityEditor({
     onError,
   });
 
-  // D-N8 : le relecteur ne produit qu'un avis. Aucune ecriture, aucun
-  // changement de la decision courante : seul le bouton Enregistrer decide.
+  // D-N8: the reviewer only produces an opinion. No write, no
+  // change to the current decision: only the Save button decides.
   const reviewTerm = useMutation({
     mutationFn: () =>
       api<TermReview>(`/works/${workId}/bible/entities/${entity.id}/review`, {
@@ -393,7 +393,7 @@ export function EntityEditor({
     },
   });
 
-  // C-5 : le genre est une décision humaine (append-only, jamais re-tranchée).
+  // C-5: gender is a human decision (append-only, never re-decided).
   const saveGender = useMutation({
     mutationFn: (gender: string | null) =>
       api(`/works/${workId}/bible/entities/${entity.id}/gender`, {
@@ -1025,7 +1025,7 @@ export function BiblePage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [typeFilter, setTypeFilter] = useState("all");
-  // Filtres decision/genre persistes dans l'URL (?decision=&gender=).
+  // Decision/gender filters persisted in the URL (?decision=&gender=).
   const decisionFilter = filterParam(searchParams.get("decision"), DECISION_FILTERS);
   const genderFilter = filterParam(searchParams.get("gender"), GENDER_FILTERS);
   const setFilter = (name: "decision" | "gender", value: string) => {
@@ -1076,7 +1076,7 @@ export function BiblePage() {
     );
   }
 
-  /** Libellé d'étape pour les dialogues (le nommage n'est pas une carte du rail). */
+  /** Stage label for the dialogs (naming is not a rail card). */
   function stageLabelOf(stageKey: string): string {
     return stageKey === "rename" ? label("stage.rename") : label(`stage.${stageKey}`);
   }
@@ -1086,7 +1086,7 @@ export function BiblePage() {
   const massErrorText = (err: unknown) =>
     err instanceof Error ? err.message : t("bible.error.generic");
 
-  /** Ratifie les propositions du namer : v+1 `human`, formes inchangées (N6). */
+  /** Ratifies the namer proposals: v+1 `human`, forms unchanged (N6). */
   async function applyProposals() {
     setMassError(null);
     setMassNote(null);
@@ -1120,10 +1120,10 @@ export function BiblePage() {
           method: "POST",
           body: JSON.stringify({
             invalidate: true,
-            // Verrou ancré sur l'aperçu : seules les versions prévisualisées
-            // peuvent être ratifiées — une proposition apparue ou changée
-            // depuis est écartée par le serveur (skipped), jamais gelée à
-            // l'insu du relecteur.
+            // Lock anchored on the preview: only the previewed versions
+            // can be ratified - a proposal that appeared or changed
+            // since is discarded by the server (skipped), never frozen without
+            // the reviewer's knowledge.
             expected_versions: Object.fromEntries(
               preview.entities.map((e) => [e.entity_id, e.version]),
             ),
@@ -1148,7 +1148,7 @@ export function BiblePage() {
     }
   }
 
-  /** Lance le job `rename` (N7 identité, N6 non décidées) avec reprise de conflits. */
+  /** Launches the `rename` job (N7 identity, N6 undecided) with conflict takeover. */
   async function launchRename(scope: "identity" | "undecided") {
     setMassError(null);
     setMassNote(null);
@@ -1171,7 +1171,7 @@ export function BiblePage() {
       );
       const external = conflicts.filter((c) => !c.hard_stoppable);
       if (external.length > 0) {
-        // Job CLI en cours : arrêt coopératif, sans relance (même dialogue que la fiche œuvre).
+        // CLI job in progress: cooperative stop, no rerun (same dialog as the work record).
         const toStop = external.filter((c) => c.status !== "stopping");
         const ok = await confirm({
           title: t("work.confirm.external_title", { running: conflictNames(external) }),
@@ -1272,8 +1272,8 @@ export function BiblePage() {
   const normalizeGender = (gender: string | null): string =>
     gender === null || gender === "" || gender === "unknown" ? "unknown" : gender;
 
-  // C-5 : entites sans genre decide, comptees avec le meme predicat que le
-  // filtre (null / vide / "unknown") plutot que le seul compteur serveur.
+  // C-5: entities without a decided gender, counted with the same predicate as the
+  // filter (null / empty / "unknown") rather than the server counter alone.
   const unknownGenderCount = entitiesAll.filter(
     (e) => normalizeGender(e.gender) === "unknown",
   ).length;
@@ -1316,8 +1316,8 @@ export function BiblePage() {
       (genderFilter === "all" || normalizeGender(e.gender) === genderFilter),
   );
   if (confidenceSort !== "none") {
-    // Tri croissant par défaut (les propositions les plus fragiles d'abord) ;
-    // les confiances inconnues (décision non namer) restent en fin de liste.
+    // Ascending sort by default (the most fragile proposals first);
+    // unknown confidences (non-namer decision) stay at the end of the list.
     const order = confidenceSort === "asc" ? 1 : -1;
     entities = [...entities].sort((a, b) => {
       const ca = a.current_decision?.confidence ?? Number.POSITIVE_INFINITY;

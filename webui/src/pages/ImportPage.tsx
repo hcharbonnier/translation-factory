@@ -1,4 +1,4 @@
-/** Écran Import (W6.1) : dépôt de fichier, langues, progression, rapport. */
+/** Import screen (W6.1): file upload, languages, progress, report. */
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -39,7 +39,7 @@ const LANGS = [
   { value: "fr", key: "import.lang.fr" },
 ];
 
-/** Étape courante de l'ingestion (texte lisible, pas de code technique). */
+/** Current ingestion stage (readable text, no technical code). */
 function usePhaseLabel() {
   const { t } = useI18n();
   return (phase: string): string => {
@@ -149,8 +149,8 @@ export function ImportPage() {
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Série littéraire : liste des œuvres existantes pour choisir l'œuvre de
-  // référence (suite / même univers / préquelle).
+  // Literary series: list of existing works to choose the reference
+  // work (sequel / same universe / prequel).
   const worksQuery = useQuery({
     queryKey: ["works"],
     queryFn: () => api<Work[]>("/works"),
@@ -175,15 +175,15 @@ export function ImportPage() {
       if (chapterRegex.trim()) {
         form.append("chapter_regex", chapterRegex.trim());
       }
-      // La relation est toujours transmise : sans œuvre de référence, le
-      // serveur refuse (400) au lieu d'importer une œuvre autonome en silence.
+      // The relation is always transmitted: without a reference work, the
+      // server refuses (400) instead of silently importing a standalone work.
       if (relation) {
         form.append("relation", relation);
         if (relatedWorkId) {
           form.append("related_work_id", relatedWorkId);
         }
       }
-      // Import asynchrone (202) : le job créé pilote la progression.
+      // Asynchronous import (202): the created job drives the progress.
       return apiUpload<Job>("/works/ingest", form);
     },
     onSuccess: (data) => {
@@ -196,8 +196,8 @@ export function ImportPage() {
     },
   });
 
-  // Progression : le job d'ingestion est suivi par polling jusqu'à son état
-  // final ; le rapport n'est lu qu'une fois l'ingestion terminée.
+  // Progress: the ingestion job is followed by polling until its final
+  // state; the report is read only once ingestion is finished.
   const jobQuery = useQuery({
     queryKey: ["ingest-job", job?.work_id ?? "", job?.id ?? 0],
     queryFn: () => api<Job[]>(`/works/${job?.work_id}/jobs`),
@@ -212,12 +212,12 @@ export function ImportPage() {
   const eta = useJobEta(current?.progress, current?.status === "running");
   const etaReady = etaSampleFromProgress(current?.progress, 0) !== null;
 
-  // Rapport final : porté par `jobs.result` (provenance incluse : encodage,
-  // repli, règle fournie) — lisible après rechargement de la page.
+  // Final report: carried by `jobs.result` (provenance included: encoding,
+  // fallback, supplied rule) - readable after reloading the page.
   const rep = (current?.result?.report as IngestionReport | undefined) ?? undefined;
 
-  // Assistant E8 : propose une règle de titres (regex) via un petit LLM, hors
-  // ingestion — la règle est validée côté serveur avant d'être retournée.
+  // E8 assistant: suggests a title rule (regex) via a small LLM, outside
+  // ingestion - the rule is validated server-side before being returned.
   const suggestRule = useMutation({
     mutationFn: () => {
       const form = new FormData();
@@ -276,7 +276,7 @@ export function ImportPage() {
           <p className="mt-1 text-xs text-ink-mute">{t("import.field.file.hint")}</p>
         </div>
 
-        {/* 2. Langues et identité */}
+        {/* 2. Languages and identity */}
         <div className="border-b border-line py-4">
           <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-ink-mute">
             2 · {t("import.field.source_lang.label")} / {t("import.field.target_lang.label")}
@@ -333,7 +333,7 @@ export function ImportPage() {
           </div>
         </div>
 
-        {/* 3. Règle de chapitrage */}
+        {/* 3. Chapter rule */}
         <div className="border-b border-line py-4">
           <HelpField
             topic="import.regex"
@@ -362,7 +362,7 @@ export function ImportPage() {
           {suggestion && <SuggestionBox suggestion={suggestion} />}
         </div>
 
-        {/* 4. Série littéraire */}
+        {/* 4. Literary series */}
         <div className="py-4">
           <HelpField
             topic="import.series"

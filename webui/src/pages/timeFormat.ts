@@ -1,20 +1,20 @@
-/** Convention horaire : helpers purs partages par la fiche oeuvre.
+/** Time convention: pure helpers shared by the work record.
  *
- * `auto` est la valeur par defaut : le format est resolu depuis le profil de la
- * langue cible (anglais en 12 h, autres cibles en 24 h). La regle "une heure
- * s'ecrit toujours en chiffres" est portee par le prompt, pas par ce reglage.
+ * `auto` is the default value: the format is resolved from the profile of the
+ * target language (English in 12 h, other targets in 24 h). The rule "a time
+ * is always written in digits" is carried by the prompt, not by this setting.
  */
 
 import type { TimeFormatValue, TranslationPolicy } from "../api";
 
-/** Valeurs proposees, dans l'ordre d'affichage. */
+/** Offered values, in display order. */
 export const TIME_FORMAT_VALUES = ["auto", "12h", "24h"] as const;
 
 export type TimeFormatDraft = TimeFormatValue;
 
 export const DEFAULT_TIME_FORMAT: TimeFormatDraft = "auto";
 
-/** Valeur servie, ou defaut si la reponse est partielle (legacy/corrompue). */
+/** Served value, or default if the response is partial (legacy/corrupted). */
 export function timeFormatDraft(
   policy: TranslationPolicy | null | undefined,
 ): TimeFormatDraft {
@@ -22,14 +22,14 @@ export function timeFormatDraft(
   return value === "12h" || value === "24h" ? value : DEFAULT_TIME_FORMAT;
 }
 
-/** Corps PUT de la convention horaire (cle `times`). */
+/** PUT body of the time convention (`times` key). */
 export function timeFormatPayload(
   draft: TimeFormatDraft,
 ): { times: TimeFormatDraft } {
   return { times: draft };
 }
 
-/** Vrai si le brouillon differe de la valeur servie (changement non enregistre). */
+/** True if the draft differs from the served value (unsaved change). */
 export function timeFormatChanged(
   draft: TimeFormatDraft,
   policy: TranslationPolicy | null | undefined,

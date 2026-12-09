@@ -1,4 +1,4 @@
-/** Barre « budget consommé » (W6.4) — visible en permanence dans le bandeau. */
+/** "Budget spent" bar (W6.4) - always visible in the banner. */
 
 import { useQuery } from "@tanstack/react-query";
 import { api, type Budget } from "../api";

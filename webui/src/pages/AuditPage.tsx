@@ -1,4 +1,4 @@
-/** Audit de cohérence : signalements, coûts LLM, configuration des rôles. */
+/** Consistency audit: findings, LLM costs, role configuration. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -191,9 +191,9 @@ export function AuditPage() {
     queryFn: () => api<LlmCallsStats>("/llm-calls"),
   });
 
-  // La boucle fermée (G-1) écrit des rondes ; l'écran suit le job d'audit via
-  // l'état partagé de l'œuvre (`workQueryKey`, rafraîchi par SSE) et recharge
-  // la trace persistée dès qu'une nouvelle ronde est commitée.
+  // The closed loop (G-1) writes rounds; the screen follows the audit job via
+  // the shared work state (`workQueryKey`, refreshed by SSE) and reloads
+  // the persisted trace as soon as a new round is committed.
   const work = useQuery({
     queryKey: workQueryKey(workId),
     queryFn: () => api<WorkDetail>(`/works/${workId}`),
@@ -210,8 +210,8 @@ export function AuditPage() {
     refetchInterval: running ? 3000 : false,
   });
 
-  // Dernier rafraîchissement de la trace à la fin du job (le poll s'arrête
-  // avec le statut, la dernière ronde peut avoir été commitée après lui).
+  // Last trace refresh at the end of the job (the poll stops
+  // with the status, the last round may have been committed after it).
   const previousJobStatus = useRef<string | undefined>(undefined);
   useEffect(() => {
     const status = auditJob?.status;
@@ -248,8 +248,8 @@ export function AuditPage() {
       setMessage(err instanceof Error ? err.message : t("audit.error"));
       return;
     }
-    // Jobs externes (non arrêtables en force) : on refuse plutôt que d'ignorer
-    // le conflit. Les jobs arrêtables sont repris, comme sur la vue Travail.
+    // External jobs (not force-stoppable): refuse rather than ignore
+    // the conflict. Stoppable jobs are taken over, as on the Work view.
     if (conflicts.some((conflict) => !conflict.hard_stoppable)) {
       setMessage(t("audit.run.conflict"));
       return;

@@ -1,4 +1,4 @@
-/** Construction pure des requêtes de jobs (BF-08), testée sans runner React. */
+/** Pure construction of job requests (BF-08), tested without a React runner. */
 
 export interface CreateJobInput {
   stage: string;
@@ -20,7 +20,7 @@ export interface JobRequest {
   options: RequestInit;
 }
 
-/** « Lancer » : envoie les options actuellement affichées dans la Webui. */
+/** "Launch": sends the options currently displayed in the Web UI. */
 export function createJobRequest(workId: string, input: CreateJobInput): JobRequest {
   return {
     path: `/works/${workId}/jobs`,
@@ -36,7 +36,7 @@ export function createJobRequest(workId: string, input: CreateJobInput): JobRequ
   };
 }
 
-/** « Refaire » : rejoue le job d'origine, sans substituer les options affichées. */
+/** "Redo": replays the original job, without substituting the displayed options. */
 export function jobActionRequest(input: JobActionInput): JobRequest {
   return {
     path: `/jobs/${input.jobId}/${input.action}`,

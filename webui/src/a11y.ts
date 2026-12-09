@@ -1,4 +1,4 @@
-/** Utilitaires d'accessibilité partagés (dialogue modal). */
+/** Shared accessibility utilities (modal dialog). */
 
 import { useEffect, useRef } from "react";
 
@@ -10,19 +10,19 @@ interface RefLike<T> {
 }
 
 /**
- * Pile des dialogues ouverts : seul le dernier empile garde le piège à focus.
- * Cela évite que deux dialogues modaux (par ex. une confirmation ouverte
- * par-dessus un formulaire) se disputent la touche Tab.
+ * Stack of open dialogs: only the last one pushed keeps the focus trap.
+ * This prevents two modal dialogs (for example a confirmation opened
+ * over a form) from competing for the Tab key.
  */
 const dialogStack: symbol[] = [];
 
 /**
- * Gère le focus d'un dialogue modal : focus initial, piège à l'intérieur du
- * conteneur (Tab / Shift+Tab), restauration du focus précédent au démontage et
- * Escape pour la seule couche supérieure de la pile.
+ * Manages focus for a modal dialog: initial focus, trap inside the
+ * container (Tab / Shift+Tab), restoration of the previous focus on unmount and
+ * Escape for the top layer of the stack only.
  *
- * `enabled` permet de désactiver le piège d'un dialogue recouvert par un autre
- * (par exemple la liste LiveHud derrière le détail d'un appel).
+ * `enabled` disables the trap of a dialog covered by another one
+ * (for example the LiveHud list behind the detail of a call).
  */
 export function useDialogFocus<T extends HTMLElement>(
   containerRef: RefLike<T>,
@@ -78,7 +78,7 @@ export function useDialogFocus<T extends HTMLElement>(
       window.removeEventListener("keydown", onKeyDown);
       const index = dialogStack.indexOf(id);
       if (index !== -1) dialogStack.splice(index, 1);
-      // Restaure le focus si ce dialogue était le plus haut de la pile.
+      // Restore focus if this dialog was the top of the stack.
       if (index === dialogStack.length) previous?.focus();
     };
   }, [containerRef, initialRef, enabled]);

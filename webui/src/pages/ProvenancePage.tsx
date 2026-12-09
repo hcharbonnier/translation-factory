@@ -1,4 +1,4 @@
-/** Écran Provenance (W6.3) : manifestes de run + journal d'appels LLM détaillé. */
+/** Provenance screen (W6.3): run manifests + detailed LLM call log. */
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";

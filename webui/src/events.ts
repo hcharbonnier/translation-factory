@@ -1,4 +1,4 @@
-/** Rafraîchit les vues d'une œuvre à chaque événement SSE (`/works/:id/events`). */
+/** Refreshes the views of a work on every SSE event (`/works/:id/events`). */
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";

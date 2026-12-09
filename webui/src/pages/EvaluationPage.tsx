@@ -1,4 +1,4 @@
-/** Écran Évaluation (W6.3) : banc d'essai + calibration du juge. */
+/** Evaluation screen (W6.3): benchmark + judge calibration. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -34,7 +34,7 @@ import {
 } from "../ui";
 import { probeMeasure, probeVerdictTone } from "./probeReports";
 
-/** Tuile de résultat (statistique ponctuelle du banc d'essai). */
+/** Result tile (one-off statistic of the benchmark). */
 function Tile({
   children,
   tone = "neutral",

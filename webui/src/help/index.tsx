@@ -1,18 +1,18 @@
-/** Aide contextuelle : infobulles, champs expliqués, notes, dialogues.
+/** Contextual help: tooltips, explained fields, notes, dialogs.
  *
- * Objectif : un utilisateur sans culture technique doit comprendre, au moment où
- * il agit, ce que fait chaque bouton et ce que signifie chaque option. Rien
- * n'est masqué : l'aide s'ajoute, elle ne retire aucune fonction.
+ * Goal: a user without a technical background must understand, at the moment
+ * they act, what each button does and what each option means. Nothing
+ * is hidden: help adds, it removes no function.
  *
- * Le contenu (titres, explications, étapes) vit dans le bundle d'interface —
- * voir `locales/<langue>.json` et `webui/src/i18n/`.
+ * The content (titles, explanations, steps) lives in the interface bundle -
+ * see `locales/<language>.json` and `webui/src/i18n/`.
  *
- * - `HelpTip` : petit bouton « ? » ouvrant une explication contextuelle.
- * - `HelpField` : libellé de champ + infobulle + phrase d'explication.
- * - `HelpNote` : encadré d'explication (page, avertissement, conséquence).
- * - `Term` : mot technique cliquable (glossaire contextuel).
- * - `useConfirm` / `usePrompt` : dialogues explicatifs (remplacent
- *   `window.confirm` / `window.prompt`, qui n'expliquent rien).
+ * - `HelpTip`: small "?" button opening a contextual explanation.
+ * - `HelpField`: field label + tooltip + explanation sentence.
+ * - `HelpNote`: explanation box (page, warning, consequence).
+ * - `Term`: clickable technical word (contextual glossary).
+ * - `useConfirm` / `usePrompt`: explanatory dialogs (replace
+ *   `window.confirm` / `window.prompt`, which explain nothing).
  */
 
 import {
@@ -32,7 +32,7 @@ import { useI18n } from "../i18n";
 
 export { useSimpleMode } from "../i18n";
 
-// ------------------------------------------------------------------ infobulle
+// ------------------------------------------------------------------ tooltip
 
 const POPOVER_WIDTH = 340;
 
@@ -166,7 +166,7 @@ interface PopoverProps {
   panelRef: React.RefObject<HTMLDivElement | null>;
 }
 
-/** Contenu flottant (positionné en `fixed` pour ne pas être rogné par un tableau). */
+/** Floating content (positioned as `fixed` so it is not clipped by a table). */
 function Popover({ topic, onClose, onEnter, onLeave, rect, panelRef }: PopoverProps) {
   const { t } = useI18n();
   const [current, setCurrent] = useState(topic);
@@ -205,9 +205,9 @@ function useHelpPopover() {
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [overPanel, setOverPanel] = useState(false);
-  // On démarre en indicateur non focalisable : le premier rendu ne peut donc
-  // jamais imbriquer un bouton dans un bouton. Après montage, si le déclencheur
-  // n'est pas dans un contrôle interactif, il devient un vrai bouton.
+  // Start as a non-focusable indicator: the first render therefore can
+  // never nest a button inside a button. After mount, if the trigger
+  // is not inside an interactive control, it becomes a real button.
   const [nested, setNested] = useState(true);
   const { triggerRef, panelRef, rect } = usePopover(open);
   const pinnedRef = useRef(pinned);
@@ -227,9 +227,9 @@ function useHelpPopover() {
     overPanelRef.current = overPanel;
   }, [overPanel]);
 
-  // Un déclencheur placé dans un bouton, un lien ou un libellé ne doit pas
-  // ajouter un contrôle focalisable imbriqué : il devient alors un simple
-  // indicateur visuel (le survol et le clic restent fonctionnels).
+  // A trigger placed in a button, a link or a label must not
+  // add a nested focusable control: it then becomes a simple
+  // visual indicator (hover and click stay functional).
   useEffect(() => {
     const node = triggerRef.current;
     if (!node) return;
@@ -252,9 +252,9 @@ function useHelpPopover() {
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      // Une infobulle épinglée est gérée par `useDialogFocus` (pile des
-      // dialogues). Ici on ne traite que l'ouverture au survol/focus, qui ne
-      // doit pas fermer le dialogue parent.
+      // A pinned tooltip is managed by `useDialogFocus` (stack of
+      // dialogs). Here only hover/focus opening is handled, which must
+      // not close the parent dialog.
       if (event.key !== "Escape" || pinnedRef.current) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -284,8 +284,8 @@ function useHelpPopover() {
   }, [clearHide]);
 
   const hide = useCallback(() => {
-    // Petit délai : le pointeur doit pouvoir passer du déclencheur au panneau
-    // (rendu dans un portail, donc hors du DOM du déclencheur).
+    // Small delay: the pointer must be able to move from the trigger to the panel
+    // (rendered in a portal, therefore outside the trigger DOM).
     clearHide();
     hideTimer.current = window.setTimeout(() => {
       if (!pinnedRef.current && !overPanelRef.current) setOpen(false);
@@ -319,15 +319,15 @@ function useHelpPopover() {
 }
 
 export interface HelpTipProps {
-  /** Clé du sujet d'aide (section `help` du bundle). */
+  /** Key of the help topic (`help` section of the bundle). */
   topic: string;
-  /** Libellé du bouton (par défaut « ? »). */
+  /** Button label (default "?"). */
   label?: ReactNode;
   className?: string;
   title?: string;
 }
 
-/** Petit bouton « ? » : explication contextuelle au clic et au survol. */
+/** Small "?" button: contextual explanation on click and hover. */
 export function HelpTip({ topic, label = "?", className, title }: HelpTipProps) {
   const {
     open,
@@ -351,7 +351,7 @@ export function HelpTip({ topic, label = "?", className, title }: HelpTipProps) 
   }
 
   const toggle = (event: React.MouseEvent) => {
-    // `preventDefault` : évite d'activer un `<label>` ou un bouton englobant.
+    // `preventDefault`: avoids activating a `<label>` or an enclosing button.
     event.preventDefault();
     event.stopPropagation();
     if (pinned && open) {
@@ -421,7 +421,7 @@ export function HelpTip({ topic, label = "?", className, title }: HelpTipProps) 
   );
 }
 
-/** Mot technique cliquable : ouvre la même explication qu'un bouton « ? ». */
+/** Clickable technical word: opens the same explanation as a "?" button. */
 export function Term({
   topic,
   children,
@@ -517,21 +517,21 @@ export function Term({
   );
 }
 
-// ------------------------------------------------------------------ champs
+// ------------------------------------------------------------------ fields
 
 export interface HelpFieldProps {
-  /** Sujet d'aide (clé du bundle). */
+  /** Help topic (bundle key). */
   topic?: string;
-  /** Libellé du champ. */
+  /** Field label. */
   label: ReactNode;
-  /** Phrase d'explication affichée sous le champ. */
+  /** Explanation sentence displayed under the field. */
   hint?: ReactNode;
-  /** Contrôle(s) du champ. */
+  /** Control(s) of the field. */
   children: ReactNode;
   className?: string;
 }
 
-/** Libellé + infobulle + phrase d'explication : le trio de base d'un champ. */
+/** Label + tooltip + explanation sentence: the basic trio of a field. */
 export function HelpField({ topic, label, hint, children, className }: HelpFieldProps) {
   return (
     <div className={className}>
@@ -556,7 +556,7 @@ const NOTE_CLASS: Record<NoteTone, string> = {
   success: "border-ok/25 bg-ok-soft text-ok",
 };
 
-/** Encadré d'explication (aide de page, avertissement, conséquence). */
+/** Explanation box (page help, warning, consequence). */
 export function HelpNote({
   topic,
   title,
@@ -583,7 +583,7 @@ export function HelpNote({
   );
 }
 
-/** Message d'erreur accompagné d'un conseil d'action. */
+/** Error message accompanied by an action tip. */
 export function ErrorNote({
   children,
   hint,
@@ -609,15 +609,15 @@ export function ErrorNote({
   );
 }
 
-// ------------------------------------------------------------------ dialogues
+// ------------------------------------------------------------------ dialogs
 
 export interface ConfirmOptions {
   title: string;
-  /** Explication principale (une ou deux phrases). */
+  /** Main explanation (one or two sentences). */
   message?: ReactNode;
-  /** Liste des conséquences concrètes, affichée point par point. */
+  /** List of concrete consequences, displayed point by point. */
   consequences?: string[];
-  /** Sujet d'aide affiché dans le dialogue. */
+  /** Help topic displayed in the dialog. */
   topic?: string;
   confirmLabel?: string;
   cancelLabel?: string;
@@ -664,7 +664,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** Dialogue de confirmation explicatif (remplace `window.confirm`). */
+/** Explanatory confirmation dialog (replaces `window.confirm`). */
 export function useConfirm(): (options: ConfirmOptions) => Promise<boolean> {
   const context = useContext(ConfirmContext);
   if (!context) {
@@ -748,13 +748,13 @@ export interface PromptOptions {
   title: string;
   message?: ReactNode;
   label: string;
-  /** Type du champ (password par défaut pour les mots de passe). */
+  /** Field type (password by default for passwords). */
   type?: "text" | "password";
   placeholder?: string;
   defaultValue?: string;
   confirmLabel?: string;
   cancelLabel?: string;
-  /** Règle de validation simple (message d'erreur si non respectée). */
+  /** Simple validation rule (error message if not met). */
   validate?: (value: string) => string | null;
   topic?: string;
 }
@@ -799,7 +799,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** Dialogue de saisie explicatif (remplace `window.prompt`). */
+/** Explanatory input dialog (replaces `window.prompt`). */
 export function usePrompt(): (options: PromptOptions) => Promise<string | null> {
   const context = useContext(PromptContext);
   if (!context) {

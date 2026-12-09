@@ -11,7 +11,7 @@ import { LiveHud } from "./LiveHud";
 import { SimpleModeToggle } from "./SimpleModeToggle";
 import { ThemeToggle } from "./ThemeToggle";
 
-// ------------------------------------------------------------- icônes (svg)
+// ------------------------------------------------------------- icons (svg)
 
 function Icon({ path, className }: { path: ReactNode; className?: string }) {
   return (
@@ -148,7 +148,7 @@ function readSidebarCollapsed(): boolean {
   }
 }
 
-// --------------------------------------------------- changement de mot de passe
+// --------------------------------------------------- password change
 
 function PasswordChangeForm() {
   const { refresh } = useAuth();
@@ -225,16 +225,16 @@ export function AppShell({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Bandeau « mode dev/test » (D-M13) : la surcharge de modèle est active, les
-  // résultats valident la pipeline et non la qualité.
+  // "Dev/test mode" banner (D-M13): model override is active, the
+  // results validate the pipeline and not the quality.
   const devMode = useQuery({
     queryKey: ["llm-config", "dev-banner"],
     queryFn: () => api<LlmConfig>("/llm/config"),
     select: (config) => config.dev_mode,
   });
 
-  // La langue courante peut ne pas être dans la liste connue du client
-  // (traduction ajoutée depuis une autre session) : on l'affiche quand même.
+  // The current language may not be in the client's known list
+  // (translation added from another session): display it anyway.
   const languageOptions = locales.some((item) => item.code === locale)
     ? locales
     : [...locales, { code: locale, label: locale, origin: "llm" as const }];
@@ -252,7 +252,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         Skip to main content
       </a>
-      {/* Rail de navigation (desktop) */}
+      {/* Navigation rail (desktop) */}
       <aside
         id="app-sidebar"
         className={cn(
@@ -362,7 +362,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Bandeau : préférences (thème, langue, mode guidé) + budget */}
+        {/* Banner: preferences (theme, language, guided mode) + budget */}
         <header className="sticky top-0 z-30 border-b border-line bg-surface/90 backdrop-blur">
           <div className="flex flex-wrap items-center gap-2.5 px-4 py-2.5 lg:px-8">
             <Link to="/" className="flex items-center gap-2 lg:hidden">
@@ -412,7 +412,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          {/* Navigation mobile */}
+          {/* Mobile navigation */}
           <nav aria-label="Main navigation" className="ui-scroll flex gap-1 overflow-x-auto px-4 pb-2 lg:hidden">
             {visibleGroups.flatMap((group) =>
               group.items.map((item) => (

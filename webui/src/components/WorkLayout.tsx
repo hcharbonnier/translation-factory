@@ -1,7 +1,7 @@
-/** Habillage commun des pages d'œuvre : en-tête (identité, méta) + onglets.
+/** Common layout of work pages: header (identity, meta) + tabs.
  *
- * Toutes les vues d'une même œuvre partagent cet en-tête : la navigation est
- * toujours visible, plus de liens « retour » perdus dans les pages.
+ * All views of the same work share this header: navigation is
+ * always visible, no more "back" links lost in the pages.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -93,7 +93,7 @@ export function WorkLayout({ children }: { children: ReactNode }) {
         {WORK_TABS.map((tab) => (
           <NavLink key={tab.to} to={`/works/${workId}${tab.to}`} end={tab.end} className={tabClass}>
             {tab.labelKey === "work.tab.pipeline" ? label(tab.labelKey) : t(tab.labelKey)}
-            {/* Les chapitres à relire se voient depuis l'onglet lui-même. */}
+            {/* Chapters to review are visible from the tab itself. */}
             {tab.to === "/review" && flaggedChapters > 0 && (
               <span className="rounded-pill bg-warn-soft px-1.5 py-0.5 text-[11px] font-semibold text-warn">
                 {flaggedChapters}
@@ -109,7 +109,7 @@ export function WorkLayout({ children }: { children: ReactNode }) {
   );
 }
 
-/** Libellé d'un statut de job (fallback : la valeur brute). */
+/** Label of a job status (fallback: the raw value). */
 export function useStatusLabel() {
   const { label } = useI18n();
   return (status: string) => {

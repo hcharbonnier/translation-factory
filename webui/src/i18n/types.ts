@@ -1,79 +1,79 @@
-/** Types du bundle d'interface (miroir TypeScript du JSON `locales/<code>.json`).
+/** Types of the interface bundle (TypeScript mirror of the JSON `locales/<code>.json`).
  *
- * Le bundle est la source de vérité de l'interface : une chaîne, un libellé et
- * un sujet d'aide par clé stable. Chaque entrée porte son contexte d'usage et,
- * pour les libellés d'action, le lien vers l'aide contextuelle associée — c'est
- * ce qui permet au modèle de traduction de rendre un texte de qualité.
+ * The bundle is the source of truth of the interface: one string, one label and
+ * one help topic per stable key. Each entry carries its usage context and,
+ * for action labels, the link to the associated contextual help - this is
+ * what lets the translation model render a quality text.
  */
 
-/** Chaîne d'interface : le texte, son contexte d'usage, son aide liée. */
+/** Interface string: the text, its usage context, its linked help. */
 export interface BundleString {
-  /** Texte affiché. */
+  /** Displayed text. */
   text: string;
-  /** Où le texte est-il utilisé (écran, emplacement, fonction) ? */
+  /** Where is the text used (screen, location, function)? */
   context?: string;
-  /** Sujet d'aide contextuelle lié (clé de la section `help`). */
+  /** Linked contextual help topic (key of the `help` section). */
   help?: string | null;
 }
 
-/** Libellé à deux formulations : langage courant / formulation technique. */
+/** Label with two wordings: plain language / technical wording. */
 export interface BundleLabel {
-  /** Formulation en langage courant (mode guidé). */
+  /** Plain-language wording (guided mode). */
   simple: string;
-  /** Formulation technique (mode complet). */
+  /** Technical wording (full mode). */
   tech: string;
-  /** Contexte d'usage (pour le modèle de traduction). */
+  /** Usage context (for the translation model). */
   context?: string;
 }
 
-/** Sujet d'aide contextuelle. */
+/** Contextual help topic. */
 export interface BundleHelp {
-  /** Titre court. */
+  /** Short title. */
   title: string;
-  /** Explication en langage courant. */
+  /** Plain-language explanation. */
   plain: string;
-  /** Étapes à suivre, dans l'ordre. */
+  /** Steps to follow, in order. */
   steps?: string[];
-  /** Complément technique. */
+  /** Technical complement. */
   technical?: string;
-  /** Conséquence à connaître avant d'agir. */
+  /** Consequence to know before acting. */
   warning?: string;
-  /** Autres sujets liés. */
+  /** Other related topics. */
   related?: string[];
 }
 
-/** Bundle complet d'une langue. */
+/** Full bundle of a language. */
 export interface Bundle {
-  /** Code de la langue (`en`, `fr`, `es`…). */
+  /** Language code (`en`, `fr`, `es`...). */
   locale: string;
-  /** Nom de la langue dans cette langue (« English », « Français »). */
+  /** Name of the language in that language ("English", "Francais"). */
   label?: string;
-  /** Langue source de la traduction (vide = bundle d'origine). */
+  /** Source language of the translation (empty = original bundle). */
   source_locale?: string;
-  /** Horodatage de génération. */
+  /** Generation timestamp. */
   generated_at?: string;
-  /** Origine du bundle (`source` ou `llm:<modèle>`). */
+  /** Origin of the bundle (`source` or `llm:<model>`). */
   generator?: string;
-  /** Chaînes d'interface, par clé stable. */
+  /** Interface strings, by stable key. */
   strings: Record<string, BundleString>;
-  /** Libellés simple/technique, par clé stable. */
+  /** Simple/technical labels, by stable key. */
   labels: Record<string, BundleLabel>;
-  /** Sujets d'aide contextuelle, par clé stable. */
+  /** Contextual help topics, by stable key. */
   help: Record<string, BundleHelp>;
 }
 
-/** Langue disponible dans l'interface (décrite par l'API). */
+/** Language available in the interface (described by the API). */
 export interface LocaleInfo {
-  /** Code de la langue. */
+  /** Language code. */
   code: string;
-  /** Nom de la langue. */
+  /** Language name. */
   label: string;
-  /** `source` : bundle d'origine ; `llm` : bundle traduit par le modèle. */
+  /** `source`: original bundle; `llm`: bundle translated by the model. */
   origin: "source" | "llm";
-  /** Horodatage de génération (traduit). */
+  /** Generation timestamp (translated). */
   generated_at?: string;
-  /** Modèle ayant produit la traduction. */
+  /** Model that produced the translation. */
   model?: string;
-  /** Nombre de chaînes traduites. */
+  /** Number of translated strings. */
   strings?: number;
 }

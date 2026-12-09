@@ -2,12 +2,12 @@ import { useMemo } from "react";
 import { cn } from "../ui";
 
 /**
- * Coloration syntaxique JSON sans dependance.
+ * Dependency-free JSON syntax highlighting.
  *
- * Le composant ne prend pas de HTML : il decoupe le texte en jetons et rend
- * chaque categorie dans un `span` porteur de `data-json-token` (cle, chaine,
- * nombre, booleen, null, ponctuation), ce qui reste testable et sur. Un texte
- * qui n'est pas du JSON valide est rendu tel quel, en texte preformate.
+ * The component takes no HTML: it splits the text into tokens and renders
+ * each category in a `span` carrying `data-json-token` (key, string,
+ * number, boolean, null, punctuation), which stays testable and safe. Text
+ * that is not valid JSON is rendered as-is, in preformatted text.
  */
 
 type JsonTokenKind = "key" | "string" | "number" | "boolean" | "null" | "punctuation";
@@ -24,7 +24,7 @@ interface PlainToken {
 
 type Token = JsonToken | PlainToken;
 
-/** Au-dela, on renonce a la coloration : un payload borne peut rester lourd. */
+/** Beyond this, highlighting is abandoned: a bounded payload can still be heavy. */
 const MAX_HIGHLIGHT_CHARS = 120_000;
 
 const NUMBER_PATTERN = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/;
@@ -40,8 +40,8 @@ const TOKEN_CLASSES: Record<JsonTokenKind, string> = {
 };
 
 /**
- * Decoupe un JSON deja indente en jetons. Renvoie `null` si le texte n'est pas
- * du JSON valide (le composant retombe alors sur un rendu texte brut).
+ * Splits already-indented JSON into tokens. Returns `null` if the text is not
+ * valid JSON (the component then falls back to a raw text render).
  */
 export function tokenizeJson(source: string): Token[] | null {
   if (source.length > MAX_HIGHLIGHT_CHARS) return null;
@@ -71,7 +71,7 @@ export function tokenizeJson(source: string): Token[] | null {
         index += 1;
       }
       const text = source.slice(start, index);
-      // Une chaine suivie de `:` est une cle d'objet, pas une valeur.
+      // A string followed by `:` is an object key, not a value.
       let lookahead = index;
       while (lookahead < source.length && /\s/.test(source[lookahead])) lookahead += 1;
       tokens.push({ kind: source[lookahead] === ":" ? "key" : "string", text });
@@ -106,7 +106,7 @@ export function tokenizeJson(source: string): Token[] | null {
       continue;
     }
 
-    // Espaces, retours a la ligne et tout caractere inattendu : texte brut.
+    // Whitespace, line breaks and any unexpected character: raw text.
     const start = index;
     index += 1;
     while (
@@ -127,8 +127,8 @@ export function tokenizeJson(source: string): Token[] | null {
 }
 
 /**
- * Bloc JSON en lecture seule : coloration si le texte est du JSON valide,
- * retour a la ligne doux (aucun defilement horizontal) et indentation preservee.
+ * Read-only JSON block: highlighting if the text is valid JSON,
+ * soft line wrapping (no horizontal scroll) and preserved indentation.
  */
 export function JsonBlock({ source, className }: { source: string; className?: string }) {
   const tokens = useMemo(() => tokenizeJson(source), [source]);

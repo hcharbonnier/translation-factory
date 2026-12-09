@@ -1,7 +1,7 @@
-/** Page « Guide & aide » : parcours, explications et glossaire.
+/** "Guide & help" page: paths, explanations and glossary.
  *
- * Point d'entrée de l'aide : tout ce qui est expliqué dans les infobulles se
- * retrouve ici, en version longue, avec un sommaire et une recherche.
+ * Entry point of the help: everything explained in the tooltips is
+ * found here, in long form, with a table of contents and a search.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -10,7 +10,7 @@ import { HelpNote, HelpTip } from "../help";
 import { HELP_GROUPS, HELP_TOPIC_GROUPS } from "../help/content";
 import { useI18n, type BundleHelp } from "../i18n";
 
-/** Les cinq premiers pas : chaque texte vient du bundle d'interface. */
+/** The first five steps: each text comes from the interface bundle. */
 const QUICK_STEPS: {
   titleKey: string;
   detailKey: string;
@@ -147,9 +147,9 @@ export function GuidePage() {
 
   const total = byGroup.reduce((sum, entry) => sum + entry.topics.length, 0);
 
-  // Sujet ciblé par le lien « Ouvrir dans le guide » : on met en évidence et on
-  // amène le sujet à l'écran. Le listener `hashchange` couvre aussi les liens
-  // internes au guide (navigation par ancre, sans rechargement de page).
+  // Topic targeted by the "Open in the guide" link: highlight it and
+  // bring it on screen. The `hashchange` listener also covers links
+  // internal to the guide (anchor navigation, without page reload).
   useEffect(() => {
     const apply = () => {
       const hash = window.location.hash.replace(/^#topic-/, "");

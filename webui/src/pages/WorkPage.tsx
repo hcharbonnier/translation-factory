@@ -1,10 +1,10 @@
-/** Fiche œuvre — vue pipeline unifiée.
+/** Work record - unified pipeline view.
  *
- * Le pipeline **est** l'objet principal : chaque étape est une carte qui porte
- * à la fois l'état de l'étape, le job qui l'exécute (progression, erreurs,
- * résultat), ses commandes contextuelles et son historique. Plus aucun
- * mélange « statut à gauche / boutons à droite » ni tableau de jobs séparé :
- * l'historique complet reste disponible, en disclosure, en bas de page.
+ * The pipeline **is** the main object: each stage is a card that carries
+ * both the stage state, the job running it (progress, errors,
+ * result), its contextual commands and its history. No more
+ * "status on the left / buttons on the right" mix nor separate job table:
+ * the full history remains available, in a disclosure, at the bottom of the page.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -90,15 +90,15 @@ import {
   toneSurface,
 } from "../ui";
 
-// ------------------------------------------------------------- étapes
+// ------------------------------------------------------------- stages
 
 const STAGES: {
   key: string;
   labelKey: string;
   topic: string;
-  /** Clé de l'explication courte affichée en mode guidé. */
+  /** Key of the short explanation displayed in guided mode. */
   whatKey: string;
-  /** Clé de la conséquence annoncée avant un lancement. */
+  /** Key of the consequence announced before a launch. */
   consequenceKey: string;
 }[] = [
   {
@@ -145,7 +145,7 @@ const STAGES: {
   },
 ];
 
-/** Libellés des phases de progression (`jobs.progress.phase`, W6 fine). */
+/** Labels of the progress phases (`jobs.progress.phase`, fine W6). */
 const PHASE_KEYS: Record<string, string> = {
   parsing: "work.phase.parsing",
   building: "work.phase.building",
@@ -153,7 +153,7 @@ const PHASE_KEYS: Record<string, string> = {
   done: "work.phase.done",
 };
 
-/** Phases du pipeline complet : le nom de l'étape en cours (`stage.*`). */
+/** Phases of the full pipeline: the name of the current stage (`stage.*`). */
 const PHASE_STAGE_LABELS: Record<string, string> = {
   pipeline: "stage.pipeline",
   ingest: "stage.ingest",
@@ -163,14 +163,14 @@ const PHASE_STAGE_LABELS: Record<string, string> = {
   export: "stage.export",
 };
 
-/** Jobs actifs qui verrouillent le lancement de `stage` — calculés par le serveur
- * (source de vérité unique : statuts actifs, étapes du pipeline, appartenance
- * des tâches). Le client ne duplique aucune de ces listes. */
+/** Active jobs that lock the launch of `stage` - computed by the server
+ * (single source of truth: active statuses, pipeline stages, task
+ * membership). The client duplicates none of these lists. */
 function fetchConflicts(workId: string, stage: string): Promise<JobConflict[]> {
   return api<JobConflict[]>(`/works/${workId}/jobs/conflicts?stage=${encodeURIComponent(stage)}`);
 }
 
-/** Progression d'un job (W6) : legacy ou jauges globale + tache. */
+/** Progress of a job (W6): legacy or global + task gauges. */
 export function JobProgressBlock({
   progress,
   status,
@@ -232,7 +232,7 @@ export function JobProgressBlock({
   );
 }
 
-/** Résultat d'un job sous forme de puces « clé : valeur ». */
+/** Job result as "key: value" chips. */
 function JobResultChips({ result }: { result: Record<string, unknown> }) {
   const entries = Object.entries(result)
     .filter(([k, v]) => k !== "work_id" && (typeof v !== "object" || v === null))
@@ -256,7 +256,7 @@ function JobResultChips({ result }: { result: Record<string, unknown> }) {
 
 type PolicyWarningChoice = "settings" | "launch" | "cancel";
 
-/** Dialogue unique de definition des reglages de traduction (noms + mesures + heures). */
+/** Single dialog for defining the translation settings (names + measurements + times). */
 function TranslationSettingsDialog({
   namePolicy,
   measurementPolicy,
@@ -418,7 +418,7 @@ function TranslationSettingsDialog({
   );
 }
 
-/** Avertissement de pre-passe : politique non confirmee, lancement permis. */
+/** Pre-pass warning: unconfirmed policy, launch allowed. */
 function PolicyWarningDialog({
   onDefine,
   onLaunchAnyway,
@@ -518,7 +518,7 @@ export function WorkPage() {
     }
   }, [work.data]);
 
-  // Corpus déprécié (D-M24) : badge visuel + relance facultative, jamais auto.
+  // Deprecated corpus (D-M24): visual badge + optional rerun, never automatic.
   const drift = useQuery({
     queryKey: [...workQueryKey(workId), "config-drift"],
     queryFn: () => api<ConfigDrift>(`/works/${workId}/config-drift`),
@@ -567,7 +567,7 @@ export function WorkPage() {
     onError,
   });
 
-  // Suppression définitive (œuvre archivée uniquement) : purge complète en base.
+  // Permanent deletion (archived work only): full purge in the database.
   const purge = useMutation({
     mutationFn: () =>
       api<WorkPurge>(`/works/${workId}/purge`, {
@@ -580,8 +580,8 @@ export function WorkPage() {
     onError,
   });
 
-  // Série littéraire : reprise de l'héritage du lexique de l'œuvre de référence
-  // (copie idempotente, puis invalidation des chapitres périmés).
+  // Literary series: takeover of the glossary inheritance from the reference work
+  // (idempotent copy, then invalidation of stale chapters).
   const refreshInheritance = useMutation({
     mutationFn: () =>
       api<InheritanceRefresh>(`/works/${workId}/inheritance/refresh`, {
@@ -596,11 +596,11 @@ export function WorkPage() {
     onError,
   });
 
-  // Politique de traduction : choix local, a poser avant la pre-passe. Le
-  // serveur efface la provenance heritee ; les decisions deja prises ne sont
-  // pas re-tranchees (seules les entites non decidees sont rejouees).
-  // Chaque panneau enregistre la politique **complete** (noms + mesures +
-  // heures) : sauvegarder l'un ne remet jamais l'autre a zero.
+  // Translation policy: local choice, to be set before the pre-pass. The
+  // server clears the inherited provenance; decisions already made are
+  // not re-decided (only undecided entities are replayed).
+  // Each panel saves the **complete** policy (names + measurements +
+  // times): saving one never resets the other.
   const savePolicy = useMutation({
     mutationFn: () =>
       api<TranslationPolicy>(`/works/${workId}/translation-policy`, {
@@ -648,7 +648,7 @@ export function WorkPage() {
     setPolicyWarning(null);
   }
 
-  /** Avertit (sans bloquer) tant que les reglages ne sont pas confirmes. */
+  /** Warns (without blocking) as long as the settings are not confirmed. */
   async function confirmPolicyBeforePrepass(stageKey: string): Promise<boolean> {
     if (stageKey !== "prepass" || policyConfirmed) {
       return true;
@@ -701,9 +701,9 @@ export function WorkPage() {
       }
     }
     if (stageKey === "pipeline") {
-      // Enchaînement complet : chaque étape reçoit **ses** options (jamais de
-      // mélange — `chapters` ne veut pas dire la même chose partout). Le mode
-      // durable ne s'applique pas à l'enchaînement : signalé avant lancement.
+      // Full sequence: each stage receives **its** options (never a
+      // mix - `chapters` does not mean the same thing everywhere). Durable
+      // mode does not apply to the sequence: reported before launch.
       const nested: Record<string, unknown> = {};
       const pre = paramsFor("prepass");
       const tr = paramsFor("translate");
@@ -717,7 +717,7 @@ export function WorkPage() {
     return params;
   }
 
-  /** Conséquences annoncées avant un lancement (dialogue de confirmation). */
+  /** Consequences announced before a launch (confirmation dialog). */
   function consequencesFor(
     stageKey: string,
     stage?: { consequenceKey: string },
@@ -742,8 +742,8 @@ export function WorkPage() {
     if (stageKey === "pipeline") {
       return label("stage.pipeline");
     }
-    // Job `rename` (plan nommage N6/N7) : lancé depuis l'écran Bible, visible
-    // dans l'historique et les dialogues de conflits — pas une carte du rail.
+    // `rename` job (naming plan N6/N7): launched from the Bible screen, visible
+    // in the history and the conflict dialogs - not a rail card.
     if (stageKey === "rename") {
       return label("stage.rename");
     }
@@ -751,7 +751,7 @@ export function WorkPage() {
     return found ? label(found.labelKey) : stageKey;
   }
 
-  /** Conséquences d'un « arrêter et lancer » : une ligne par job interrompu. */
+  /** Consequences of a "stop and launch": one line per interrupted job. */
   function stopConsequences(conflicts: JobConflict[], stageKey: string): string[] {
     return [
       ...conflicts.map((c) =>
@@ -766,7 +766,7 @@ export function WorkPage() {
     return conflicts.map((c) => stageLabelOf(c.stage)).join(", ");
   }
 
-  /** Jobs exécutés par un autre processus (CLI) : arrêt coopératif, sans relance. */
+  /** Jobs run by another process (CLI): cooperative stop, no rerun. */
   async function offerExternalStop(conflicts: JobConflict[], stageKey: string) {
     const toStop = conflicts.filter((c) => c.status !== "stopping");
     const stopping = conflicts.filter((c) => c.status === "stopping");
@@ -800,7 +800,7 @@ export function WorkPage() {
     }
   }
 
-  /** Fermeture forcée d'un job `stopping` (processus exécutant mort). */
+  /** Forced closure of a `stopping` job (dead executing process). */
   async function forceStop(job: Job) {
     const ok = await confirm({
       title: t("work.confirm.force_stop_title", { job: job.id }),
@@ -818,7 +818,7 @@ export function WorkPage() {
     }
   }
 
-  /** Conflits côté serveur (source de vérité) — `null` en cas d'erreur API. */
+  /** Server-side conflicts (source of truth) - `null` on API error. */
   async function conflictsFor(stageKey: string): Promise<JobConflict[] | null> {
     try {
       return await fetchConflicts(workId, stageKey);
@@ -837,8 +837,8 @@ export function WorkPage() {
     try {
       params = paramsFor(stageKey);
     } catch (err) {
-      // Saisie « chapitres » invalide (BF-14) : le lancement est bloqué avec un
-      // message, la portée n'est jamais élargie silencieusement.
+      // Invalid "chapters" input (BF-14): the launch is blocked with a
+      // message, the scope is never widened silently.
       if (err instanceof ChaptersParseError) {
         setError(t("work.err.chapters_invalid", { entries: err.entries.join(", ") }));
       } else {
@@ -852,9 +852,9 @@ export function WorkPage() {
     const stage = STAGES.find((s) => s.key === stageKey);
     const unmet = unmetStagePrerequisites(stageKey, detail);
     if (unmet.length > 0) {
-      // Avertissement consultatif : un lancement hors ordre reste permis, mais
-      // l'utilisateur voit d'abord ce qui manque. Il précède le dialogue de
-      // conflit/reprise ; une annulation n'émet aucun job.
+      // Advisory warning: an out-of-order launch remains allowed, but
+      // the user first sees what is missing. It precedes the conflict/takeover
+      // dialog; a cancellation emits no job.
       const ok = await confirm({
         title: t("work.prereq.title", { stage: stageLabelOf(stageKey) }),
         message: t("work.prereq.message", {
@@ -879,11 +879,11 @@ export function WorkPage() {
     }
     const takeover = conflicts.length > 0;
     if (stageKey === "ingest" || stageKey === "pipeline" || takeover) {
-      // Étapes à conséquences : avertissement avant exécution (ingest est
-      // destructrice ; le pipeline enchaîne tout jusqu'à la première erreur).
-      // Chaque job actif interrompu au lancement est nommé — l'arrêt ne vise
-      // que les jobs confirmés (`stop_job_ids`), jamais un conflit apparu
-      // entre-temps.
+      // Stages with consequences: warning before execution (ingest is
+      // destructive; the pipeline chains everything up to the first error).
+      // Each active job interrupted at launch is named - the stop only targets
+      // the confirmed jobs (`stop_job_ids`), never a conflict that appeared
+      // in the meantime.
       const consequences = consequencesFor(stageKey, stage);
       if (takeover) {
         consequences.push(...stopConsequences(conflicts, stageKey));
@@ -996,7 +996,7 @@ export function WorkPage() {
     }
   }
 
-  /** Options avancées d'une étape (uniquement dans le dépliant de l'étape). */
+  /** Advanced options of a stage (only in the stage disclosure). */
   function stageOptions(stageKey: string) {
     if (!canEdit) {
       return null;
@@ -1101,7 +1101,7 @@ export function WorkPage() {
     return null;
   }
 
-  /** Commandes contextuelles d'une carte d'étape (selon l'état du job). */
+  /** Contextual commands of a stage card (depending on the job state). */
   function stageActions(stageKey: string, job: Job | undefined, status: string) {
     if (!canEdit) {
       return null;
@@ -1121,10 +1121,10 @@ export function WorkPage() {
         )}
         {status === "done" && job && (
           <>
-            {/* Deux chemins distincts (BF-08) : « Relancer (paramètres
-                affichés) » exécute avec les options **affichées** ; « Refaire
-                (mêmes paramètres) » rejoue le job terminé avec **ses**
-                paramètres d'origine (rerun). */}
+            {/* Two distinct paths (BF-08): "Relaunch (displayed
+                settings)" executes with the **displayed** options; "Redo
+                (same settings)" replays the finished job with **its**
+                original settings (rerun). */}
             <Button
               size="sm"
               onClick={() => void launch(stageKey)}
@@ -1272,7 +1272,7 @@ export function WorkPage() {
         </ErrorNote>
       )}
 
-      {/* Enchaînement complet : le « grand bouton », distinct des étapes */}
+      {/* Full sequence: the "big button", distinct from the stages */}
       <Panel
         className="mb-5 border-accent/35"
         bodyClassName="bg-accent-soft/50 rounded-card"
@@ -1423,7 +1423,7 @@ export function WorkPage() {
         )}
       </Panel>
 
-      {/* Rail des étapes : l'état de l'étape ET celui de son job, ensemble */}
+      {/* Stage rail: the stage state AND its job state, together */}
       <ol className="mb-5 space-y-3">
         {STAGES.map(({ key, labelKey, topic, whatKey }, index) => {
           const job = latestByStage.get(key);
@@ -1448,7 +1448,7 @@ export function WorkPage() {
                 )}
               </div>
 
-              {/* Carte d'étape */}
+              {/* Stage card */}
               <div className="min-w-0 flex-1 rounded-card border border-line bg-surface shadow-card">
                 <header className="flex flex-wrap items-center gap-2.5 px-4 py-3">
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
@@ -1569,7 +1569,7 @@ export function WorkPage() {
         })}
       </ol>
 
-      {/* Synthèse des chapitres (état global de l'œuvre) */}
+      {/* Chapter synthesis (global state of the work) */}
       {Object.keys(detail.chapter_status).length > 0 && (
         <Panel
           className="mb-5"
@@ -1599,15 +1599,15 @@ export function WorkPage() {
         </Panel>
       )}
 
-      {/* Traductions publiées : flaggés, taux du traducteur, réparations
-          (seconde chance) — les compteurs d'ablation de docs/rapport.md §6. */}
+      {/* Published translations: flagged, translator rate, repairs
+          (second chance) - the ablation counters of docs/rapport.md section 6. */}
       {(detail.translations?.performed ?? 0) > 0 && (
         <Panel className="mb-5" title={t("work.translations.title")}>
           <TranslationStatsGrid stats={detail.translations} />
         </Panel>
       )}
 
-      {/* Historique complet (toutes étapes confondues) */}
+      {/* Full history (all stages combined) */}
       <Collapsible
         className="mb-5"
         summary={
@@ -1670,7 +1670,7 @@ export function WorkPage() {
         </Table>
       </Collapsible>
 
-      {/* Cycle de vie de l'œuvre */}
+      {/* Lifecycle of the work */}
       {canEdit && (
         <Panel
           title={t("work.lifecycle.title")}

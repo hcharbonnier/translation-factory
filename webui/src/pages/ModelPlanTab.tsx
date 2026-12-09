@@ -1,10 +1,10 @@
-/** Plan de modeles guide par slots (espace admin Modeles).
+/** Slot-driven model plan (Models admin space).
  *
- * L'operateur designe **un modele par slot** ; le systeme propage ce modele aux
- * roles du slot. Aucun preset et aucune derivation automatique : un plan neuf
- * est vide. Enregistrer (PUT) est inerte ; appliquer (POST) ecrit les roles et
- * invalide le cache des roles qui changent. Les surcharges par role sont une
- * porte de sortie : un role surcharge est ignore par l'application.
+ * The operator designates **one model per slot**; the system propagates that model to the
+ * roles of the slot. No preset and no automatic derivation: a new plan
+ * is empty. Save (PUT) is inert; apply (POST) writes the roles and
+ * invalidates the cache of the roles that change. Per-role overrides are an
+ * escape hatch: an overridden role is ignored by the application.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -59,7 +59,7 @@ function decodeChoice(value: string): ModelPlanSelection | null {
   };
 }
 
-/** Tri-etat `thinking` d'une selection : inherit / on / off. */
+/** Tri-state `thinking` of a selection: inherit / on / off. */
 type ThinkingChoice = "inherit" | "on" | "off";
 
 function thinkingValue(selection: ModelPlanSelection | null): ThinkingChoice {
@@ -73,7 +73,7 @@ function decodeThinking(value: string): boolean | null {
   return null;
 }
 
-/** Corps projete, identique pour l'apercu et le PUT (cle d'apercu stable). */
+/** Projected body, identical for the preview and the PUT (stable preview key). */
 function planBody(
   plan: ModelPlan,
   selections: Record<string, ModelPlanSelection | null>,
@@ -132,29 +132,29 @@ export function ModelPlanTab({
     queryFn: () => api<LlmCatalog>("/llm/catalog"),
   });
 
-  /** Selection locale, initialisee depuis le plan persiste (vide au depart). */
+  /** Local selection, initialized from the persisted plan (empty at start). */
   const [selections, setSelections] = useState<Record<string, ModelPlanSelection | null>>({});
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const [applyResult, setApplyResult] = useState<ModelPlanApply | null>(null);
-  // Apercu **non persistant** du plan projete : source de verite des
-  // avertissements « live » (famille, toggle, conflits de role projetes) tant
-  // que les changements ne sont pas enregistres. La signature du corps empeche
-  // d'afficher l'apercu d'un choix precedent pendant le debounce.
+  // **Non-persistent** preview of the projected plan: source of truth of the
+  // "live" warnings (family, toggle, projected role conflicts) as long
+  // as the changes are not saved. The body signature prevents
+  // displaying the preview of a previous choice during the debounce.
   const [previewState, setPreviewState] = useState<{
     signature: string;
     view: ModelPlan;
   } | null>(null);
-  // Sequence de requete : une reponse tardive d'un ancien choix est ignoree.
+  // Request sequence: a late response from an old choice is ignored.
   const previewSeq = useRef(0);
-  // Erreurs du pre-vol d'impact (une par role refuse), affichees pres du bouton
-  // Appliquer : la banniere de page est loin et ne nomme pas toujours le role.
+  // Impact pre-flight errors (one per refused role), displayed near the
+  // Apply button: the page banner is far away and does not always name the role.
   const [preflightErrors, setPreflightErrors] = useState<string[]>([]);
 
-  // Le plan persiste est la reference : un refetch (apres save/apply) remet les
-  // selections locales a jour. Les changements locaux ne declenchent pas de
-  // requete, donc l'effet ne s'execute qu'a un vrai changement de donnees.
+  // The persisted plan is the reference: a refetch (after save/apply) brings the
+  // local selections up to date. Local changes do not trigger a
+  // request, so the effect only runs on a real data change.
   useEffect(() => {
     if (!plan.data) return;
     const next: Record<string, ModelPlanSelection | null> = {};
@@ -170,13 +170,13 @@ export function ModelPlanTab({
     setSelections(next);
     setOverrides({ ...plan.data.overrides });
     setDirty(false);
-    // Un refetch du plan (extern edit, save, apply) invalide un ancien pre-vol.
+    // A refetch of the plan (external edit, save, apply) invalidates an old pre-flight.
     setPreflightErrors([]);
   }, [plan.data]);
 
-  // Apercu live, debounce court : toute selection / surcharge modifiee est
-  // projetee par le backend **sans ecriture**. Le backend reste la source de
-  // verite des conflits projetes ; la sequence ignore les reponses obsoletes.
+  // Live preview, short debounce: any modified selection / override is
+  // projected by the backend **without writing**. The backend remains the source of
+  // truth of the projected conflicts; the sequence ignores stale responses.
   useEffect(() => {
     if (!plan.data) return;
     if (!dirty) {
@@ -248,8 +248,8 @@ export function ModelPlanTab({
     model ? `${backendName(backendId)} - ${model}` : t("models.plan.role.unassigned");
 
   const catalogModels: LlmCatalogModel[] = catalog.data?.models ?? [];
-  // Un modele n'est selectionnable que sur un backend actif connu. Tant que la
-  // liste des backends n'est pas chargee, on ne filtre pas (pas de faux vide).
+  // A model is selectable only on a known active backend. As long as the
+  // backend list is not loaded, no filtering is applied (no false empty).
   const enabledBackendIds = backends.data
     ? new Set(backends.data.filter((backend) => backend.enabled).map((backend) => backend.id))
     : null;
@@ -276,8 +276,8 @@ export function ModelPlanTab({
       .sort((a, b) => a.label.localeCompare(b.label));
     const current = choiceValue(selection);
     if (current && !choices.some((choice) => choice.value === current) && selection) {
-      // Selection devenue indisponible : affichee pour ne pas perdre l'etat,
-      // mais **non re-selectionnable**.
+      // Selection became unavailable: displayed so as not to lose the state,
+      // but **not re-selectable**.
       choices.unshift({
         value: current,
         label: t("models.plan.unavailable_option", {
@@ -296,8 +296,8 @@ export function ModelPlanTab({
   function updateSelection(slotId: string, value: string) {
     const previous = selections[slotId];
     const decoded = decodeChoice(value);
-    // Le thinking est un reglage independant du modele : changer de modele ne
-    // doit pas reinitialiser silencieusement un On/Off explicite.
+    // Thinking is a setting independent of the model: changing model must
+    // not silently reset an explicit On/Off.
     const next =
       decoded && previous ? { ...decoded, thinking: previous.thinking } : decoded;
     setSelections({ ...selections, [slotId]: next });
@@ -340,8 +340,8 @@ export function ModelPlanTab({
     if (!plan.data || dirty) return;
     onError(null);
     setPreflightErrors([]);
-    // Pre-vol du rayon d'invalidation : l'application ecrit les roles, donc
-    // une confirmation explicite est exigee des qu'un role change reellement.
+    // Pre-flight of the invalidation scope: the application writes the roles, so
+    // an explicit confirmation is required as soon as a role actually changes.
     const targets = plan.data.roles.filter(
       (role) =>
         !role.overridden &&
@@ -349,8 +349,8 @@ export function ModelPlanTab({
         role.planned_backend_id !== null &&
         role.planned_model !== null,
     );
-    // `allSettled` : un role refuse ne doit pas masquer les autres ni couper le
-    // diagnostic. Chaque echec est prefixe par le role fautif.
+    // `allSettled`: a refused role must not hide the others nor cut the
+    // diagnostic. Each failure is prefixed by the faulty role.
     const settled = await Promise.allSettled(
       targets.map((role) =>
         api<LlmRoleImpact>(
@@ -403,16 +403,16 @@ export function ModelPlanTab({
     apply.mutate();
   }
 
-  // Avertissement `toggle` derive **localement** du profil publie : il s'affiche
-  // des la selection, sans attendre l'apercu backend (400 ms). Le backend reste
-  // la source de verite ; le doublon eventuel est fusionne ci-dessous.
+  // `toggle` warning derived **locally** from the published profile: it displays
+  // as soon as the selection is made, without waiting for the backend preview (400 ms). The backend remains
+  // the source of truth; any duplicate is merged below.
   function localToggleWarnings(): ModelPlanWarning[] {
     const warnings: ModelPlanWarning[] = [];
     for (const slot of plan.data?.slots ?? []) {
       const selection = selections[slot.id];
       if (!selection) continue;
-      // `thinking: off` est une borne dure : l'avertissement « on/off only »
-      // ne concerne que la pensee laissee heritee ou forcee a ON.
+      // `thinking: off` is a hard bound: the "on/off only" warning
+      // only concerns thinking left inherited or forced to ON.
       if (selection.thinking === false) continue;
       const entry = catalogEntry(selection);
       if (!entry) continue;
@@ -450,8 +450,8 @@ export function ModelPlanTab({
     return merged;
   }
 
-  // Tant que le plan local n'est pas enregistre, l'apercu (ou son repli local
-  // instantane) fait foi ; une fois enregistre, la vue persistee suffit.
+  // As long as the local plan is not saved, the preview (or its local
+  // instantaneous fallback) prevails; once saved, the persisted view is enough.
   const previewSignature = plan.data
     ? JSON.stringify(planBody(plan.data, selections, overrides))
     : "";
@@ -462,9 +462,9 @@ export function ModelPlanTab({
   const activeWarnings: ModelPlanWarning[] = dirty
     ? mergeWarnings(previewView?.warnings ?? [], localToggleWarnings())
     : (plan.data?.warnings ?? []);
-  // Un thinking `off` est une borne dure : l'avertissement « on/off only »
-  // (emis par le backend des que le profil est toggle, sans regarder le
-  // tri-etat) ne s'applique plus. On le masque pour ne pas contredire l'etat.
+  // A `off` thinking is a hard bound: the "on/off only" warning
+  // (emitted by the backend as soon as the profile is toggle, without looking at the
+  // tri-state) no longer applies. It is hidden so as not to contradict the state.
   const thinkingOff = (slotId: string | null): boolean => {
     if (!slotId) return false;
     const local = selections[slotId];
@@ -509,10 +509,10 @@ export function ModelPlanTab({
     (slot) => selections[slot.id] !== null && selections[slot.id] !== undefined,
   );
   const displayRoles: ModelPlanRole[] = displayView?.roles ?? plan.data?.roles ?? [];
-  // Les erreurs du plan (selection indisponible, raisonnement incompatible)
-  // bloquent l'application, comme le fait le backend ; les avertissements
-  // souples, non. Tant que le plan local n'est pas enregistre, l'apercu live
-  // fait foi : un conflit projete bloque deja avant le Save.
+  // Plan errors (unavailable selection, incompatible reasoning)
+  // block the application, as the backend does; soft warnings,
+  // no. As long as the local plan is not saved, the live preview
+  // prevails: a projected conflict already blocks before the Save.
   const blockingWarnings = visibleWarnings.filter(
     (warning) => warning.severity === "error",
   );
@@ -547,7 +547,7 @@ export function ModelPlanTab({
         <div className="space-y-4">
           {plan.data.slots.map((slot) => {
             const local = selectionInfo(slot);
-            // Details du slot projete (apercu) tant que le plan local differe.
+            // Details of the projected slot (preview) as long as the local plan differs.
             const shown =
               (dirty && previewView
                 ? previewView.slots.find((candidate) => candidate.id === slot.id)

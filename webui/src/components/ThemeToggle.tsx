@@ -51,11 +51,11 @@ export function ThemeToggle() {
   const [dark, setDark] = useState(isDark);
   const appliedFor = useRef<number | null>(null);
 
-  // Préférence du compte (« session utilisateur ») : prioritaire au premier
-  // rendu authentifié, miroirée dans `localStorage` (appliquée avant login par
-  // le script de `index.html`, qui évite le flash). Appliquée une seule fois
-  // par session : une bascule reste acquise même si un refresh de `/auth/me`
-  // revient avec la valeur d'avant la synchro serveur.
+  // Account preference ("user session"): takes priority on the first
+  // authenticated render, mirrored in `localStorage` (applied before login by
+  // the `index.html` script, which avoids the flash). Applied only once
+  // per session: a toggle stays in effect even if a refresh of `/auth/me`
+  // returns the value from before the server sync.
   useEffect(() => {
     if (!user || appliedFor.current === user.id) return;
     appliedFor.current = user.id;
@@ -64,7 +64,7 @@ export function ThemeToggle() {
     }
   }, [user]);
 
-  // Sans préférence explicite : suivre le système au fil des changements.
+  // Without an explicit preference: follow the system as it changes.
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => {
@@ -80,8 +80,8 @@ export function ThemeToggle() {
     const next = toggleTheme();
     setDark(next === "dark");
     if (user) {
-      // Synchro compte, sans bloquer l'UI : en cas d'échec réseau la préférence
-      // navigateur reste acquise.
+      // Account sync, without blocking the UI: on a network failure the browser
+      // preference stays in effect.
       void api<User>("/auth/theme", {
         method: "PUT",
         body: JSON.stringify({ theme: next }),
