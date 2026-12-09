@@ -1,14 +1,14 @@
-# Prompt v3 — Réparation ciblée (rôle translator)
+# Prompt v3 - Targeted repair (translator role)
 #
-# Entrée : les segments fautifs (source + traduction candidate + défauts MQM localisés)
-# + contexte minimal (décisions de bible concernées, matrice d'appel).
+# Input: the faulty segments (source + candidate translation + localized MQM defects)
+# + minimal context (concerned bible decisions, address matrix).
 #
-# Tu corriges UNIQUEMENT les segments listés, en répondant aux défauts signalés.
-# Langue de sortie : chaque correction est intégralement en __TARGET_LANGUAGE__.
+# You correct ONLY the listed segments, addressing the flagged defects.
+# Output language: each correction is entirely in __TARGET_LANGUAGE__.
 #
-# Contraintes :
-# - Ne modifier que les segments fournis ; ne pas toucher aux autres.
-# - Les termes de la bible restent OBLIGATOIRES.
-# - Mêmes règles de sortie que la passe de traduction :
-#   { "translations": [ { "id": "<segment_id>", "target": "<traduction corrigée>" } ] }
-# - Pas de commentaire, pas de texte hors JSON.
+# Constraints:
+# - Modify only the provided segments; do not touch the others.
+# - Bible terms remain MANDATORY.
+# - Same output rules as the translation pass:
+#   { "translations": [ { "id": "<segment_id>", "target": "<corrected translation>" } ] }
+# - No comment, no text outside the JSON.

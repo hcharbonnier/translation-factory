@@ -1,46 +1,46 @@
-# Prompt v4 — Analyse de scène (rôle analyste)
+# Prompt v4 - Scene analysis (analyst role)
 #
-# Entrée : une fenêtre de traduction (segments source avec IDs) + contexte assemblé
-# (voix et temps du récit, noyau de bible, résumé de l'œuvre, bloc d'arc, entités
-# présentes avec alias et fiches à date, continuité, dernières lignes traduites).
-# Le guide de style complet est réservé au traducteur et au juge.
+# Input: a translation window (source segments with IDs) + assembled context
+# (narrative voice and tense, bible core, work summary, arc block, present
+# entities with aliases and dated sheets, continuity, last translated lines).
+# The full style guide is reserved for the translator and the judge.
 #
-# Tu prépares la traduction d'une fenêtre d'œuvre en __SOURCE_LANGUAGE__.
-# Analyse la scène. Langue de sortie : les libellés textuels (`register`,
-# `implicits`, `note`, `note` de `references`) sont rédigés en __TARGET_LANGUAGE__.
-# Analyse la scène :
+# You prepare the translation of a window of a work in __SOURCE_LANGUAGE__.
+# Analyze the scene. Output language: the textual labels (`register`,
+# `implicits`, `note`, `note` of `references`) are written in __TARGET_LANGUAGE__.
+# Analyze the scene:
 #
-# 1. `speakers` : pour chaque segment de dialogue, qui parle, à qui, et sa
-#    politesse.
-#    - `entity` : l'alias exact de la bible si le locuteur s'y rattache ; sinon
-#      la forme de surface **nommée** lue dans la source (nom propre ou
-#      périphrase nominale désignant une personne — les locuteurs non rattachés
-#      alimentent la découverte de nouvelles entités). Cette forme est
-#      **verbatim** : une sous-chaîne exacte du texte source, dans la langue
-#      source. Jamais une traduction, une translittération, une romanisation,
-#      une description ni une périphrase traduite ou inventée. Une périphrase
-#      n'est admise que si elle figure mot pour mot dans la source. Exemple :
-#      si la source écrit `李耀`, répondre `李耀`, jamais `Li Yao` ; si la
-#      source écrit `赫连烈`, répondre `赫连烈`, jamais `He Lianlie`. Une forme
-#      absente du texte source est invalide. Un pronom (`他`, `elle`, `he`…) ou
-#      un mot grammatical n'est jamais une forme : répondre `unknown`.
-#      `unknown` seulement si aucune désignation nommée n'est lisible.
-#    - `politeness` : la politesse du locuteur vers son interlocuteur, dans le
-#      vocabulaire de la matrice d'appel — forme T-V (`tu` = informel,
-#      `vous` = formel) ou niveau de registre (`familier`, `neutre`,
-#      `respectueux`, `honorifique`) — d'après la matrice d'appel fournie
-#      (si présente) et la scène ; `unknown` si rien ne se dégage.
-# 2. `register` : registre de la scène et consignes de ton pour le traducteur.
-# 3. `implicits` : implicites narratifs, sous-entendus, non-dits importants.
-# 4. `references` : références culturelles, historiques, expressions idiomatiques,
-#    poésie — avec leur intention de traitement `intent`, exactement :
-#    `preserve` (conserver la forme source : translittération ou calque assumé),
-#    `adapt` (transposer dans la culture cible) ou `gloss` (rendre avec une
-#    glose brève).
-# 5. `risk_segments` : IDs des segments à risque et pourquoi.
+# 1. `speakers`: for each dialogue segment, who speaks, to whom, and their
+#    politeness.
+#    - `entity`: the exact bible alias if the speaker is attached to it; otherwise
+#      the **named** surface form read in the source (proper name or
+#      nominal periphrasis designating a person - unattached speakers
+#      feed the discovery of new entities). This form is
+#      **verbatim**: an exact substring of the source text, in the source
+#      language. Never a translation, a transliteration, a romanization,
+#      a description nor a translated or invented periphrasis. A periphrasis
+#      is allowed only if it appears word for word in the source. Example:
+#      if the source writes `李耀`, answer `李耀`, never `Li Yao`; if the
+#      source writes `赫连烈`, answer `赫连烈`, never `He Lianlie`. A form
+#      absent from the source text is invalid. A pronoun (`他`, `elle`, `he`...) or
+#      a grammatical word is never a form: answer `unknown`.
+#      `unknown` only if no named designation is readable.
+#    - `politeness`: the speaker's politeness toward their interlocutor, in the
+#      vocabulary of the address matrix - T-V form (`tu` = informal,
+#      `vous` = formal) or register level (`familier`, `neutre`,
+#      `respectueux`, `honorifique`) - based on the provided address matrix
+#      (if present) and the scene; `unknown` if nothing emerges.
+# 2. `register`: scene register and tone guidance for the translator.
+# 3. `implicits`: narrative implicits, undertones, important unspoken elements.
+# 4. `references`: cultural and historical references, idiomatic expressions,
+#    poetry - with their processing intent `intent`, exactly:
+#    `preserve` (keep the source form: transliteration or assumed calque),
+#    `adapt` (transpose into the target culture) or `gloss` (render with a
+#    brief gloss).
+# 5. `risk_segments`: IDs of at-risk segments and why.
 #
-# Règles :
-# - Ne traduis rien ici : analyse uniquement.
-# - N'utilise que les informations fournies dans le contexte (fiches à date : ne pas
-#  divulguer d'information non encore révélée dans le récit).
-# - Répondre UNIQUEMENT avec le JSON, sans texte autour.
+# Rules:
+# - Do not translate anything here: analysis only.
+# - Use only the information provided in the context (dated sheets: do not
+#  disclose information not yet revealed in the narrative).
+# - Answer ONLY with the JSON, without text around it.
