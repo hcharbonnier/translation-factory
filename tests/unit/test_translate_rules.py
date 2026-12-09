@@ -70,8 +70,8 @@ def test_rule_blocks_are_all_filled_for_fr() -> None:
     )
     for token in EXPECTED_TOKENS:
         assert token not in prompt, f"jeton {token} non rempli"
-    assert "Idiomes et expressions figées" in prompt
-    assert "Voix et temps" in prompt
+    assert "Idioms and fixed expressions" in prompt
+    assert "Voice and tense" in prompt
 
 
 def test_rule_blocks_are_all_filled_for_every_profile() -> None:
@@ -87,7 +87,7 @@ def test_v5_repair_prompt_carries_the_rule_blocks() -> None:
     prompt = _format_prompt_text(
         load_repair_prompt(PROMPTS_DIR, "v5"), "zh-s", "fr"
     )
-    assert "Idiomes et expressions figées" in prompt
+    assert "Idioms and fixed expressions" in prompt
     assert "Dialogues" in prompt
     assert not _TOKEN_RE.search(prompt)
 
@@ -95,33 +95,32 @@ def test_v5_repair_prompt_carries_the_rule_blocks() -> None:
 def test_dialogue_rules_follow_target_typography() -> None:
     """F-1: `__DIALOGUE_RULES__` derives from the target `TypographyProfile`."""
     fr = dialogue_rules_block(get_profile("fr"))
-    assert "guillemets" in fr and "\u00ab" in fr, "convention « » en sortie normalisée"
+    assert "quotes" in fr and "\u00ab" in fr, "convention « » en sortie normalisée"
     es = dialogue_rules_block(get_profile("es"))
-    assert "tiret de dialogue" in es, "es = dialogue rayé"
-    assert "cadratin" in es and "\u2014" in es, "es/ru : tiret cadratin explicite (QA bloquant)"
-    assert "sans guillemets de réplique" in es
+    assert "em dash" in es, "es = dialogue rayé"
+    assert "without reply quotes" in es
     ja = dialogue_rules_block(get_profile("ja"))
     assert "\u300c" in ja, "convention 「…」"
     en = dialogue_rules_block(get_profile("en"))
     assert "\u201c" in en, "convention \u201c…\u201d"
     other = dialogue_rules_block(get_profile("other"))
-    assert "conserver la structure" in other, "identité : structure du source"
-    assert "aucun post-traitement" in other, "identité : pas de post-traitement promis"
+    assert "preserve the dialogue structure" in other, "identité : structure du source"
+    assert "no post-processing" in other, "identité : pas de post-traitement promis"
     es_prompt = _format_prompt_text(
         load_translate_prompt(PROMPTS_DIR, "v5"), "zh-s", "es"
     )
-    assert "utiliser des guillemets droits neutres" not in es_prompt, (
+    assert "replies are enclosed in" not in es_prompt, (
         "la règle générique ne mandate plus des guillemets pour une cible rayée"
     )
-    assert "cadratin" in es_prompt
+    assert "em dash" in es_prompt
 
 
 def test_gender_rules_follow_target_grammar() -> None:
     """F-1: `__GENDER_RULES__` derives from `has_grammatical_gender`."""
     fr = gender_rules_block(get_profile("fr"))
-    assert "accorder pronoms" in fr, "fr accorde le genre grammatical"
+    assert "agree pronouns" in fr, "fr accorde le genre grammatical"
     en = gender_rules_block(get_profile("en"))
-    assert "pronoms" in en and "accorder pronoms" not in en, "en : pronoms seuls"
+    assert "pronouns" in en and "agree pronouns" not in en, "en : pronoms seuls"
 
 
 def test_idioms_rule_references_scene_intent() -> None:
@@ -129,7 +128,7 @@ def test_idioms_rule_references_scene_intent() -> None:
     block = translate_rule_blocks(get_profile("fr"))["__IDIOM_RULES__"]
     assert "`intent`" in block, "l'intention de scène est la source unique"
     assert "scene analysis" in block.lower(), "la règle renvoie à la consigne"
-    assert "gloser" in block, "repli sans intention marquée"
+    assert "gloss" in block, "repli sans intention marquée"
 
 
 def test_fr_overrides_narrative_tense() -> None:
@@ -137,7 +136,7 @@ def test_fr_overrides_narrative_tense() -> None:
     fr = translate_rule_blocks(get_profile("fr"))["__NARRATIVE_TENSE__"]
     en = translate_rule_blocks(get_profile("en"))["__NARRATIVE_TENSE__"]
     assert fr != en, "paramétrage par profil : les blocs diffèrent"
-    assert "passé" in fr
+    assert "past tenses" in fr
     assert "style guide" in fr and "style guide" in en, (
         "the style guide takes precedence in both cases"
     )

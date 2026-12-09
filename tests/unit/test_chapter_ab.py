@@ -35,8 +35,8 @@ def test_build_chapter_messages_use_continuous_source_without_ids() -> None:
     assert "== SOURCE TEXT ==" in user
     assert "第一段。\n\n第二段。" in user
     assert "[s1|narration]" not in user, "jamais d'index de segment : source continue"
-    assert "Output language : français." in user
-    assert "UNIQUEMENT avec la traduction" in user
+    assert "Output language: français." in user
+    assert "Answer ONLY with the translation" in user
 
 
 def test_chapter_report_aggregates_groups_and_alignment() -> None:

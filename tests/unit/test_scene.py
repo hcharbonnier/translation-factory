@@ -77,7 +77,7 @@ def test_scene_messages_exclude_style_guide() -> None:
     )
     user = scene_mod.build_scene_messages(ctx, "PROMPT_SCÈNE")[1]["content"]
     assert "STYLE GUIDE" not in user, "le guide complet reste hors du message de scène"
-    assert "voix : 3e personne" in user, "F-4 : voix/temps dans le préfixe-scène"
+    assert "voice : 3e personne" in user, "F-4 : voix/temps dans le préfixe-scène"
     assert "BIBLE CORE" in user
 
 

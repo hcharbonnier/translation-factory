@@ -303,8 +303,8 @@ def _handler(model: str, body: dict) -> str:
             {"translations": [{"id": sid, "target": f"Lin Daiyu {sid}"} for sid in seg_ids]},
             ensure_ascii=False,
         )
-    if "sans contexte d'œuvre" in system:
-        if "bilingual proofreader" in system:
+    if "without work context" in system:
+        if "proofreader" in system:
             conf = 0.5 if any(p in user for p in pseudonyms_for("zh-s")) else 0.9
             return json.dumps({"issues": [], "confidence": conf, "notes": "ok"}, ensure_ascii=False)
         if get_profile("zh-s").name_mask in user:

@@ -700,9 +700,9 @@ def test_judge_seeds_default_three_cover_pairs() -> None:
     terminology+names, residues+fluency (finding A5: residues played on the
     12th pass, never in default mode)."""
     first3 = " ".join(judge_mod._JUDGE_SEEDS[:3]).lower()
-    for token in ("exactitude", "complétude", "terminologie", "noms", "résidus", "fluidité"):
+    for token in ("accuracy", "completeness", "terminology", "names", "residuals", "fluency"):
         assert token in first3, f"{token} hors des 3 premières amorces"
-    assert "résidus" in judge_mod._JUDGE_SEEDS[2].lower(), "résidus dès la 3e amorce"
+    assert "residuals" in judge_mod._JUDGE_SEEDS[2].lower(), "residuals dès la 3e amorce"
     assert len(judge_mod._JUDGE_SEEDS) >= judge_mod.JUDGE_PASSES_REINFORCED, (
         "au moins une amorce par passe du mode renforcé"
     )
@@ -847,7 +847,7 @@ async def test_judge_window_parallel_passes_aggregate_in_pass_order(
 
     def handler(model: str, body: dict) -> str:
         user = body["messages"][1]["content"]
-        match = re.search(r"\(passe (\d+)/\d+\)", user)
+        match = re.search(r"\(pass (\d+)/\d+\)", user)
         assert match is not None, "amorce de passe absente"
         n = match.group(1)
         return json.dumps(
@@ -919,11 +919,11 @@ async def test_judge_window_confirms_floor_critical_before_return(
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
         user = body["messages"][1]["content"]
-        if "(passe" in user:
+        if "(pass" in user:
             if len(bodies) == 1:
                 return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": "A"})
             return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
-        assert "Vérifie ce défaut précis" in user, "message de confirmation"
+        assert "Check this specific defect" in user, "message de confirmation"
         return json.dumps({"confirmed": False, "quote": "il refusa", "rationale": "sens préservé"})
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
@@ -953,7 +953,7 @@ async def test_judge_window_confirmed_floor_critical_is_kept_marked(
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
         user = body["messages"][1]["content"]
-        if "(passe" in user:
+        if "(pass" in user:
             if len(bodies) == 1:
                 return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": ""})
             return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
@@ -988,11 +988,11 @@ async def test_judge_window_confirmation_truncation_retries_once_without_thinkin
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
         user = body["messages"][1]["content"]
-        if "(passe" in user:
+        if "(pass" in user:
             if "(pass 1/3)" in user:
                 return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": ""})
             return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
-        assert "Vérifie ce défaut précis" in user, "message de confirmation"
+        assert "Check this specific defect" in user, "message de confirmation"
         if body.get("thinking") != {"type": "disabled"}:
             raise LlmTruncatedError("sortie tronquée")
         return json.dumps({"confirmed": True, "quote": "il accepta", "rationale": "contresens"})
@@ -1015,7 +1015,7 @@ async def test_judge_window_confirmation_truncation_retries_once_without_thinkin
     # 3 passes + nominal confirmation + fallback, only once; the resume is
     # served by the caches (passes and fallback), no extra call.
     assert len(bodies) == 5
-    confirmation_bodies = [b for b in bodies if "Vérifie ce défaut précis" in b["messages"][1]["content"]]
+    confirmation_bodies = [b for b in bodies if "Check this specific defect" in b["messages"][1]["content"]]
     assert len(confirmation_bodies) == 2
     assert confirmation_bodies[0].get("thinking") != {"type": "disabled"}
     assert confirmation_bodies[1].get("thinking") == {"type": "disabled"}
@@ -1031,7 +1031,7 @@ async def test_judge_window_confirmation_schema_error_keeps_defect(
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
         user = body["messages"][1]["content"]
-        if "(passe" in user:
+        if "(pass" in user:
             if "(pass 1/3)" in user:
                 return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": ""})
             return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
@@ -1065,7 +1065,7 @@ async def test_judge_window_confirms_minority_severity_escalation(
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
         user = body["messages"][1]["content"]
-        if "(passe" in user:
+        if "(pass" in user:
             severity = "minor" if len(bodies) < 3 else "critical"
             return json.dumps(
                 {

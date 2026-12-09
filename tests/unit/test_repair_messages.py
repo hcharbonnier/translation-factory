@@ -62,13 +62,13 @@ def test_repair_messages_show_neighbors_and_protect_them() -> None:
     )
 
     user = messages[1]["content"]
-    assert "[s1] voisin : source 1 → t1" in user
-    assert "[s3] voisin : source 3 → t3" in user
-    assert "ne pas modifier" in user
-    assert "[s2] source : source 2" in user
-    assert "[s2] traduction actuelle : faux" in user
-    assert "[s1] source :" not in user, "les voisins ne sont pas des segments à corriger"
-    assert "[s3] source :" not in user
+    assert "[s1] neighbor: source 1 -> t1" in user
+    assert "[s3] neighbor: source 3 -> t3" in user
+    assert "do not modify" in user
+    assert "[s2] source: source 2" in user
+    assert "[s2] current translation: faux" in user
+    assert "[s1] source:" not in user, "les voisins ne sont pas des segments à corriger"
+    assert "[s3] source:" not in user
 
 
 def test_failed_neighbor_is_not_duplicated_as_neighborhood() -> None:
@@ -83,10 +83,10 @@ def test_failed_neighbor_is_not_duplicated_as_neighborhood() -> None:
     )
 
     user = messages[1]["content"]
-    assert "[s1] voisin" not in user
-    assert "[s2] voisin" not in user
-    assert "[s1] source : source 1" in user
-    assert "[s2] source : source 2" in user
+    assert "[s1] neighbor" not in user
+    assert "[s2] neighbor" not in user
+    assert "[s1] source: source 1" in user
+    assert "[s2] source: source 2" in user
 
 
 def test_attempt_key_reflects_message_version(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -119,5 +119,5 @@ def test_v5_repair_prompt_expands_politeness_rules() -> None:
     assert "ADDRESS MATRIX" in repair_prompt
     assert "address matrix" in repair_prompt
     assert "style" in repair_prompt
-    assert "reformuler" in repair_prompt, "le but reformulate est couvert par le prompt système"
-    assert "Tu corriges UNIQUEMENT" not in repair_prompt
+    assert "reword" in repair_prompt, "le but reformulate est couvert par le prompt système"
+    assert "You correct ONLY" not in repair_prompt

@@ -461,14 +461,14 @@ async def _review(
 
 
 def _reviewer_agree(model: str, body: dict) -> str:
-    payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+    payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
     return json.dumps(
         {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
     )
 
 
 def _reviewer_disagree(model: str, body: dict) -> str:
-    payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+    payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
     return json.dumps(
         {
             "verdicts": [
@@ -541,7 +541,7 @@ async def test_review_council_correction_is_advisory_only(engine, tmp_path) -> N
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             return _council_correction(model, body)
         return _reviewer_disagree(model, body)
 
@@ -573,7 +573,7 @@ async def test_review_meaningful_policy_routes_to_council(engine, tmp_path) -> N
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             return _council_correction(model, body)
         return _reviewer_agree(model, body)
 
@@ -608,7 +608,7 @@ async def test_review_override_collision_uses_full_bible_table(engine, tmp_path)
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+        if "council" in system.lower():
             return _council_correction(model, body)
         return _reviewer_agree(model, body)
 
@@ -645,7 +645,7 @@ async def test_review_mechanical_decision_passes_candidate(engine, tmp_path) -> 
     captured: dict[str, Any] = {}
 
     def handler(model: str, body: dict) -> str:
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         captured["decision"] = payload[0]
         return json.dumps(
             {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}

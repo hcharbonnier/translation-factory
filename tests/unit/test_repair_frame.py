@@ -92,10 +92,10 @@ def test_neighborhood_spans_two_segments_with_current_translations() -> None:
         "PROMPT",
     )[1]["content"]
     for neighbor, text in (("s1", "t1"), ("s2", "t2"), ("s4", "t4"), ("s5", "t5")):
-        assert f"[{neighbor}] voisin : source {neighbor[1:]} → {text}" in user
-    assert "[s6] voisin" not in user, "hors voisinage ±2"
-    assert "[s3] source : source 3" in user
-    assert "[s3] traduction actuelle : t3" in user
+        assert f"[{neighbor}] neighbor: source {neighbor[1:]} -> {text}" in user
+    assert "[s6] neighbor" not in user, "hors voisinage ±2"
+    assert "[s3] source: source 3" in user
+    assert "[s3] current translation: t3" in user
 
 
 def test_failed_segments_are_never_rendered_as_neighbors() -> None:
@@ -108,10 +108,10 @@ def test_failed_segments_are_never_rendered_as_neighbors() -> None:
         [],
         "PROMPT",
     )[1]["content"]
-    assert "[s3] voisin" not in user
-    assert "[s4] voisin" not in user
-    assert "[s3] source : source 3" in user
-    assert "[s4] source : source 4" in user
+    assert "[s3] neighbor" not in user
+    assert "[s4] neighbor" not in user
+    assert "[s3] source: source 3" in user
+    assert "[s4] source: source 4" in user
 
 
 def test_shared_neighbor_is_rendered_once() -> None:
@@ -125,10 +125,10 @@ def test_shared_neighbor_is_rendered_once() -> None:
         [],
         "PROMPT",
     )[1]["content"]
-    assert user.count("[s2] voisin") == 1
-    assert user.count("[s3] voisin") == 1
-    assert user.count("[s5] voisin") == 1
-    assert user.count("[s6] voisin") == 1
+    assert user.count("[s2] neighbor") == 1
+    assert user.count("[s3] neighbor") == 1
+    assert user.count("[s5] neighbor") == 1
+    assert user.count("[s6] neighbor") == 1
 
 
 def test_reformulate_goal_asks_another_formulation() -> None:
@@ -144,8 +144,8 @@ def test_reformulate_goal_asks_another_formulation() -> None:
         goal="reformulate",
     )[1]["content"]
     assert "SEGMENTS TO REWORD" in user
-    assert "autre formulation, même fidélité" in user
-    assert "Corrige UNIQUEMENT" not in user
+    assert "another formulation, same fidelity" in user
+    assert "Fix ONLY" not in user
     assert repair_mod.NO_ADDITION_RULE not in user, (
         "reformulate garde sa propre consigne (autre formulation), hors w008"
     )
@@ -162,8 +162,8 @@ def test_repair_goal_keeps_the_correction_instruction() -> None:
         "PROMPT",
     )[1]["content"]
     assert "SEGMENTS TO FIX" in user
-    assert "Corrige UNIQUEMENT les segments listés" in user
-    assert "autre formulation" not in user
+    assert "Fix ONLY the listed segments" in user
+    assert "another formulation" not in user
 
 
 def test_goal_and_scene_enter_the_key() -> None:
@@ -387,9 +387,9 @@ def test_attempt_key_and_prompt_include_term_constraints_and_strict() -> None:
         ctx, window, ["s3"], _translations(), [], [], "PROMPT",
         term_constraints_by_segment=constraints, strict=True,
     )[1]["content"]
-    assert "TERMES IMPOS" in prompt
+    assert "MANDATORY TERMS" in prompt
     assert "LAO" in prompt and "le Vieux" in prompt
-    assert "REPRISE STRICTE" in prompt
+    assert "STRICT REPRISE" in prompt
 
 
 def test_repair_instruction_forbids_any_addition_or_omission() -> None:
@@ -405,12 +405,12 @@ def test_repair_instruction_forbids_any_addition_or_omission() -> None:
     )[1]["content"]
     assert repair_mod.NO_ADDITION_RULE in user
     for fragment in (
-        "Ne rien ajouter",
-        "ne rien omettre",
-        "de clause",
-        "ne pas réordonner",
-        "frontières de phrase",
-        "Seule la portion défectueuse",
+        "Add nothing",
+        "omit nothing",
+        "any clause",
+        "do not reorder",
+        "sentence boundaries",
+        "Only the faulty portion",
     ):
         assert fragment in user, f"interdiction absente de la consigne : {fragment}"
 
@@ -429,7 +429,7 @@ def test_constrained_repair_also_forbids_any_addition_or_omission() -> None:
         term_constraints_by_segment=constraints,
     )[1]["content"]
     assert repair_mod.NO_ADDITION_RULE in user
-    assert "Chaque traduction listée DOIT contenir" in user
+    assert "Each listed translation MUST literally contain" in user
 
 
 def test_strict_repair_forbids_additions_and_rewriting_the_rest() -> None:
@@ -446,7 +446,7 @@ def test_strict_repair_forbids_additions_and_rewriting_the_rest() -> None:
         term_constraints_by_segment=constraints,
         strict=True,
     )[1]["content"]
-    assert "REPRISE STRICTE" in user
+    assert "STRICT REPRISE" in user
     assert repair_mod.NO_ADDITION_RULE in user
-    assert "même si le reste de la phrase doit être reformulé" not in user
-    assert "sans reformuler le reste de la phrase" in user
+    assert "even if the rest of the sentence" not in user
+    assert "without reformulating the rest of the sentence" in user
