@@ -936,7 +936,7 @@ PostgreSQL path (`FACTORY_TEST_PG_URL` on PostgreSQL 16): **1815 tests green, 0 
 ### J5 - Pre-pass v2 (single extraction schema) - **delivered on 04/11**
 
 - [x] **C-1/C-2** gender, honorific, self-designation: extraction (`gender` + evidence,
-      `disambiguator`, `alias_of`, `honorific`, `self_refs`, `status`/`camp`), versioned
+      `disambiguator`, `alias_of`, `honorific`, `self_refs`, `statut`/`camp`), versioned
       persistence (append-only `person_markers` table, `entities.gender` + `gender_from_chapter`),
       evidence-weighted vote (`reduce_gender`: evidence x 2, explicit transition prevails
       as of date) ; v5 prompts parameterized by profile flags (`gendered_source`,
@@ -955,7 +955,7 @@ PostgreSQL path (`FACTORY_TEST_PG_URL` on PostgreSQL 16): **1815 tests green, 0 
       merge ; H3 extended) - `test_reduce.py`, `test_alias_anti_spoiler.py`
 - [x] **D-5** bounded dated cards (`FACT_CARD_LIMIT = 8`), periodic fold (`fold_facts`:
       dated condensed form of the largest folded chapter, contradictions -> surviving kept),
-      `supersedes_ids`, `status`/`camp` facets - `test_fact_fold.py`, `test_assembler.py`
+      `supersedes_ids`, `statut`/`camp` facets - `test_fact_fold.py`, `test_assembler.py`
 - [x] **D-6** style guide on stratified source excerpts (`source_excerpts`, `segment_id`),
       `idioms_fixed_expressions` + `address_and_names`, neutral rendering, tolerant reading of
       `chengyu` - `test_style_guide.py`, `test_assembler.py`
@@ -1016,7 +1016,7 @@ PostgreSQL path (`FACTORY_TEST_PG_URL` on PostgreSQL 16): **1815 tests green, 0 
       `tests/unit/test_repair_targets.py`
 - [x] **F-8** full continuity - **delivered on 06/11**: clause 2 - at the first pass (nothing
       translated before the window), the verbatim section is omitted entirely (no bare source) ;
-      the mix remains labeled `(source not translated)` (clause 1, J6) ; D-7 arc seed (J6) ;
+      the mix remains labeled `(source non traduite)` (clause 1, J6) ; D-7 arc seed (J6) ;
       `CONTEXT_RENDER_VERSION` remains at 6 (cumulative rises) - `tests/unit/test_assembler.py`
 - [x] **F-9** proportional escalation + temperature per role (adapted `hard_window_rate`
       probe) - **delivered on 06/11**:
@@ -1051,7 +1051,7 @@ PostgreSQL path (`FACTORY_TEST_PG_URL` on PostgreSQL 16): **1815 tests green, 0 
       on invariant 8 - **delivered on 06/11**: `factory/audit/closed_loop.py` (`audit_max_rounds` = 2,
       stop if the `blocking` findings no longer decrease), invalidation **per segment**
       (`mark_segments_stale`, called by `retranslate_segments(invalidate=True)` before publication,
-      the F-7 group keeps its hash), `blocking`/`warning` severity (G-4: only the `blocking`
+      the `F-7` group keeps its hash), `blocking`/`warning` severity (G-4: only the `blocking`
       reopen, `new_entity` remains reported), persisted rounds (migration `0028`: round, kind,
       severity, entity, segment, details, status `open|reported|repaired|remaining`), run
       `audit-{work_id}` aggregated to the budget with `translate-`/`seam-` (A-5) and to the web UI cost ;
@@ -1074,7 +1074,7 @@ PostgreSQL path (`FACTORY_TEST_PG_URL` on PostgreSQL 16): **1815 tests green, 0 
       chapter (`_address_rules_a_date`) and the QA predicate (`_tu_vous_violates`) **per
       segment** - each discrepancy becomes a `blocking` with `segment_id`, reopenable by G-1.
       Tests: `test_arc_audit.py` (date, reveal, localization), `test_m4.py` (closed loop:
-      a targeted T/V is re-translated, the round goes `repaired`)
+      a targeted `tu/vous` is re-translated, the round goes `repaired`)
 - [x] **G-4** only `blocking` findings reopen a translation - **delivered on 06/11**: severity
       centralized in `audit/findings.py` (`FINDING_SEVERITY`), `new_entity`/`style_drift` =
       `warning`, **unknown type = warning** (never a default rewrite) ; `blocking_targets`
@@ -1267,7 +1267,7 @@ Classes: **P** property (CI) | **M** measurement without LLM | **J** judgment (o
       `thinking` field (object) is **ignored** there - cutoff (`{type: disabled}`) and budget
       (`{budget_tokens}`) with no measured effect (budget 500 -> 7,903 reasoning tokens). Only
       `reasoning_effort` (top-level OpenAI parameter) acts: `none` = 0 token, `low` = bounded.
-      Set: `judge=none`, `glm=low`. Investigated on 02/12/2026 (see section 16): `/responses` surface
+      Set: `judge=none`, `glm=low`. `tool_choice` (object) refused in thinking mode on the Alibaba side -> `output_mode=json_schema` for `namer`. Investigated on 02/12/2026 (see section 16): `/responses` surface
       of the SDK (pinned mcp) and cost rendering (fixed).
 - [x] VRAM / weight residency + KV caches / Nemotron template gates: **not applicable** and
       closed as such (doctrine: no LLM hosting in this project, models are called
@@ -1309,7 +1309,7 @@ Classes: **P** property (CI) | **M** measurement without LLM | **J** judgment (o
       `tests/web/test_llm_config.py`, `webui/tests/models-reasoning-guardrail.test.tsx`.
 - [x] **Resilience to judge truncation (D-J36, 05/12/2026)**: on
       `LlmTruncatedError`, no more batch division by length: **a single** replay
-      `thinking=False` (derived idempotency key `sans-pensee`, provenance
+      `thinking=False` (derived idempotency key `sans-pensée`, provenance
       `without_thinking`, memoized - a resume recharges nothing), then
       bounded `JudgeUnavailableError` (`truncated`/`schema`/`response`). The schema
       division of divisible batches is kept ; a singleton in schema degradation
@@ -1920,7 +1920,7 @@ no constant of `qa/routing.py` touched, `judge.md` not edited.
       unified readers (no more double encoding)
 - [x] QA routing constants in `Settings` (weights 25/5/1/0, failure 10.0, confidence 0.6,
       minor 3), read by `qa/routing.py` and `qa/thresholds.py`
-- [x] Model drift guard at stage boundaries (`ModelDriftGuard`, warning only,
+- [x] Model drift guard at stage boundaries (`ModelDriftGuard`, `warning` only,
       `jobs.result.model_drift`, deduplication, fail-open)
 - [x] Translator/judge switch counter at stage boundaries
       (`ModelDriftGuard.model_switches`, `jobs.result.model_switches`, warning only) 02/12
