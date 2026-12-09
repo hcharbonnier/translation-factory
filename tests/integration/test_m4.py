@@ -114,13 +114,13 @@ def _handler(model: str, body: dict[str, Any]) -> str:
             },
             ensure_ascii=False,
         )
-    if "relecteur" in system:
+    if "independent reviewer" in system:
         return json.dumps({"verdicts": []}, ensure_ascii=False)
-    if "conseil" in system:
+    if "translation council" in system:
         return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
-    if "entité ambiguë" in system:
+    if "ambiguous entity" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
-    if "résumé de synthèse" in system:
+    if "synthesis summary" in system:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
     if "stylistic analyst" in system:
         return json.dumps(
@@ -570,9 +570,9 @@ async def test_audit_repair_carries_the_deterministic_defect(db_setup) -> None:
     assert loop.stop_reason == "clean"
     assert segment_id in loop.repaired_segments
     assert captured
-    assert any("défaut : terminology/major" in message for message in captured)
+    assert any("defect: terminology/major" in message for message in captured)
     assert any("Lin Daiyu" in message for message in captured)
-    assert any("Contrôles déterministes en échec" in message for message in captured)
+    assert any("Failing deterministic checks" in message for message in captured)
 
 
 def _repair_calls_handler(

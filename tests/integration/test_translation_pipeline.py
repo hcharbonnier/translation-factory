@@ -88,7 +88,7 @@ def _handler(model: str, body: dict) -> str:
     # --- Translation (M2) ---
     if "bilingual proofreader" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
-    if "style guide" in system and "literary translator" not in system:
+    if "You write the style guide" in system:
         return json.dumps(
             {
                 "voice": "3e personne",
@@ -101,11 +101,11 @@ def _handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
-    if "relecteur" in system:
+    if "independent reviewer" in system:
         return json.dumps({"verdicts": []}, ensure_ascii=False)
-    if "conseil" in system:
+    if "translation council" in system:
         return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
-    if "entité ambiguë" in system:
+    if "ambiguous entity" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     if "Targeted repair" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
@@ -126,7 +126,7 @@ def _handler(model: str, body: dict) -> str:
                 fr = "Il vint."
             translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
-    if "résumé de synthèse" in system:
+    if "synthesis summary" in system:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
     if "namer" in system:
         payload = json.loads(user)
@@ -2185,12 +2185,12 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         assert len(repair_bodies) == 1
         repair_user = repair_bodies[0]["messages"][1]["content"]
         assert SEG2 in repair_user, "le message nomme le segment suspect"
-        assert "segments suspects" in repair_user, "les suspects des contrôles sont nommés"
+        assert "suspect segments" in repair_user, "les suspects des contrôles sont nommés"
         # v2 frame: the healthy segments enter as **neighbors** (read-only,
         # "do not modify") but are never correction targets.
-        assert f"[{SEG1}] voisin" in repair_user and f"[{SEG3}] voisin" in repair_user
-        assert "ne pas modifier" in repair_user
-        assert f"[{SEG1}] source :" not in repair_user and f"[{SEG3}] source :" not in repair_user, (
+        assert f"[{SEG1}] neighbor" in repair_user and f"[{SEG3}] neighbor" in repair_user
+        assert "do not modify" in repair_user
+        assert f"[{SEG1}] source:" not in repair_user and f"[{SEG3}] source:" not in repair_user, (
             "réparation ciblée : les segments sains ne sont pas des cibles"
         )
 
@@ -2587,10 +2587,10 @@ async def test_hard_window_runs_reinforced_judge_passes(file_engine, tmp_path: P
         b for b in bodies if any("bilingual proofreader" in m["content"] for m in b["messages"])
     ]
     reinforced = [
-        b for b in judge_bodies if re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])
+        b for b in judge_bodies if re.search(r"\(pass \d+/10\)", b["messages"][1]["content"])
     ]
     default = [
-        b for b in judge_bodies if re.search(r"\(passe \d+/3\)", b["messages"][1]["content"])
+        b for b in judge_bodies if re.search(r"\(pass \d+/3\)", b["messages"][1]["content"])
     ]
     assert len(reinforced) == 10, "fenêtre dure : 10 passes de juge"
     assert len(default) == 3, "fenêtre normale : 3 passes de juge"
@@ -2656,7 +2656,7 @@ async def test_translation_progress_and_chapter_status(file_engine, tmp_path: Pa
         assert qa_events, "phase « qa » absente de la progression"
         trad_messages = " ".join(str(e.get("message", "")) for e in trad_events)
         qa_messages = " ".join(str(e.get("message", "")) for e in qa_events)
-        assert "scene analysis" in trad_messages
+        assert "analyse de scène" in trad_messages
         assert "passe de traduction" in trad_messages
         assert "finalisation" in trad_messages
         assert "juge" in qa_messages
@@ -2777,7 +2777,7 @@ def _second_chance_handler(*, judge_flags_sc: bool):
         # Second chance attempt: same targeted repair prompt, dedicated
         # (model) role - targeting by the segment IDs of the message.
         if model == SC_MODEL and "Targeted repair" in system:
-            pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
+            pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source: (.+)", user)
             return json.dumps(
                 {
                     "translations": [
@@ -3475,7 +3475,7 @@ async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
         if model == SC_MODEL and "Targeted repair" in system:
-            pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
+            pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source: (.+)", user)
             return json.dumps(
                 {
                     "translations": [
@@ -3600,7 +3600,7 @@ def _disagreement_handler(*, silent_confidence: float = 0.3):
                 ensure_ascii=False,
             )
         if "bilingual proofreader" in system:
-            m = re.search(r"\(passe (\d+)/(\d+)\)", user)
+            m = re.search(r"\(pass (\d+)/(\d+)\)", user)
             passe, total = (int(m.group(1)), int(m.group(2))) if m else (1, 1)
             if total == 3 and passe == 1:
                 return json.dumps(
@@ -3674,8 +3674,8 @@ async def test_flagged_window_rejudges_on_interpass_disagreement(
     judge_bodies = [
         b for b in bodies if any("bilingual proofreader" in m["content"] for m in b["messages"])
     ]
-    default_passes = [b for b in judge_bodies if re.search(r"\(passe \d+/3\)", b["messages"][1]["content"])]
-    reinforced = [b for b in judge_bodies if re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])]
+    default_passes = [b for b in judge_bodies if re.search(r"\(pass \d+/3\)", b["messages"][1]["content"])]
+    reinforced = [b for b in judge_bodies if re.search(r"\(pass \d+/10\)", b["messages"][1]["content"])]
     assert len(default_passes) == 3, "le premier jugement reste à 3 passes"
     assert len(reinforced) == 10, "le re-juge renforcé s'exécute avant publication"
     repair_bodies = [
@@ -3722,7 +3722,7 @@ async def test_flagged_window_without_disagreement_does_not_rejudge(
         b for b in bodies if any("bilingual proofreader" in m["content"] for m in b["messages"])
     ]
     assert len(judge_bodies) == 3, "aucun re-juge sans désaccord"
-    assert not any(re.search(r"\(passe \d+/10\)", b["messages"][1]["content"]) for b in judge_bodies)
+    assert not any(re.search(r"\(pass \d+/10\)", b["messages"][1]["content"]) for b in judge_bodies)
 
 
 def _sc_disagreement_handler():
@@ -3750,7 +3750,7 @@ def _sc_disagreement_handler():
             ]
             return json.dumps({"translations": translations}, ensure_ascii=False)
         if model == SC_MODEL and "Targeted repair" in system:
-            pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
+            pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source: (.+)", user)
             return json.dumps(
                 {
                     "translations": [
@@ -3768,7 +3768,7 @@ def _sc_disagreement_handler():
                 ensure_ascii=False,
             )
         if "bilingual proofreader" in system:
-            m = re.search(r"\(passe (\d+)/(\d+)\)", user)
+            m = re.search(r"\(pass (\d+)/(\d+)\)", user)
             passe, total = (int(m.group(1)), int(m.group(2))) if m else (1, 1)
             if "Sc " not in user:
                 return json.dumps(
@@ -3846,13 +3846,13 @@ async def test_second_chance_rejudges_on_interpass_disagreement(
         b
         for b in judge_bodies
         if "Sc " in b["messages"][1]["content"]
-        and re.search(r"\(passe \d+/3\)", b["messages"][1]["content"])
+        and re.search(r"\(pass \d+/3\)", b["messages"][1]["content"])
     ]
     sc_reinforced = [
         b
         for b in judge_bodies
         if "Sc " in b["messages"][1]["content"]
-        and re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])
+        and re.search(r"\(pass \d+/10\)", b["messages"][1]["content"])
     ]
     assert len(sc_default) == 6, "re-QA de seconde chance : 3 passes par fenêtre"
     assert len(sc_reinforced) == 20, "re-juge renforcé : 10 passes par fenêtre, une seule bascule"
@@ -3860,7 +3860,7 @@ async def test_second_chance_rejudges_on_interpass_disagreement(
         b
         for b in judge_bodies
         if "Sc " not in b["messages"][1]["content"]
-        and re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])
+        and re.search(r"\(pass \d+/10\)", b["messages"][1]["content"])
     ]
     assert initial_reinforced == [], "phase initiale sans clé major+ : jamais de re-juge"
 

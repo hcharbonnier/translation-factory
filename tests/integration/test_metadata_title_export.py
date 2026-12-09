@@ -257,7 +257,7 @@ async def test_metadata_step_uses_bible_decision(
     assert result.title == TITLE_CORRECT
     assert persisted == TITLE_CORRECT
     prompt = gateway.plans[0].messages[1]["content"]  # type: ignore[attr-defined]
-    assert "Décision de bible" in prompt
+    assert "Bible decision" in prompt
     assert TITLE_CORRECT in prompt
 
 

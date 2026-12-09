@@ -96,13 +96,13 @@ def _handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
-    if "relecteur" in system:
+    if "independent reviewer" in system:
         return json.dumps({"verdicts": []})
-    if "conseil" in system:
+    if "translation council" in system:
         return json.dumps({"target_form": "X", "justification": "ok"})
-    if "entité ambiguë" in system:
+    if "ambiguous entity" in system:
         return json.dumps({"type": "character", "reason": "ok"})
-    if "résumé de synthèse" in system:
+    if "synthesis summary" in system:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
@@ -491,8 +491,8 @@ async def test_prepass_never_retranches_human_or_inherited(file_engine, tmp_path
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "relecteur" in system:
-            payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        if "independent reviewer" in system:
+            payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
             reviewed.append([item["canonical_form"] for item in payload])
             return json.dumps({"verdicts": []})
         return _handler(model, body)
@@ -600,7 +600,7 @@ async def test_map_failure_consolidates_and_keeps_successes(file_engine, tmp_pat
             system = body["messages"][0]["content"]
             user = body["messages"][1]["content"]
             if "extractor" in system:
-                if "Chapitre 2" in user:
+                if "Chapter 2" in user:
                     return '{"entities": "pas une liste"}'
                 return json.dumps(
                     {
@@ -675,7 +675,7 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
         )
         await session.commit()
 
-    phases = ["map", "résumés", "réduction", "nomenclature", "guide de style", "revue", "gel"]
+    phases = ["map", "résumés", "réduction", "nomenclature", "style guide", "revue", "gel"]
     for phase in phases:
         phase_events = [e for e in events if e["phase"] == phase]
         assert phase_events, f"phase absente de la progression : {phase}"
@@ -709,7 +709,7 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
         e["message"].startswith("persistance des entités et faits") for e in reduce_events
     )
 
-    for phase in ("nomenclature", "guide de style", "gel"):
+    for phase in ("nomenclature", "style guide", "gel"):
         simple = [e for e in events if e["phase"] == phase]
         assert [e["current"] for e in simple] == [0, 1], phase
         assert simple[0]["total"] == 1
@@ -744,7 +744,7 @@ async def test_prepass_resume_after_mid_fold_failure_reuses_done_folds(
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "résumé de synthèse" in system:
+        if "synthesis summary" in system:
             if state["run"] == 1:
                 state["fold_attempts"] += 1
                 if state["fold_attempts"] >= 2:
@@ -805,7 +805,7 @@ async def test_prepass_stop_after_summaries_keeps_them_on_restart(
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "résumé de synthèse" in system:
+        if "synthesis summary" in system:
             counts["fold"] += 1
         if "extractor" in system:
             counts["extract"] += 1

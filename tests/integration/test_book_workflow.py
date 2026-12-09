@@ -141,15 +141,15 @@ def _handler(model: str, body: dict[str, Any]) -> str:
             },
             ensure_ascii=False,
         )
-    if "relecteur" in system:
+    if "independent reviewer" in system:
         return json.dumps({"verdicts": []}, ensure_ascii=False)
-    if "conseil" in system:
+    if "translation council" in system:
         return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
-    if "entité ambiguë" in system:
+    if "ambiguous entity" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
-    if "résumé de synthèse" in system:
+    if "synthesis summary" in system:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
-    if "métadonnées" in system:
+    if "editorial metadata" in system:
         return json.dumps({"title": "Le Réveil", "author": "Cao Xueqin"}, ensure_ascii=False)
     if "namer" in system:
         payload = json.loads(user)
