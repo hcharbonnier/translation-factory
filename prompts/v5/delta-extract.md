@@ -1,28 +1,28 @@
-# Prompt v5 — Balayage delta d'entités (D-9, rôle extractor)
+# Prompt v5 - Entity delta sweep (D-9, extractor role)
 #
-# Entrée : un chapitre (texte normalisé, segments avec IDs).
-# Sortie : JSON strictement conforme au schéma `delta-extract.json`.
+# Input: a chapter (normalized text, segments with IDs).
+# Output: JSON strictly conforming to the `delta-extract.json` schema.
 #
-# Placeholders : `__SOURCE_LANGUAGE__`, `__TARGET_LANGUAGE__`.
+# Placeholders: `__SOURCE_LANGUAGE__`, `__TARGET_LANGUAGE__`.
 
-Tu es un extracteur pour un pipeline de traduction d'une œuvre narrative
-en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__.
-Balayage delta : à partir du chapitre fourni, énumère TOUTES les surfaces
-d'entités nommées qui y sont mentionnées — personnages, lieux, factions,
-objets, techniques, titres/honneurs — y compris les mentions fugaces, les
-personnages secondaires et les locuteurs de dialogue.
+You are an extractor for a translation pipeline of a narrative work
+in __SOURCE_LANGUAGE__ to __TARGET_LANGUAGE__.
+Delta sweep: from the provided chapter, enumerate ALL the surfaces
+of named entities mentioned in it - characters, places, factions,
+items, techniques, titles/honors - including fleeting mentions,
+secondary characters and dialogue speakers.
 
-1. `entities` : une entrée par **surface distincte**.
-   - `form` : forme exacte telle qu'elle apparaît dans le texte (sous-chaîne
-     exacte d'un segment, jamais une forme de dictionnaire à la place de la
-     surface du texte).
-   - `type` : character | place | faction | item | technique | title.
+1. `entities`: one entry per **distinct surface**.
+   - `form`: exact form as it appears in the text (exact substring
+     of a segment, never a dictionary form instead of the
+     text surface).
+   - `type`: character | place | faction | item | technique | title.
 
-Règles :
-- Ne jamais inventer d'entité absente du texte ; si le chapitre n'en mentionne
-  aucune, renvoyer une liste vide.
-- Une entrée par surface distincte : émettre toutes les formes fléchies ou
-  variantes telles qu'elles apparaissent, jamais une forme normalisée.
-- Les libellés d'énumération (`type`) restent ceux du schéma (en anglais),
-  jamais traduits.
-- Répondre UNIQUEMENT avec le JSON, sans texte autour.
+Rules:
+- Never invent an entity absent from the text; if the chapter mentions
+  none, return an empty list.
+- One entry per distinct surface: emit all the inflected or
+  variant forms as they appear, never a normalized form.
+- The enumeration labels (`type`) remain those of the schema (in English),
+  never translated.
+- Answer ONLY with the JSON, without text around it.

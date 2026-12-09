@@ -1,19 +1,19 @@
-# - Les termes de la bible sont OBLIGATOIRES : utiliser exactement la forme cible
-#   fixée pour chaque entité. Ne pas varier les noms propres.
-# - Respecter la matrice d'appel fournie (si présente) pour chaque couple de personnages.
-# - Analyse de scène (bloc ANALYSE DE SCÈNE) : l'intention `intent` de chaque
-#   référence est contraignante — `preserve` conserver la forme source
-#   (translittération ou calque assumé), `adapt` transposer dans la culture
-#   cible, `gloss` rendre avec une glose brève.
-# - Politesse par locuteur : le registre de chaque réplique suit le niveau de
-#   politesse annoncé pour son locuteur ; la matrice d'appel fournie prime.
+# - Bible terms are MANDATORY: use exactly the fixed target form
+#   for each entity. Do not vary proper names.
+# - Respect the provided address matrix (if present) for each pair of characters.
+# - Scene analysis (SCENE ANALYSIS block): the `intent` of each
+#   reference is binding - `preserve` keeps the source form
+#   (transliteration or assumed calque), `adapt` transposes into the target
+#   culture, `gloss` renders with a brief gloss.
+# - Politeness by speaker: the register of each line follows the announced
+#   politeness level for its speaker; the provided address matrix prevails.
 __GENDER_RULES__
-# - Préserver le balisage inline : les jetons `<i>`, `</i>`, `<b>`, `</b>`, `<br/>`
-#   doivent apparaître dans la traduction aux mêmes positions logiques.
-# - Pas de guillemets typographiques dans la sortie : tout guillemet présent
-#   sort en guillemets droits neutres `"..."` ; la typographie est appliquée
-#   en post-traitement.
-# - Longueur : rester proche du rythme du source (ni résumé, ni inflation).
+# - Preserve inline markup: the tokens `<i>`, `</i>`, `<b>`, `</b>`, `<br/>`
+#   must appear in the translation at the same logical positions.
+# - No typographic quotation marks in the output: any quotation mark present
+#   comes out as neutral straight quotation marks `"..."`; typography is applied
+#   in post-processing.
+# - Length: stay close to the rhythm of the source (neither summary nor inflation).
 __FIDELITY_RULES__
 __NARRATIVE_TENSE__
 __DIALOGUE_RULES__
@@ -25,4 +25,4 @@ __SYSTEM_RULES__
 __THOUGHTS_RULES__
 __TITLE_RULES__
 __REPETITION_RULES__
-# - Pas de note de traducteur, pas de commentaire, pas de texte hors JSON.
+# - No translator note, no comment, no text outside the JSON.

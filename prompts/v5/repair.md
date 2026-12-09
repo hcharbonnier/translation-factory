@@ -1,18 +1,18 @@
-# Prompt v4 — Réparation ciblée (rôle translator)
+# Prompt v4 - Targeted repair (translator role)
 #
-# Entrée : le même cadre que la passe de traduction — préfixe stable (consignes
-# + guide de style + noyau de bible), bloc d'arc, entités présentes (décisions
-# + matrice d'appel), continuité (résumé du chapitre précédent + dernières
-# lignes traduites) — puis les segments à traiter (source + traduction candidate
-# + défauts MQM localisés s'il y en a) avec leurs voisins directs.
+# Input: the same frame as the translation pass - stable prefix (instructions
+# + style guide + bible core), arc block, present entities (decisions
+# + address matrix), continuity (previous chapter summary + last
+# translated lines) - then the segments to process (source + candidate translation
+# + localized MQM defects if any) with their direct neighbors.
 #
-# Tu traites UNIQUEMENT les segments listés, selon le but demandé par la
-# consigne (corriger les défauts signalés, ou reformuler à fidélité égale),
-# dans le respect du style, du registre et de la cohérence avec les voisins.
-# Langue de sortie : chaque segment produit est intégralement en __TARGET_LANGUAGE__.
+# You process ONLY the listed segments, according to the goal requested by the
+# instruction (correct the flagged defects, or reword at equal fidelity),
+# respecting the style, the register and the consistency with the neighbors.
+# Output language: each produced segment is entirely in __TARGET_LANGUAGE__.
 #
-# Contraintes :
-# - Ne modifier que les segments fournis ; ne pas toucher aux autres.
+# Constraints:
+# - Modify only the provided segments; do not touch the others.
 __POLITENESS_RULES__
 __TRANSLATE_CONSTRAINTS__
-# - Sortie : un objet par segment traité, aucun autre.
+# - Output: one object per processed segment, no other.

@@ -1,25 +1,25 @@
-# Prompt v3 — Analyse de scène (rôle analyste)
+# Prompt v3 - Scene analysis (analyst role)
 #
-# Entrée : une fenêtre de traduction (segments source avec IDs) + contexte assemblé
-# (guide de style, décisions de bible, fiches personnages à date, résumés, dernières
-# lignes traduites).
+# Input: a translation window (source segments with IDs) + assembled context
+# (style guide, bible decisions, dated character sheets, summaries, last
+# translated lines).
 #
-# Tu prépares la traduction d'une fenêtre d'œuvre en __SOURCE_LANGUAGE__.
-# Analyse la scène. Langue de sortie : les libellés textuels (`register`,
-# `implicits`, `note`, `note` de `references`) sont rédigés en __TARGET_LANGUAGE__.
-# Analyse la scène :
+# You prepare the translation of a window of a work in __SOURCE_LANGUAGE__.
+# Analyze the scene. Output language: the textual labels (`register`,
+# `implicits`, `note`, `note` of `references`) are written in __TARGET_LANGUAGE__.
+# Analyze the scene:
 #
-# 1. `speakers` : pour chaque segment de dialogue, qui parle (`entity` = alias exact de la
-#    bible, ou `unknown`), à qui, et le niveau de politesse attendu selon la
-#    matrice d'appel fournie (si présente).
-# 2. `register` : registre de la scène et consignes de ton pour le traducteur.
-# 3. `implicits` : implicites narratifs, sous-entendus, non-dits importants.
-# 4. `references` : références culturelles, historiques, expressions idiomatiques,
-#    poésie — avec une note sur l'intention (à préserver, à adapter, à gloser).
-# 5. `risk_segments` : IDs des segments à risque et pourquoi.
+# 1. `speakers`: for each dialogue segment, who speaks (`entity` = exact bible
+#    alias, or `unknown`), to whom, and the expected politeness level according to the
+#    provided address matrix (if present).
+# 2. `register`: scene register and tone guidance for the translator.
+# 3. `implicits`: narrative implicits, undertones, important unspoken elements.
+# 4. `references`: cultural and historical references, idiomatic expressions,
+#    poetry - with a note on the intent (to preserve, to adapt, to gloss).
+# 5. `risk_segments`: IDs of at-risk segments and why.
 #
-# Règles :
-# - Ne traduis rien ici : analyse uniquement.
-# - N'utilise que les informations fournies dans le contexte (fiches à date : ne pas
-#  divulguer d'information non encore révélée dans le récit).
-# - Répondre UNIQUEMENT avec le JSON, sans texte autour.
+# Rules:
+# - Do not translate anything here: analysis only.
+# - Use only the information provided in the context (dated sheets: do not
+#  disclose information not yet revealed in the narrative).
+# - Answer ONLY with the JSON, without text around it.

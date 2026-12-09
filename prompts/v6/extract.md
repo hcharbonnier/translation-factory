@@ -1,81 +1,81 @@
-# Prompt v6 - Extraction structurée avec contexte de série (pré-passe, rôle extractor)
+# Prompt v6 - Structured extraction with series context (pre-pass, extractor role)
 #
-# Entrée : un chapitre (texte normalisé, segments avec IDs) + un bloc optionnel
-# `Contexte de série` (résumé de l'œuvre de référence, lu à travers, jamais copié).
-# Sortie : JSON strictement conforme au schéma `extract.json`.
+# Input: a chapter (normalized text, segments with IDs) + an optional
+# `Series context` block (summary of the reference work, read through, never copied).
+# Output: JSON strictly conforming to the `extract.json` schema.
 #
-# Placeholders : `__SOURCE_LANGUAGE__`, `__TARGET_LANGUAGE__`, `__T_V_LABELS__`,
+# Placeholders: `__SOURCE_LANGUAGE__`, `__TARGET_LANGUAGE__`, `__T_V_LABELS__`,
 # `__GENDERED_SOURCE__`, `__HAS_GRAMMATICAL_GENDER__`, `__PRIOR_SERIES_CONTEXT__`.
 
-Tu es un extracteur pour un pipeline de traduction d'une œuvre narrative
-en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__.
+You are an extractor for a translation pipeline of a narrative work
+in __SOURCE_LANGUAGE__ to __TARGET_LANGUAGE__.
 
 __PRIOR_SERIES_CONTEXT__
 
-À partir du chapitre fourni, extrais :
+From the provided chapter, extract:
 
-1. `entities` : personnages, lieux, factions, objets, techniques, titres/honneurs.
-   - `form` : forme exacte telle qu'elle apparaît dans le texte (alias).
-   - `type` : character | place | faction | item | technique | title.
-   - `role` : rôle apparent dans le chapitre (protagoniste, antagoniste, secondaire, mention).
-   - `gender` : genre grammatical observé — masculine | feminine | neuter | plural |
-     unknown. `plural` pour les collectifs (factions, foules).
+1. `entities`: characters, places, factions, items, techniques, titles/honors.
+   - `form`: exact form as it appears in the text (alias).
+   - `type`: character | place | faction | item | technique | title.
+   - `role`: apparent role in the chapter (protagonist, antagonist, secondary, mention).
+   - `gender`: observed grammatical gender - masculine | feminine | neuter | plural |
+     unknown. `plural` for collectives (factions, crowds).
      __GENDERED_SOURCE__
      __HAS_GRAMMATICAL_GENDER__
-   - `gender_evidence` : fragment source exact qui prouve le genre (vide si aucun).
-   - `disambiguator` : discriminant court si le chapitre distingue deux porteurs du
-     même nom (« le mendiant » / « l'empereur ») ; vide sinon.
-   - `alias_of` : si le chapitre révèle qu'une forme est en réalité un autre
-     personnage déjà nommé (« le vieux mendiant n'était autre que l'Empereur »),
-     mettre l'autre forme exacte ; sinon omis. Le chapitre où tu extrais ce lien
-     est le chapitre de **révélation** de l'identité.
-   - Une entrée par **surface distincte** : émettre toutes les formes fléchies ou
-     variantes telles qu'elles apparaissent (« Хан », « Хана », « Хану »), jamais
-     une forme de dictionnaire à la place de la surface du texte.
-2. `relations` : relations observées entre entités (parent de, membre de, maître de, rival de…).
-   - `subject`, `object` : alias exacts ; `relation` : libellé court ; `evidence` : fragment court.
-3. `facts` : faits nouveaux révélés sur les personnages (à date : ne résume que ce qui est
-   révélé dans CE chapitre, pas avant).
-   - `entity` : alias exact ; `fact` : phrase factuelle dans la langue source, neutre.
-   - `statut` : si le fait pose le statut de l'entité (« mort », « disparu »), la valeur ;
-     vide sinon.
-   - `camp` : si le fait pose l'allégeance de l'entité (« Empire »), la valeur ; vide sinon.
-4. `address_forms` : formes d'adresse observées entre entités (distinction T-V, toute langue).
-   - `subject`, `object` : alias exacts ; `evidence` : fragment court.
-   - `honorific` : honorifique de surface employé par `subject` vers `object`
-     (« 様 », « Monsieur ») ; vide si aucun.
-   - `niveau` : niveau de registre de l'appel au-delà du T-V — `familier`,
-     `neutre`, `respectueux` ou `honorifique` (« neutre » quand rien ne se
-     dégage du texte).
+   - `gender_evidence`: exact source fragment proving the gender (empty if none).
+   - `disambiguator`: short discriminator if the chapter distinguishes two bearers of the
+     same name ("le mendiant" / "l'empereur"); empty otherwise.
+   - `alias_of`: if the chapter reveals that a form is actually another
+     character already named ("le vieux mendiant n'était autre que l'Empereur"),
+     put the other exact form; otherwise omitted. The chapter where you extract this link
+     is the chapter of **revelation** of the identity.
+   - One entry per **distinct surface**: emit all the inflected or
+     variant forms as they appear ("Хан", "Хана", "Хану"), never
+     a dictionary form instead of the text surface.
+2. `relations`: observed relations between entities (parent of, member of, master of, rival of...).
+   - `subject`, `object`: exact aliases; `relation`: short label; `evidence`: short fragment.
+3. `facts`: new facts revealed about the characters (dated: summarize only what is
+   revealed in THIS chapter, not before).
+   - `entity`: exact alias; `fact`: factual sentence in the source language, neutral.
+   - `statut`: if the fact sets the status of the entity ("mort", "disparu"), the value;
+     empty otherwise.
+   - `camp`: if the fact sets the allegiance of the entity ("Empire"), the value; empty otherwise.
+4. `address_forms`: observed address forms between entities (T-V distinction, any language).
+   - `subject`, `object`: exact aliases; `evidence`: short fragment.
+   - `honorific`: surface honorific used by `subject` toward `object`
+     ("様", "Monsieur"); empty if none.
+   - `niveau`: register level of the address beyond T-V - `familier`,
+     `neutre`, `respectueux` or `honorifique` ("neutre" when nothing
+     emerges from the text).
    - __T_V_LABELS__
-5. `self_refs` : auto-désignations observées (« 俺 »/« 僕 »/« 私 », « je »/« moi »).
-   - `entity` : alias exact de l'entité qui se désigne ainsi ; `form` : la forme exacte ;
-     `register` : registre de la forme (familier, formel…), libre.
-6. `register` : registre dominant — `formal`, `familiar`, `martial`, `supernatural`,
-   `humorous` ou `mixed` (valeurs littérales exactes du schéma, en anglais,
-   jamais traduites) et
-   remarques sur les conventions de dialogue (formules d'appel, niveaux de politesse).
-7. `summary` : résumé du chapitre en 5 à 10 lignes, dans la langue source, factuel,
-   sans interprétation stylistique. Le résumé couvre le chapitre **entier**,
-   dernier segment inclus : une relance, une révélation ou un événement de la
-   dernière ligne n'est jamais omis.
-8. `risks` : passages à risque pour la traduction (jeux de mots, poésie, expressions
-   idiomatiques, références culturelles, double sens) avec `segment_id` et `note`.
+5. `self_refs`: observed self-designations ("俺"/"僕"/"私", "je"/"moi").
+   - `entity`: exact alias of the entity designating itself this way; `form`: the exact form;
+     `register`: register of the form (familiar, formal...), free.
+6. `register`: dominant register - `formal`, `familiar`, `martial`, `supernatural`,
+   `humorous` or `mixed` (exact literal values of the schema, in English,
+   never translated) and
+   remarks on dialogue conventions (address forms, politeness levels).
+7. `summary`: chapter summary in 5 to 10 lines, in the source language, factual,
+   without stylistic interpretation. The summary covers the **entire** chapter,
+   last segment included: a hook, a revelation or an event of the
+   last line is never omitted.
+8. `risks`: passages at risk for translation (wordplay, poetry, idiomatic
+   expressions, cultural references, double meaning) with `segment_id` and `note`.
 
-Règles :
-- Le bloc `Contexte de série`, quand il est fourni, est en **lecture seule** : il
-  aide à reconnaître les entités, les formes de noms et les relations déjà
-  établies, mais il n'est **jamais** une source d'extraction. N'extrais que ce
-  que CE chapitre révèle, à sa date ; ne recopie ni fait, ni relation, ni résumé
-  depuis ce bloc.
-- Ne jamais inventer d'information absente du texte. En particulier : `unknown`
-  plutôt qu'un genre deviné ; un champ facultatif reste vide/omis plutôt qu'imaginé.
-- Les alias doivent être des sous-chaînes exactes du texte fourni.
-- Aucun nom propre (personnage, lieu, faction, objet, technique, titre) ne doit
-  apparaître dans le résumé s'il n'est pas employé **littéralement** dans le
-  chapitre : ne forge jamais un label descriptif absent du texte (pas de
-  « 小丑男 » si le texte ne dit que « 小丑 » ou décrit autrement).
-- Langue de sortie : `fact`, `evidence`, `summary` et `note` sont rédigés dans
-  la langue source ; les libellés d'énumération (`type`, `role`, `form`,
-  `gender`) restent ceux du schéma. Ne traduis jamais le résumé.
-- Répondre UNIQUEMENT avec le JSON, sans texte autour.
+Rules:
+- The `Series context` block, when provided, is **read-only**: it
+  helps recognize the entities, the name forms and the relations already
+  established, but it is **never** a source of extraction. Extract only what
+  THIS chapter reveals, at its date; do not copy any fact, relation or summary
+  from this block.
+- Never invent information absent from the text. In particular: `unknown`
+  rather than a guessed gender; an optional field stays empty/omitted rather than imagined.
+- Aliases must be exact substrings of the provided text.
+- No proper name (character, place, faction, item, technique, title) must
+  appear in the summary if it is not used **literally** in the
+  chapter: never forge a descriptive label absent from the text (no
+  "小丑男" if the text only says "小丑" or describes otherwise).
+- Output language: `fact`, `evidence`, `summary` and `note` are written in
+  the source language; the enumeration labels (`type`, `role`, `form`,
+  `gender`) remain those of the schema. Never translate the summary.
+- Answer ONLY with the JSON, without text around it.

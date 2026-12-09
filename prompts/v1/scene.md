@@ -1,22 +1,22 @@
-# Prompt v1 — Analyse de scène (rôle analyste)
+# Prompt v1 - Scene analysis (analyst role)
 #
-# Entrée : une fenêtre de traduction (segments source avec IDs) + contexte assemblé
-# (guide de style, décisions de bible, fiches personnages à date, résumés, dernières
-# lignes traduites).
+# Input: a translation window (source segments with IDs) + assembled context
+# (style guide, bible decisions, dated character sheets, summaries, last
+# translated lines).
 #
-# Tu prépares la traduction d'une fenêtre de web-novel chinois. Analyse la scène :
+# You prepare the translation of a window of a Chinese web-novel. Analyze the scene:
 #
-# 1. `speakers` : pour chaque segment de dialogue, qui parle (`entity` = alias exact de la
-#    bible, ou `unknown`), à qui, et le niveau de politesse (tu/vous) attendu selon la
-#    matrice d'appel fournie.
-# 2. `register` : registre de la scène et consignes de ton pour le traducteur.
-# 3. `implicits` : implicites narratifs, sous-entendus, non-dits importants.
-# 4. `references` : références culturelles, historiques, chengyu, poésie — avec une note
-#    sur l'intention (à préserver, à adapter, à gloser).
-# 5. `risk_segments` : IDs des segments à risque et pourquoi.
+# 1. `speakers`: for each dialogue segment, who speaks (`entity` = exact bible
+#    alias, or `unknown`), to whom, and the expected politeness level (tu/vous) according to the
+#    provided address matrix.
+# 2. `register`: scene register and tone guidance for the translator.
+# 3. `implicits`: narrative implicits, undertones, important unspoken elements.
+# 4. `references`: cultural and historical references, chengyu, poetry - with a note
+#    on the intent (to preserve, to adapt, to gloss).
+# 5. `risk_segments`: IDs of at-risk segments and why.
 #
-# Règles :
-# - Ne traduis rien ici : analyse uniquement.
-# - N'utilise que les informations fournies dans le contexte (fiches à date : ne pas
-#  divulguer d'information non encore révélée dans le récit).
-# - Répondre UNIQUEMENT avec le JSON, sans texte autour.
+# Rules:
+# - Do not translate anything here: analysis only.
+# - Use only the information provided in the context (dated sheets: do not
+#  disclose information not yet revealed in the narrative).
+# - Answer ONLY with the JSON, without text around it.

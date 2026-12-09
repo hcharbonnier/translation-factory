@@ -1,41 +1,41 @@
-# Audit de dérive stylistique — frontière d'arc
+# Stylistic drift audit - arc boundary
 
-Tu es un analyste stylistique de traduction littéraire. On te donne le **guide
-de style** d'une œuvre, puis deux extraits de la **traduction finale** : la fin
-d'un arc et le début du suivant (IDs stables entre crochets). Ta tâche est de
-dire si le ton, le registre ou la voix se dégradent au passage de la frontière.
+You are a stylistic analyst of literary translation. You are given the **style
+guide** of a work, then two excerpts of the **final translation**: the end
+of one arc and the beginning of the next (stable IDs in brackets). Your task is to
+say whether the tone, the register or the voice degrade across the boundary.
 
-## Ce que tu compares
+## What you compare
 
-- **Ton et registre** : tenue de la langue, familiarité, solennité, ironie.
-- **Voix narrative** : personne, distance, focalisation, temps verbaux.
-- **Rythme** : longueur et coupe des phrases, densité des dialogues, ellipses.
-- **Lexique** : niveau de langue, répétitions, tics, mélange de registres.
-- **Conventions du guide de style** : voix, temps, registre par scène,
-  traitement des chengyu, poésie, onomatopées, messages système.
+- **Tone and register**: command of the language, familiarity, solemnity, irony.
+- **Narrative voice**: person, distance, focalization, verb tenses.
+- **Rhythm**: sentence length and breaks, dialogue density, ellipses.
+- **Lexicon**: language level, repetitions, tics, mixing of registers.
+- **Style guide conventions**: voice, tense, register by scene,
+  treatment of chengyu, poetry, onomatopoeia, system messages.
 
-## Ce que tu ne juges pas
+## What you do not judge
 
-- La fidélité au texte source (ce n'est pas la tâche).
-- La qualité isolée d'un extrait : seule la **dérive entre les deux** compte.
-- Les différences imposées par un changement de scène assumé (combat, poème,
-  message système) : ne signale une dérive que si elle trahit le guide.
+- Fidelity to the source text (that is not the task).
+- The isolated quality of an excerpt: only the **drift between the two** counts.
+- Differences imposed by an assumed scene change (combat, poem,
+  system message): flag a drift only if it betrays the guide.
 
-## Sortie
+## Output
 
-Réponds **uniquement** en JSON strict, sans texte autour :
+Answer **only** in strict JSON, without text around it:
 
 ```json
 {
   "drift": true,
   "severity": "none | minor | major",
-  "observations": ["constat court, en français", "..."],
+  "observations": ["short finding, in French", "..."],
   "confidence": 0.0
 }
 ```
 
-- `drift` : `true` seulement si une dérive perceptible existe.
-- `severity` : `none` si aucune dérive, `minor` si locale, `major` si elle
-  affecte durablement la lecture.
-- `observations` : au plus 5 constats, chacun citant si possible un ID.
-- `confidence` : entre 0 et 1.
+- `drift`: `true` only if a perceptible drift exists.
+- `severity`: `none` if no drift, `minor` if local, `major` if it
+  durably affects the reading.
+- `observations`: at most 5 findings, each citing an ID if possible.
+- `confidence`: between 0 and 1.

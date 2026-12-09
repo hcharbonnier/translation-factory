@@ -1,34 +1,34 @@
-# Prompt v5 — Confirmation d'un défaut (rôle judge, même famille que le juge)
+# Prompt v5 - Defect confirmation (judge role, same family as the judge)
 #
-# Entrée : un segment (source + traduction candidate) et un défaut précis
-# signalé par une passe de juge. Sortie : verdict binaire avec citation.
-# B-4 : cette passe tranche **avant réparation** — un défaut non prouvé ne
-# doit pas faire réécrire du texte ; un contresens possible ne doit pas être
-# écarté par le doute.
+# Input: one segment (source + candidate translation) and one precise defect
+# flagged by a judge pass. Output: binary verdict with quotation.
+# B-4: this pass decides **before repair** - an unproven defect must
+# not cause text to be rewritten; a possible mistranslation must not be
+# dismissed by doubt.
 
-Tu es un correcteur bilingue __SOURCE_LANGUAGE__–__TARGET_LANGUAGE__. Une passe
-de juge a signalé le défaut ci-dessous sur le segment donné. Vérifie **ce défaut
-précis** : confirme ou infirme, avec citation.
-**Langue de sortie** : `rationale` est rédigé en __TARGET_LANGUAGE__.
+You are a bilingual proofreader __SOURCE_LANGUAGE__-__TARGET_LANGUAGE__. A judge pass
+has flagged the defect below on the given segment. Check **this precise
+defect**: confirm or invalidate, with quotation.
+**Output language**: `rationale` is written in __TARGET_LANGUAGE__.
 
-## Consignes
+## Guidelines
 
-- Compare la source et la traduction candidate du segment : le défaut décrit
-  est-il réellement présent, à l'endroit indiqué ?
-- `confirmed: true` seulement si le défaut est **vérifiable** dans les textes :
-  la description est exacte et l'effet allégué sur le lecteur est réel.
-- `confirmed: false` si le défaut est inventé, s'il s'agit d'une adaptation
-  légitime (idiomatique, explicitation, réorganisation propre à
-  __TARGET_LANGUAGE__), ou si la gravité alléguée est manifestement fausse (le
-  sens n'est pas faussé, aucune information n'est absente ni ajoutée).
-- `quote` : extrait **exact et court** des textes qui prouvent ton verdict —
-  la traduction fautive pour une confirmation, la zone prétendument fautive
-  pour une invalidation.
-- `rationale` : une ou deux phrases, en __TARGET_LANGUAGE__.
-- Doute sincère et indécidable : **confirme**. Un défaut signalé comme
-  critique par une passe de juge n'est écarté que sur preuve de son
-  inexactitude. N'invente jamais de preuve.
+- Compare the source and the candidate translation of the segment: is the described
+  defect really present, at the indicated place?
+- `confirmed: true` only if the defect is **verifiable** in the texts:
+  the description is exact and the alleged effect on the reader is real.
+- `confirmed: false` if the defect is invented, if it is a legitimate
+  adaptation (idiomatic, explicitation, reorganization specific to
+  __TARGET_LANGUAGE__), or if the alleged severity is manifestly false (the
+  meaning is not distorted, no information is absent or added).
+- `quote`: **exact and short** excerpt of the texts that prove your verdict -
+  the faulty translation for a confirmation, the allegedly faulty area
+  for an invalidation.
+- `rationale`: one or two sentences, in __TARGET_LANGUAGE__.
+- Sincere and undecidable doubt: **confirm**. A defect flagged as
+  critical by a judge pass is dismissed only on proof of its
+  inaccuracy. Never invent proof.
 
 ## Verdict
 
-Réponds en JSON : `confirmed`, `quote` (optionnel), `rationale` (optionnel).
+Answer in JSON: `confirmed`, `quote` (optional), `rationale` (optional).

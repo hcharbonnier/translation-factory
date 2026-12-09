@@ -150,7 +150,7 @@
     },
     "address_forms": {
       "type": "array",
-      "description": "Formes d'adresse T-V observées (toute langue) ; liste vide si la source n'oppose pas informel/formel.",
+      "description": "Observed T-V address forms (any language); empty list if the source does not contrast informal/formal.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -169,7 +169,7 @@
             "minLength": 1
           },
           "form": {
-            "description": "Étiquette T-V canonique (tu = informel, vous = formel), indépendante de la langue.",
+            "description": "Canonical T-V label (tu = informal, vous = formal), independent of the language.",
             "enum": [
               "tu",
               "vous"
