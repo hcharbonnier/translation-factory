@@ -1,8 +1,8 @@
-"""Catalogue de modèles : métadonnées publiées, croisement registre (D-M6).
+"""Model catalog: published metadata, registry cross-check (D-M6).
 
-Le catalogue est **best-effort** : ce qui n'est pas publié reste `None` (saisie
-libre tolérée, §7.2) et l'affichage d'un prix publié ne change jamais la
-facturation (D-M22, carte du SDK seule).
+The catalog is **best-effort**: what is not published stays `None` (free
+entry tolerated, §7.2) and displaying a published price never changes
+billing (D-M22, SDK map only).
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ def test_listing_details_extracts_published_metadata() -> None:
 
 
 def test_listing_details_of_bare_openai_listing_is_empty() -> None:
-    """Un listing OpenAI classique ne publie que l'identifiant : rien d'autre."""
+    """A classic OpenAI listing publishes only the identifier: nothing else."""
     assert catalog.listing_details({"id": "gpt-4o"}) == {}
 
 
@@ -41,7 +41,7 @@ def test_derive_reasoning_options_from_published_params() -> None:
 
 
 def test_listing_carries_mandatory_reasoning() -> None:
-    """OpenRouter `reasoning.mandatory` : le profil toggle est marque impose."""
+    """OpenRouter `reasoning.mandatory`: the toggle profile is marked forced."""
     item = {
         "id": "z-ai/glm-5.3",
         "supported_parameters": ["reasoning"],
@@ -53,17 +53,17 @@ def test_listing_carries_mandatory_reasoning() -> None:
         "type": "toggle",
         "mandatory": True,
     }
-    # Mandatory sans parametre publie : le profil reste detecte (impose).
+    # Mandatory without a published parameter: the profile stays detected (forced).
     assert catalog.derive_reasoning_options(
         catalog.listing_details({"id": "m", "reasoning": {"mandatory": True}})
     ) == {"type": "toggle", "mandatory": True}
-    # Mandatory false ne change pas le profil.
+    # Mandatory false does not change the profile.
     assert catalog.derive_reasoning_options(
         catalog.listing_details(
             {"supported_parameters": ["reasoning"], "reasoning": {"mandatory": False}}
         )
     ) == {"type": "toggle"}
-    # Variantes de refus de desactivation, meme sans `mandatory`.
+    # Refusal variants of disabling, even without `mandatory`.
     for flag in ("can_disable", "disable"):
         details = catalog.listing_details(
             {"supported_parameters": ["reasoning"], "reasoning": {flag: False}}
@@ -73,7 +73,7 @@ def test_listing_carries_mandatory_reasoning() -> None:
             "type": "toggle",
             flag: False,
         }
-    # Champs contradictoires : le risque publie gagne, jamais un faux compatible.
+    # Contradictory fields: the published risk wins, never a false compatible.
     contradictory = catalog.listing_details(
         {
             "supported_parameters": ["reasoning"],
@@ -99,7 +99,7 @@ def test_listing_carries_mandatory_reasoning() -> None:
 
 
 def test_dev_reasoning_options_keeps_the_most_expressive_profile() -> None:
-    """models.dev publie une liste ; la colonne n'en porte qu'un (D-M16)."""
+    """models.dev publishes a list; the column carries only one (D-M16)."""
     dev = {
         "reasoning_options": [
             {"type": "toggle"},
@@ -123,7 +123,7 @@ def test_models_dev_card_prefers_the_backend_bucket() -> None:
     }
     card = catalog.models_dev_card(data, "m/1", bucket="openrouter")
     assert card is not None and card["cost"]["input"] == 1
-    # Repli : bucket absent → balayage dans l'ordre alphabétique des buckets.
+    # Fallback: bucket absent -> sweep in alphabetical order of the buckets.
     fallback = catalog.models_dev_card(data, "m/1", bucket="nowhere")
     assert fallback is not None and fallback["cost"]["input"] == 9
     assert catalog.models_dev_card(data, "m/2") is None
@@ -140,7 +140,7 @@ def test_enrich_fields_prefers_registry_over_listing() -> None:
         details={"context_length": 100000, "supported_parameters": ["reasoning"]},
         dev=dev,
     )
-    # models.dev publie les valeurs ; le listing ne ferait que deviner le type.
+    # models.dev publishes the values; the listing would only guess the type.
     assert fields["reasoning_options"] == {"type": "effort", "values": ["low", "high"]}
     assert fields["context_window"] == 100000
     assert fields["supports_structured_output"] is True
@@ -155,7 +155,7 @@ def test_enrich_fields_without_any_source_stays_empty() -> None:
 
 
 def test_apply_effort_values_publishes_the_sdk_levels() -> None:
-    """Quand le SDK connaît les paliers, ils deviennent la liste publiée (D-M16)."""
+    """When the SDK knows the tiers, they become the published list (D-M16)."""
     assert catalog.apply_effort_values(None, ["low", "high", "max"]) == {
         "type": "effort",
         "values": ["low", "high", "max"],
@@ -164,9 +164,9 @@ def test_apply_effort_values_publishes_the_sdk_levels() -> None:
         "type": "effort",
         "values": ["low", "high"],
     }
-    # Profils sans palier d'effort : inchangés (pas de levier d'effort).
+    # Profiles without an effort tier: unchanged (no effort lever).
     assert catalog.apply_effort_values({"type": "toggle"}, ["low"]) == {"type": "toggle"}
-    # Sans palier connu : le profil reste tel quel.
+    # Without a known tier: the profile stays as is.
     assert catalog.apply_effort_values({"type": "effort", "values": ["a"]}, []) == {
         "type": "effort",
         "values": ["a"],
@@ -182,8 +182,8 @@ def test_enrich_fields_folds_the_sdk_effort_levels() -> None:
     assert fields["reasoning_options"] == {"type": "effort", "values": ["low", "high", "max"]}
     assert fields["supports_structured_output"] is True
     assert fields["raw"]["sdk"]["reasoning_effort_levels"] == ["low", "high", "max"]
-    # Le SDK prime sur les valeurs publiées par models.dev : c'est la liste
-    # exacte des paliers qu'il acceptera.
+    # The SDK prevails over the values published by models.dev: it is the exact
+    # list of tiers it will accept.
     dev = {"reasoning_options": [{"type": "effort", "values": ["low", "medium"]}]}
     assert catalog.enrich_fields(details=None, dev=dev, sdk=sdk)["reasoning_options"] == {
         "type": "effort",
@@ -195,17 +195,17 @@ def test_enrich_fields_folds_the_sdk_effort_levels() -> None:
 
 
 def test_published_card_converts_prices_to_per_token() -> None:
-    """Prix affichés depuis les sources publiées — info, pas facturation (D-M22)."""
+    """Prices displayed from the published sources - info, not billing (D-M22)."""
     raw = {
         "listing": {"pricing": {"prompt": "0.000000079", "completion": "0.0000014"}},
         "models_dev": {"cost": {"input": 0.5, "output": 2.5}},
     }
     card = catalog.published_card(raw)
     assert card is not None
-    # Le listing prime ; sa valeur est déjà par token.
+    # The listing prevails; its value is already per token.
     assert card["input_cost_per_mtok"] == 0.000000079
     assert card["output_cost_per_mtok"] == 0.0000014
-    # Repli models.dev : $/Mtok → par token.
+    # models.dev fallback: $/Mtok -> per token.
     dev_only = catalog.published_card({"models_dev": {"cost": {"input": 0.5, "output": 2.5}}})
     assert dev_only is not None
     assert dev_only["input_cost_per_mtok"] == 0.0000005
@@ -214,8 +214,8 @@ def test_published_card_converts_prices_to_per_token() -> None:
 
 
 def test_model_card_falls_back_to_the_unprefixed_name() -> None:
-    """Les ids OpenRouter portent un préfixe absent de la carte du SDK."""
+    """OpenRouter ids carry a prefix absent from the SDK card."""
     assert catalog.model_card("definitely/not-in-any-card-xyz") is None
-    # `google/gemini-2.5-pro` : absent sous cette forme, présent sans préfixe.
+    # `google/gemini-2.5-pro`: absent under this form, present without prefix.
     card = catalog.model_card("google/gemini-2.5-pro")
     assert card is not None and card["context_window"] is not None

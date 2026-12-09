@@ -1,10 +1,10 @@
-"""Tests de la seconde chance (segments flaggés) : gate `settings.second_chance`
-et clés d'idempotence dédiées (`second_chance_key` / `second_chance_row_key`).
+"""Second chance tests (flagged segments): `settings.second_chance` gate
+and dedicated idempotency keys (`second_chance_key` / `second_chance_row_key`).
 
-Le mécanisme est un **gate**, jamais un défaut : il ne s'active que si le
-réglage est posé **et** que le rôle `second_chance_translator` est configuré
-(décision de conception, `docs/rapport.md` §6) — objectif A/B mesurable
-(ablation) avant toute activation par défaut.
+The mechanism is a **gate**, never a default: it activates only if the
+setting is set **and** the `second_chance_translator` role is configured
+(design decision, `docs/rapport.md` §6) - measurable A/B objective
+(ablation) before any default activation.
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ def _issue() -> list[QaIssue]:
 
 
 # ---------------------------------------------------------------------------
-# Gate : réglage ET rôle configuré, sinon aucun comportement nouveau.
+# Gate: setting AND configured role, otherwise no new behavior.
 # ---------------------------------------------------------------------------
 
 
@@ -76,25 +76,25 @@ def test_second_chance_setting_off_by_default(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_second_chance_setting_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`FACTORY_SECOND_CHANCE=1` arme le gate (nom de variable documenté)."""
+    """`FACTORY_SECOND_CHANCE=1` arms the gate (documented variable name)."""
     monkeypatch.setenv("FACTORY_SECOND_CHANCE", "1")
     assert Settings(_env_file=None).second_chance is True
 
 
 def test_second_chance_gate_needs_setting() -> None:
-    """Réglage absent : `None` même si le rôle est configuré (gate, pas de défaut)."""
+    """Setting absent: `None` even if the role is configured (gate, not a default)."""
     settings = Settings(_env_file=None, second_chance=False)
     assert _second_chance_cfg(_models(), settings) is None
 
 
 def test_second_chance_gate_needs_role() -> None:
-    """Réglage posé mais rôle absent : `None` (rien à activer)."""
+    """Setting set but role absent: `None` (nothing to activate)."""
     settings = Settings(_env_file=None, second_chance=True)
     assert _second_chance_cfg(_models(with_second_chance=False), settings) is None
 
 
 def test_second_chance_gate_open() -> None:
-    """Réglage posé + rôle configuré : le rôle est résolu (spec dédiée)."""
+    """Setting set + role configured: the role is resolved (dedicated spec)."""
     settings = Settings(_env_file=None, second_chance=True)
     cfg = _second_chance_cfg(_models(), settings)
     assert cfg is not None
@@ -102,13 +102,13 @@ def test_second_chance_gate_open() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Clés d'idempotence dédiées (invariant 6) : namespace `second_chance`, spec du
-# rôle dédié + index de tentative ; la ligne dérive de la clé d'appel + segment.
+# Dedicated idempotency keys (invariant 6): `second_chance` namespace, spec of the
+# dedicated role + attempt index; the row derives from the call key + segment.
 # ---------------------------------------------------------------------------
 
 
 def test_second_chance_keys_have_own_namespace() -> None:
-    """Même matériel de défauts : réparation et seconde chance sont deux appels distincts."""
+    """Same defect material: repair and second chance are two distinct calls."""
     ctx = _context()
     issues = _issue()
     repair = repair_mod.repair_key(ctx, ["s1"], issues, [], 2, "m/sc", repair_prompt="PROMPT")
@@ -124,7 +124,7 @@ def test_second_chance_keys_have_own_namespace() -> None:
 
 
 def test_second_chance_key_reflects_attempt_and_model() -> None:
-    """Le spec du rôle et l'index de tentative entrent dans la clé (invariant 6)."""
+    """The role spec and the attempt index enter the key (invariant 6)."""
     ctx = _context()
     issues = _issue()
     base = repair_mod.second_chance_key(ctx, ["s1"], issues, [], 1, "m/sc", repair_prompt="PROMPT")
@@ -140,7 +140,7 @@ def test_second_chance_key_reflects_attempt_and_model() -> None:
 
 
 def test_second_chance_row_key_derives_from_call_key() -> None:
-    """Clé de ligne = matériel de l'appel + ID de segment (invariant 1)."""
+    """Row key = call material + segment ID (invariant 1)."""
     ctx = _context()
     issues = _issue()
     row_a = repair_mod.second_chance_row_key(
@@ -156,9 +156,9 @@ def test_second_chance_row_key_derives_from_call_key() -> None:
 
 
 def test_attempt_key_for_dispatches_through_public_builders() -> None:
-    """La clé d'appel de `repair_window` passe par l'API publique du namespace
-    (`repair_key` / `second_chance_key`) — le contrat épinglé par les tests est
-    celui exécuté en production."""
+    """The call key of `repair_window` goes through the public API of the namespace
+    (`repair_key` / `second_chance_key`) - the contract pinned by the tests is
+    the one executed in production."""
     ctx = _context()
     issues = _issue()
     assert repair_mod.attempt_key_for(
@@ -174,7 +174,7 @@ def test_attempt_key_for_dispatches_through_public_builders() -> None:
 
 
 def test_attempt_key_for_unknown_namespace_raises() -> None:
-    """Namespace inconnu : erreur explicite, jamais un repli silencieux."""
+    """Unknown namespace: explicit error, never a silent fallback."""
     ctx = _context()
     with pytest.raises(ValueError, match="namespace"):
         repair_mod.attempt_key_for("autre", ctx, ["s1"], [], [], 1, "m/t", repair_prompt="PROMPT")

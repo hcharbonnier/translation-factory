@@ -1,7 +1,7 @@
-"""Tests C2.2 : relations d'entités et notes de risque persistées (écart B3).
+"""C2.2 tests: entity relations and persisted risk notes (gap B3).
 
-Extraction → `entity_relations` / `segment_risks` (append-only, versions 1..n) →
-bible (`load_bible`) qui alimente le bloc REPÈRES DE TRADUCTION et les refs du
+Extraction -> `entity_relations` / `segment_risks` (append-only, versions 1..n) ->
+bible (`load_bible`) which feeds the TRANSLATION CUES block and the refs of the
 `context_hash` (invariant 6).
 """
 
@@ -78,8 +78,8 @@ def _work() -> Work:
 
 
 async def _resolved(session: AsyncSession, tmp_path: Path, work: Work, extractions) -> list:
-    # IR persistée d'abord (comme en prod, après ingestion) : `entities` et
-    # `segment_risks` ont des FK strictes vers `works`/`segments`.
+    # IR persisted first (as in prod, after ingestion): `entities` and
+    # `segment_risks` have strict FKs to `works`/`segments`.
     await save_work(session, work)
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     return await reduce_mod.resolve_entities(
@@ -88,7 +88,7 @@ async def _resolved(session: AsyncSession, tmp_path: Path, work: Work, extractio
 
 
 async def test_relations_persisted(session: AsyncSession, tmp_path: Path) -> None:
-    """Relation extraite → couple d'entités résolu, versions, preuve, auteur."""
+    """Extracted relation -> resolved entity pair, versions, evidence, author."""
     work = _work()
     extractions = {
         1: _ext(
@@ -112,7 +112,7 @@ async def test_relations_persisted(session: AsyncSession, tmp_path: Path) -> Non
     rows = (
         await session.execute(select(EntityRelation).order_by(EntityRelation.version))
     ).scalars().all()
-    # Versions 1..n par couple, ordonnées par première apparition.
+    # Versions 1..n per pair, ordered by first appearance.
     assert [(r.relation, r.from_chapter, r.version) for r in rows] == [
         ("maître", 1, 1),
         ("ami", 2, 2),
@@ -127,7 +127,7 @@ async def test_relations_persisted(session: AsyncSession, tmp_path: Path) -> Non
 async def test_relations_attached_to_merged_variants(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Les formes extraites rattachent l'entité par sa variante (canonique)."""
+    """The extracted forms attach the entity through its variant (canonical)."""
     work = _work()
     extractions = {
         1: _ext(
@@ -145,7 +145,7 @@ async def test_relations_attached_to_merged_variants(
 
 
 async def test_relations_idempotent(session: AsyncSession, tmp_path: Path) -> None:
-    """Un couple déjà présent n'est pas réécrit (re-persistance sans doublon)."""
+    """An already present pair is not rewritten (re-persistence without duplicate)."""
     work = _work()
     extractions = {
         1: _ext(
@@ -163,7 +163,7 @@ async def test_relations_idempotent(session: AsyncSession, tmp_path: Path) -> No
 
 
 async def test_relations_unknown_forms_skipped(session: AsyncSession, tmp_path: Path) -> None:
-    """Une relation dont une forme ne rattache à aucune entité est ignorée."""
+    """A relation whose form attaches to no entity is ignored."""
     work = _work()
     extractions = {
         1: _ext(
@@ -179,7 +179,7 @@ async def test_relations_unknown_forms_skipped(session: AsyncSession, tmp_path: 
 
 
 async def test_risks_persisted(session: AsyncSession, tmp_path: Path) -> None:
-    """Notes de risque → segment_id stable, versions 1..n par segment, auteur."""
+    """Risk notes -> stable segment_id, versions 1..n per segment, author."""
     work = _work()
     await save_work(session, work)
     extractions = {
@@ -211,7 +211,7 @@ async def test_risks_persisted(session: AsyncSession, tmp_path: Path) -> None:
 
 
 async def test_risks_skip_unknown_segments(session: AsyncSession, tmp_path: Path) -> None:
-    """Un `segment_id` halluciné par l'extraction est ignoré (ID stable requis)."""
+    """A `segment_id` hallucinated by extraction is ignored (stable ID required)."""
     work = _work()
     extractions = {
         1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0009.p00001", note="x")]),
@@ -222,7 +222,7 @@ async def test_risks_skip_unknown_segments(session: AsyncSession, tmp_path: Path
 
 
 async def test_risks_idempotent(session: AsyncSession, tmp_path: Path) -> None:
-    """Un segment déjà noté n'est pas réécrit (re-persistance sans doublon)."""
+    """An already noted segment is not rewritten (re-persistence without duplicate)."""
     work = _work()
     await save_work(session, work)
     extractions = {
@@ -238,7 +238,7 @@ async def test_risks_idempotent(session: AsyncSession, tmp_path: Path) -> None:
 async def test_load_bible_carries_relations_and_risks(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """`load_bible` (voie unique) charge relations et risques pour le contexte."""
+    """`load_bible` (single path) loads relations and risks for the context."""
     work = _work()
     await save_work(session, work)
     extractions = {
@@ -269,7 +269,7 @@ async def test_load_bible_carries_relations_and_risks(
 async def test_relation_evidence_stored_per_chapter(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Les preuves sont datées (chapitre de la citation) — invariant 3 côté lecture."""
+    """The evidence is dated (chapter of the citation) - invariant 3 on the read side."""
     work = _work()
     extractions = {
         1: _ext(
@@ -303,8 +303,8 @@ async def test_relation_evidence_stored_per_chapter(
 async def test_relation_evolution_appends_new_version(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Un contenu de relation différent est ajouté en version suivante — pas figé
-    à la première persistance (reprise incrémentale sans perte)."""
+    """A different relation content is added in the next version - not frozen
+    at the first persistence (incremental resume without loss)."""
     work = _work()
     ext1 = {
         1: _ext(
@@ -336,11 +336,11 @@ async def test_relation_evolution_appends_new_version(
 
 
 async def test_risk_chapter_is_segment_chapter(session: AsyncSession, tmp_path: Path) -> None:
-    """`chapter_index` est celui du segment, pas celui de l'extraction qui note."""
+    """`chapter_index` is that of the segment, not that of the extraction that notes it."""
     work = _work()
     await save_work(session, work)
     extractions = {
-        # L'extraction du chapitre 1 mentionne un segment du chapitre 2.
+        # The extraction of chapter 1 mentions a segment of chapter 2.
         1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0002.p00001", note="piège")]),
     }
     await reduce_mod.persist_risks(session, work, extractions)
@@ -350,7 +350,7 @@ async def test_risk_chapter_is_segment_chapter(session: AsyncSession, tmp_path: 
 
 
 async def test_risk_new_note_appends_version(session: AsyncSession, tmp_path: Path) -> None:
-    """Une note nouvelle sur un segment déjà noté est ajoutée (versions 1..n)."""
+    """A new note on an already noted segment is added (versions 1..n)."""
     work = _work()
     await save_work(session, work)
     ext1 = {
@@ -376,7 +376,7 @@ async def test_risk_new_note_appends_version(session: AsyncSession, tmp_path: Pa
 
 
 async def test_save_work_cleans_segment_risks(session: AsyncSession, tmp_path: Path) -> None:
-    """La ré-ingestion remplace les segments : leurs risques partent avant (FK)."""
+    """Re-ingestion replaces the segments: their risks leave first (FK)."""
     work = _work()
     await save_work(session, work)
     extractions = {
@@ -386,19 +386,19 @@ async def test_save_work_cleans_segment_risks(session: AsyncSession, tmp_path: P
     await session.commit()
     assert (await session.execute(select(SegmentRisk))).scalars().all()
 
-    await save_work(session, work)  # remplacement : ne doit pas casser sur FK
+    await save_work(session, work)  # replacement: must not break on FK
     await session.commit()
     rows = (await session.execute(select(SegmentRisk))).scalars().all()
     assert rows == [], "les risques des segments remplacés sont purgés"
 
 
 async def test_save_work_keeps_work_row_and_purges_qa(session: AsyncSession) -> None:
-    """La ligne `works` survit (FK `jobs`), la QA des segments part (FK `qa_results`).
+    """The `works` row survives (FK `jobs`), the segment QA leaves (FK `qa_results`).
 
-    Régression : la ré-ingestion supprimait la ligne `works` → violation
-    `jobs_work_id_fkey` sur PostgreSQL, et les `qa_results` n'étaient jamais
-    purgés (`qa_results_translation_id_fkey`). IR tronqué couvert aussi : les
-    segments des chapitres disparus ne doivent pas rester orphelins.
+    Regression: re-ingestion deleted the `works` row -> `jobs_work_id_fkey`
+    violation on PostgreSQL, and the `qa_results` were never
+    purged (`qa_results_translation_id_fkey`). Truncated IR also covered: the
+    segments of vanished chapters must not stay orphaned.
     """
     from factory.db.orm import Chapter as ChapterRow
     from factory.db.orm import Job, QaResult, Translation
@@ -423,7 +423,7 @@ async def test_save_work_keeps_work_row_and_purges_qa(session: AsyncSession) -> 
     session.add(QaResult(translation_id=translation.id, kind="judge", verdict="accepted"))
     await session.commit()
 
-    # IR tronqué (1 chapitre au lieu de 2) : remplacement complet.
+    # Truncated IR (1 chapter instead of 2): full replacement.
     full = _work()
     truncated = Work(id="w1", title="T", chapters=full.chapters[:1])
     await save_work(session, truncated)

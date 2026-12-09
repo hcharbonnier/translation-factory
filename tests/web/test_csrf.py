@@ -1,4 +1,4 @@
-"""W1 : CSRF double-submit lié à la session (D-W2) sur toute mutation."""
+"""W1: session-bound CSRF double-submit (D-W2) on every mutation."""
 
 from __future__ import annotations
 
@@ -42,15 +42,15 @@ async def test_login_without_csrf_accepted(client: httpx.AsyncClient) -> None:
 
 
 async def test_csrf_token_is_session_bound(make_client) -> None:
-    """Un jeton copié d'une autre session ne valide pas les mutations (double-submit + binding)."""
+    """A token copied from another session does not validate mutations (double-submit + binding)."""
     client_a = await make_client()
     client_b = await make_client()
     foreign_token = (await login(client_a, "admin", "admin"))["x-csrf-token"]
     await login(client_b, "admin", "admin")
     session_b = client_b.cookies.get("factory_session")
     assert session_b
-    # Même valeur des deux côtés (cookie et header) mais étrangère à la session B :
-    # le double-submit passe, le hash de session non.
+    # Same value on both sides (cookie and header) but foreign to session B:
+    # the double-submit passes, the session hash does not.
     client_b.cookies.clear()
     client_b.cookies.set("factory_session", session_b)
     client_b.cookies.set("factory_csrf", foreign_token)

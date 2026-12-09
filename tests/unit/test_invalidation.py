@@ -1,4 +1,4 @@
-"""Unit tests : invalidation par hash (M4, invariant 6)."""
+"""Unit tests: invalidation by hash (M4, invariant 6)."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ async def _setup(db: async_sessionmaker[AsyncSession]) -> None:
 
 
 async def test_no_stale_when_bible_unchanged(db) -> None:
-    """Pas de chapitre stale si la bible n'a pas changé."""
+    """No stale chapter if the bible has not changed."""
     await _setup(db)
     bible = _make_bible()
     index = AliasIndex([("林黛玉", "e1")])
@@ -83,7 +83,7 @@ async def test_no_stale_when_bible_unchanged(db) -> None:
 
 
 async def test_mark_stale_marks_translations(db) -> None:
-    """mark_stale marque les traductions finales comme stale et purge leur QA."""
+    """mark_stale marks the final translations as stale and purges their QA."""
     await _setup(db)
     from factory.db.orm import QaResult, Translation
 
@@ -130,7 +130,7 @@ async def test_mark_stale_marks_translations(db) -> None:
             )
         ).scalar_one()
         assert qa_on_stale == 0, "un verdict ne reste jamais rattaché à une ligne stale"
-        # W6 : les chapitres passent en `stale` (file de re-traduction visible).
+        # W6: the chapters switch to `stale` (visible re-translation queue).
         from factory.db.orm import Chapter
 
         statuses = dict((await session.execute(select(Chapter.index, Chapter.status))).all())
@@ -138,7 +138,7 @@ async def test_mark_stale_marks_translations(db) -> None:
 
 
 async def test_invalidate_stale_empty_when_no_translations(db) -> None:
-    """invalidate_stale retourne vide si aucune traduction."""
+    """invalidate_stale returns empty if there is no translation."""
     await _setup(db)
     bible = _make_bible()
     index = AliasIndex([("林黛玉", "e1")])
@@ -148,11 +148,11 @@ async def test_invalidate_stale_empty_when_no_translations(db) -> None:
 
 
 async def test_no_false_stale_for_hard_window(db) -> None:
-    """C2.2 : fenêtre difficile → mêmes entrées des deux côtés, pas de stale fantôme.
+    """C2.2: hard window -> same entries on both sides, no phantom stale.
 
-    Piège : si `_recompute_hash` recalculait avec le spec de base alors que la
-    traduction a utilisé le spec escaladé, tout paraîtrait stale en permanence
-    (invalidation de masse).
+    Trap: if `_recompute_hash` recomputed with the base spec while the
+    translation used the escalated spec, everything would appear stale
+    permanently (mass invalidation).
     """
     from factory.context.assembler import Continuity, Window, assemble_context, effective_translator
     from factory.db.orm import Translation
@@ -202,8 +202,8 @@ async def test_no_false_stale_for_hard_window(db) -> None:
 
 
 async def test_no_false_stale_with_work_summary(db) -> None:
-    """Parité traduction/invalidation : le résumé d'œuvre entre dans les deux
-    empreintes — pas de stale fantôme quand sa version ne change pas."""
+    """Translation/invalidation parity: the work summary enters both
+    fingerprints - no phantom stale when its version does not change."""
     from factory.context.assembler import Continuity, Window, assemble_context
     from factory.db.orm import Translation
     from factory.models.bible import Summary
@@ -228,7 +228,7 @@ async def test_no_false_stale_with_work_summary(db) -> None:
         translator_model=cfg.spec,
         prompt_version="v1",
     )
-    assert "RÉSUMÉ DE L'ŒUVRE" in context.blocks[0]
+    assert "WORK SUMMARY" in context.blocks[0]
     async with db() as session:
         session.add(
             Translation(
@@ -251,7 +251,7 @@ async def test_no_false_stale_with_work_summary(db) -> None:
 
 
 async def test_work_summary_version_bump_marks_chapters_stale(db) -> None:
-    """Invariant 6 : une nouvelle version du résumé d'œuvre ré-invalida le chapitre."""
+    """Invariant 6: a new version of the work summary re-invalidates the chapter."""
     from factory.context.assembler import Continuity, Window, assemble_context
     from factory.db.orm import Translation
     from factory.models.bible import Summary
@@ -301,8 +301,8 @@ async def test_work_summary_version_bump_marks_chapters_stale(db) -> None:
 
 
 async def test_hard_window_stale_when_stored_with_base_spec(db) -> None:
-    """C2.2 : la clé dure diffère de la passe basse — stockée en base, elle doit
-    être invalidée (le spec escaladé entre dans le `context_hash`, invariant 6)."""
+    """C2.2: the hard key differs from the low pass - stored in the DB, it must
+    be invalidated (the escalated spec enters the `context_hash`, invariant 6)."""
     from factory.context.assembler import Continuity, Window, assemble_context
     from factory.db.orm import Translation
     from factory.models.bible import SegmentRisk
@@ -349,12 +349,12 @@ async def test_hard_window_stale_when_stored_with_base_spec(db) -> None:
 
 
 async def test_stale_detects_mixed_hashes_in_chapter(db) -> None:
-    """BF-11 : des hash mixtes dans un chapitre sont détectés.
+    """BF-11: mixed hashes in a chapter are detected.
 
-    Scénario : re-traduction ciblée d'un seul segment sous un hash nouveau (avec
-    `attempt` supérieur) laissant son frère à l'ancien hash — l'invalidation
-    compare **tous** les hash courants du chapitre, pas seulement le plus récent
-    (lequel masquait les segments obsolètes).
+    Scenario: targeted re-translation of a single segment under a new hash
+    (with a higher `attempt`) leaves its sibling at the old hash - the
+    invalidation compares **all** current hashes of the chapter, not only the
+    most recent one (which masked the obsolete segments).
     """
     from factory.context.assembler import Continuity, Window, assemble_context
     from factory.db.orm import Translation
@@ -401,7 +401,7 @@ async def test_stale_detects_mixed_hashes_in_chapter(db) -> None:
         prompt_version="v1",
     )
     async with db() as session:
-        # Le frère aîné garde l'ancien hash (non re-traduit).
+        # The older sibling keeps the old hash (not re-translated).
         session.add(
             Translation(
                 segment_id="w1.c0001.p00001",
@@ -415,7 +415,7 @@ async def test_stale_detects_mixed_hashes_in_chapter(db) -> None:
                 status="accepted",
             )
         )
-        # Re-traduction ciblée : hash recomputé, `attempt` supérieur.
+        # Targeted re-translation: recomputed hash, higher `attempt`.
         session.add(
             Translation(
                 segment_id="w1.c0001.p00002",
@@ -436,7 +436,7 @@ async def test_stale_detects_mixed_hashes_in_chapter(db) -> None:
     assert stale == [1], "un segment frère à l'ancien hash rend le chapitre périmé"
 
 
-# --- F-7 : replay des fenêtres de traduction (groupes de `context_hash`) -------
+# --- F-7: replay of translation windows (`context_hash` groups) -------
 
 
 def _three_segment_work() -> Work:
@@ -462,10 +462,10 @@ def _three_segment_work() -> Work:
 
 
 async def test_fresh_with_subwindow_hashes(db) -> None:
-    """F-7 : des lignes portant les hash de leurs sous-fenêtres ne sont pas stale.
+    """F-7: rows carrying their sub-window hashes are not stale.
 
-    Chaque groupe de `context_hash` est rejoué comme fenêtre de traduction : la
-    continuité intra-chapitre (F-7) est reproductible depuis les lignes sœurs.
+    Each `context_hash` group is replayed as a translation window: the
+    intra-chapter continuity (F-7) is reproducible from the sibling rows.
     """
     from factory.audit.invalidation import rebuild_window_context
 
@@ -480,7 +480,7 @@ async def test_fresh_with_subwindow_hashes(db) -> None:
         loaded = await persist.load_work(session, "w1")
         assert loaded is not None
         chapter = loaded.chapters[0]
-        # Deux sous-fenêtres : [p0, p1] puis [p2] (avec la continuité de p0–p1).
+        # Two sub-windows: [p0, p1] then [p2] (with the continuity of p0-p1).
         units = ([chapter.segments[0], chapter.segments[1]], [chapter.segments[2]])
         for unit in units:
             context, _eff_cfg, _effort = await rebuild_window_context(
@@ -506,7 +506,7 @@ async def test_fresh_with_subwindow_hashes(db) -> None:
 
 
 async def test_stale_when_subwindow_hash_wrong(db) -> None:
-    """F-7 : une sous-fenêtre dont le hash ne se rejoue pas rend le chapitre périmé."""
+    """F-7: a sub-window whose hash does not replay makes the chapter stale."""
     from factory.audit.invalidation import rebuild_window_context
 
     work = _three_segment_work()
@@ -555,8 +555,8 @@ async def test_stale_when_subwindow_hash_wrong(db) -> None:
 
 
 async def test_retranslate_style_partial_rows_accepted(db) -> None:
-    """Re-traduction ciblée : lignes partielles sous le hash du **chapitre entier** —
-    le replay accepte aussi cette forme (pas de stale fantôme, `retranslate_segments`)."""
+    """Targeted re-translation: partial rows under the **whole chapter** hash -
+    the replay accepts this form too (no phantom stale, `retranslate_segments`)."""
     from factory.audit.invalidation import rebuild_window_context
 
     work = _three_segment_work()
@@ -573,7 +573,7 @@ async def test_retranslate_style_partial_rows_accepted(db) -> None:
         context, _eff_cfg, _effort = await rebuild_window_context(
             session, loaded, bible, index, chapter, chapter.segments, cfg, "v1"
         )
-        # Seuls deux segments portent des lignes (re-traduction ciblée).
+        # Only two segments carry rows (targeted re-translation).
         for seg in chapter.segments[:2]:
             session.add(
                 Translation(
@@ -594,11 +594,11 @@ async def test_retranslate_style_partial_rows_accepted(db) -> None:
 
 
 async def test_no_stale_when_row_has_empty_context_hash(db) -> None:
-    """F-7 : une ligne sans provenance (`context_hash` vide) n'invalide jamais le chapitre.
+    """F-7: a row without provenance (empty `context_hash`) never invalidates the chapter.
 
-    Édition humaine d'un segment jamais traduit : la ligne finale porte un hash
-    vide, non rejouable — traitée comme « rien à vérifier », pas comme une
-    fenêtre à reproduire (stale fantôme + re-traduction machine de l'édition).
+    Human edit of a never-translated segment: the final row carries an empty
+    hash, not replayable - treated as "nothing to verify", not as a window to
+    reproduce (phantom stale + machine re-translation of the edit).
     """
     from factory.audit.invalidation import rebuild_window_context
 
@@ -630,7 +630,7 @@ async def test_no_stale_when_row_has_empty_context_hash(db) -> None:
                     status="accepted",
                 )
             )
-        # Édition humaine d'un segment jamais traduit : hash vide.
+        # Human edit of a never-translated segment: empty hash.
         session.add(
             Translation(
                 segment_id=chapter.segments[2].id,
@@ -649,11 +649,11 @@ async def test_no_stale_when_row_has_empty_context_hash(db) -> None:
     assert stale == [], "hash vide = rien à rejouer, jamais un stale fantôme"
 
 
-# --- F-7 : choix de la fenêtre de réparation (forme rejouable) -----------------
+# --- F-7: repair window choice (replayable form) -----------------
 
 
 async def test_repair_window_keeps_group_form_when_stored_hash_reproduces(db) -> None:
-    """Le hash du groupe est reproduit par le groupe : la fenêtre reste le groupe."""
+    """The group hash is reproduced by the group: the window stays the group."""
     from factory.audit.invalidation import rebuild_window_context
     from factory.translation.pipeline import _repair_window_context
 
@@ -680,11 +680,11 @@ async def test_repair_window_keeps_group_form_when_stored_hash_reproduces(db) ->
 
 
 async def test_repair_window_falls_back_to_chapter_form_for_chapter_hash(db) -> None:
-    """Lignes partielles sous le hash du chapitre entier : la fenêtre est le chapitre.
+    """Partial rows under the whole-chapter hash: the window is the chapter.
 
-    Après re-traduction d'une partie du groupe, la ligne publiée doit rester
-    rejouable (forme « chapitre entier » acceptée par `find_stale_chapters`) —
-    sinon le groupe reformé ne reproduit plus rien : stale fantôme.
+    After re-translating part of the group, the published row must stay
+    replayable (whole-chapter form accepted by `find_stale_chapters`) -
+    otherwise the re-formed group reproduces nothing: phantom stale.
     """
     from factory.audit.invalidation import rebuild_window_context
     from factory.translation.pipeline import _repair_window_context
@@ -712,7 +712,7 @@ async def test_repair_window_falls_back_to_chapter_form_for_chapter_hash(db) -> 
 
 
 async def test_repair_window_without_provenance_uses_chapter_window(db) -> None:
-    """Cibles sans provenance (hash vide) : repli chapitre entier (ancien comportement)."""
+    """Targets without provenance (empty hash): whole-chapter fallback (old behavior)."""
     from factory.translation.pipeline import _repair_window_context
 
     work = _three_segment_work()
@@ -733,9 +733,9 @@ async def test_repair_window_without_provenance_uses_chapter_window(db) -> None:
 
 
 async def test_repair_window_keeps_group_form_when_context_changed(db) -> None:
-    """Aucune forme ne reproduit le hash stocké : le formulaire du groupe est utilisé.
+    """No form reproduces the stored hash: the group form is used.
 
-    Le chapitre est alors légitimement périmé (contexte réellement changé).
+    The chapter is then legitimately stale (context really changed).
     """
     from factory.audit.invalidation import rebuild_window_context
     from factory.translation.pipeline import _repair_window_context
@@ -763,7 +763,7 @@ async def test_repair_window_keeps_group_form_when_context_changed(db) -> None:
 
 
 async def test_rebuild_window_context_applies_measurement_policy(db) -> None:
-    """Le replay d'invalidation couvre les mesures comme l'assemblage."""
+    """The invalidation replay covers measurements like the assembly."""
     from factory.audit.invalidation import rebuild_window_context
     from factory.translation_policy import default_measurements
 

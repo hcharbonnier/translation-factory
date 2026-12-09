@@ -1,4 +1,4 @@
-"""W2 : couche d'orchestration des jobs — pause/reprise/arrêt/relance/crash recovery."""
+"""W2: job orchestration layer - pause/resume/stop/rerun/crash recovery."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from factory.orchestration.temporal import TemporalBridge
 
 
 async def seed_work(session_factory: Any, work_id: str) -> None:
-    """Ligne `works` exigée par la FK `jobs.work_id` (comme après ingestion)."""
+    """`works` row required by the `jobs.work_id` FK (as after ingestion)."""
     from factory.db.orm import Work as WorkRow
 
     async with session_factory() as session:
@@ -43,12 +43,12 @@ def make_idempotent_stage(
     held: asyncio.Event | None = None,
     release: asyncio.Event | None = None,
 ) -> Any:
-    """Étape simulée : une unité par index, inscrite avec une clé d'idempotence.
+    """Simulated stage: one unit per index, registered with an idempotency key.
 
-    Parité avec les pipelines réels : une unité déjà finalisée (clé présente en
-    base) est sautée — c'est ce qui rend la reprise sans doublon après crash ou
-    relance. `hold_at`/`held`/`release` : synchronisation déterministe du test
-    (l'étape s'arrête *après* l'unité `hold_at`, en attendant `release`).
+    Parity with the real pipelines: a unit already finalized (key present in
+    the database) is skipped - this is what makes the resume duplicate-free after a crash or
+    rerun. `hold_at`/`held`/`release`: deterministic synchronization of the test
+    (the stage stops *after* the unit `hold_at`, while waiting for `release`).
     """
     cfg = config if config is not None else {}
 
@@ -59,9 +59,9 @@ def make_idempotent_stage(
             entered[i].set()
             key = f"unit-{ctx.work_id}-{i}"
             async with ctx.session_factory() as session:
-                # Parité avec la passerelle LLM : la clé d'idempotence est
-                # **consultée avant** tout travail — une unité déjà finalisée
-                # n'est jamais refaite (zéro doublon après reprise ou relance).
+                # Parity with the LLM gateway: the idempotency key is
+                # **consulted before** any work - an already finalized unit
+                # is never redone (zero duplicates after resume or rerun).
                 done = (
                     await session.execute(
                         select(LlmCall).where(LlmCall.idempotency_key == key)
@@ -91,7 +91,7 @@ def make_idempotent_stage(
 
 
 async def unit_rows(session_factory: Any, work_id: str) -> tuple[int, int]:
-    """(lignes inscrites, clés distinctes) — zéro doublon ⇔ égalité."""
+    """(registered rows, distinct keys) - zero duplicates <=> equality."""
     async with session_factory() as session:
         rows = (
             (await session.execute(select(LlmCall).where(LlmCall.run_id == f"fake-{work_id}")))
@@ -103,11 +103,11 @@ async def unit_rows(session_factory: Any, work_id: str) -> tuple[int, int]:
 
 
 class FakeTemporal(TemporalBridge):
-    """Pont Temporal factice : enregistre les signaux, résultat immédiat.
+    """Fake Temporal bridge: records the signals, immediate result.
 
-    `hanging=True` : le workflow ne se termine jamais tout seul — il faut
-    l'annulation (`stop`) pour lever l'attente, comme le vrai Temporal
-    (`WorkflowHandle.result()` lève `CancelledError` sur un workflow annulé).
+    `hanging=True`: the workflow never finishes on its own - the
+    cancellation (`stop`) is needed to lift the wait, like the real Temporal
+    (`WorkflowHandle.result()` raises `CancelledError` on a cancelled workflow).
     """
 
     def __init__(self, *, hanging: bool = False) -> None:
@@ -127,11 +127,11 @@ class FakeTemporal(TemporalBridge):
 
     async def stop(self, workflow_id: str) -> None:
         self.calls.append(("stop", workflow_id))
-        self._canceled.set()  # annulation du workflow
+        self._canceled.set()  # workflow cancellation
 
     async def result(self, workflow_id: str) -> dict[str, Any]:
         if self._hanging:
-            await self._canceled.wait()  # workflow annulé (ou jamais terminé)
+            await self._canceled.wait()  # cancelled workflow (or never finished)
             from temporalio.exceptions import CancelledError as TemporalCancelledError
 
             raise TemporalCancelledError("workflow annulé")
@@ -151,12 +151,12 @@ async def test_pause_resume_without_loss_or_duplication(engine) -> None:
     )
 
     job = await manager.start("w-test", "prepass", params={"units": 8}, triggered_by="admin")
-    await asyncio.wait_for(held.wait(), timeout=15)  # unité 3 terminée, étape en attente
+    await asyncio.wait_for(held.wait(), timeout=15)  # unit 3 finished, stage waiting
     paused = await manager.pause(job.id)
     assert paused.status == "paused"
     release.set()
-    await asyncio.sleep(0.3)  # le drapeau est consulté à l'unité suivante
-    assert executed == [0, 1, 2, 3]  # aucune unité coupée, aucune reprise en doublon
+    await asyncio.sleep(0.3)  # the flag is consulted at the next unit
+    assert executed == [0, 1, 2, 3]  # no unit cut, no duplicate resume
 
     resumed = await manager.resume(job.id)
     assert resumed.status == "running"
@@ -169,7 +169,7 @@ async def test_pause_resume_without_loss_or_duplication(engine) -> None:
 
 
 async def test_stop_interrupts_current_unit_and_rerun_completes(engine) -> None:
-    """L'arrêt coupe l'unité en cours (arrêt dur) ; la relance termine sans doublon."""
+    """The stop cuts the unit in progress (hard stop); the rerun completes without duplicates."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-stop")
     entered = [asyncio.Event() for _ in range(6)]
@@ -188,7 +188,7 @@ async def test_stop_interrupts_current_unit_and_rerun_completes(engine) -> None:
     release.set()
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "canceled"
-    # L'unité en cours est interrompue : aucune unité ne démarre après l'arrêt.
+    # The unit in progress is interrupted: no unit starts after the stop.
     assert executed == [0, 1, 2], "l'arrêt a coupé l'unité en cours"
 
     rerun = await manager.rerun(job.id, triggered_by="admin")
@@ -200,11 +200,11 @@ async def test_stop_interrupts_current_unit_and_rerun_completes(engine) -> None:
 
 
 async def test_stop_aborts_in_flight_request_and_launches_no_more(engine) -> None:
-    """Arrêt dur : la requête en vol est abandonnée, rien n'est relancé après.
+    """Hard stop: the in-flight request is abandoned, nothing is relaunched afterwards.
 
-    Régression : l'arrêt était coopératif (drapeau lu entre deux unités) — les
-    requêtes LLM en vol continuaient et les unités suivantes (réparations)
-    étaient encore lancées après l'arrêt.
+    Regression: the stop was cooperative (flag read between two units) - the
+    in-flight LLM requests continued and the following units (repairs)
+    were still launched after the stop.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-hard")
@@ -218,7 +218,7 @@ async def test_stop_aborts_in_flight_request_and_launches_no_more(engine) -> Non
             launched.append(i)
             started.set()
             try:
-                await asyncio.sleep(30)  # « requête LLM » en cours
+                await asyncio.sleep(30)  # "LLM request" in progress
             except asyncio.CancelledError:
                 interrupted.set()
                 raise
@@ -237,10 +237,10 @@ async def test_stop_aborts_in_flight_request_and_launches_no_more(engine) -> Non
 
 
 async def test_stop_active_stops_conflicting_job_and_starts(engine) -> None:
-    """`stop_active` (« arrêter et lancer ») : le job conflictuel est arrêté, la nouvelle exécution part.
+    """`stop_active` ("stop and launch"): the conflicting job is stopped, the new execution starts.
 
-    Le travail déjà fait est conservé (idempotence, invariant 6) : les unités
-    finalisées ne sont pas refaites en doublon, seul l'appel en vol est perdu.
+    The work already done is kept (idempotency, invariant 6): the finalized
+    units are not redone in duplicate, only the in-flight call is lost.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-takeover")
@@ -274,11 +274,11 @@ async def test_stop_active_stops_conflicting_job_and_starts(engine) -> None:
 
 
 async def test_stop_active_refuses_external_job_and_stops_nothing(engine) -> None:
-    """Un job exécuté par un autre processus (CLI) garde le verrou : refus explicite.
+    """A job executed by another process (CLI) keeps the lock: explicit refusal.
 
-    Son arrêt est coopératif (prochain point de contrôle) : le démarrage derrière
-    l'arrêt laisserait deux exécutions écrire en parallèle. Refus **avant** tout
-    arrêt — rien n'est tué, rien n'est lancé.
+    Its stop is cooperative (next checkpoint): starting behind
+    the stop would let two executions write in parallel. Refusal **before** any
+    stop - nothing is killed, nothing is launched.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-ext")
@@ -316,7 +316,7 @@ async def test_stop_active_refuses_external_job_and_stops_nothing(engine) -> Non
 
 
 def _hold_stage(held: asyncio.Event, release: asyncio.Event) -> Any:
-    """Étape tenue à l'entrée : l'arrêt (annulation de tâche) la termine."""
+    """Stage held at entry: the stop (task cancellation) finishes it."""
 
     async def stage(ctx: Any) -> dict[str, Any]:
         del ctx
@@ -328,13 +328,13 @@ def _hold_stage(held: asyncio.Event, release: asyncio.Event) -> Any:
 
 
 async def test_stop_active_stops_every_confirmed_conflict(engine, monkeypatch) -> None:
-    """`stop_active` arrête **tous** les conflits confirmés — pas seulement le premier.
+    """`stop_active` stops **all** confirmed conflicts - not only the first.
 
-    Le test porte sur l'arrêt multi-conflits, pas sur la matrice : depuis G-1
-    (`audit` écrit des traductions) aucune paire de production n'est compatible,
-    on rétablit donc **localement** l'ancienne paire `audit` + `translate` pour
-    pouvoir placer deux jobs actifs, puis `pipeline` les verrouille toutes les
-    deux.
+    The test targets the multi-conflict stop, not the matrix: since G-1
+    (`audit` writes translations) no production pair is compatible,
+    so the former `audit` + `translate` pair is restored **locally** to
+    be able to place two active jobs, then `pipeline` locks both of
+    them.
     """
     from factory.orchestration.manager import STAGE_CONFLICTS
 
@@ -349,7 +349,7 @@ async def test_stop_active_stops_every_confirmed_conflict(engine, monkeypatch) -
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-multi")
     held_a, held_b = asyncio.Event(), asyncio.Event()
-    release = asyncio.Event()  # jamais levé : les arrêts coupent l'attente
+    release = asyncio.Event()  # never set: the stops cut the wait
 
     async def quick(ctx: Any) -> dict[str, Any]:
         del ctx
@@ -379,8 +379,8 @@ async def test_stop_active_stops_every_confirmed_conflict(engine, monkeypatch) -
         stop_active=True,
         stop_job_ids=[first.id, second.id],
     )
-    # Les deux conflits sont coupés ; `release` débloque les étapes de la
-    # séquence qui réutilisent les mêmes exécutables factices.
+    # Both conflicts are cut; `release` unblocks the stages of the
+    # sequence that reuse the same fake executables.
     release.set()
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "done"
@@ -389,11 +389,11 @@ async def test_stop_active_stops_every_confirmed_conflict(engine, monkeypatch) -
 
 
 async def test_stop_active_refuses_unconfirmed_conflicts(engine, monkeypatch) -> None:
-    """L'arrêt est lié aux jobs **confirmés** (`stop_job_ids`) : jamais d'arrêt silencieux.
+    """The stop is bound to **confirmed** jobs (`stop_job_ids`): never a silent stop.
 
-    Un conflit apparu entre l'affichage et la confirmation (ou non nommé dans le
-    dialogue) n'est pas arrêté — refus explicite **avant** tout arrêt. Même
-    paire compatible locale que le test précédent (matrice G-1).
+    A conflict that appeared between the display and the confirmation (or not named in the
+    dialog) is not stopped - explicit refusal **before** any stop. Same
+    local compatible pair as the previous test (G-1 matrix).
     """
     from factory.orchestration.manager import STAGE_CONFLICTS
 
@@ -446,11 +446,11 @@ async def test_stop_active_refuses_unconfirmed_conflicts(engine, monkeypatch) ->
 async def test_stop_active_skips_conflict_finished_before_its_stop(
     engine, monkeypatch
 ) -> None:
-    """Un conflit terminé pendant la prise de contrôle ne fait pas échouer le lancement.
+    """A conflict finished during the takeover does not make the launch fail.
 
-    Le contrat tout-ou-rien porte **avant** le premier arrêt ; passé ce point,
-    un conflit déjà terminé est sauté — jamais d'arrêts partiels suivis d'un
-    échec du lancement.
+    The all-or-nothing contract applies **before** the first stop; past this point,
+    an already finished conflict is skipped - never partial stops followed by a
+    launch failure.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-race")
@@ -476,7 +476,7 @@ async def test_stop_active_skips_conflict_finished_before_its_stop(
         nonlocal finished_early
         if job_id == conflicted.id and not finished_early:
             finished_early = True
-            # « Fini » juste avant son arrêt : `stop` lèverait InvalidJobState.
+            # "Done" just before its stop: `stop` would raise InvalidJobState.
             async with session_factory() as session:
                 row = await session.get(Job, job_id)
                 assert row is not None
@@ -496,11 +496,11 @@ async def test_stop_active_skips_conflict_finished_before_its_stop(
 
 
 async def test_external_stop_is_two_phase_and_holds_the_lock(engine) -> None:
-    """Arrêt d'un job d'un autre processus : demande (`stopping`), verrou gardé.
+    """Stop of a job from another process: request (`stopping`), lock kept.
 
-    La prise d'effet (prochain point de contrôle de l'exécutant) libère seule le
-    verrou — sinon le lancement suivant écrirait en parallèle de l'ancien
-    processus. Un second arrêt avec `force` ferme la ligne (processus mort).
+    The effect (next checkpoint of the executor) releases the lock
+    alone - otherwise the next launch would write in parallel with the old
+    process. A second stop with `force` closes the row (dead process).
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-2phase")
@@ -565,7 +565,7 @@ async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
     assert "crash simulé" in (failed.error or "")
     assert await unit_rows(session_factory, "w-crash") == (2, 2)
 
-    # Redémarrage : un job orphelin (processus tué) est marqué échec, relançable.
+    # Restart: an orphan job (killed process) is marked failed, rerunnable.
     async with session_factory() as session:
         orphan = Job(work_id="w-crash", stage="prepass", status="running", params={})
         session.add(orphan)
@@ -577,7 +577,7 @@ async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
         row = await session.get(Job, orphan_id)
     assert row is not None and row.status == "failed"
 
-    # Relance : les unités déjà finalisées ne sont pas refaites (clé d'idempotence).
+    # Rerun: already finalized units are not redone (idempotency key).
     cfg["crash_after"] = None
     rerun = await manager.rerun(job.id)
     await asyncio.wait_for(manager.wait(rerun.id), timeout=15)
@@ -586,11 +586,11 @@ async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
 
 
 async def test_recover_does_not_reclaim_cli_jobs(engine) -> None:
-    """`recover()` ne réclame pas les jobs exécutés par la CLI (autre processus).
+    """`recover()` does not reclaim jobs executed by the CLI (another process).
 
-    Un job CLI peut être en cours : le marquer en échec ferait croire à un arrêt
-    et rouvrirait le verrou « étape déjà en cours » (double exécution). Un job
-    orphelin de ce processus reste lui repris.
+    A CLI job may be in progress: marking it failed would suggest a stop
+    and reopen the "stage already in progress" lock (double execution). An
+    orphan job of this process is still recovered.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-recover")
@@ -664,7 +664,7 @@ async def test_temporal_pause_resume_stop_signals(engine) -> None:
     manager = JobManager(session_factory, temporal=bridge, poll_interval=0.05)
 
     job = await manager.start("w-sig", "translate", params={"temporal": True})
-    await asyncio.sleep(0.1)  # le workflow démarre et reste en cours
+    await asyncio.sleep(0.1)  # the workflow starts and stays in progress
 
     assert (await manager.pause(job.id)).status == "paused"
     assert (await manager.resume(job.id)).status == "running"
@@ -672,13 +672,13 @@ async def test_temporal_pause_resume_stop_signals(engine) -> None:
     assert ("pause", "book-w-sig") in bridge.calls
     assert ("resume", "book-w-sig") in bridge.calls
     assert ("stop", "book-w-sig") in bridge.calls
-    # L'annulation du workflow termine le job en `canceled` (pas `failed`).
+    # The workflow cancellation ends the job as `canceled` (not `failed`).
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "canceled"
 
 
 async def test_temporal_progress_polled_from_db(engine) -> None:
-    """W6 fine : le mode durable diffuse la progression (relecture de la base)."""
+    """W6 fine: the durable mode broadcasts progress (database re-read)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-tp")
     async with session_factory() as session:
@@ -723,12 +723,12 @@ async def test_temporal_progress_polled_from_db(engine) -> None:
     bridge = FakeTemporal(hanging=True)
     manager = JobManager(session_factory, temporal=bridge, poll_interval=0.05)
     job = await manager.start("w-tp", "translate", params={"temporal": True})
-    await asyncio.sleep(1.2)  # première relecture (cadence ≥ 0,5 s)
+    await asyncio.sleep(1.2)  # first re-read (cadence >= 0.5 s)
 
     running = await manager.get(job.id)
     assert running.progress is not None
     assert running.progress["phase"] == "traduction"
-    assert running.progress["current"] == 1  # chapitre 1 finalisé
+    assert running.progress["current"] == 1  # chapter 1 finalized
     assert running.progress["total"] == 2
     assert running.progress["message"] == "via Temporal"
 
@@ -740,9 +740,9 @@ async def test_temporal_progress_polled_from_db(engine) -> None:
 
 
 async def test_llm_limiter_shared_across_gateways(engine) -> None:
-    """Plafond LLM : un sémaphore **partagé**, jamais dérivé par passerelle.
+    """LLM cap: a **shared** semaphore, never derived per gateway.
 
-    Sans partage, chaque job doublait le plafond (`FACTORY_LLM_MAX_CONCURRENCY`).
+    Without sharing, each job doubled the cap (`FACTORY_LLM_MAX_CONCURRENCY`).
     """
     from factory.config import get_settings
 
@@ -764,7 +764,7 @@ async def test_llm_limiter_shared_across_gateways(engine) -> None:
 
 
 async def test_rate_limit_registry_shared_across_gateways(engine) -> None:
-    """Debit LLM : un registre **partage** par toutes les passerelles du processus."""
+    """LLM rate: a registry **shared** by all the gateways of the process."""
     from factory.config import get_settings
 
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -778,7 +778,7 @@ async def test_rate_limit_registry_shared_across_gateways(engine) -> None:
 
 
 async def test_progress_persisted_and_emitted(engine) -> None:
-    """Progression d'une étape : persistée sur le job + diffusée en SSE (W6)."""
+    """Stage progress: persisted on the job + broadcast over SSE (W6)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-prog")
 
@@ -797,7 +797,7 @@ async def test_progress_persisted_and_emitted(engine) -> None:
 
     done = await manager.get(job.id)
     assert done.status == "done"
-    # La dernière progression survit au job (consultable au rechargement).
+    # The last progress survives the job (readable on reload).
     assert done.progress == {"phase": "map", "current": 3, "total": 3}
 
     kinds = []
@@ -812,12 +812,12 @@ async def test_progress_persisted_and_emitted(engine) -> None:
 
 @pytest.mark.parametrize("flag", ["canceled", "stopping"])
 async def test_gate_raises_job_canceled(engine, flag: str) -> None:
-    """Arrêt coopératif : le drapeau persisté est pris en compte à l'unité suivante.
+    """Cooperative stop: the persisted flag is taken into account at the next unit.
 
-    Cas du job lancé par un autre processus (pas de tâche locale à annuler) :
-    c'est la lecture du statut qui arrête l'étape, entre deux unités. `stopping`
-    est le drapeau posé par un arrêt demandé depuis un autre processus ; l'étape
-    pose ensuite l'état final `canceled`.
+    Case of the job launched by another process (no local task to cancel):
+    it is the status read that stops the stage, between two units. `stopping`
+    is the flag set by a stop requested from another process; the stage
+    then sets the final state `canceled`.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-gate")
@@ -831,8 +831,8 @@ async def test_gate_raises_job_canceled(engine, flag: str) -> None:
     )
     job = await manager.start("w-gate", "prepass", params={"units": 3})
     await asyncio.wait_for(held.wait(), timeout=15)
-    # Le statut est posé directement en base : on simule un arrêt demandé par
-    # un autre processus (pas d'annulation de tâche possible ici).
+    # The status is set directly in the database: a stop requested by
+    # another process is simulated (no task cancellation possible here).
     async with session_factory() as session:
         row = await session.get(Job, job.id)
         assert row is not None
@@ -841,26 +841,26 @@ async def test_gate_raises_job_canceled(engine, flag: str) -> None:
     release.set()
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "canceled"
-    assert executed == [0]  # l'unité 1 n'a jamais commencé
+    assert executed == [0]  # unit 1 never started
 
 
-# --------------------------------------- BF-05 : matrice de conflits + verrou atomique
+# --------------------------------------- BF-05: conflict matrix + atomic lock
 
 
 async def test_conflict_matrix_refuses_unsafe_stage_pairs(engine) -> None:
-    """BF-05 : pré-passe+traduction, pré-passe+audit et traduction+export sont incompatibles.
+    """BF-05: prepass+translate, prepass+audit and translate+export are incompatible.
 
-    La matrice de dépendances est explicite et sûre : par défaut tout est
-    incompatible (doubles exécutions, bible en cours de modification pendant une
-    traduction, export d'un état partiellement traduit). Depuis G-1, l'audit
-    n'est plus une lecture seule (sa boucle fermée écrit des traductions) :
-    aucune paire d'étapes de production n'est déclarée compatible.
+    The dependency matrix is explicit and safe: by default everything is
+    incompatible (double executions, bible being modified during a
+    translation, export of a partially translated state). Since G-1, the audit
+    is no longer read-only (its closed loop writes translations):
+    no production stage pair is declared compatible.
     """
     from factory.orchestration.manager import STAGE_CONFLICTS
 
-    # Symétrie de la matrice (BF-05) : un conflit déclaré dans un seul sens
-    # serait un verrou asymétrique — une direction accepterait ce que l'autre
-    # refuse. Le test détecte toute édition partielle de la matrice.
+    # Matrix symmetry (BF-05): a conflict declared in one direction only
+    # would be an asymmetric lock - one direction would accept what the other
+    # refuses. The test detects any partial edit of the matrix.
     for stage, incompatible in STAGE_CONFLICTS.items():
         for other in incompatible:
             assert other in STAGE_CONFLICTS, f"{other} hors matrice (conflit de {stage})"
@@ -881,16 +881,16 @@ async def test_conflict_matrix_refuses_unsafe_stage_pairs(engine) -> None:
     prepass_job = await manager.start("w-matrix", "prepass", params={})
     await asyncio.wait_for(held.wait(), timeout=15)
 
-    # Traduction pendant une pré-passe : la bible est en cours de modification.
+    # Translation during a prepass: the bible is being modified.
     with pytest.raises(InvalidJobState, match="incompatible"):
         await manager.start("w-matrix", "translate", params={})
-    # Export pendant une pré-passe : glossaire figé, pas d'état partiel.
+    # Export during a prepass: frozen glossary, no partial state.
     with pytest.raises(InvalidJobState, match="incompatible"):
         await manager.start("w-matrix", "export", params={})
-    # G-1 : l'audit écrit des traductions — il est verrouillé comme `translate`.
+    # G-1: the audit writes translations - it is locked like `translate`.
     with pytest.raises(InvalidJobState, match="incompatible"):
         await manager.start("w-matrix", "audit", params={})
-    # Deux lancements de la même étape : un seul job accepté.
+    # Two launches of the same stage: a single job accepted.
     with pytest.raises(InvalidJobState, match="déjà en cours"):
         await manager.start("w-matrix", "prepass", params={})
 
@@ -900,7 +900,7 @@ async def test_conflict_matrix_refuses_unsafe_stage_pairs(engine) -> None:
 
 
 async def test_conflict_matrix_refuses_translate_during_export(engine) -> None:
-    """BF-05 : `translate` et `export` ne tournent jamais ensemble."""
+    """BF-05: `translate` and `export` never run together."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-matrix2")
     held, release = asyncio.Event(), asyncio.Event()
@@ -922,11 +922,11 @@ async def test_conflict_matrix_refuses_translate_during_export(engine) -> None:
 
 
 async def test_two_managers_same_db_accept_a_single_job(engine) -> None:
-    """BF-05 : deux managers partageant la base — un seul job accepté.
+    """BF-05: two managers sharing the database - a single job accepted.
 
-    L'acquisition est **atomique** (verrou de ligne dans la transaction de
-    création) : le second lancement voit le job du premier et est refusé — jamais
-    deux exécutions concurrentes, même entre processus distincts.
+    The acquisition is **atomic** (row lock in the creation transaction):
+    the second launch sees the first job and is refused - never
+    two concurrent executions, even between distinct processes.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-atomic")
@@ -951,15 +951,15 @@ async def test_two_managers_same_db_accept_a_single_job(engine) -> None:
     assert (await m1.get(accepted[0].id)).status == "done"
 
 
-# ------------------------------------------- BF-07 : finalisation vs état demandé
+# ------------------------------------------- BF-07: finalization vs requested state
 
 
 async def test_finalization_honors_pending_pause(engine) -> None:
-    """BF-07 : jamais un `done` qui écrase une pause en fin d'étape.
+    """BF-07: never a `done` that overwrites a pause at the end of the stage.
 
-    La pause est demandée pendant la dernière unité : la finalisation revérifie
-    l'état demandé et laisse le job `paused` (jamais `done`). `resume()` relance
-    l'étape — idempotente, elle ne refait rien — qui pose alors `done`.
+    The pause is requested during the last unit: the finalization rechecks
+    the requested state and leaves the job `paused` (never `done`). `resume()` relaunches
+    the stage - idempotent, it redoes nothing - which then sets `done`.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-pause-end")
@@ -978,7 +978,7 @@ async def test_finalization_honors_pending_pause(engine) -> None:
     await asyncio.wait_for(held.wait(), timeout=15)
     await manager.pause(job.id)
     release.set()
-    # L'étape se termine pendant la pause : le job reste `paused`.
+    # The stage finishes during the pause: the job stays `paused`.
     await asyncio.sleep(0.3)
     paused = await manager.get(job.id)
     assert paused.status == "paused"
@@ -992,11 +992,11 @@ async def test_finalization_honors_pending_pause(engine) -> None:
 
 
 async def test_done_cannot_overwrite_concurrent_pause(engine, monkeypatch) -> None:
-    """BF-07 : la pause peut arriver après la revérification, jamais après `done`.
+    """BF-07: the pause can arrive after the recheck, never after `done`.
 
-    Le point d'injection est exactement l'appel de finalisation : la pause est
-    commitée avant le `UPDATE ... WHERE status='running'`. Celui-ci doit alors
-    refuser la transition et laisser le job en pause, sans bilan de succès.
+    The injection point is exactly the finalization call: the pause is
+    committed before the `UPDATE ... WHERE status='running'`. The latter must then
+    refuse the transition and leave the job paused, without a success report.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-pause-race")
@@ -1021,22 +1021,22 @@ async def test_done_cannot_overwrite_concurrent_pause(engine, monkeypatch) -> No
     assert paused.status == "paused"
     assert paused.result is None
 
-    # La reprise n'injecte plus de pause : l'étape idempotente peut finir.
+    # The resume no longer injects a pause: the idempotent stage can finish.
     monkeypatch.setattr(manager, "_finish_done", original_finish)
     await manager.resume(job.id)
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "done"
 
 
-# ------------------------------- progression : persistance au mieux, jamais fatale
+# ------------------------------- progress: best-effort persistence, never fatal
 
 
 async def test_gate_progress_swallows_db_errors_and_still_emits() -> None:
-    """`jobs.progress` ne tue jamais le job (contrat de `_watch_temporal_progress`).
+    """`jobs.progress` never kills the job (contract of `_watch_temporal_progress`).
 
-    Régression pilote J1 : une transaction d'écriture ouverte sur une autre
-    connexion SQLite rend l'UPDATE `jobs` impossible (`database is locked`) —
-    la progression est alors perdue, jamais le job.
+    Pilot regression J1: an open write transaction on another
+    SQLite connection makes the `jobs` UPDATE impossible (`database is locked`) -
+    progress is then lost, never the job.
     """
 
     class _BrokenSession:
@@ -1066,7 +1066,7 @@ async def test_gate_progress_swallows_db_errors_and_still_emits() -> None:
 
 
 async def test_gate_progress_logs_lock_failure_once(caplog) -> None:
-    """Un echec de progression est journalise une fois, sans casser le job."""
+    """A progress failure is logged once, without breaking the job."""
 
     class _BrokenSession:
         async def __aenter__(self) -> _BrokenSession:
@@ -1103,7 +1103,7 @@ async def test_gate_progress_logs_lock_failure_once(caplog) -> None:
 
 
 async def test_gate_progress_persists_payload_column(engine) -> None:
-    """Chemin nominal : le payload survit au rechargement (colonne `jobs.progress`)."""
+    """Nominal path: the payload survives the reload (`jobs.progress` column)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-prog")
     async with session_factory() as session:
@@ -1135,11 +1135,11 @@ async def test_gate_progress_persists_payload_column(engine) -> None:
 
 
 async def test_gate_progress_keeps_global_gauge_monotonic(engine) -> None:
-    """F4 : des evenements concurrents ne font jamais reculer la jauge globale.
+    """F4: concurrent events never make the global gauge go backwards.
 
-    L'ordre d'arrivee peut etre inverse (unites paralleles). La valeur persistee
-    ne descend jamais sous le maximum stocke pour le meme job/stage ; les
-    changements de phase et de tache restent ecrits (detail de sous-etape).
+    The arrival order can be reversed (parallel units). The persisted value
+    never drops below the maximum stored for the same job/stage; the
+    phase and task changes are still written (sub-stage detail).
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-monotone")
@@ -1165,8 +1165,8 @@ async def test_gate_progress_keeps_global_gauge_monotonic(engine) -> None:
             "task": {"current": 2, "total": 4, "unit": "chapters", "label": "translation"},
         }
     )
-    # Arrivee retardataire d'une unite demarree avant : jauge plus basse, mais
-    # tache/phase differente -> la sous-etape est ecrite, la jauge est clampee.
+    # Late arrival of a unit started earlier: lower gauge, but
+    # different task/phase -> the sub-stage is written, the gauge is clamped.
     await gate.progress(
         {
             "phase": "couture",
@@ -1197,7 +1197,7 @@ async def test_gate_progress_keeps_global_gauge_monotonic(engine) -> None:
             "task": {"current": 3, "total": 4, "unit": "chapters", "label": "seam"},
         }
     )
-    # Legacy sans `overall` : la jauge legacy ne recule pas non plus.
+    # Legacy without `overall`: the legacy gauge does not go backwards either.
     await gate.progress({"phase": "traduction", "current": 3, "total": 4})
     await gate.progress({"phase": "traduction", "current": 1, "total": 4})
 
@@ -1214,11 +1214,11 @@ async def test_gate_progress_keeps_global_gauge_monotonic(engine) -> None:
 
 
 async def test_gate_progress_outlives_a_concurrent_write_lock(tmp_path) -> None:
-    """Verrou SQLite réel : l'UPDATE de progression attend la transaction ouverte.
+    """Real SQLite lock: the progress UPDATE waits for the open transaction.
 
-    Une session détient le verrou d'écriture (flush sans commit) pendant que la
-    progression s'écrit sur une connexion distincte — le timeout de verrou
-    (`make_engine`) fait patienter l'UPDATE au lieu de lever `database is locked`.
+    A session holds the write lock (flush without commit) while
+    progress is written on a distinct connection - the lock timeout
+    (`make_engine`) makes the UPDATE wait instead of raising `database is locked`.
     """
     from factory.db.engine import ensure_schema, make_engine
     from factory.db.orm import Work as WorkRow

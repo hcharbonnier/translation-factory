@@ -1,9 +1,9 @@
-"""Rendu de genre (C-3), lien d'alias daté (D-1) et matrice dirigée (P9).
+"""Gender rendering (C-3), dated alias link (D-1) and directed matrix (P9).
 
-Le genre est un régime daté : le prompt d'un chapitre ne contient jamais un
-genre révélé plus tard (anti-spoiler, invariant 3), et l'empreinte (`gv`)
-change si et seulement si la ligne rendue change (invariant 6, sans
-sur-invalidation).
+Gender is a dated regime: a chapter's prompt never contains a
+gender revealed later (anti-spoiler, invariant 3), and the fingerprint (`gv`)
+changes if and only if the rendered line changes (invariant 6, without
+over-invalidation).
 """
 
 from __future__ import annotations
@@ -115,7 +115,7 @@ def test_gender_line_rendered_from_markers_with_pronouns() -> None:
 
 
 def test_gender_line_is_absent_before_the_regime_entry() -> None:
-    """Anti-spoiler : un régime de genre observé au chapitre 10 n'entre pas au 5."""
+    """Anti-spoiler: a gender regime observed at chapter 10 does not enter at 5."""
     bible = _bible(
         markers=(
             PersonMarker(
@@ -151,14 +151,14 @@ def test_unknown_gender_renders_nothing() -> None:
 
 
 def test_gender_falls_back_to_the_entity_regime_without_markers() -> None:
-    """Repli (héritage, constructions directes) : la colonne de régime, à date."""
+    """Fallback (inheritance, direct constructions): the regime column, as of a date."""
     bible = _bible(gender="masculine", gender_from=3)
     assert "genre :" not in _assemble(bible, 2).blocks[2]
     assert "genre : masculin" in _assemble(bible, 3).blocks[2]
 
 
 def test_human_erase_suppresses_the_regime_despite_the_column() -> None:
-    """C-5 : l'effacement humain prime le repli sur la colonne (jamais re-tranché)."""
+    """C-5: human erasure prevails over the column fallback (never re-decided)."""
     bible = _bible(
         gender="masculine",
         gender_from=1,
@@ -190,7 +190,7 @@ def test_human_erase_suppresses_the_regime_despite_the_column() -> None:
 
 
 def test_gender_version_ref_changes_with_the_rendered_line() -> None:
-    """`gv` : le hash change si et seulement si la ligne de genre change."""
+    """`gv`: the hash changes if and only if the gender line changes."""
     base = _bible(
         markers=(
             PersonMarker(
@@ -204,8 +204,8 @@ def test_gender_version_ref_changes_with_the_rendered_line() -> None:
             ),
         )
     )
-    # Observation ultérieure (chapitre 200) : même rendu au chapitre 2 → même
-    # empreinte (pas de sur-invalidation).
+    # Later observation (chapter 200): same rendering at chapter 2 -> same
+    # fingerprint (no over-invalidation).
     later = _bible(
         markers=(
             PersonMarker(
@@ -230,7 +230,7 @@ def test_gender_version_ref_changes_with_the_rendered_line() -> None:
     )
     h_base = _assemble(base, 2).context_hash
     assert _assemble(later, 2).context_hash == h_base
-    # Transition explicite avant la date : le régime change → empreinte change.
+    # Explicit transition before the date: the regime changes -> fingerprint changes.
     flipped = _bible(
         markers=(
             PersonMarker(
@@ -264,7 +264,7 @@ def test_identity_link_rendered_only_after_its_reveal() -> None:
     after = _assemble(linked, 50, text="林黛玉 l'Empereur")
     assert "identité" not in before.blocks[2]
     assert "alias de l'Empereur" in after.blocks[2]
-    # Le lien n'est pas encore consommé : l'empreinte est celle du sans-lien.
+    # The link is not yet consumed: the fingerprint is that of the linkless case.
     bare = _bible()
     assert before.context_hash == _assemble(bare, 30, text="林黛玉 l'Empereur").context_hash
     assert after.context_hash != before.context_hash
@@ -283,7 +283,7 @@ def test_address_matrix_is_directed_with_level() -> None:
         ]
     )
     block = _assemble(bible, 2, text="林黛玉 l'Empereur").blocks[2]
-    assert "MATRICE D'APPEL (A → B" in block
+    assert "ADDRESS MATRIX (A → B" in block
     assert "- 林黛玉 → l'Empereur : vous (respectueux)" in block
     assert "↔" not in block
 

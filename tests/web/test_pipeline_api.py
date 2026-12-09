@@ -1,4 +1,4 @@
-"""W2 : API de pilotage — œuvres, jobs, pause/reprise/relance, SSE, pipeline complet."""
+"""W2: control API - works, jobs, pause/resume/rerun, SSE, full pipeline."""
 
 from __future__ import annotations
 
@@ -168,7 +168,7 @@ async def test_job_stop_rerun_and_state_errors(harness: PipelineHarness) -> None
 
 
 async def test_full_pipeline_over_api(harness: PipelineHarness) -> None:
-    """Un job coordinateur `pipeline` crée les étapes comme des jobs ordinaires."""
+    """A `pipeline` coordinator job creates the stages as ordinary jobs."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -189,7 +189,7 @@ async def test_full_pipeline_over_api(harness: PipelineHarness) -> None:
         assert final["result"]["completed"] == "prepass → translate → audit → export"
         assert final["result"]["skipped"] == "ingest"
 
-        # Chaque étape est bien un job ordinaire, visible et terminé.
+        # Each stage is indeed an ordinary job, visible and finished.
         children = [
             j for j in jobs if j["id"] != job["id"] and j["stage"] != "pipeline"
         ]
@@ -213,7 +213,7 @@ async def test_full_pipeline_over_api(harness: PipelineHarness) -> None:
 async def test_sequence_stop_proxies_to_child_and_manual_stage_is_refused(
     harness: PipelineHarness,
 ) -> None:
-    """Pendant une séquence : lancement manuel refusé, arrêt relayé à l'enfant."""
+    """During a sequence: manual launch refused, stop relayed to the child."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -237,7 +237,7 @@ async def test_sequence_stop_proxies_to_child_and_manual_stage_is_refused(
             if j["id"] != coordinator_id and j["stage"] == "prepass"
         )
         assert child["status"] == "running"
-        # Le coordinateur expose l'étape/enfant courant dans sa progression.
+        # The coordinator exposes the current stage/child in its progress.
         assert coordinator["progress"]["sequence"]["current_stage"] == "prepass"
         assert coordinator["progress"]["sequence"]["current_child"] == child["id"]
 
@@ -259,7 +259,7 @@ async def test_sequence_stop_proxies_to_child_and_manual_stage_is_refused(
         jobs = (await client.get("/api/works/w1/jobs")).json()
         assert next(j for j in jobs if j["id"] == coordinator_id)["status"] == "canceled"
         assert next(j for j in jobs if j["id"] == child["id"])["status"] == "canceled"
-        # Aucune étape suivante n'a démarré.
+        # No next stage started.
         assert [j["stage"] for j in jobs if j["id"] not in (coordinator_id, child["id"])] == []
 
 
@@ -298,7 +298,7 @@ async def test_pipeline_refused_while_a_stage_is_running(harness: PipelineHarnes
 async def test_stop_active_stops_running_stage_and_launches_pipeline(
     harness: PipelineHarness,
 ) -> None:
-    """« Arrêter et lancer » (`stop_active`) : le job en cours est arrêté, le pipeline part."""
+    """"Stop and launch" (`stop_active`): the running job is stopped, the pipeline starts."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -338,7 +338,7 @@ async def test_stop_active_stops_running_stage_and_launches_pipeline(
 async def test_job_conflicts_endpoint_reports_the_full_lock(
     harness: PipelineHarness,
 ) -> None:
-    """La liste des conflits vient du serveur : tous les jobs, avec leur arrêtabilité."""
+    """The conflict list comes from the server: all the jobs, with their stoppability."""
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -358,8 +358,8 @@ async def test_job_conflicts_endpoint_reports_the_full_lock(
             assert conflicts[0]["stage"] == "prepass"
             assert conflicts[0]["hard_stoppable"] is True
 
-        # G-1 : l'audit n'est plus une lecture seule (il écrit des traductions) —
-        # il conflit comme les autres étapes de production (BF-05).
+        # G-1: the audit is no longer read-only (it writes translations) -
+        # it conflicts like the other production stages (BF-05).
         audit_conflicts = (
             await client.get("/api/works/w1/jobs/conflicts?stage=audit", headers=headers)
         ).json()
@@ -378,11 +378,11 @@ async def test_job_conflicts_endpoint_reports_the_full_lock(
 async def test_stop_active_refuses_unconfirmed_conflicts_over_api(
     harness: PipelineHarness, monkeypatch
 ) -> None:
-    """`stop_job_ids` lie l'arrêt aux jobs confirmés : refus avant tout arrêt sinon.
+    """`stop_job_ids` binds the stop to the confirmed jobs: refusal before any stop otherwise.
 
-    Depuis G-1, `audit` et `translate` ne peuvent plus tourner ensemble : on
-    rétablit localement cette paire pour placer deux jobs actifs et éprouver
-    l'arrêt multi-conflits (le comportement testé est celui de `stop_active`).
+    Since G-1, `audit` and `translate` can no longer run together: this pair is
+    restored locally to place two active jobs and exercise the
+    multi-conflict stop (the tested behavior is that of `stop_active`).
     """
     from factory.orchestration.manager import STAGE_CONFLICTS
 
@@ -497,10 +497,10 @@ async def test_sse_replays_job_events(harness: PipelineHarness) -> None:
 async def collect_sse_kinds(
     app: Any, cookie_header: str, work_id: str, want: set[str]
 ) -> list[str]:
-    """Itère le flux SSE via une boucle ASGI manuelle.
+    """Iterates the SSE stream via a manual ASGI loop.
 
-    `httpx.ASGITransport` bufferise tout le corps avant de le livrer : inutilisable
-    pour un flux temps réel. Ici, chaque chunk est consommé dès son émission.
+    `httpx.ASGITransport` buffers the whole body before delivering it: unusable
+    for a real-time stream. Here, each chunk is consumed as soon as it is emitted.
     """
     scope = {
         "type": "http",
@@ -552,11 +552,11 @@ async def collect_sse_kinds(
     return kinds
 
 async def test_stopping_job_blocks_archive_and_purge(harness: PipelineHarness) -> None:
-    """BF-09 : `stopping` est un état actif — archive et purge refusées.
+    """BF-09: `stopping` is an active state - archive and purge refused.
 
-    Un job CLI/externe en cours d'arrêt peut encore écrire : la définition des
-    statuts actifs est **unique** (verrous, affichage, archivage, purge) et
-    inclut `stopping` jusqu'à un état terminal.
+    A CLI/external job being stopped may still write: the definition of the
+    active statuses is **single** (locks, display, archiving, purge) and
+    includes `stopping` until a terminal state.
     """
     client = harness.client()
     async with client:
@@ -580,7 +580,7 @@ async def test_stopping_job_blocks_archive_and_purge(harness: PipelineHarness) -
         purge = await client.delete("/api/works/w1/purge", headers=headers)
         assert purge.status_code == 409
 
-        # État terminal : l'archivage redevient possible.
+        # Terminal state: archiving becomes possible again.
         async with harness.session_factory() as session:
             row = await session.get(Job, job.id)
             row.status = "canceled"

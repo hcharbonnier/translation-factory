@@ -1,8 +1,8 @@
-"""Intégration : pré-passe complet (map → reduce → nomenclature → style → revue → gel).
+"""Integration: complete pre-pass (map -> reduce -> naming -> style -> review -> freeze).
 
-Corpus miniature + LLM stub. Critère M1 : collisions résolues, décisions justifiées,
-bible v0 gelée avec manifeste, idempotence. Base SQLite fichier (le map parallèle
-ouvre une session par chapitre : plusieurs connexions sûres).
+Miniature corpus + LLM stub. Criterion M1: collisions resolved, justified decisions,
+bible v0 frozen with manifest, idempotency. SQLite file database (the parallel map
+opens one session per chapter: several safe connections).
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ Gareth raised his hand.
 
 def _handler(model: str, body: dict) -> str:
     system = body["messages"][0]["content"]
-    if "nommeur" in system:
+    if "namer" in system:
         payload = json.loads(body["messages"][1]["content"])
         decisions = []
         for e in payload["entites_a_trancher"]:
@@ -69,7 +69,7 @@ def _handler(model: str, body: dict) -> str:
                     }
                 )
         return json.dumps({"decisions": decisions}, ensure_ascii=False)
-    if "extracteur" in system:
+    if "extractor" in system:
         return json.dumps(
             {
                 "entities": [
@@ -83,7 +83,7 @@ def _handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
-    if "guide de style" in system:
+    if "style guide" in system:
         return json.dumps(
             {
                 "voice": "narration à la 3e personne",
@@ -143,10 +143,10 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
         assert result.decision_count == 3
         assert result.collision_count == 0
         assert result.bible_version == 1
-        # A-8 (D-Q9) : dégradations visibles dans le bilan — le stub réclame
-        # les trois entités pour chaque chapitre, aucune n'y figure toutes :
-        # les formes introuvables sont rapportées, le plafond de variantes
-        # n'est pas atteint, aucun profil de langue ne tombe sur `other`.
+        # A-8 (D-Q9): degradations visible in the summary - the stub requests
+        # the three entities for each chapter, none contains all of them:
+        # the unfound forms are reported, the variant cap
+        # is not reached, no language profile falls on `other`.
         assert result.variant_pairs_dropped == 0
         assert result.unfound_forms == ["林黛玉", "洛阳城", "青云宗"]
         assert result.profile_fallbacks == {}
@@ -183,9 +183,9 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
         assert runs[0].bible_version == 1
         assert runs[0].models["judge"] != runs[0].models["translator"]
         assert runs[0].config_version == 1
-        # Manifeste de run : la config par rôle (modèle, raisonnement, transport)
-        # est conservée en entier — provenance complète (invariant 9). Le champ
-        # `fallback` a disparu (annexe 1a) ; les anciens manifestes restent lisibles.
+        # Run manifest: the per-role config (model, reasoning, transport)
+        # is kept in full - complete provenance (invariant 9). The `fallback`
+        # field has disappeared (appendix 1a); old manifests stay readable.
         manifest = runs[0].models["translator"]
         assert manifest["model"] == "anthropic/claude-opus-4-1"
         assert {
@@ -196,12 +196,12 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
 
 
 async def test_prepass_series_child_reads_prior_summary(file_engine, tmp_path: Path) -> None:
-    """S12.1 : l'enfant d'une serie lit le resume du parent (v6), sans copie.
+    """S12.1: the child of a series reads the parent summary (v6), without copying.
 
-    Le parent est pre-passe d'abord (resume d'oeuvre produit), puis l'enfant
-    `sequel` est pre-passe : son map recoit le resume du parent dans le prompt
-    v6, la cle d'idempotence porte la reference/version, le manifeste distingue
-    le contexte serie, et les autres roles restent sur la version globale.
+    The parent is pre-passed first (work summary produced), then the `sequel`
+    child is pre-passed: its map receives the parent summary in the v6
+    prompt, the idempotency key carries the reference/version, the manifest distinguishes
+    the series context, and the other roles stay on the global version.
     """
     from factory.db.orm import LlmCall
     from factory.models.relations import RelationKind
@@ -211,7 +211,7 @@ async def test_prepass_series_child_reads_prior_summary(file_engine, tmp_path: P
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "extracteur" in system:
+        if "extractor" in system:
             child_prompts.append(system)
         return _handler(model, body)
 
@@ -290,7 +290,7 @@ async def test_prepass_series_child_reads_prior_summary(file_engine, tmp_path: P
         assert "extract_prompt_version" not in parent_runs[0].config
         assert "series_context" not in parent_runs[0].config
 
-        # Lecture a travers : le resume du parent n'est ni copie ni mute.
+        # Read-through: the parent summary is neither copied nor mutated.
         refreshed = (
             (
                 await session.execute(
@@ -308,7 +308,7 @@ async def test_prepass_series_child_reads_prior_summary(file_engine, tmp_path: P
 async def test_prepass_map_unlimited_concurrency_processes_all_chapters(
     file_engine, tmp_path: Path
 ) -> None:
-    """`concurrency=0` = illimité : le map ne bloque pas et couvre tous les chapitres."""
+    """`concurrency=0` = unlimited: the map does not block and covers all chapters."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     async with session_factory() as session:
         path = tmp_path / "w.txt"
@@ -337,8 +337,8 @@ async def test_prepass_map_unlimited_concurrency_processes_all_chapters(
 async def test_prepass_without_namer_prompt_persists_mechanical_with_warning(
     file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Prompt namer absent : repli dégradé visible — les propositions mécaniques
-    sont persistées et relues, l'état est annoncé dans la progression."""
+    """Namer prompt absent: visible degraded fallback - the mechanical proposals
+    are persisted and reread, the state is announced in the progress."""
     monkeypatch.setattr(naming_mod, "namer_system_prompt", lambda *args, **kwargs: None)
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     async with session_factory() as session:
@@ -387,16 +387,16 @@ async def test_prepass_without_namer_prompt_persists_mechanical_with_warning(
 
 
 async def test_prepass_naming_for_identity_profiles(file_engine, tmp_path: Path) -> None:
-    """N2/D-N2 : profil sans règle mécanique (`identity`, en→fr) — le namer
-    tranche toutes les entités, persiste `auteur="namer"` version 1, et les
-    décisions comptent au bilan ; l'en-tête du lot embarque résumé d'œuvre et
-    guide de style pour la cohérence éditoriale."""
+    """N2/D-N2: profile without a mechanical rule (`identity`, en->fr) - the namer
+    settles all the entities, persists `auteur="namer"` version 1, and the
+    decisions count in the summary; the batch header embeds the work summary and
+    the style guide for editorial consistency."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     naming_payloads: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "nommeur" in system:
+        if "namer" in system:
             payload = json.loads(body["messages"][1]["content"])
             naming_payloads.append(payload)
             return json.dumps(
@@ -414,9 +414,9 @@ async def test_prepass_naming_for_identity_profiles(file_engine, tmp_path: Path)
                 },
                 ensure_ascii=False,
             )
-        if "extracteur" in system:
-            # Extraction du corpus anglais : Gareth, Aldervale, Red Company —
-            # pas les entités chinoises du `_handler` du module.
+        if "extractor" in system:
+            # Extraction of the English corpus: Gareth, Aldervale, Red Company -
+            # not the Chinese entities of the module's `_handler`.
             return json.dumps(
                 {
                     "entities": [
@@ -459,8 +459,8 @@ async def test_prepass_naming_for_identity_profiles(file_engine, tmp_path: Path)
             "FR Aldervale",
             "FR Red Company",
         }
-        # Un lot pour trois entités ; l'ordre du lot est déterministe
-        # (fréquence décroissante puis forme) et l'en-tête est complet.
+        # One batch for three entities; the batch order is deterministic
+        # (decreasing frequency then form) and the header is complete.
         assert len(naming_payloads) == 1
         assert naming_payloads[0]["resume_oeuvre"], "le résumé d'œuvre précède le nommage"
         assert naming_payloads[0]["guide_de_style"] is not None
@@ -477,12 +477,12 @@ async def test_prepass_naming_for_identity_profiles(file_engine, tmp_path: Path)
 
 
 async def test_prepass_never_retranches_human_or_inherited(file_engine, tmp_path: Path) -> None:
-    """N3/D-N6 : les décisions `human` et `inherited` sortent de la relecture.
+    """N3/D-N6: the `human` and `inherited` decisions are excluded from the review.
 
-    Une décision humaine (édition de la bible) et une héritée d'une série
-    existent avant le run : la revue ne les reçoit pas — le relecteur ne les
-    voit pas, le conseil ne peut pas les écraser (D-N8), et le namer ne les
-    re-nomme pas (`decided_entity_ids` lit tout auteur confondu).
+    A human decision (bible edition) and one inherited from a series
+    exist before the run: the review does not receive them - the reviewer does not
+    see them, the council cannot override them (D-N8), and the namer does not
+    re-name them (`decided_entity_ids` reads all authors together).
     """
     from factory.prepass.reduce import entity_id
 
@@ -502,8 +502,8 @@ async def test_prepass_never_retranches_human_or_inherited(file_engine, tmp_path
         path.write_text(WORK, encoding="utf-8")
         work, rep = await pipeline.ingest_file(session, path, work_id="w1")
         assert not rep.fatal
-        # Entités + décisions pré-existantes, comme après une édition humaine
-        # de la bible et un héritage de série.
+        # Pre-existing entities + decisions, as after a human edition
+        # of the bible and a series inheritance.
         seeded = [
             ("林黛玉", "character", "human", "Dai Yu la Poète"),
             ("洛阳城", "place", "inherited", "Luoyang la Cité"),
@@ -577,13 +577,13 @@ async def test_prepass_is_idempotent(file_engine, tmp_path: Path) -> None:
 
 
 async def test_map_failure_consolidates_and_keeps_successes(file_engine, tmp_path: Path) -> None:
-    """Un chapitre en échec n'interrompt pas les autres : erreur consolidée.
+    """A failing chapter does not interrupt the others: consolidated error.
 
-    Parité avec le map Batch : les extractions réussies sont conservées (chaque
-    chapitre commit), l'erreur finale liste les chapitres fautifs **et la cause
-    racine** (indébuggable sans elle). Les tentatives échouées restent
-    journalisées (`llm_calls`, invariant 9) malgré le rollback du chapitre. Le
-    champ `role` normalisé (`"place"` → `mention`) ne fait plus échouer une
+    Parity with the Batch map: successful extractions are kept (each
+    chapter commits), the final error lists the faulty chapters **and the root
+    cause** (undebuggable without it). Failed attempts stay
+    logged (`llm_calls`, invariant 9) despite the chapter rollback. The
+    normalized `role` field (`"place"` -> `mention`) no longer fails an
     extraction.
     """
     from factory.db.orm import LlmCall
@@ -599,7 +599,7 @@ async def test_map_failure_consolidates_and_keeps_successes(file_engine, tmp_pat
         def handler(model: str, body: dict) -> str:
             system = body["messages"][0]["content"]
             user = body["messages"][1]["content"]
-            if "extracteur" in system:
+            if "extractor" in system:
                 if "Chapitre 2" in user:
                     return '{"entities": "pas une liste"}'
                 return json.dumps(
@@ -628,12 +628,12 @@ async def test_map_failure_consolidates_and_keeps_successes(file_engine, tmp_pat
         assert "schéma non conforme" in message
         await session.commit()
 
-        # Le chapitre 1 est conservé malgré l'échec du chapitre 2.
+        # Chapter 1 is kept despite the failure of chapter 2.
         summaries = (await session.execute(select(Summary))).scalars().all()
         assert [s.ref_id for s in summaries if s.scope == "chapter"] == ["w1.c0001"]
 
-        # Invariant 9 : les tentatives du chapitre 2 sont journalisées `error`
-        # (le rollback du chapitre ne les efface pas) — jamais un cache.
+        # Invariant 9: the attempts of chapter 2 are logged `error`
+        # (the chapter rollback does not erase them) - never a cache.
         errors = (
             (await session.execute(select(LlmCall).where(LlmCall.status == "error"))).scalars().all()
         )
@@ -642,11 +642,11 @@ async def test_map_failure_consolidates_and_keeps_successes(file_engine, tmp_pat
 
 
 async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
-    """W6 : progression par phase — chaque type de requête repart à zéro.
+    """W6: progress per phase - each request type restarts from zero.
 
-    Palier par chapitre sur le map, palier par appel de pliage sur les résumés
-    (plan annoncé = paliers émis), une unité par phase simple. Pas d'échelle
-    globale monotone : `current`/`total` sont ceux de la phase courante.
+    One step per chapter on the map, one step per fold call on the summaries
+    (announced plan = emitted steps), one unit per simple phase. No monotonic
+    global scale: `current`/`total` are those of the current phase.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     async with session_factory() as session:
@@ -680,7 +680,7 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
         phase_events = [e for e in events if e["phase"] == phase]
         assert phase_events, f"phase absente de la progression : {phase}"
         assert phase_events[0]["current"] == 0, f"{phase} doit repartir à zéro"
-        # Segments par type de requête : total constant, paliers de 0 à total.
+        # Segments per request type: constant total, steps from 0 to total.
         segments: list[list[dict]] = []
         for e in phase_events:
             if e["current"] == 0 or not segments:
@@ -700,10 +700,10 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
     assert total_folds >= 2, "au moins un pliage d'arc + un pliage d'œuvre"
     assert [e["current"] for e in fold_events] == list(range(total_folds + 1))
 
-    # Réduction : au moins le segment de persistance ; les segments « variantes »
-    # et « types » s'ajoutent dès qu'il y a des validations. Le message de
-    # persistance peut porter un suffixe « dégradations » (A-8) sans changer
-    # l'échelle des paliers.
+    # Reduction: at least the persistence segment; the "variants" and
+    # "types" segments are added as soon as there are validations. The persistence
+    # message may carry a "degradations" suffix (A-8) without changing
+    # the scale of the steps.
     reduce_events = [e for e in events if e["phase"] == "réduction"]
     assert any(
         e["message"].startswith("persistance des entités et faits") for e in reduce_events
@@ -714,8 +714,8 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
         assert [e["current"] for e in simple] == [0, 1], phase
         assert simple[0]["total"] == 1
 
-    # W6 detail : les champs legacy restent presents et chaque evenement porte
-    # une jauge globale (chapitres) et une jauge de tache.
+    # W6 detail: the legacy fields stay present and each event carries
+    # an overall gauge (chapters) and a task gauge.
     for event in events:
         assert {"phase", "current", "total"} <= set(event)
         assert event["overall"]["unit"] == "chapters"
@@ -730,11 +730,11 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
 async def test_prepass_resume_after_mid_fold_failure_reuses_done_folds(
     file_engine, tmp_path: Path
 ) -> None:
-    """Reprise après pépin : un pliage commité n'est jamais re-généré (invariant 6).
+    """Resume after a mishap: a committed fold is never re-generated (invariant 6).
 
-    Run 1 : panne injectée pendant les résumés, après le premier pliage. Run 2 :
-    reprise — seuls les pliages non aboutis re-tournent, les appels déjà
-    journalisés (`llm_calls`, commités au fil de l'eau) sont rejoués du cache.
+    Run 1: failure injected during the summaries, after the first fold. Run 2:
+    resume - only the unfinished folds rerun, the already
+    logged calls (`llm_calls`, committed as they go) are replayed from cache.
     """
     from factory.llm.client import LlmError
     from factory.prepass import summaries as summaries_mod
@@ -756,7 +756,7 @@ async def test_prepass_resume_after_mid_fold_failure_reuses_done_folds(
     path = tmp_path / "w.txt"
     path.write_text(WORK, encoding="utf-8")
 
-    # Run 1 : casse au milieu des résumés — aucune persistance de fin d'étape.
+    # Run 1: breaks in the middle of the summaries - no end-of-step persistence.
     async with session_factory() as session:
         work, rep = await pipeline.ingest_file(session, path, work_id="w1")
         assert not rep.fatal
@@ -770,7 +770,7 @@ async def test_prepass_resume_after_mid_fold_failure_reuses_done_folds(
             )
     assert state["fold_attempts"] >= 2, "le run 1 doit casser pendant les pliages"
 
-    # Run 2 : reprise sur une session neuve (l'ancienne a roll back son reste).
+    # Run 2: resume on a fresh session (the old one rolled back its remainder).
     state["run"] = 2
     async with session_factory() as session:
         plan = await summaries_mod.summary_fold_plan(session, work)
@@ -793,10 +793,10 @@ async def test_prepass_resume_after_mid_fold_failure_reuses_done_folds(
 async def test_prepass_stop_after_summaries_keeps_them_on_restart(
     file_engine, tmp_path: Path
 ) -> None:
-    """Scénario réel : arrêt juste après les résumés (au seuil de la réduction).
+    """Real scenario: stop right after the summaries (at the reduction threshold).
 
-    La reprise ne doit re-générer ni les extractions du map, ni les résumés
-    déjà terminés — seule la suite (réduction…) est traitée.
+    The resume must re-generate neither the map extractions nor the already
+    finished summaries - only the rest (reduction...) is processed.
     """
     from factory.orchestration.errors import JobCanceled
 
@@ -807,14 +807,14 @@ async def test_prepass_stop_after_summaries_keeps_them_on_restart(
         system = body["messages"][0]["content"]
         if "résumé de synthèse" in system:
             counts["fold"] += 1
-        if "extracteur" in system:
+        if "extractor" in system:
             counts["extract"] += 1
         return _handler(model, body)
 
     ticks = {"n": 0}
 
     async def stop_before_reduce() -> None:
-        # 2 checkpoints du map + 1 par phase : le 4e ouvre la réduction.
+        # 2 map checkpoints + 1 per phase: the 4th opens the reduction.
         ticks["n"] += 1
         if ticks["n"] >= 4:
             raise JobCanceled()

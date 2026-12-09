@@ -1,4 +1,4 @@
-"""Consolidation des échecs du map : étiquettes bornées, cause racine visible."""
+"""Map failure consolidation: bounded labels, visible root cause."""
 
 from __future__ import annotations
 

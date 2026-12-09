@@ -1,11 +1,11 @@
-"""Corpus doré (E8 v1.1) : cas multilingues, négatifs adverses, métrique de gain.
+"""Golden corpus (E8 v1.1): multilingual cases, adversarial negatives, gain metric.
 
-Deux usages :
-- **correction** : chaque cas a un attendu (ok + nombre de chapitres, ou code de
-  rejet typé) — toute déviation est une régression ;
-- **gain d'E8 sur E2 seul** : le corpus inclut des cas déjà gagnés par E2 (sinon
-  le delta est surestimé) ; le gain mesuré est borné par V2_MIN_GAIN_POINTS, un
-  des déclencheurs de la v2 fixés avant mesure (non révisables après).
+Two uses:
+- **correctness**: each case has an expectation (ok + chapter count, or typed
+  rejection code) - any deviation is a regression;
+- **gain of E8 over E2 alone**: the corpus includes cases already won by E2 (otherwise
+  the delta is overestimated); the measured gain is bounded by V2_MIN_GAIN_POINTS, one
+  of the v2 triggers fixed before measurement (not revisable after).
 """
 
 from __future__ import annotations
@@ -29,15 +29,15 @@ class GoldenCase:
     pattern: str
     expected_ok: bool
     expected_code: str | None = None
-    expected_chapters: int | None = None  # ground truth quand la règle est valide
+    expected_chapters: int | None = None  # ground truth when the rule is valid
 
 
 def _body(n: int, size: int = 20) -> str:
     return f"Texte narratif du bloc {n}, " + "long, long. " * size
 
 
-# Formes sans ligne vide entre les blocs : E2 (heuristique isolée) tombe sur le
-# chapitre unique de repli — cas où E8 est nécessaire.
+# Forms without a blank line between blocks: E2 (isolated heuristic) falls on the
+# single fallback chapter - a case where E8 is necessary.
 RU_INLINE = "\n".join(
     [
         "Глава 1 Начало",
@@ -67,7 +67,7 @@ DECORATED_INLINE = "\n".join(
     ]
 )
 
-# Cas déjà gagnés par E2 (dénominateur honnête du gain).
+# Cases already won by E2 (honest denominator of the gain).
 EN_BLANK = "\n".join(
     [
         "Chapter 1 - One",
@@ -89,7 +89,7 @@ ZH_MARKED = "\n".join(
     ]
 )
 
-# Négatifs adverses : une règle naïve doit être rejetée avec le bon code.
+# Adversarial negatives: a naive rule must be rejected with the right code.
 TOC_TRAP = "\n".join(
     ["Table des matieres"]
     + [f"Chapitre {i}......{i}" for i in range(1, 5)]
@@ -101,8 +101,8 @@ SEQUENCE_TRAP = "\n".join(
     [f"Chapitre {i}" for i in (1, 2, 3)] + [_body(1)] + [f"Chapitre {i}" for i in (1, 2, 3)] + [_body(2)]
 )
 SEPARATOR_TRAP = "\n".join([_body(1), "***", _body(2), "---", _body(3), "===", _body(4)])
-# Renumérotation par volume (1, 2 puis 1, 2 avec corps de chapitre) : rejetée,
-# mais NON_CONTIGUOUS_NUMBERS — pas TOC_SUSPECTED (les titres ne sont pas une liste).
+# Renumbering per volume (1, 2 then 1, 2 with chapter body): rejected,
+# but NON_CONTIGUOUS_NUMBERS - not TOC_SUSPECTED (the titles are not a list).
 VOLUME_TRAP = "\n".join(
     [
         "Chapitre 1 - Un",
@@ -139,8 +139,8 @@ GOLDEN: tuple[GoldenCase, ...] = (
 
 
 def _e2_chapter_count(text: str) -> int:
-    """Nombre de chapitres du repli E2 seul (échelle complète : patterns de profil,
-    heuristique, chapitre unique)."""
+    """Number of chapters of the E2 fallback alone (full scale: profile patterns,
+    heuristic, single chapter)."""
     from factory.ingestion.parser import parse_text
 
     return len(parse_text(text).chapters)
@@ -158,10 +158,10 @@ def test_golden_corpus_outcomes() -> None:
 
 
 def test_gain_of_e8_over_e2() -> None:
-    """Métrique figée : gain d'E8 sur E2 seul, bornée par V2_MIN_GAIN_POINTS.
+    """Frozen metric: gain of E8 over E2 alone, bounded by V2_MIN_GAIN_POINTS.
 
-    Les cas déjà gagnés par E2 (en_blank, zh_marked) pèsent dans le dénominateur
-    pour ne pas surestimer le gain.
+    The cases already won by E2 (en_blank, zh_marked) weigh in the denominator
+    so as not to overestimate the gain.
     """
     total = 0
     gained = 0

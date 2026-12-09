@@ -1,9 +1,9 @@
-"""S12.1 : contexte de serie dans l'extraction (lecture a travers, jamais copie).
+"""S12.1: series context in extraction (read through, never copy).
 
-Couvre les profils `sequel` / `same_universe` / `prequel`, la degradation
-« resume de l'oeuvre de reference absent », l'invalidation par version de
-prompt / empreinte de prompt / version de resume, et l'absence d'effet sur les
-prompts de traduction.
+Covers the `sequel` / `same_universe` / `prequel` profiles, the degradation
+"reference work summary absent", the invalidation by prompt version / prompt
+fingerprint / summary version, and the absence of effect on the
+translation prompts.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def _work() -> WorkIR:
     return WorkIR(id=CHILD, title="Tome 2", source_language="zh-s", target_language="fr")
 
 
-# --- Prompt : bloc de lecture a travers ---------------------------------------
+# --- Prompt: read-through block ---------------------------------------
 
 
 def test_sequel_prompt_injects_summary_as_read_only_context() -> None:
@@ -73,7 +73,7 @@ def test_sequel_prompt_injects_summary_as_read_only_context() -> None:
     assert text is not None
     prompt = map_mod.format_extract_prompt(text, "zh-s", "fr", series_context=_series(RelationKind.SEQUEL))
     assert "__PRIOR_SERIES_CONTEXT__" not in prompt
-    assert "RESUME DE L'OEUVRE PRECEDENTE" in prompt
+    assert "PREVIOUS WORK SUMMARY" in prompt
     assert PARENT_SUMMARY in prompt
     assert "lecture seule" in prompt
 
@@ -84,8 +84,8 @@ def test_same_universe_prompt_uses_universe_label() -> None:
     prompt = map_mod.format_extract_prompt(
         text, "zh-s", "fr", series_context=_series(RelationKind.SAME_UNIVERSE)
     )
-    assert "CONTEXTE DU MEME UNIVERS" in prompt
-    assert "RESUME DE L'OEUVRE PRECEDENTE" not in prompt
+    assert "SAME-UNIVERSE CONTEXT" in prompt
+    assert "PREVIOUS WORK SUMMARY" not in prompt
 
 
 def test_no_series_leaves_no_series_section() -> None:
@@ -112,18 +112,18 @@ def test_system_prompt_for_v6_contains_series_context() -> None:
         "fr",
         series_context=_series(),
     )
-    assert "extracteur" in prompt
+    assert "extractor" in prompt
     assert PARENT_SUMMARY in prompt
 
 
 def test_series_context_appended_when_prompt_has_no_placeholder() -> None:
-    """Robustesse : un prompt anterieur (sans placeholder) ne perd pas la serie."""
+    """Robustness: an earlier prompt (without placeholder) does not lose the series."""
     legacy = (PROMPTS_DIR / "v5" / "extract.md").read_text(encoding="utf-8")
     prompt = map_mod.format_extract_prompt(legacy, "zh-s", "fr", series_context=_series())
     assert PARENT_SUMMARY in prompt
 
 
-# --- Cle d'idempotence : IDs/versions, jamais de texte brut -------------------
+# --- Idempotency key: IDs/versions, never raw text -------------------
 
 
 def test_map_key_changes_with_series_and_version() -> None:
@@ -143,12 +143,12 @@ def test_map_key_changes_with_series_and_version() -> None:
         system_prompt="P",
         series=_series(RelationKind.SAME_UNIVERSE),
     )
-    # Aucun texte brut du resume dans la cle : uniquement un digest.
+    # No raw summary text in the key: only a digest.
     assert PARENT_SUMMARY not in with_series
 
 
 def test_map_key_non_series_is_unchanged() -> None:
-    """Hors serie, la cle reste exactement celle d'avant S12.1 (aucun rejeu)."""
+    """Outside series, the key stays exactly the one from before S12.1 (no replay)."""
     work, chapter = _work(), _chapter()
     expected = idempotency_key(
         "map",
@@ -178,7 +178,7 @@ def test_prompt_fingerprint_covers_series_text() -> None:
     assert prompt_fingerprint(first) != prompt_fingerprint(other)
 
 
-# --- Lecture a travers en base ------------------------------------------------
+# --- Read-through in the database ------------------------------------------------
 
 
 async def _seed_relation(
@@ -288,7 +288,7 @@ async def test_load_series_context_does_not_copy_summary(session: AsyncSession) 
     assert len(parent_rows) == 1 and parent_rows[0].text == PARENT_SUMMARY
 
 
-# --- Map : le prompt effectif et la provenance suivent la serie ----------------
+# --- Map: the effective prompt and the provenance follow the series ----------------
 
 
 async def _run_map_chapter(
@@ -303,7 +303,7 @@ async def _run_map_chapter(
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         captured["system"] = system
-        assert "extracteur" in system
+        assert "extractor" in system
         return json.dumps(
             {
                 "entities": [],
@@ -354,7 +354,7 @@ async def test_map_chapter_non_series_keeps_base_prompt_version(
     assert "Contexte de serie" not in system
 
 
-# --- Prompts de traduction inchanges ------------------------------------------
+# --- Translation prompts unchanged ------------------------------------------
 
 
 def test_translation_prompt_version_is_untouched() -> None:

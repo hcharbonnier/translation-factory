@@ -1,9 +1,9 @@
-"""W6.2 : familles de bible éditables — alias, faits, matrice, relations, style, genre.
+"""W6.2: editable bible families - aliases, facts, matrix, relations, style, gender.
 
-Régime versionné partagé (invariants 2/6/9) : append-only (`auteur="human"`),
-verrou optimiste (`expected_version`), invalidation (`invalidate_stale`).
-C-5 : le genre est une **décision** humaine (marqueur de personne `human`),
-jamais re-tranchée par le pré-passe.
+Shared versioned regime (invariants 2/6/9): append-only (`auteur="human"`),
+optimistic lock (`expected_version`), invalidation (`invalidate_stale`).
+C-5: gender is a human **decision** (person marker `human`),
+never re-decided by the pre-pass.
 """
 
 from __future__ import annotations
@@ -183,7 +183,7 @@ async def test_fact_edit_supersedes_previous_row(harness: Harness) -> None:
         assert [f["fact"] for f in facts] == ["fait corrigé"]
         assert facts[0]["version"] == 2
 
-    # Append-only : les deux lignes restent en base (provenance, invariant 9).
+    # Append-only: both rows remain in the database (provenance, invariant 9).
     async with harness.session_factory() as session:
         rows = (await session.execute(select(CharacterFactRow))).scalars().all()
     by_id = {r.id: r for r in rows}
@@ -192,7 +192,7 @@ async def test_fact_edit_supersedes_previous_row(harness: Harness) -> None:
 
 
 async def test_gender_edit_is_a_human_decision(harness: Harness) -> None:
-    """C-5 : le genre s'édite (`auteur="human"`), append-only, jamais deviné."""
+    """C-5: gender is edited (`auteur="human"`), append-only, never guessed."""
     async with harness.client() as client:
         headers = await login(client, "admin", "admin")
         edited = await client.patch(
@@ -210,7 +210,7 @@ async def test_gender_edit_is_a_human_decision(harness: Harness) -> None:
         assert genders == {"e1": "feminine", "e2": None}
         assert overview["unknown_gender_count"] == 1
 
-        # `gender=None` efface le régime : décision tracée, jamais devinée.
+        # `gender=None` erases the regime: traced decision, never guessed.
         erased = await client.patch(
             "/api/works/w1/bible/entities/e1/gender",
             headers=headers,
@@ -224,7 +224,7 @@ async def test_gender_edit_is_a_human_decision(harness: Harness) -> None:
         assert genders == {"e1": None, "e2": None}
         assert overview["unknown_gender_count"] == 2
 
-    # Append-only : les marqueurs humains persistent (décision, invariant 2/9).
+    # Append-only: the human markers persist (decision, invariant 2/9).
     async with harness.session_factory() as session:
         markers = (
             (await session.execute(select(PersonMarkerRow).order_by(PersonMarkerRow.id)))
@@ -319,7 +319,7 @@ async def test_relation_revision_and_label_immutable(harness: Harness) -> None:
 
         bible = (await client.get("/api/works/w1/bible")).json()
     relations = [r for r in bible["relations"] if r["relation"] == "allié"]
-    assert len(relations) == 2  # append-only : v1 + v2
+    assert len(relations) == 2  # append-only: v1 + v2
     assert relations[-1]["evidence"] == [
         {"chapter": 1, "quote": "ils firent alliance"},
         {"chapter": 2, "quote": "preuve ajoutée"},

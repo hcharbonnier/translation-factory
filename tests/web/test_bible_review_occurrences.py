@@ -1,9 +1,9 @@
-"""Aperçu de relecture (rapport seul) et occurrences source d'une entité (W3/W6).
+"""Review preview (report only) and source occurrences of an entity (W3/W6).
 
-Les deux fonctions sont en lecture seule : la relecture ne persiste aucune
-décision (D-N8), les occurrences ne font que lire les segments source. Les
-tests couvrent les bornes, l'ancrage des extraits, la pagination par chapitre,
-la provenance de traduction et les erreurs HTTP.
+Both functions are read-only: the review persists no
+decision (D-N8), the occurrences only read the source segments. The
+tests cover the bounds, the anchoring of excerpts, the pagination per chapter,
+the translation provenance and the HTTP errors.
 """
 
 from __future__ import annotations
@@ -129,14 +129,14 @@ async def _seed_corpus(factory: Any) -> None:
                 ),
                 AliasRow(entity_id=LIN_ID, alias_form=LIN, frequency=10),
                 AliasRow(entity_id=LIN_ID, alias_form="黛玉", frequency=6),
-                # Alias daté : seule la forme « 林妹妹 » du chapitre 1 est valable.
+                # Dated alias: only the "林妹妹" form of chapter 1 is valid.
                 AliasRow(
                     entity_id=LIN_ID, alias_form="林妹妹", frequency=3,
                     from_chapter=1, to_chapter=1,
                 ),
                 AliasRow(entity_id=LUO_ID, alias_form=LUO, frequency=2),
-                # Forme contenant un joker SQL : `autoescape` doit la traiter
-                # littéralement (sinon « A%B » matcherait aussi « AxB »).
+                # Form containing a SQL wildcard: `autoescape` must treat it
+                # literally (otherwise "A%B" would also match "AxB").
                 AliasRow(entity_id=PCT_ID, alias_form=PCT, frequency=1),
                 TermDecisionRow(
                     entity_id=LIN_ID,
@@ -291,13 +291,13 @@ async def occurrence_harness(engine, tmp_path) -> AsyncIterator[Harness]:
 
 
 async def test_occurrences_order_anchors_and_titles(occurrence_harness: Harness) -> None:
-    """Ordre chapitre/segment, ancres relatives à l'extrait, titres de chapitre."""
+    """Chapter/segment order, anchors relative to the excerpt, chapter titles."""
     payload = await _occurrences(occurrence_harness, LIN_ID)
     assert payload["entity_id"] == LIN_ID
     assert payload["canonical_form"] == LIN
     assert payload["total"] == 6
     assert payload["truncated"] is False
-    # « 林妹妹 » daté au chapitre 1 seulement : l'occurrence du chapitre 2 est exclue.
+    # "林妹妹" dated to chapter 1 only: the chapter 2 occurrence is excluded.
     assert [(item["chapter_index"], item["segment_index"]) for item in payload["items"]] == [
         (1, 0),
         (1, 1),
@@ -316,7 +316,7 @@ async def test_occurrences_order_anchors_and_titles(occurrence_harness: Harness)
 async def test_occurrences_total_cap_sets_truncated(
     occurrence_harness: Harness, monkeypatch
 ) -> None:
-    """Le comptage s'arrête au plafond et `truncated` le signale."""
+    """The count stops at the cap and `truncated` reports it."""
     import factory.bible.occurrences as occurrences_mod
 
     monkeypatch.setattr(occurrences_mod, "OCCURRENCE_TOTAL_CAP", 2)
@@ -329,7 +329,7 @@ async def test_occurrences_total_cap_sets_truncated(
 async def test_occurrences_scan_cap_sets_truncated(
     occurrence_harness: Harness, monkeypatch
 ) -> None:
-    """Le nombre de lignes préfiltrées lues est plafonné (`truncated`)."""
+    """The number of prefiltered rows read is capped (`truncated`)."""
     import factory.bible.occurrences as occurrences_mod
 
     monkeypatch.setattr(occurrences_mod, "_OCCURRENCE_BATCH", 1)
@@ -342,12 +342,12 @@ async def test_occurrences_scan_cap_sets_truncated(
 async def test_occurrences_prefilter_autoescapes_special_forms(
     occurrence_harness: Harness, monkeypatch
 ) -> None:
-    """Le préfiltre SQL traite `%` littéralement (pas un joker).
+    """The SQL prefilter treats `%` literally (not a wildcard).
 
-    `AxB` précède `A%B` et le budget de lecture vaut une ligne : sans
-    `autoescape`, le LIKE élargi chargerait `AxB` en premier, l'automate le
-    rejetterait, et `A%B` ne serait jamais atteint. Le test prouve donc le
-    préfiltre, pas seulement la confirmation.
+    `AxB` precedes `A%B` and the read budget is one row: without
+    `autoescape`, the broadened LIKE would load `AxB` first, the automaton would
+    reject it, and `A%B` would never be reached. The test therefore proves the
+    prefilter, not only the confirmation.
     """
     import factory.bible.occurrences as occurrences_mod
 
@@ -364,7 +364,7 @@ async def test_occurrences_prefilter_autoescapes_special_forms(
 
 
 async def test_occurrences_does_not_require_translator_role(engine, tmp_path) -> None:
-    """La lecture source ne dépend d'aucun rôle LLM (pas de `translator` requis)."""
+    """The source read depends on no LLM role (no `translator` required)."""
     async with harness(engine, tmp_path, _never_called, seed_roles=False) as h:
         payload = await _occurrences(h, LIN_ID)
     assert payload["total"] == 6
@@ -372,14 +372,14 @@ async def test_occurrences_does_not_require_translator_role(engine, tmp_path) ->
 
 
 async def test_occurrences_per_chapter_limit(occurrence_harness: Harness) -> None:
-    """`per_chapter` borne les exemples par chapitre avant pagination."""
+    """`per_chapter` bounds the examples per chapter before pagination."""
     payload = await _occurrences(occurrence_harness, LIN_ID, per_chapter=1)
     assert payload["total"] == 3
     assert [item["chapter_index"] for item in payload["items"]] == [1, 2, 3]
 
 
 async def test_occurrences_pagination_and_max_chars(occurrence_harness: Harness) -> None:
-    """Pagination stable et extrait borné, ancres toujours valides."""
+    """Stable pagination and bounded excerpt, anchors always valid."""
     first = await _occurrences(occurrence_harness, LIN_ID, limit=2)
     second = await _occurrences(occurrence_harness, LIN_ID, limit=2, offset=2)
     assert [item["segment_id"] for item in first["items"]] == [
@@ -394,8 +394,8 @@ async def test_occurrences_pagination_and_max_chars(occurrence_harness: Harness)
     for item in narrowed["items"]:
         assert len(item["excerpt"]) <= 10
         assert item["excerpt"][item["match_start"] : item["match_end"]] == item["form"]
-    # `max_chars` plus court que la forme : l'extrait vaut la forme seule
-    # (l'ancre prime sur la borne de contexte).
+    # `max_chars` shorter than the form: the excerpt is the form alone
+    # (the anchor takes precedence over the context bound).
     tiny = await _occurrences(occurrence_harness, LIN_ID, max_chars=1)
     for item in tiny["items"]:
         assert item["excerpt"] == item["form"]
@@ -408,7 +408,7 @@ async def test_occurrences_pagination_and_max_chars(occurrence_harness: Harness)
 async def test_occurrences_translation_and_untranslated(
     occurrence_harness: Harness,
 ) -> None:
-    """Traduction finale (accepted/flagged) jointe, jamais le brouillon."""
+    """Final translation (accepted/flagged) joined, never the draft."""
     payload = await _occurrences(occurrence_harness, LIN_ID)
     by_segment = {item["segment_id"]: item for item in payload["items"]}
     accepted = by_segment[segment_id("w1", 1, 0)]
@@ -425,7 +425,7 @@ async def test_occurrences_translation_and_untranslated(
 
 
 async def test_occurrences_entity_filter_and_empty(occurrence_harness: Harness) -> None:
-    """Le matching est filtré sur l'entité ; une entité sans alias ni surface est vide."""
+    """Matching is filtered on the entity; an entity without alias or surface is empty."""
     place = await _occurrences(occurrence_harness, LUO_ID)
     assert place["total"] == 1
     assert [item["form"] for item in place["items"]] == [LUO]
@@ -503,7 +503,7 @@ def _council_correction(model: str, body: dict) -> str:
 
 
 async def test_review_agrees_and_does_not_write(engine, tmp_path) -> None:
-    """Le relecteur approuve : verdict rendu, décision humaine intacte, aucun écrit."""
+    """The reviewer approves: verdict returned, human decision intact, no write."""
     async with harness(engine, tmp_path, _reviewer_agree) as h:
         before = await _decision_count(h)
         response = await _review(h, {"target_form": "Lin Daiyu", "strategie": "namer : translate"})
@@ -537,7 +537,7 @@ async def test_review_agrees_and_does_not_write(engine, tmp_path) -> None:
 
 
 async def test_review_council_correction_is_advisory_only(engine, tmp_path) -> None:
-    """Le conseil tranche : sa forme est rendue, jamais persistée."""
+    """The council decides: its form is returned, never persisted."""
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
@@ -564,11 +564,11 @@ async def test_review_council_correction_is_advisory_only(engine, tmp_path) -> N
 
 
 async def test_review_meaningful_policy_routes_to_council(engine, tmp_path) -> None:
-    """La politique `meaningful` du projet entre dans le routage de l'aperçu.
+    """The `meaningful` policy of the work enters the preview routing.
 
-    Une translittération sur un personnage laisse ouverte la question du sens :
-    même si le relecteur approuve, le conseil est saisi. Sa correction reste un
-    avis, et la décision humaine n'est pas réécrite.
+    A transliteration on a character leaves the question of meaning open:
+    even if the reviewer approves, the council is invoked. Its correction stays an
+    opinion, and the human decision is not rewritten.
     """
 
     def handler(model: str, body: dict) -> str:
@@ -600,10 +600,10 @@ async def test_review_meaningful_policy_routes_to_council(engine, tmp_path) -> N
 
 
 async def test_review_override_collision_uses_full_bible_table(engine, tmp_path) -> None:
-    """Une forme saisie qui collisionne avec une autre entité route au conseil.
+    """An entered form that collides with another entity routes to the council.
 
-    La collision est détectée contre la table complète de la bible (l'autre
-    entité n'est pas dans la requête), et rien n'est écrit.
+    The collision is detected against the full bible table (the other
+    entity is not in the request), and nothing is written.
     """
 
     def handler(model: str, body: dict) -> str:
@@ -636,11 +636,11 @@ async def test_review_override_collision_uses_full_bible_table(engine, tmp_path)
 
 
 async def test_review_mechanical_decision_passes_candidate(engine, tmp_path) -> None:
-    """Une décision mécanique courante garde son candidat mécanique.
+    """A current mechanical decision keeps its mechanical candidate.
 
-    Une forme éditée à la main devient éditoriale : le candidat mécanique
-    disparaît (le relecteur ne juge pas une forme qui ne serait pas celle du
-    profil).
+    A hand-edited form becomes editorial: the mechanical candidate
+    disappears (the reviewer does not judge a form that would not be that of the
+    profile).
     """
     captured: dict[str, Any] = {}
 
@@ -688,7 +688,7 @@ async def test_review_unknown_entity_404(engine, tmp_path) -> None:
 
 
 async def test_review_requires_csrf(engine, tmp_path) -> None:
-    """L'aperçu est une action d'écriture d'audit : CSRF exigé."""
+    """The preview is an audit-write action: CSRF required."""
     async with harness(engine, tmp_path, _reviewer_agree) as h:
         client = h.client()
         async with client:
@@ -700,7 +700,7 @@ async def test_review_requires_csrf(engine, tmp_path) -> None:
 
 
 async def test_occurrences_viewer_review_editor_only(engine, tmp_path) -> None:
-    """Occurrences lisibles par un `reader`, aperçu réservé à `editor`."""
+    """Occurrences readable by a `reader`, preview reserved for `editor`."""
     async with harness(engine, tmp_path, _never_called) as h:
         await make_user(h.app, "reader1", "readerpass1", "reader")
         client = h.client()
@@ -728,7 +728,7 @@ async def test_review_llm_failure_502(engine, tmp_path) -> None:
 
 
 async def test_review_falls_back_to_judge_when_reviewer_missing(engine, tmp_path) -> None:
-    """Sans rôle `reviewer`, la relecture utilise `judge` (configuration cible)."""
+    """Without a `reviewer` role, the review uses `judge` (target configuration)."""
     async with harness(engine, tmp_path, _reviewer_agree) as h:
         await _delete_role(h, "reviewer")
         response = await _review(h, {"target_form": "Lin Daiyu"})
@@ -739,7 +739,7 @@ async def test_review_falls_back_to_judge_when_reviewer_missing(engine, tmp_path
 
 
 async def test_review_missing_council_role_409(engine, tmp_path) -> None:
-    """Le conseil est requis par l'aperçu : son absence est un 409 explicite."""
+    """The council is required by the preview: its absence is an explicit 409."""
     async with harness(engine, tmp_path, _reviewer_agree) as h:
         await _delete_role(h, "council")
         response = await _review(h, {})
@@ -774,7 +774,7 @@ async def _quality(harness: Harness, work_id: str = "w1") -> httpx.Response:
 async def test_quality_reports_alias_unused_read_only(
     occurrence_harness: Harness,
 ) -> None:
-    """L'audit signale un alias sans occurrence, avec compteurs, sans écrire."""
+    """The audit reports an alias without occurrence, with counters, without writing."""
     async with occurrence_harness.session_factory() as session:
         session.add(AliasRow(entity_id=LIN_ID, alias_form="不存在", frequency=0))
         await session.commit()
@@ -821,7 +821,7 @@ async def test_quality_readable_by_reader(engine, tmp_path) -> None:
 
 
 async def test_quality_does_not_require_translator_role(engine, tmp_path) -> None:
-    """L'audit ne dépend d'aucun rôle LLM (pas de `translator` requis)."""
+    """The audit depends on no LLM role (no `translator` required)."""
     async with harness(engine, tmp_path, _never_called, seed_roles=False) as h:
         client = h.client()
         async with client:

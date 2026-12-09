@@ -1,4 +1,4 @@
-"""Tests du découpage en arcs : frontières naturelles, taille fixe, bornes."""
+"""Tests of arc splitting: natural boundaries, fixed size, bounds."""
 
 import pytest
 
@@ -19,12 +19,12 @@ def test_no_volumes_fixed_size() -> None:
     for a in arcs[:-1]:
         size = a.chapter_end - a.chapter_start + 1
         assert 50 <= size <= 100
-    # Le dernier arc peut être plus court (fin d'œuvre).
+    # The last arc can be shorter (end of work).
     assert arcs[-1].chapter_end - arcs[-1].chapter_start + 1 <= 100
 
 
 def test_volume_boundaries() -> None:
-    # Frontières = ouvertures de volume vues par le parser (couche volume_rules).
+    # Boundaries = volume openings seen by the parser (volume_rules layer).
     arcs = split_arcs(_chapters(200), volume_starts={50: "风起", 150: "云涌"})
     assert [a.chapter_start for a in arcs] == [1, 50, 150]
     assert [a.chapter_end for a in arcs] == [49, 149, 200]
@@ -33,7 +33,7 @@ def test_volume_boundaries() -> None:
 
 
 def test_small_volume_merged() -> None:
-    # Volume au chapitre 20 : arc de 19 chapitres < 50 → fusionné.
+    # Volume at chapter 20: 19-chapter arc < 50 -> merged.
     arcs = split_arcs(_chapters(100), volume_starts={20: "短"})
     assert [a.chapter_start for a in arcs] == [1]
     assert arcs[0].chapter_end == 100
@@ -49,8 +49,8 @@ def test_size_bounds_enforced() -> None:
 
 
 def test_titles_alone_are_not_boundaries() -> None:
-    # Les titres de chapitre ne devinent jamais une frontière : seuls les
-    # marqueurs de volume du parser (volume_starts) en créent.
+    # Chapter titles never guess a boundary: only the parser's
+    # volume markers (volume_starts) create one.
     titles = [None] * 200
     titles[49] = "Volume 1 Wind"
     titles[149] = "第一卷 云涌"
@@ -59,15 +59,15 @@ def test_titles_alone_are_not_boundaries() -> None:
 
 
 def test_max_arc_size_enforced_with_natural_boundaries() -> None:
-    """Un arc ouvert par une frontière naturelle dépasse MAX_ARC_SIZE → découpé.
+    """An arc opened by a natural boundary exceeds MAX_ARC_SIZE -> split.
 
-    Écart F : `MAX_ARC_SIZE=100` n'était pas appliqué aux arcs à frontières
-    naturelles — un volume de 250 chapitres donnait un arc de 250.
+    Gap F: `MAX_ARC_SIZE=100` was not applied to arcs with natural
+    boundaries - a 250-chapter volume produced a 250-chapter arc.
     """
     arcs = split_arcs(_chapters(300), default_size=80, volume_starts={250: "长卷"})
     for a in arcs:
         assert a.chapter_end - a.chapter_start + 1 <= 100, f"arc {a.index} trop long"
-    # Couverture continue et disjointe de [1, 300].
+    # Continuous, disjoint coverage of [1, 300].
     assert arcs[0].chapter_start == 1
     assert arcs[-1].chapter_end == 300
     for prev, cur in zip(arcs, arcs[1:], strict=False):
@@ -75,26 +75,26 @@ def test_max_arc_size_enforced_with_natural_boundaries() -> None:
 
 
 def test_long_first_span_chunked() -> None:
-    """Le premier span (avant toute frontière) est lui aussi borné à MAX_ARC_SIZE."""
+    """The first span (before any boundary) is also bounded to MAX_ARC_SIZE."""
     arcs = split_arcs(_chapters(260), default_size=80, volume_starts={260: "貌似 tard"})
     for a in arcs:
         assert a.chapter_end - a.chapter_start + 1 <= 100
 
 
 def test_chunk_span_balances_remainder() -> None:
-    """Répartition équilibrée du reste : 101 @ 80 → 51 + 50, jamais 80 + 21."""
+    """Balanced distribution of the remainder: 101 @ 80 -> 51 + 50, never 80 + 21."""
     from factory.ingestion.arcs import _chunk_span
 
     assert _chunk_span(1, 101, 80) == [(1, 51), (52, 101)]
     assert _chunk_span(1, 150, 50) == [(1, 50), (51, 100), (101, 150)]
-    # MAX_ARC_SIZE toujours tenu.
+    # MAX_ARC_SIZE always held.
     for start, end in _chunk_span(1, 250, 80):
         assert 1 <= end - start + 1 <= 100
 
 
 def test_split_arcs_names_only_from_volume_boundaries() -> None:
-    """Une tranche découpée artificiellement n'est pas nommée d'après un titre de
-    chapitre ordinaire (trompeur dans le bloc ARC et les résumés)."""
+    """An artificially split chunk is not named after an ordinary chapter
+    title (misleading in the ARC block and the summaries)."""
     titles = [f"Chapitre {i} — passage" for i in range(1, 301)]
     arcs = split_arcs(_chapters(300, titles), default_size=80, volume_starts={250: "长卷"})
     by_start = {a.chapter_start: a for a in arcs}
@@ -105,7 +105,7 @@ def test_split_arcs_names_only_from_volume_boundaries() -> None:
 
 
 def test_first_arc_named_from_opening_volume() -> None:
-    # L'arc 1 est nommé lui aussi quand l'œuvre s'ouvre sur un volume.
+    # Arc 1 is named too when the work opens on a volume.
     arcs = split_arcs(_chapters(60), volume_starts={1: "开端"})
     assert arcs[0].chapter_start == 1
     assert arcs[0].name == "开端"

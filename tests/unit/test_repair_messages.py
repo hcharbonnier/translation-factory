@@ -1,4 +1,4 @@
-"""Contexte de réparation (v2) : cadre complet + voisins + version dans la clé."""
+"""Repair context (v2): full frame + neighbors + version in the key."""
 
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ from factory.translation.repair import build_repair_messages
 def _context() -> SimpleNamespace:
     return SimpleNamespace(
         blocks=[
-            "PREFIX (consignes + guide de style + noyau de bible)",
+            "PREFIX (consignes + style guide + bible core)",
             "ARC",
-            "ENTITÉS (décisions + matrice d'appel)",
-            "CONTINUITÉ",
+            "ENTITÉS (décisions + address matrix)",
+            "CONTINUITY",
             "[fenêtre]",
         ],
         context_hash="hash",
@@ -45,7 +45,7 @@ def test_repair_messages_carry_the_full_translation_frame() -> None:
     )
 
     user = messages[1]["content"]
-    for block in ("PREFIX", "ARC", "ENTITÉS", "CONTINUITÉ"):
+    for block in ("PREFIX", "ARC", "ENTITÉS", "CONTINUITY"):
         assert block in user, f"bloc {block} absent du message de réparation"
     assert messages[0] == {"role": "system", "content": "PROMPT"}
 
@@ -90,7 +90,7 @@ def test_failed_neighbor_is_not_duplicated_as_neighborhood() -> None:
 
 
 def test_attempt_key_reflects_message_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Changer le format des messages re-clé les tentatives (jamais de rejeu)."""
+    """Changing the message format re-keys the attempts (never a replay)."""
     ctx = cast(Any, _context())
     base = repair_mod.repair_key(ctx, ["s1"], [], [], 1, "m", repair_prompt="P")
     base_sc = repair_mod.second_chance_key(ctx, ["s1"], [], [], 1, "m", repair_prompt="P")
@@ -102,7 +102,7 @@ def test_attempt_key_reflects_message_version(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_v5_repair_prompt_expands_politeness_rules() -> None:
-    """`repair.md` v5 porte le jeton de politesse, développé comme `translate.md`."""
+    """`repair.md` v5 carries the politeness token, expanded like `translate.md`."""
     import pathlib
 
     prompts_dir = pathlib.Path("prompts")
@@ -116,8 +116,8 @@ def test_v5_repair_prompt_expands_politeness_rules() -> None:
         "fr",
     )
     assert "__POLITENESS_RULES__" not in repair_prompt
-    assert "MATRICE D'APPEL" in repair_prompt
-    assert "matrice d'appel" in repair_prompt
+    assert "ADDRESS MATRIX" in repair_prompt
+    assert "address matrix" in repair_prompt
     assert "style" in repair_prompt
     assert "reformuler" in repair_prompt, "le but reformulate est couvert par le prompt système"
     assert "Tu corriges UNIQUEMENT" not in repair_prompt

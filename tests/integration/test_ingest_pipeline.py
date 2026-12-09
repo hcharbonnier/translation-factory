@@ -1,7 +1,7 @@
-"""Intégration : pipeline ingestion→persistance sur corpus miniature.
+"""Integration: ingestion->persistence pipeline on a miniature corpus.
 
-Critère M0 : 3 œuvres ingérées sans perte (alignement segment ↔ source),
-tests d'alignement verts.
+Criterion M0: 3 works ingested without loss (segment <-> source alignment),
+alignment tests green.
 """
 
 from __future__ import annotations
@@ -87,15 +87,15 @@ async def test_three_works_ingested_without_loss(db_session: AsyncSession, tmp_p
     works = (await db_session.execute(select(WorkRow))).scalars().all()
     assert {w.id for w in works} == {"wa", "wb", "wc"}
 
-    # Alignement : pour chaque chapitre, le texte source (normalisé + nettoyé)
-    # est exactement la concaténation des segments — aucune perte.
+    # Alignment: for each chapter, the source text (normalized + cleaned)
+    # is exactly the concatenation of the segments - no loss.
     for key, content in contents.items():
         raw = pipeline.parse_text(content, title=key)
         for raw_ch in raw.chapters:
             cleaned, _notes = cleaner.clean(normalizer.normalize(raw_ch.text, "zh-s"))
             expected_lines = [line for line in cleaned.split("\n") if line.strip()]
             if raw_ch.title:
-                # E-4 : le titre du chapitre est le segment `title` (index 0).
+                # E-4: the chapter title is the `title` segment (index 0).
                 expected_lines.insert(0, raw_ch.title.strip())
             chapter_id = f"w{key}.c{raw_ch.index:04d}"
             segments = (
@@ -127,12 +127,12 @@ async def test_ads_and_author_notes_removed(db_session: AsyncSession, tmp_path: 
     )
     texts = [s.source_text for s in chapter1]
     assert texts == [
-        "醒来",  # segment `title` (E-4)
+        "醒来",  # `title` segment (E-4)
         "他睁开眼睛,发现自己躺在一张陌生的床上.",
         '"你醒了."一个声音从门外传来.',
         "【系统提示:任务一已完成,奖励铜币十枚.】",
     ]
-    # La pub, le lien et la note d'auteur sont absents des segments.
+    # The ad, the link and the author note are absent from the segments.
     assert not any("月票" in t for t in texts)
     assert not any("example.com" in t for t in texts)
     assert not any("作者" in t for t in texts)
@@ -167,8 +167,8 @@ async def test_arcs_created(db_session: AsyncSession, tmp_path: Path) -> None:
 
 
 async def test_build_ir_wires_volume_boundaries() -> None:
-    # L'ouverture de volume vue par le parser (volume_title) devient une
-    # frontière d'arc nommée — jamais devinée sur les titres.
+    # The volume opening seen by the parser (volume_title) becomes a
+    # named arc boundary - never guessed from the titles.
     from factory.ingestion.parser import ParsedWork, RawChapter
 
     raws = [RawChapter(index=i, title=f"第{i}章", text=f"正文{i}。") for i in range(1, 61)]
@@ -205,10 +205,10 @@ async def test_hole_stops_pipeline(db_session: AsyncSession, tmp_path: Path) -> 
 
 
 async def test_epub_language_survives_pipeline(db_session: AsyncSession, tmp_path: Path) -> None:
-    # EPUB anglais déclaré « en » avec un hanzi résiduel : la langue vient de la
-    # métadonnée DC:language (ParsedWork.language), PAS d'une re-détection par
-    # script sur le texte des chapitres — qui répondrait « zh-s » et normaliserait
-    # l'œuvre anglaise avec le profil chinois.
+    # English EPUB declared "en" with a residual hanzi: the language comes from
+    # the DC:language metadata (ParsedWork.language), NOT from a re-detection by
+    # script on the chapter text - which would answer "zh-s" and normalize
+    # the English work with the Chinese profile.
     from ebooklib import epub
 
     book = epub.EpubBook()

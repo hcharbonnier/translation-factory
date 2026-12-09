@@ -1,4 +1,4 @@
-"""W6 : indicateur de progression des jobs — `jobs.progress` exposé par l'API."""
+"""W6: job progress indicator - `jobs.progress` exposed by the API."""
 
 from __future__ import annotations
 

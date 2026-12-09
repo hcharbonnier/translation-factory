@@ -1,4 +1,4 @@
-"""Politique de traduction des noms : API, defaut ``auto``, heritage de serie."""
+"""Name translation policy: API, default ``auto``, series inheritance."""
 
 from __future__ import annotations
 
@@ -230,7 +230,7 @@ async def test_series_inheritance_copies_only_when_unset_and_keeps_local_choice(
     assert normalize_policy(local.translation_policy) == _policy(places="translate")
     assert local.translation_policy_origin is None, "un choix local n'est jamais ecrase"
 
-    # Idempotent : re-declarer ne change rien.
+    # Idempotent: re-declaring changes nothing.
     await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
     await session.commit()
     child = await session.get(WorkRow, "child")
@@ -239,7 +239,7 @@ async def test_series_inheritance_copies_only_when_unset_and_keeps_local_choice(
 
 
 async def test_policy_put_preserves_sections_not_provided(app_lifespan) -> None:
-    """Un PUT partiel ne remet jamais l'autre section a zero (compatibilite)."""
+    """A partial PUT never resets the other section to zero (compatibility)."""
     initial = normalize_policy(
         {
             "characters": "keep",
@@ -333,7 +333,7 @@ async def test_legacy_policy_without_measurements_normalizes_safely(app_lifespan
 
 
 async def test_legacy_policy_with_unknown_times_normalizes_to_auto(app_lifespan) -> None:
-    """Une valeur stockee inconnue est lue comme ``auto`` (degradation sure)."""
+    """An unknown stored value is read as ``auto`` (safe degradation)."""
     await _seed_work(app_lifespan, "w1", policy={"characters": "keep", "times": "clock"})
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
@@ -405,7 +405,7 @@ async def test_series_inheritance_copies_measurements_and_keeps_local_choice(
     assert local.translation_policy_origin is None, "un choix local n'est jamais ecrase"
 
 async def test_series_inheritance_does_not_copy_time_format(session) -> None:
-    """La convention horaire est locale a l'oeuvre : jamais heritee de la serie."""
+    """The time convention is local to the work: never inherited from the series."""
     parent_policy = normalize_policy({"characters": "keep", "times": "12h"})
     session.add(
         WorkRow(
@@ -432,7 +432,7 @@ async def test_series_inheritance_does_not_copy_time_format(session) -> None:
 
 
 async def test_local_time_choice_blocks_series_inheritance(session) -> None:
-    """Un choix horaire local est explicite et n'est jamais ecrase."""
+    """A local time choice is explicit and is never overwritten."""
     parent_policy = normalize_policy({"characters": "keep"})
     session.add(
         WorkRow(
@@ -466,7 +466,7 @@ async def test_local_time_choice_blocks_series_inheritance(session) -> None:
 
 
 async def test_series_inheritance_skips_parent_with_time_only_choice(session) -> None:
-    """Un parent dont le seul choix est horaire ne transmet rien (origin honnete)."""
+    """A parent whose only choice is time transmits nothing (honest origin)."""
     session.add(
         WorkRow(
             id="parent",
@@ -491,7 +491,7 @@ async def test_series_inheritance_skips_parent_with_time_only_choice(session) ->
 
 
 async def test_put_default_policy_confirms_without_changing_values(app_lifespan) -> None:
-    """Enregistrer les valeurs par defaut est une validation explicite."""
+    """Saving the default values is an explicit validation."""
     await _seed_work(app_lifespan, "w1")
     before_policy = policy_fingerprint(None)
     before_names = name_policy_fingerprint(None)
@@ -517,7 +517,7 @@ async def test_put_default_policy_confirms_without_changing_values(app_lifespan)
 
 
 async def test_confirmation_is_not_copied_to_child_work(session) -> None:
-    """L'heritage de serie copie la politique, jamais la confirmation."""
+    """Series inheritance copies the policy, never the confirmation."""
     parent_policy = _policy(characters="keep")
     session.add(
         WorkRow(
@@ -547,7 +547,7 @@ async def test_confirmation_is_not_copied_to_child_work(session) -> None:
 
 
 async def test_confirmation_metadata_does_not_change_fingerprints(app_lifespan) -> None:
-    """La confirmation ne touche ni la politique stockee ni les empreintes."""
+    """The confirmation touches neither the stored policy nor the fingerprints."""
     policy = normalize_policy(
         {"characters": "keep", "measurements": {"distance": "metric"}}
     )
@@ -579,7 +579,7 @@ async def test_confirmation_metadata_does_not_change_fingerprints(app_lifespan) 
         assert name_policy_fingerprint(work.translation_policy) == before_names
 
 async def test_inheritance_keeps_existing_child_confirmation(session) -> None:
-    """Un heritage ne remet pas a zero une confirmation deja posee sur l'enfant."""
+    """An inheritance does not reset a confirmation already set on the child."""
     confirmed_at = datetime(2026, 12, 5, 12, 0)
     parent_policy = _policy(characters="keep")
     session.add(
@@ -615,7 +615,7 @@ async def test_inheritance_keeps_existing_child_confirmation(session) -> None:
     )
 
 async def test_put_ignores_client_supplied_confirmation(app_lifespan) -> None:
-    """`TranslationPolicyIn` n'accepte pas la confirmation : le serveur l'ecrit."""
+    """`TranslationPolicyIn` does not accept the confirmation: the server writes it."""
     await _seed_work(app_lifespan, "w1")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"

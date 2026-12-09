@@ -1,5 +1,5 @@
-"""Migration des bibles « identité » (plan nommage N7) : sélection dernière
-version, namer v+1 append-only, revue ciblée, invalidation, idempotence."""
+"""Migration of "identity" bibles (naming plan N7): latest version
+selection, append-only namer v+1, targeted review, invalidation, idempotency."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from tests.helpers import build_stub_gateway, make_transport, never_called
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-#: Justification historique des replis identité pré-N1 (`nomenclature.decide`).
+#: Historical justification of pre-N1 identity fallbacks (`nomenclature.decide`).
 _LEGACY_JUSTIFICATION = (
     "Romanisation non nécessaire : la forme source est conservée telle quelle."
 )
@@ -82,7 +82,7 @@ def _resolved(form: str, *, type_: EntityType):
 
 
 async def _seed_roles(session: AsyncSession) -> None:
-    """Affecte le rôle `translator` : `rename_preview` résout la config en base."""
+    """Assigns the `translator` role: `rename_preview` resolves the config from the DB."""
     from factory.llm import config_store as cs
 
     backend = await cs.create_backend(
@@ -99,11 +99,11 @@ async def _seed_legacy(
     *,
     extras: list[tuple[str, EntityType]] | None = None,
 ) -> Work:
-    """Œuvre + entités + replis « identité » v1 pour Gareth et Aldervale.
+    """Work + entities + v1 "identity" fallbacks for Gareth and Aldervale.
 
-    Les entités sont persistées **avant** les décisions : la re-dérivation
-    élaguerait des lignes `term_decisions` FK orphelines sinon (handover N5).
-    `extras` : entités persistées **sans** décision (le test ajoute les siennes).
+    The entities are persisted **before** the decisions: otherwise the re-derivation
+    would prune orphan FK `term_decisions` rows (handover N5).
+    `extras`: entities persisted **without** a decision (the test adds its own).
     """
     work = _work()
     entities = [
@@ -130,7 +130,7 @@ async def _seed_legacy(
 
 
 def _identity_row(form: str) -> TermDecision:
-    """Repli « identité » v1 tel que la pré-passe pré-N1 l'écrivait."""
+    """v1 "identity" fallback as the pre-N1 pre-pass wrote it."""
     return TermDecision(
         entity_id=entity_id("w1", form),
         target_form=form,
@@ -142,7 +142,7 @@ def _identity_row(form: str) -> TermDecision:
 
 
 def _translation(key: str) -> Translation:
-    """Traduction finale d'un chapitre, empreinte figée pré-re-nommage."""
+    """Final translation of a chapter, fingerprint frozen pre-rename."""
     return Translation(
         segment_id="w1.c0001.p00000",
         attempt=1,
@@ -157,7 +157,7 @@ def _translation(key: str) -> Translation:
 
 
 class _Stubs:
-    """Transport unique : route namer / relecteur / conseil sur leurs marqueurs."""
+    """Single transport: routes namer / reviewer / council on their markers."""
 
     def __init__(
         self,
@@ -176,7 +176,7 @@ class _Stubs:
     def handler(self, model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "nommeur" in system:
+        if "namer" in system:
             self.calls["namer"] += 1
             payload = json.loads(user)
             self.payloads.append(payload)
@@ -248,16 +248,16 @@ async def _rows_by_entity(session: AsyncSession) -> dict[str, list[TermDecision]
     return out
 
 
-# ---------------------------------------------------------------- sélection
+# ---------------------------------------------------------------- selection
 
 
 def test_identity_selection_latest_decision_only() -> None:
-    """La sélection ne retient que les replis identité **courants** (N7.1).
+    """The selection keeps only the **current** identity fallbacks (N7.1).
 
-    `load_bible` expose la dernière version par entité : une correction
-    `human`, une décision `namer` ou un héritage plus récent exclut l'entité —
-    jamais re-tranchée (D-N8). Une décision mécanique (`pinyin`) n'est pas une
-    non-décision : jamais sélectionnée.
+    `load_bible` exposes the latest version per entity: a `human` correction,
+    a `namer` decision or a more recent inheritance excludes the entity -
+    never re-decided (D-N8). A mechanical decision (`pinyin`) is not a
+    non-decision: never selected.
     """
     bible = Bible(
         work_id="w1",
@@ -284,11 +284,11 @@ def test_identity_selection_latest_decision_only() -> None:
     assert [e.canonical_form for _, e in selection] == ["甲"]
 
 
-# ------------------------------------------------------------------ aperçu
+# ------------------------------------------------------------------ preview
 
 
 async def test_rename_preview_counts_selection_and_upper_bound(session: AsyncSession) -> None:
-    """Aperçu sans écriture : périmètre affiché, impact en borne haute (N7.4)."""
+    """Preview without writing: scope displayed, impact at the upper bound (N7.4)."""
     await _seed_legacy(session)
     await _seed_roles(session)
     session.add(_translation("k-t1"))
@@ -306,7 +306,7 @@ async def test_rename_preview_counts_selection_and_upper_bound(session: AsyncSes
 
 
 async def test_rename_preview_empty_without_legacy_identity(session: AsyncSession) -> None:
-    """Bible saine (décision mécanique) : rien à re-trancher, impact nul."""
+    """Healthy bible (mechanical decision): nothing to re-decide, null impact."""
     work = _work()
     await persist.save_work(session, work)
     await reduce_mod.persist_entities(session, work, [_resolved("甲", type_=EntityType.CHARACTER)])
@@ -331,17 +331,17 @@ async def test_rename_preview_empty_without_legacy_identity(session: AsyncSessio
 
 
 async def test_rename_preview_work_missing_returns_none(session: AsyncSession) -> None:
-    """Œuvre inconnue : `None`, sans lever (l'appelant tranche l'exit/404)."""
+    """Unknown work: `None`, without raising (the caller decides the exit/404)."""
     assert await rename_mod.rename_preview(session, "w-absente", _settings()) is None
 
 
-# ------------------------------------------------- run : namer + revue ciblée
+# ------------------------------------------------- run: namer + targeted review
 
 
 async def test_run_rename_writes_v2_and_targeted_review(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Namer v+1 append-only, revue ciblée : le lieu `keep` passe au conseil (N3)."""
+    """Append-only namer v+1, targeted review: the `keep` place goes to the council (N3)."""
     work = await _seed_legacy(session)
     stubs = _Stubs(council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"})
     gateway = build_stub_gateway(
@@ -366,13 +366,13 @@ async def test_run_rename_writes_v2_and_targeted_review(
         (1, "nomenclature", "Gareth"),
         (2, "namer", "Gareth"),
     ]
-    # v1 conservée (provenance, invariant 9) ; v2 namer ; v3 correction du conseil.
+    # v1 kept (provenance, invariant 9); v2 namer; v3 council correction.
     assert sorted((r.version, r.auteur, r.target_form) for r in rows[_EID_ALDERVALE]) == [
         (1, "nomenclature", "Aldervale"),
         (2, "namer", "Aldervale"),
         (3, "council", "Le Vallon d'Aulne"),
     ]
-    # La décision courante est la correction du conseil.
+    # The current decision is the council correction.
     bible = await persist.load_bible(session, "w1")
     assert bible is not None
     current = {d.entity_id: d for d in bible.decisions}
@@ -384,7 +384,7 @@ async def test_run_rename_writes_v2_and_targeted_review(
 async def test_run_rename_idempotent_second_run_never_calls(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Re-jeu : les entités re-tranchées sortent de la sélection, aucun appel LLM."""
+    """Replay: the re-decided entities leave the selection, no LLM call."""
     work = await _seed_legacy(session)
     stubs = _Stubs(council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"})
     gateway = build_stub_gateway(
@@ -411,7 +411,7 @@ async def test_run_rename_idempotent_second_run_never_calls(
 async def test_run_rename_never_retranches_newer_authors(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Human/inherited/namer plus récents : hors périmètre, jamais re-tranchés (D-N8)."""
+    """More recent human/inherited/namer: out of scope, never re-decided (D-N8)."""
     work = await _seed_legacy(
         session, extras=[("Lin", EntityType.CHARACTER), ("Mei", EntityType.CHARACTER)]
     )
@@ -465,8 +465,8 @@ async def test_run_rename_never_retranches_newer_authors(
 async def test_run_rename_collision_leaves_identity_for_next_run(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une forme déjà prise par une autre entité est écartée : le repli identité
-    reste la décision courante et l'entité est re-sélectionnée au re-jeu."""
+    """A form already taken by another entity is discarded: the identity fallback
+    stays the current decision and the entity is re-selected on replay."""
     work = await _seed_legacy(session, extras=[("Lin", EntityType.CHARACTER)])
     session.add(
         TermDecision(
@@ -511,8 +511,8 @@ async def test_run_rename_collision_leaves_identity_for_next_run(
 async def test_run_rename_header_excludes_scope_identity_forms(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """D-N5 : la justification identité du périmètre n'est jamais annoncée au
-    namer (biais d'acquiescence) — seules les formes hors périmètre le sont."""
+    """D-N5: the identity justification of the scope is never announced to the
+    namer (acquiescence bias) - only the out-of-scope forms are."""
     work = await _seed_legacy(session, extras=[("Lin", EntityType.CHARACTER)])
     session.add(
         TermDecision(
@@ -542,7 +542,7 @@ async def test_run_rename_header_excludes_scope_identity_forms(
 async def test_run_rename_degrades_without_namer_prompt(
     session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Version de prompts sans `namer.md` : dégradation visible, aucune écriture."""
+    """Prompt version without `namer.md`: visible degradation, no write."""
     monkeypatch.setattr(Settings, "prompts_version", property(lambda self: "v1"))
     work = await _seed_legacy(session)
     settings = _settings()
@@ -564,7 +564,7 @@ async def test_run_rename_degrades_without_namer_prompt(
 async def test_run_rename_invalidates_stale_chapters(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Invariant 6 : les chapitres traduits passent `stale` après le re-nommage."""
+    """Invariant 6: translated chapters go `stale` after the rename."""
     work = await _seed_legacy(session)
     session.add(_translation("k-t2"))
     await session.commit()
@@ -591,7 +591,7 @@ async def test_run_rename_invalidates_stale_chapters(
 async def test_run_rename_without_invalidate_leaves_translations(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """`invalidate=False` : le re-nommage écrit, les traductions restent publiées."""
+    """`invalidate=False`: the rename writes, the translations stay published."""
     work = await _seed_legacy(session)
     session.add(_translation("k-t3"))
     await session.commit()
@@ -613,8 +613,8 @@ async def test_run_rename_without_invalidate_leaves_translations(
 async def test_run_rename_invalidates_even_when_review_fails(
     session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Revue en échec après l'écriture des v+1 : l'invalidation a lieu quand même
-    (une entité re-tranchée n'est jamais re-sélectionnée) et l'erreur se propage."""
+    """Review failing after the v+1 writes: invalidation happens anyway
+    (a re-decided entity is never re-selected) and the error propagates."""
     work = await _seed_legacy(session)
     session.add(_translation("k-t4"))
     await session.commit()
@@ -639,8 +639,8 @@ async def test_run_rename_invalidates_even_when_review_fails(
 async def test_run_rename_empty_selection_recovers_missed_invalidation(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Reprise : un run précédent sans invalidation laisse une sélection vide ;
-    le re-jeu invalide sans aucun appel LLM."""
+    """Resume: a previous run without invalidation leaves an empty selection;
+    the replay invalidates without any LLM call."""
     work = await _seed_legacy(session)
     session.add(_translation("k-t5"))
     await session.commit()
@@ -664,15 +664,15 @@ async def test_run_rename_empty_selection_recovers_missed_invalidation(
     assert (await session.execute(select(Translation))).scalars().one().status == "stale"
 
 
-# ------------------------------------------------- N6 : périmètre « non décidées »
+# ------------------------------------------------- N6: "undecided" scope
 
 
 def test_undecided_selection_excludes_decided_entities() -> None:
-    """Seules les entités **sans décision courante** sont sélectionnées (N6).
+    """Only entities **without a current decision** are selected (N6).
 
-    `load_bible` expose la dernière version par entité : un repli identité
-    (décidé, migré par N7 au besoin), une décision `human`, `inherited` ou
-    `namer` excluent l'entité — elle n'entre jamais dans le périmètre (D-N8).
+    `load_bible` exposes the latest version per entity: an identity fallback
+    (decided, migrated by N7 if needed), a `human`, `inherited` or `namer`
+    decision exclude the entity - it never enters the scope (D-N8).
     """
     bible = Bible(
         work_id="w1",
@@ -695,24 +695,24 @@ def test_undecided_selection_excludes_decided_entities() -> None:
     )
     assert [e.id for e in rename_mod.undecided_selection(bible)] == ["e5"]
 
-    # Une bible entièrement décidée : périmètre vide, tri stable par ID.
+    # A fully decided bible: empty scope, stable sort by ID.
     decided = bible.model_copy(deep=True)
     decided.decisions.append(_dec("d5", "e5"))
     assert rename_mod.undecided_selection(decided) == []
 
 
 def test_scope_selection_rejects_unknown_scope() -> None:
-    """Un périmètre inconnu ne retombe jamais silencieusement sur `identity`."""
+    """An unknown scope never silently falls back to `identity`."""
     bible = Bible(work_id="w1", version=0)
     with pytest.raises(ValueError, match="périmètre de re-nommage inconnu"):
         rename_mod.scope_selection(bible, "bogus")
 
 
 def test_simulated_bible_undecided_adds_placeholder_v1() -> None:
-    """Simulation `undecided` : v1 de placeholder, ref `v: 0 → 1` au rendu.
+    """`undecided` simulation: v1 placeholder, `v: 0 -> 1` ref at render.
 
-    La version de bible ne monte qu'à `max(version, 1)` : nommer une entité
-    non décidée ne dépasse jamais le max des décisions vivantes.
+    The bible version only rises to `max(version, 1)`: naming an
+    undecided entity never exceeds the max of the living decisions.
     """
     bible = Bible(
         work_id="w1",
@@ -745,8 +745,8 @@ def test_simulated_bible_undecided_adds_placeholder_v1() -> None:
 async def test_rename_preview_undecided_counts_only_undecided(
     session: AsyncSession,
 ) -> None:
-    """Aperçu `undecided` : entités sans décision seules, forme cible inconnue
-    (`target_form=None`), **sans écriture** (N6)."""
+    """`undecided` preview: entities without a decision only, unknown target
+    form (`target_form=None`), **without writing** (N6)."""
     await _seed_legacy(session, extras=[("Suzhou", EntityType.PLACE)])
     await _seed_roles(session)
     session.add(_translation("k-u1"))
@@ -764,7 +764,7 @@ async def test_rename_preview_undecided_counts_only_undecided(
     rows = (await session.execute(select(TermDecision))).scalars().all()
     assert len(rows) == 2, "aucune écriture : les replis identité sont intacts"
 
-    # Le périmètre `identity` reste inchangé : les replis ne sont pas « non décidés ».
+    # The `identity` scope stays unchanged: the fallbacks are not "undecided".
     identity = await rename_mod.rename_preview(session, "w1", _settings())
     assert identity is not None
     assert identity.selected == 2
@@ -773,9 +773,9 @@ async def test_rename_preview_undecided_counts_only_undecided(
 async def test_run_rename_undecided_names_reviews_and_invalidates(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """`scope=undecided` : namer v1 append-only, revue ciblée (le conseil
-    corrige le `keep` du lieu), invalidation — les décisions existantes
-    (replis identité compris) ne sont jamais touchées (D-N8)."""
+    """`scope=undecided`: append-only namer v1, targeted review (the council
+    corrects the `keep` of the place), invalidation - the existing decisions
+    (identity fallbacks included) are never touched (D-N8)."""
     work = await _seed_legacy(session, extras=[("Suzhou", EntityType.PLACE)])
     session.add(_translation("k-u2"))
     await session.commit()
@@ -805,12 +805,12 @@ async def test_run_rename_undecided_names_reviews_and_invalidates(
     assert asked == {suzhou}, "seule l'entité non décidée est soumise au namer"
 
     rows = await _rows_by_entity(session)
-    # L'entité non décidée reçoit sa v1 namer puis la correction du conseil.
+    # The undecided entity gets its namer v1 then the council correction.
     assert sorted((r.version, r.auteur, r.target_form) for r in rows[suzhou]) == [
         (1, "namer", "Suzhou-sur-Rivière"),
         (2, "council", "La Belle Suzhou"),
     ]
-    # Les replis identité (décidés) ne sont ni re-tranchés ni supprimés.
+    # The identity fallbacks (decided) are neither re-decided nor deleted.
     for eid in (_EID_GARETH, _EID_ALDERVALE):
         assert [(r.version, r.auteur) for r in rows[eid]] == [(1, "nomenclature")]
     bible = await persist.load_bible(session, "w1")
@@ -823,8 +823,8 @@ async def test_run_rename_undecided_names_reviews_and_invalidates(
 async def test_run_rename_undecided_idempotent_second_run_never_calls(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Re-jeu `undecided` : l'entité nommée est décidée, plus aucun appel LLM,
-    plus aucune ligne — la file de re-traduction garde son contenu."""
+    """`undecided` replay: the named entity is decided, no more LLM call,
+    no more row - the re-translation queue keeps its content."""
     work = await _seed_legacy(session, extras=[("Suzhou", EntityType.PLACE)])
     session.add(_translation("k-u3"))
     await session.commit()
@@ -864,7 +864,7 @@ async def _seed_entity(
     type_: EntityType = EntityType.PLACE,
     decided: str | None = None,
 ) -> str:
-    """Entité + alias avec provenance, et décision optionnelle (append-only)."""
+    """Entity + alias with provenance, and optional decision (append-only)."""
     eid = entity_id("w1", form)
     session.add(
         EntityRow(
@@ -903,7 +903,7 @@ async def _seed_entity(
 async def test_name_delta_entities_names_only_delta_undecided(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Routage automatique : seules les entités delta non décidées sont tranchées."""
+    """Automatic routing: only the undecided delta entities are decided."""
     work = _work()
     await persist.save_work(session, work)
     suzhou = await _seed_entity(session, "Suzhou", author="delta")
@@ -940,7 +940,7 @@ async def test_name_delta_entities_names_only_delta_undecided(
 async def test_name_delta_entities_idempotent_second_run_never_calls(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Re-jeu : plus aucune entité delta non décidée, aucun appel LLM."""
+    """Replay: no more undecided delta entity, no LLM call."""
     work = _work()
     await persist.save_work(session, work)
     suzhou = await _seed_entity(session, "Suzhou", author="delta")
@@ -973,7 +973,7 @@ async def test_name_delta_entities_idempotent_second_run_never_calls(
 async def test_name_delta_entities_empty_delta_never_calls(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Delta vide : le routage ne construit aucun appel."""
+    """Empty delta: the routing builds no call."""
     work = _work()
     await persist.save_work(session, work)
     await session.commit()
@@ -990,14 +990,14 @@ async def test_name_delta_entities_empty_delta_never_calls(
 async def test_name_delta_entities_raises_when_namer_stays_silent(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Namer muet : échec explicite, jamais un silence sur des entités non décidées."""
+    """Silent namer: explicit failure, never a silence over undecided entities."""
     work = _work()
     await persist.save_work(session, work)
     await _seed_entity(session, "Suzhou", author="delta")
     await session.commit()
 
     def handler(model: str, body: dict) -> str:
-        if "nommeur" in body["messages"][0]["content"]:
+        if "namer" in body["messages"][0]["content"]:
             return '{"decisions": []}'
         raise AssertionError(f"appel LLM inattendu : {model}")
 
@@ -1011,7 +1011,7 @@ async def test_name_delta_entities_raises_when_namer_stays_silent(
 
 
 async def test_rename_stage_rejects_unknown_scope() -> None:
-    """`params.scope` inconnu : refusé **avant** toute session/passerelle."""
+    """Unknown `params.scope`: refused **before** any session/gateway."""
     from factory.orchestration.stages import REGISTRY, StageContext
 
     async def _forbidden_gateway(_run_id: str):
@@ -1032,14 +1032,14 @@ async def test_rename_stage_rejects_unknown_scope() -> None:
 
 
 def test_naming_incomplete_is_non_retryable_in_temporal() -> None:
-    """Un namer muet est un état explicite, pas un retry infini d'activité."""
+    """A silent namer is an explicit state, not an infinite activity retry."""
     from factory.temporal.activities.audit import RETRY_POLICY
 
     assert "NamingIncomplete" in RETRY_POLICY.non_retryable_error_types
 
 
 def test_rename_stage_booleans_and_locking() -> None:
-    """Le job `rename` est une étape LLM pleine, verrouillée comme la pré-passe."""
+    """The `rename` job is a full LLM stage, locked like the pre-pass."""
     from factory.orchestration.guards import LLM_STAGES
     from factory.orchestration.manager import STAGE_CONFLICTS, STAGES
 
@@ -1056,8 +1056,8 @@ def test_rename_stage_booleans_and_locking() -> None:
         "pipeline",
     ):
         assert other in STAGE_CONFLICTS["rename"]
-    # G-1 : l'audit fermé invalide et re-traduit des segments — il n'est plus
-    # une lecture seule et se verrouille comme `translate`.
+    # G-1: the closed audit invalidates and re-translates segments - it is no longer
+    # a read-only step and locks like `translate`.
     for other in ("ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"):
         assert "rename" in STAGE_CONFLICTS[other]
     assert "rename" in STAGE_CONFLICTS["audit"]
@@ -1066,7 +1066,7 @@ def test_rename_stage_booleans_and_locking() -> None:
     )
 
 
-# ------------------------------------- routage delta : collisions (w003)
+# ------------------------------------- delta routing: collisions (w003)
 
 
 def _work_zh(text: str = "小明和肖明来了。") -> Work:
@@ -1082,12 +1082,12 @@ def _work_zh(text: str = "小明和肖明来了。") -> Work:
 async def test_name_delta_entities_resolves_target_collision(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """w003 : une collision de forme cible ne laisse plus d'entité non décidée.
+    """w003: a target form collision no longer leaves an undecided entity.
 
-    Le namer rend la même forme pour deux entités distinctes ; avant le
-    correctif la seconde restait non décidée et `NamingIncomplete` interrompait
-    l'audit. Désormais les deux décisions sont conservées, le rang est marqué
-    dans la justification, et la revue route la collision au conseil.
+    The namer returns the same form for two distinct entities; before the
+    fix the second stayed undecided and `NamingIncomplete` interrupted
+    the audit. Now both decisions are kept, the rank is marked
+    in the justification, and the review routes the collision to the council.
     """
     work = _work_zh()
     await persist.save_work(session, work)
@@ -1098,7 +1098,7 @@ async def test_name_delta_entities_resolves_target_collision(
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "nommeur" in system:
+        if "namer" in system:
             payload = json.loads(user)
             return json.dumps(
                 {
@@ -1145,7 +1145,7 @@ async def test_name_delta_entities_resolves_target_collision(
     assert any("rang 1/2" in note for note in ranks)
     assert any("rang 2/2" in note for note in ranks)
 
-    # Idempotence du routage : plus aucune entité delta non décidée, aucun appel.
+    # Routing idempotency: no more undecided delta entity, no call.
     silent = build_stub_gateway(session, never_called(), tmp_path, run_id="audit-w1")
     second_run = await rename_mod.name_delta_entities(
         session, None, work, silent, _settings(), silent.models
@@ -1157,7 +1157,7 @@ async def test_name_delta_entities_resolves_target_collision(
 async def test_name_delta_entities_resolves_collision_across_batches(
     session: AsyncSession, tmp_path: Path, monkeypatch
 ) -> None:
-    """Collision inter-lots : rang global, sans la confondre avec une décision existante."""
+    """Inter-batch collision: global rank, without confusing it with an existing decision."""
     from factory.prepass import naming as naming_mod
 
     monkeypatch.setattr(naming_mod, "NAMING_CHUNK", 1)
@@ -1170,7 +1170,7 @@ async def test_name_delta_entities_resolves_collision_across_batches(
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "nommeur" in system:
+        if "namer" in system:
             payload = json.loads(user)
             return json.dumps(
                 {
@@ -1215,7 +1215,7 @@ async def test_name_delta_entities_resolves_collision_across_batches(
 async def test_name_delta_entities_never_overwrites_existing_decision(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Collision avec une décision hors périmètre : l'existante reste intacte."""
+    """Collision with an out-of-scope decision: the existing one stays intact."""
     work = _work_zh("Suzhou和Sūzhōu是同一个地方。")
     await persist.save_work(session, work)
     existing = await _seed_entity(
@@ -1227,7 +1227,7 @@ async def test_name_delta_entities_never_overwrites_existing_decision(
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "nommeur" in system:
+        if "namer" in system:
             payload = json.loads(user)
             return json.dumps(
                 {

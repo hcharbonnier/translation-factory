@@ -1,4 +1,4 @@
-"""Tests du module languages : détection par script, profils, helpers."""
+"""Tests for the languages module: script detection, profiles, helpers."""
 
 from factory.languages import (
     detect_source_language,
@@ -53,12 +53,12 @@ def test_detect_source_language_empty() -> None:
 
 
 def test_detect_source_language_japanese_kana() -> None:
-    # Hiragana présents → japonais (même avec kanji majoritaires).
+    # Hiragana present -> Japanese (even with majority kanji).
     assert detect_source_language("田中太郎は剣を抜いた。「行くぞ」と言った。") == "ja"
 
 
 def test_detect_source_language_japanese_katakana_only() -> None:
-    # Katakana seuls suffisent (pas de kanji dans l'échantillon).
+    # Katakana alone are enough (no kanji in the sample).
     assert detect_source_language("アイウエオ カキクケコ サシスセソ") == "ja"
 
 
@@ -67,7 +67,7 @@ def test_profile_ja() -> None:
     assert p.is_cjk
     assert not p.space_aware
     assert p.nomenclature == "hepburn"
-    assert p.typography == "ja"  # E-1 : profil typographique japonais
+    assert p.typography == "ja"  # E-1: Japanese typographic profile
     assert p.politeness is None
     assert p.residual_re is not None
     assert "「" in p.dialog_quotes
@@ -109,16 +109,16 @@ def test_profile_en_no_politeness() -> None:
     p = get_profile("en")
     assert p.space_aware
     assert p.politeness is None
-    assert p.typography == "en"  # E-1 : profil typographique anglais
+    assert p.typography == "en"  # E-1: English typographic profile
 
 
 # ---------------------------------------------------------------------------
-# Non-régression w009/w010 (21/10) : codes de langue locaux, script dominant.
+# w009/w010 non-regression (21/10): local language codes, dominant script.
 # ---------------------------------------------------------------------------
 
 
 def test_normalize_language_code_variants() -> None:
-    """Métadonnées et saisies : `en_US`, `eng`, `zh-Hans` ramenés aux clés de profil."""
+    """Metadata and inputs: `en_US`, `eng`, `zh-Hans` mapped back to profile keys."""
     assert normalize_language_code("en_US") == "en"
     assert normalize_language_code("en-GB") == "en"
     assert normalize_language_code("ENG") == "en"
@@ -136,7 +136,7 @@ def test_normalize_language_code_variants() -> None:
 
 
 def test_get_profile_locale_code() -> None:
-    # `en_US` (Calibre) ouvre le profil anglais, pas le repli `other`.
+    # `en_US` (Calibre) opens the English profile, not the `other` fallback.
     assert get_profile("en_US").code == "en"
     assert get_profile("zh-Hans").code == "zh-s"
     assert get_profile("zh-Hant").code == "zh-t"
@@ -144,21 +144,21 @@ def test_get_profile_locale_code() -> None:
 
 
 def test_detect_source_language_dominant_script() -> None:
-    """Un hanzi isolé dans un texte massivement latin ne fait pas une œuvre chinoise.
+    """A lone hanzi in a massively Latin text does not make a Chinese work.
 
-    Régression (21/10) : un glyphe cité dans le récit (« 回 ») pour 39 687
-    lettres latines classait un EPUB anglais en `zh-s` — le profil chinois ne
-    reconnaissait aucun titre « Chapter N », l'ingestion rendait 0 chapitre.
+    Regression (21/10): a glyph quoted in the narrative ("回") for 39,687
+    Latin letters classified an English EPUB as `zh-s` - the Chinese profile
+    recognized no "Chapter N" heading, and ingestion returned 0 chapters.
     """
     text = "English narration with a single stray 回 glyph. " + "More latin text. " * 20
     assert detect_source_language(text) == "en"
-    # Inverse : le chinois avec crédits latins reste chinois (dominance CJK).
+    # Reverse: Chinese with Latin credits stays Chinese (CJK dominance).
     zh_text = "他走进了房间，看了看四周。" * 10 + " Translator: X. Editor: Y."
     assert detect_source_language(zh_text) == "zh-s"
 
 
 # ---------------------------------------------------------------------------
-# E-6 : profils declaratifs ko/ru/de/es/it/pt (jeu minimal par profil).
+# E-6: declarative profiles ko/ru/de/es/it/pt (minimal set per profile).
 # ---------------------------------------------------------------------------
 
 
@@ -222,7 +222,7 @@ def test_e6_inflections_cover_inflected_forms() -> None:
 def test_fallback_registry_only_reports_real_gaps() -> None:
     from factory.languages import fallback_language_codes
 
-    # Les profils E-6 ne tombent plus en repli ; les langues sans profil restent
-    # rapportees (avertissement visible, D-Q9).
+    # E-6 profiles no longer fall back; languages without a profile are still
+    # reported (visible warning, D-Q9).
     assert fallback_language_codes(source="ko", target="pt") == {}
     assert fallback_language_codes(source="sv") == {"source": "sv"}

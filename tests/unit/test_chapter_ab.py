@@ -1,4 +1,4 @@
-"""Banc « chapitre entier » : messages à source continue et agrégats de rapport."""
+"""Chapter-wide benchmark: continuous-source messages and report aggregates."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from factory.models.translation import SceneAnalysis
 def _context() -> SimpleNamespace:
     return SimpleNamespace(
         stable_prefix="PREFIX",
-        blocks=["PREFIX", "ARC", "ENTITÉS", "CONTINUITÉ", "[s1|narration] 窗口"],
+        blocks=["PREFIX", "ARC", "ENTITÉS", "CONTINUITY", "[s1|narration] 窗口"],
         window=SimpleNamespace(
             segments=[
                 SimpleNamespace(id="s1", source_text="第一段。"),
@@ -31,11 +31,11 @@ def test_build_chapter_messages_use_continuous_source_without_ids() -> None:
 
     assert messages[0] == {"role": "system", "content": "PROMPT CHAPITRE"}
     user = messages[1]["content"]
-    assert "PREFIX" in user and "ARC" in user and "ENTITÉS" in user and "CONTINUITÉ" in user
-    assert "== TEXTE SOURCE ==" in user
+    assert "PREFIX" in user and "ARC" in user and "ENTITÉS" in user and "CONTINUITY" in user
+    assert "== SOURCE TEXT ==" in user
     assert "第一段。\n\n第二段。" in user
     assert "[s1|narration]" not in user, "jamais d'index de segment : source continue"
-    assert "Langue de sortie : français." in user
+    assert "Output language : français." in user
     assert "UNIQUEMENT avec la traduction" in user
 
 

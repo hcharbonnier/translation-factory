@@ -1,4 +1,4 @@
-"""Extraction deterministe d'ablation (sans juge, sans LLM)."""
+"""Deterministic ablation extraction (no judge, no LLM)."""
 
 from __future__ import annotations
 

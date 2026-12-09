@@ -1,12 +1,12 @@
-"""Tests des contrôles QA génériques sans LLM (B-5, `qa/generic.py`).
+"""Tests for the generic LLM-free QA checks (B-5, `qa/generic.py`).
 
-Chaque contrôle est pur : fenêtre + traductions + seuils, aucun appel.
-Graduation (plan §2.2) : `encoding`/`target_script`/`copy_of_source` bloquants
-(objectifs ou promus par verdict V-13 `ok` avec données, 30/10) ;
-`target_language_id` est `blocking` **quand actif** (mesure V-13 combinée du
-2026-12-08 : 1 FP/1010, 0 FN) et reste `warning` **inactif** (drapeau fermé par
-défaut, ou `lingua` absent) ; `meta_text`/`balanced_delimiters`/
-`ngram_repetition` en `warning` (jamais réparés seuls).
+Each check is pure: window + translations + thresholds, no call.
+Graduation (plan section 2.2): `encoding`/`target_script`/`copy_of_source` blocking
+(objectives or promoted by V-13 `ok` verdict with data, 30/10);
+`target_language_id` is `blocking` **when active** (combined V-13 measurement of
+2026-12-08: 1 FP/1010, 0 FN) and stays `warning` **inactive** (flag off by
+default, or `lingua` absent); `meta_text`/`balanced_delimiters`/
+`ngram_repetition` as `warning` (never repaired alone).
 """
 
 from __future__ import annotations
@@ -61,8 +61,8 @@ def test_copy_of_source_skips_short_segments() -> None:
 
 
 def test_copy_of_source_excludes_keep_forms() -> None:
-    """Les formes conservées par décision (`strategie="keep"`) sont identiques par
-    conception : exclues de la similarité, jamais un signal de non-traduction."""
+    """Forms kept by decision (`strategie="keep"`) are identical by
+    design: excluded from similarity, never a non-translation signal."""
     w = _window(_seg("s1", "SuperLongKeptName"))
     bible = Bible(
         work_id="w1",
@@ -159,7 +159,7 @@ def fake_lingua(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def test_target_language_id_is_inert_without_lingua(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Module absent (sys.modules -> None) : inerte et explicite, jamais un faux verdict."""
+    """Module absent (sys.modules -> None): inert and explicit, never a false verdict."""
     monkeypatch.setitem(sys.modules, "lingua", None)
     gen._lingua_built.cache_clear()
     w = _window(_seg("s1", "Bonjour tout le monde, comment allez-vous aujourd'hui ?"))
@@ -176,8 +176,8 @@ def test_target_language_id_is_inert_without_lingua(monkeypatch: pytest.MonkeyPa
 
 
 def test_target_language_id_detects_wrong_language(fake_lingua: None) -> None:
-    """Avec `lingua` present (stub sys.modules) : la mauvaise langue est signalee,
-    la bonne passe ; sous le seuil de confiance, jamais signale."""
+    """With `lingua` present (stub sys.modules): the wrong language is flagged,
+    the right one passes; below the confidence threshold, never flagged."""
     w = _window(
         _seg("s1", "French source segment long enough to be judged."),
         _seg("s2", "German source segment long enough to be judged."),
@@ -199,7 +199,7 @@ def test_target_language_id_detects_wrong_language(fake_lingua: None) -> None:
 
 
 def test_lingua_detector_is_built_once(fake_lingua: None) -> None:
-    """Le detecteur est construit une seule fois (models `lingua` lourds)."""
+    """The detector is built only once (heavy `lingua` models)."""
     language_cls, builder_cls = gen._lingua_detector()
     assert language_cls is _FakeLinguaLanguage
     assert builder_cls is _FakeBuilder
@@ -209,10 +209,10 @@ def test_lingua_detector_is_built_once(fake_lingua: None) -> None:
 
 
 def test_target_language_id_with_real_lingua() -> None:
-    """Chemin paquet reel : execute si l'extra `lingua` est installe, ignore sinon.
+    """Real package path: runs if the `lingua` extra is installed, skipped otherwise.
 
-    Le stub ci-dessus prouve la logique sans dependance ; ce test garde la
-    couverture du detecteur reel quand `uv sync --extra lingua` est utilise.
+    The stub above proves the logic without a dependency; this test keeps the
+    coverage of the real detector when `uv sync --extra lingua` is used.
     """
     pytest.importorskip("lingua")
     gen._lingua_built.cache_clear()
@@ -422,7 +422,7 @@ def test_meta_text_detects_author_markers() -> None:
 
 
 def test_meta_text_detects_translator_meta_fences_and_json() -> None:
-    """B-5 item 3 : formules méta, fences Markdown, balises de raisonnement, JSON parasite."""
+    """B-5 item 3: meta formulas, Markdown fences, reasoning tags, stray JSON."""
     w = _window(_seg("s1", "Texte source suffisamment long pour être jugé."))
     assert gen.check_meta_text(w, {"s1": "Il entra dans la pièce sans un mot."}).passed
     for bad in (
@@ -447,11 +447,11 @@ def test_balanced_delimiters() -> None:
 
 
 def test_balanced_delimiters_compares_against_source() -> None:
-    """Revue locale : la source sert de référence — une citation multi-paragraphes
-    (`«` en tête, `»` seulement en fin du dernier paragraphe), une amorce `1)`
-    ou une émoticône `:)` ne sont **jamais** des paires rompues ; seule une
-    rupture introduite par la traduction est signalée (et n'entraîne donc plus
-    de fausse re-traduction de seconde chance)."""
+    """Local review: the source serves as reference - a multi-paragraph quote
+    (opening quote at the start, closing quote only at the end of the last
+    paragraph), a `1)` lead-in or an emoticon `:)` are **never** broken pairs;
+    only a break introduced by the translation is flagged (and therefore no
+    longer causes a false second-chance re-translation)."""
     quote_start = _window(_seg("s1", "「你好，"))
     assert gen.check_balanced_delimiters(
         quote_start, {"s1": "« Bonjour à tous,"}
@@ -481,9 +481,9 @@ def test_ngram_repetition_detects_loops() -> None:
 
 
 def test_ngram_repetition_spares_rhetoric_and_source_repeats() -> None:
-    """Revue locale : les motifs courts exigent plus de répétitions (rhétorique
-    légitime), et une répétition déjà présente dans la source n'est jamais une
-    boucle de génération."""
+    """Local review: short motifs require more repetitions (legitimate
+    rhetoric), and a repetition already present in the source is never a
+    generation loop."""
     french = get_profile("fr")
     w = _window(_seg("s1", "Texte source suffisamment long pour être jugé."))
     assert gen.check_ngram_repetition(
@@ -507,7 +507,7 @@ def test_ngram_repetition_spares_rhetoric_and_source_repeats() -> None:
 
 
 def test_ngram_repetition_cjk_characters() -> None:
-    """Cible non espacée : jetons caractères, pas de mots."""
+    """Non-spaced target: character tokens, not words."""
     w = _window(_seg("s1", "Texte source suffisamment long pour être jugé."))
     chinese = get_profile("zh-s")
     assert gen.check_ngram_repetition(w, {"s1": "他走进了森林里，什么也没有遇到。"}, chinese).passed

@@ -1,9 +1,9 @@
-"""W2 : la CLI lance ses étapes **comme jobs** — même file que la webui (D-W3).
+"""W2: the CLI runs its stages **as jobs** - same queue as the webui (D-W3).
 
-Régression : la CLI exécutait l'étape en direct (`run_*_stage`) sans créer de
-job — le run était invisible dans la webui (ni progression, ni arrêt) et
-échappait au verrou « étape déjà en cours » : un run CLI et un run webui
-pouvaient tourner en parallèle sur la même œuvre.
+Regression: the CLI executed the stage directly (`run_*_stage`) without creating
+a job - the run was invisible in the webui (no progress, no stop) and
+escaped the "stage already in progress" lock: a CLI run and a webui run
+could run in parallel on the same work.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from factory.orchestration.manager import CLI_TRIGGERED_BY
 
 
 def _cli_settings(tmp_path: Path):
-    """Réglages pointant sur une base SQLite jetable (la CLI bâtit son engine)."""
+    """Settings pointing to a disposable SQLite database (the CLI builds its engine)."""
     return get_settings().model_copy(
         update={"db_url": f"sqlite+aiosqlite:///{tmp_path / 'cli.db'}"}
     )
@@ -46,7 +46,7 @@ def _jobs(tmp_path: Path) -> list[tuple[str, str, str | None, str | None]]:
 
 
 def test_cli_stage_creates_a_shared_job(tmp_path: Path, monkeypatch) -> None:
-    """Un run CLI crée la ligne `jobs` : visible et pilotable depuis la webui."""
+    """A CLI run creates the `jobs` row: visible and controllable from the webui."""
     monkeypatch.setattr("factory.cli.get_settings", lambda: _cli_settings(tmp_path))
     result = CliRunner().invoke(app, ["prepass", "w-inconnu"])
     assert result.exit_code == 1
@@ -57,9 +57,9 @@ def test_cli_stage_creates_a_shared_job(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_cli_refuses_a_run_already_in_progress(tmp_path: Path, monkeypatch) -> None:
-    """Le verrou « étape déjà en cours » s'applique aussi aux runs CLI.
+    """The "stage already in progress" lock also applies to CLI runs.
 
-    Le job bloquant est nommé pour être arrêtable depuis la webui.
+    The blocking job is named so it can be stopped from the webui.
     """
     _create_schema(tmp_path)
     conn = sqlite3.connect(tmp_path / "cli.db")
@@ -80,8 +80,8 @@ def test_cli_refuses_a_run_already_in_progress(tmp_path: Path, monkeypatch) -> N
 
 
 def test_cli_rename_entities_refuses_unknown_work(tmp_path: Path, monkeypatch) -> None:
-    """`rename-entities` : l'aperçu précède tout job — œuvre inconnue refuse sans
-    créer de ligne (N7 : aucune écriture sans périmètre confirmé)."""
+    """`rename-entities`: the preview precedes any job - an unknown work refuses
+    without creating a row (N7: no write without a confirmed scope)."""
     _create_schema(tmp_path)
     monkeypatch.setattr("factory.cli.get_settings", lambda: _cli_settings(tmp_path))
     result = CliRunner().invoke(app, ["rename-entities", "w-inconnu", "--yes"])
@@ -91,7 +91,7 @@ def test_cli_rename_entities_refuses_unknown_work(tmp_path: Path, monkeypatch) -
 
 
 def test_cli_rename_entities_refuses_unknown_scope(tmp_path: Path, monkeypatch) -> None:
-    """`--scope` inconnu (N6) : refus avant tout aperçu, sans créer de job."""
+    """Unknown `--scope` (N6): refusal before any preview, without creating a job."""
     _create_schema(tmp_path)
     monkeypatch.setattr("factory.cli.get_settings", lambda: _cli_settings(tmp_path))
     result = CliRunner().invoke(

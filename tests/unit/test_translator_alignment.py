@@ -1,4 +1,4 @@
-"""Validation de l'alignement à la source de la traduction (plan qualité A-3)."""
+"""Validation of the source alignment of the translation (quality plan A-3)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def _output(*items: tuple[str, str]) -> TranslationOutput:
 
 
 def _gateway(complete: AsyncMock) -> SimpleNamespace:
-    """`complete_resilient` minimal : rejoue le mapping plan → `complete`."""
+    """Minimal `complete_resilient`: replays the plan -> `complete` mapping."""
 
     async def _resilient(**kwargs: Any) -> tuple[Any, Any]:
         plan = kwargs["plan"]
@@ -60,9 +60,9 @@ def test_validate_output_keeps_window_order_for_missing_ids() -> None:
 
 
 def test_validate_output_accepts_bracketed_ids() -> None:
-    """Tolérance d'alignement (30/10, banc A/B) : `gemini-3.1-pro` renvoie les
-    IDs dans leur forme visuelle `[id]` — normalisés avant appariement, le
-    contenu des traductions n'est jamais touché."""
+    """Alignment tolerance (30/10, A/B bench): `gemini-3.1-pro` returns the
+    IDs in their visual form `[id]` - normalized before matching, the
+    translation content is never touched."""
     validated = translator.validate_translation_output(
         ["wpilot.c0004.p00001", "wpilot.c0004.p00002"],
         _output(
@@ -82,10 +82,10 @@ def test_validate_output_accepts_bracketed_ids() -> None:
 
 
 def test_validate_output_accepts_typed_bracketed_ids() -> None:
-    """D-J11 (bascule gemini) : gemini **annote** parfois la clé d'un suffixe
-    `|type` (observé chapitre 12 du banc, ex. `[id|dialogue]`) — seul le
-    préfixe avant le premier `|` est retenu ; un ID segment ne contient
-    jamais `|`, le contenu des traductions n'est jamais touché."""
+    """D-J11 (gemini switch): gemini sometimes **annotates** the key with a
+    `|type` suffix (observed in chapter 12 of the bench, e.g. `[id|dialogue]`) - only
+    the prefix before the first `|` is kept; a segment ID never contains
+    `|`, the translation content is never touched."""
     validated = translator.validate_translation_output(
         ["wpilot.c0012.p00005", "wpilot.c0012.p00006"],
         _output(
@@ -120,9 +120,9 @@ async def test_translate_window_retries_only_missing_segments() -> None:
         ]
     )
     gateway = _gateway(complete)
-    # Le stub ne doit pas masquer le commit : on enregistre combien d'appels
-    # LLM ont eu lieu au moment ou la session est commitee. Une seule valeur,
-    # egale a 1, prouve le commit entre le premier appel et la reprise.
+    # The stub must not hide the commit: we record how many LLM calls
+    # occurred at the moment the session is committed. A single value,
+    # equal to 1, proves the commit between the first call and the retry.
     commits: list[int] = []
     session = SimpleNamespace(
         commit=AsyncMock(side_effect=lambda: commits.append(complete.await_count))
@@ -177,7 +177,7 @@ async def test_translate_window_does_not_retry_a_complete_output() -> None:
     assert complete.await_count == 1
 
 async def test_repair_window_accepts_bracketed_ids(monkeypatch: Any) -> None:
-    """Même tolérance d'alignement sur le chemin de réparation / seconde chance."""
+    """Same alignment tolerance on the repair / second chance path."""
     monkeypatch.setattr(repair_mod, "build_repair_messages", lambda *a, **k: [])
     monkeypatch.setattr(repair_mod, "attempt_key_for", lambda *a, **k: "key")
     monkeypatch.setattr(repair_mod, "thinking_replay", lambda plan: None)

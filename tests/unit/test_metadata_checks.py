@@ -1,9 +1,9 @@
-"""Controles deterministes des metadonnees d'oeuvre (E-4).
+"""Deterministic checks of work metadata (E-4).
 
-Regression du titre faux : 「修真四万年」 (40 000) ne doit jamais etre rendu
-« Quatre mille ans de cultivation » (4 000). Le controle reutilise
-`qa.deterministic.check_numbers` (numeraux ideographiques via `chinese_to_int`,
-mots et chiffres de la cible).
+False title regression: 「修真四万年」 (40,000) must never be rendered
+"Quatre mille ans de cultivation" (4,000). The check reuses
+`qa.deterministic.check_numbers` (ideographic numerals via `chinese_to_int`,
+target words and digits).
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ def _bible(
 
 
 def test_forty_thousand_is_accepted_and_four_thousand_rejected() -> None:
-    """「四万」 = 40 000 : la forme cible doit porter 40 000, jamais 4 000."""
+    """「四万」 = 40,000: the target form must carry 40,000, never 4,000."""
     accepted = check_metadata_numbers(
         "修真四万年", "Quarante mille ans de cultivation", "zh-s", "fr"
     )
@@ -45,7 +45,7 @@ def test_forty_thousand_is_accepted_and_four_thousand_rejected() -> None:
 
 
 def test_arabic_source_quantity_is_preserved() -> None:
-    """Le controle vaut aussi pour un titre source deja en chiffres arabes."""
+    """The check also applies to a source title already in Arabic digits."""
     assert check_metadata_numbers(
         "修真40000年", "40 000 ans de cultivation", "zh-s", "fr"
     ).passed
@@ -55,12 +55,12 @@ def test_arabic_source_quantity_is_preserved() -> None:
 
 
 def test_title_without_numbers_passes() -> None:
-    """Un titre sans quantite n'est jamais rejete par ce controle."""
+    """A title without quantity is never rejected by this check."""
     assert check_metadata_numbers("剑来", "La Lame vient", "zh-s", "fr").passed
 
 
 def test_repair_replaces_wrong_quantity() -> None:
-    """「四万」 mal rendu « quatre mille » est repare en 40 000, sans repli."""
+    """「四万」 misrendered "quatre mille" is repaired to 40,000, with no fallback."""
     repair = repair_metadata_numbers("修真四万年", "Quatre mille ans de cultivation")
     assert repair.repaired
     assert "40 000" in repair.text
@@ -69,7 +69,7 @@ def test_repair_replaces_wrong_quantity() -> None:
 
 
 def test_repair_preserves_chapter_range() -> None:
-    """Seule l'expression fautive change : la plage de chapitres est conservee."""
+    """Only the faulty expression changes: the chapter range is preserved."""
     repair = repair_metadata_numbers(
         "修真四万年（1-100）",
         "Quatre mille ans de cultivation (chapitres 1-100)",
@@ -81,7 +81,7 @@ def test_repair_preserves_chapter_range() -> None:
 
 
 def test_repair_arabic_source_quantity() -> None:
-    """Un titre source deja en chiffres arabes est repare de la meme facon."""
+    """A source title already in Arabic digits is repaired the same way."""
     repair = repair_metadata_numbers("修真40000年", "4 000 ans de cultivation")
     assert repair.repaired
     assert "40 000" in repair.text
@@ -89,7 +89,7 @@ def test_repair_arabic_source_quantity() -> None:
 
 
 def test_repair_leaves_correct_title_untouched() -> None:
-    """Une quantite deja correcte n'est pas reecrite."""
+    """An already correct quantity is not rewritten."""
     repair = repair_metadata_numbers(
         "修真四万年", "Quarante mille ans de cultivation"
     )
@@ -98,14 +98,14 @@ def test_repair_leaves_correct_title_untouched() -> None:
 
 
 def test_repair_is_impossible_without_locatable_expression() -> None:
-    """Sans expression numerique cible, aucune substitution : repli appelant."""
+    """Without a target numeric expression, no substitution: caller fallback."""
     repair = repair_metadata_numbers("修真四万年", "Cultivation immortelle")
     assert not repair.repaired
     assert repair.text == "Cultivation immortelle"
 
 
 def test_repair_refuses_ambiguous_multiple_candidates() -> None:
-    """Deux quantites fautives ne sont jamais appariees au hasard."""
+    """Two faulty quantities are never paired at random."""
     repair = repair_metadata_numbers(
         "修真四万年 三千章",
         "Quatre mille ans, trois cents chapitres",
@@ -115,21 +115,21 @@ def test_repair_refuses_ambiguous_multiple_candidates() -> None:
 
 
 def test_repair_preserves_legitimate_number_present_in_target() -> None:
-    """Un nombre source deja present dans la cible n'est jamais remplace."""
+    """A source number already present in the target is never replaced."""
     repair = repair_metadata_numbers("修真四万年4", "Quatre mille ans, 4 royaumes")
     assert repair.repaired
     assert repair.text == "40 000 ans, 4 royaumes"
 
 
 def test_repair_refuses_to_drop_word_component() -> None:
-    """Une valeur portee par un composant de run n'est pas sacrifiee (repli)."""
+    """A value carried by a run component is not sacrificed (fallback)."""
     repair = repair_metadata_numbers("修真四万年4", "Quatre mille royaumes")
     assert not repair.repaired
     assert repair.text == "Quatre mille royaumes"
 
 
 def test_repair_handles_expression_at_end() -> None:
-    """Une expression fautive en fin de titre est substituee sans deborder."""
+    """A faulty expression at the end of the title is substituted without overflow."""
     repair = repair_metadata_numbers(
         "修真四万年", "La cultivation des quatre mille"
     )
@@ -138,7 +138,7 @@ def test_repair_handles_expression_at_end() -> None:
 
 
 def test_repair_is_idempotent() -> None:
-    """Rejouer la reparation sur un titre deja repare ne le modifie plus."""
+    """Replaying the repair on an already repaired title no longer modifies it."""
     first = repair_metadata_numbers("修真四万年", "Quatre mille ans de cultivation")
     second = repair_metadata_numbers("修真四万年", first.text)
     assert first.repaired
@@ -147,7 +147,7 @@ def test_repair_is_idempotent() -> None:
 
 
 def test_repair_formats_with_english_grouping() -> None:
-    """Le groupement suit le profil cible (`en` : virgule)."""
+    """Grouping follows the target profile (`en`: comma)."""
     repair = repair_metadata_numbers(
         "修真四万年", "Four thousand years of cultivation", "zh-s", "en"
     )
@@ -159,21 +159,21 @@ def test_repair_formats_with_english_grouping() -> None:
 
 
 def test_repair_replaces_wrong_roman_quantity() -> None:
-    """Un romain fautif est localise et remplace par la valeur exacte."""
+    """A faulty roman numeral is localized and replaced by the exact value."""
     repair = repair_metadata_numbers("修真2025年", "MMXXIV")
     assert repair.repaired
     assert repair.text == "2 025"
 
 
 def test_repair_replaces_wrong_ideographic_target() -> None:
-    """Un numeral ideographique cible fautif est localise et remplace."""
+    """A faulty target ideographic numeral is localized and replaced."""
     repair = repair_metadata_numbers("修真四万年", "四千年", "zh-s", "zh-t")
     assert repair.repaired
     assert repair.text == "40,000年"
 
 
 def test_repair_w003_title_exact() -> None:
-    """Cas w003 exact : plage de chapitres en mots conservee, 40 000 produit."""
+    """Exact w003 case: chapter range in words preserved, 40,000 produced."""
     repair = repair_metadata_numbers(
         "修真四万年（1-3）",
         "Quatre mille ans de cultivation (chapitres 1 à 3)",

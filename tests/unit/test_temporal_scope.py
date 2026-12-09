@@ -1,8 +1,8 @@
-"""BF-02 : périmètre de chapitres du mode durable (`build_arcs`).
+"""BF-02: chapter scope of the durable mode (`build_arcs`).
 
-Le mode Temporal ne doit **jamais** ignorer silencieusement `only_chapters` ni
-`chapters` : un run limité au chapitre 2 ne traduit que le chapitre 2, et un
-filtre sans correspondance est refusé explicitement (jamais un run complet).
+The Temporal mode must **never** silently ignore `only_chapters` or
+`chapters`: a run limited to chapter 2 translates only chapter 2, and a
+filter with no match is refused explicitly (never a full run).
 """
 
 from __future__ import annotations
@@ -43,13 +43,13 @@ def test_build_arcs_without_scope_keeps_everything() -> None:
 
 
 def test_build_arcs_filters_only_chapters() -> None:
-    """`only_chapters=[2]` : seul le chapitre 2 reste — l'arc vidé est retiré."""
+    """`only_chapters=[2]`: only chapter 2 remains - the emptied arc is removed."""
     arcs = build_arcs(_work(), {"only_chapters": [2]})
     assert [(a.arc_index, a.chapter_indices) for a in arcs] == [(0, [2])]
 
 
 def test_build_arcs_filters_sample_chapters() -> None:
-    """`chapters` explicite (liste de la webui) : mêmes règles que le mode local."""
+    """Explicit `chapters` (list from the webui): same rules as the local mode."""
     arcs = build_arcs(_work(), {"chapters": [3]})
     assert [(a.arc_index, a.chapter_indices) for a in arcs] == [(1, [3])]
 

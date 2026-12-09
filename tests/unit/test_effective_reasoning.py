@@ -1,9 +1,9 @@
-"""Resolver du raisonnement effectif (`roles.resolve_effective_reasoning`).
+"""Resolver of effective reasoning (`roles.resolve_effective_reasoning`).
 
-Couvre : defaut de budget (fraction du plafond effectif, bornes publiees,
-headroom), valeurs explicites preservees, effort le plus bas publie,
-`toggle`/inconnu sans defaut, `thinking: false` sans levier, et coherence avec
-`thinking_params` (les valeurs resolues sont exactement celles envoyees).
+Covers: budget default (fraction of the effective ceiling, published bounds,
+headroom), explicit values preserved, lowest published effort,
+`toggle`/unknown without default, `thinking: false` without lever, and consistency with
+`thinking_params` (the resolved values are exactly those sent).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ def _resolve(
     return resolve_effective_reasoning(role, limits or ModelWindowLimits(), options)
 
 
-# --- Profil `budget_tokens` ----------------------------------------------------
+# --- `budget_tokens` profile ----------------------------------------------------
 
 
 def test_budget_default_is_fraction_of_effective_cap() -> None:
@@ -115,7 +115,7 @@ def test_explicit_budget_is_never_overridden() -> None:
     assert resolved.reasoning_budget == 12_345
 
 
-# --- Profil `effort` -----------------------------------------------------------
+# --- `effort` profile -----------------------------------------------------------
 
 
 def test_effort_default_is_lowest_published() -> None:
@@ -127,7 +127,7 @@ def test_effort_default_is_lowest_published() -> None:
 
 
 def test_effort_default_uses_rank_not_list_order() -> None:
-    """L'ordre publie n'est pas garanti ascendant : le rang decide."""
+    """The published order is not guaranteed ascending: the rank decides."""
     unordered = _resolve(
         RoleConfig(model="m"),
         options={"type": "effort", "values": ["high", "low", "max"]},
@@ -170,7 +170,7 @@ def test_explicit_effort_is_never_overridden() -> None:
     assert resolved.reasoning_effort == "high"
 
 
-# --- Profils sans budget, kill-switch ------------------------------------------
+# --- Profiles without budget, kill-switch ------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -206,7 +206,7 @@ def test_thinking_false_has_no_bound(options: dict[str, object]) -> None:
 
 
 def test_thinking_false_clears_a_manually_set_bound() -> None:
-    """Kill-switch defensif : une borne portee a la main est retiree."""
+    """Defensive kill-switch: a manually set bound is removed."""
     resolved = _resolve(
         RoleConfig(
             model="m",
@@ -223,7 +223,7 @@ def test_thinking_false_clears_a_manually_set_bound() -> None:
     assert resolved.spec == "m|thinking:off"
 
 
-# --- Provenance et requete -----------------------------------------------------
+# --- Provenance and request -----------------------------------------------------
 
 
 def test_effective_budget_enters_spec() -> None:

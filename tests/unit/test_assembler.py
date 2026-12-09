@@ -1,4 +1,4 @@
-"""Tests de l'assemblage de contexte (invariant 3 : déterministe) et du context_hash."""
+"""Tests of context assembly (invariant 3: deterministic) and the context_hash."""
 
 from __future__ import annotations
 
@@ -89,12 +89,12 @@ def test_five_blocks_built() -> None:
         prompt_version="v1",
     )
     assert len(ctx.blocks) == 5
-    assert "GUIDE DE STYLE" in ctx.blocks[0]
-    assert "NOYAU DE LA BIBLE" in ctx.blocks[0]
+    assert "STYLE GUIDE" in ctx.blocks[0]
+    assert "BIBLE CORE" in ctx.blocks[0]
     assert "ARC" in ctx.blocks[1]
-    assert "ENTITÉS PRÉSENTES" in ctx.blocks[2]
-    assert "CONTINUITÉ" in ctx.blocks[3]
-    assert "FENÊTRE SOURCE" in ctx.blocks[4]
+    assert "PRESENT ENTITIES" in ctx.blocks[2]
+    assert "CONTINUITY" in ctx.blocks[3]
+    assert "SOURCE WINDOW" in ctx.blocks[4]
 
 
 def test_present_entities_detected() -> None:
@@ -130,9 +130,9 @@ def test_context_hash_deterministic() -> None:
 
 
 def test_context_hash_changes_with_translator_reasoning() -> None:
-    """Invariant 6 : l'identifiant effectif du rôle (modèle + raisonnement) entre
-    dans `context_hash` — changer `thinking`/`reasoning_effort` invalide et
-    re-traduit."""
+    """Invariant 6: the effective role identifier (model + reasoning) enters
+    `context_hash` - changing `thinking`/`reasoning_effort` invalidates and
+    re-translates."""
     kwargs = dict(
         bible=_bible(),
         alias_index=_index(),
@@ -199,7 +199,7 @@ def test_context_hash_changes_with_continuity() -> None:
 
 
 def test_source_fallback_is_labelled_not_presented_as_translated() -> None:
-    """F-8 : le repli sur la source est étiqueté « source non traduite »."""
+    """F-8: the fallback to the source is labelled "untranslated source"."""
     ctx = assemble_context(
         window=_window("林黛玉。"),
         bible=_bible(),
@@ -216,16 +216,16 @@ def test_source_fallback_is_labelled_not_presented_as_translated() -> None:
         prompt_version="v1",
     )
     block = ctx.blocks[3]
-    assert "[w1.c0001.p00001] (source non traduite) texte source non traduit" in block
+    assert "[w1.c0001.p00001] (untranslated source) texte source non traduit" in block
     assert "[w1.c0001.p00002] ligne traduite" in block
-    assert "(source non traduite) ligne traduite" not in block
+    assert "(untranslated source) ligne traduite" not in block
 
 
 def test_verbatim_is_omitted_at_first_passage() -> None:
-    """F-8 : au premier passage (rien de traduit avant la fenêtre), pas de verbatim.
+    """F-8: at the first passage (nothing translated before the window), no verbatim.
 
-    Du source nu n'aide pas la continuité de style : la section entière est
-    omise, jamais affichée — même étiquetée.
+    Bare source does not help style continuity: the whole section is
+    omitted, never displayed - even labelled.
     """
     ctx = assemble_context(
         window=_window("林黛玉。"),
@@ -243,14 +243,14 @@ def test_verbatim_is_omitted_at_first_passage() -> None:
         prompt_version="v1",
     )
     block = ctx.blocks[3]
-    assert "== CONTINUITÉ ==" in block
+    assert "== CONTINUITY ==" in block
     assert "Dernières lignes traduites" not in block
     assert "texte source non traduit" not in block
     assert "autre source nu" not in block
 
 
 def test_facts_a_date_filtered() -> None:
-    # Au chapitre 2, seul le fait révélé au ch1 est divulgué (pas celui du ch5).
+    # At chapter 2, only the fact revealed at ch1 is disclosed (not the ch5 one).
     ctx = assemble_context(
         window=_window("林黛玉。", chapter_index=2),
         bible=_bible(),
@@ -281,7 +281,7 @@ def test_facts_revealed_later_included() -> None:
 
 
 def test_stable_prefix_excludes_window() -> None:
-    # Le préfixe stable ne dépend pas de la fenêtre (pour le prompt caching).
+    # The stable prefix does not depend on the window (for prompt caching).
     kwargs = dict(
         bible=_bible(),
         alias_index=_index(),
@@ -297,7 +297,7 @@ def test_stable_prefix_excludes_window() -> None:
 
 
 def test_repere_block_shows_relations_and_risks() -> None:
-    """C2.2 : relations et risques du pré-passe dans les repères (bloc entités)."""
+    """C2.2: prepass relations and risks in the cues (entities block)."""
     bible = _bible()
     bible.relations = [
         EntityRelation(
@@ -328,14 +328,14 @@ def test_repere_block_shows_relations_and_risks() -> None:
         prompt_version="v1",
     )
     block = ctx.blocks[2]
-    # blocks[2] reste le bloc entités (consommé par repair.build_repair_messages).
-    assert "ENTITÉS PRÉSENTES" in block
-    assert "REPÈRES DE TRADUCTION" in block
+    # blocks[2] stays the entities block (consumed by repair.build_repair_messages).
+    assert "PRESENT ENTITIES" in block
+    assert "TRANSLATION CUES" in block
     assert "林黛玉 → 洛阳城 : maître" in block
     assert "(dès le chapitre 1)" in block
     assert "son maître" in block
     assert "[w1.c0002.p00001] risque : jeu de mots" in block
-    # Invariant 3 : la citation du chapitre 7 n'entre pas dans la fenêtre ch. 2.
+    # Invariant 3: the chapter 7 quote does not enter the ch. 2 window.
     assert "révélation future" not in block
 
 
@@ -354,7 +354,7 @@ def test_repere_block_empty_marker() -> None:
 
 
 def test_context_hash_changes_with_relation_version() -> None:
-    """Invariant 6 : une ref (subject, object, version) change → hash change."""
+    """Invariant 6: a (subject, object, version) ref changes -> hash changes."""
     kwargs = dict(
         alias_index=_index(),
         arc=None,
@@ -376,7 +376,7 @@ def test_context_hash_changes_with_relation_version() -> None:
 
 
 def test_context_hash_changes_with_fact_version() -> None:
-    """Invariant 6 : un fait ajouté ou révisé change le hash (refs `fv`)."""
+    """Invariant 6: an added or revised fact changes the hash (`fv` refs)."""
     kwargs = dict(
         alias_index=_index(),
         arc=None,
@@ -399,7 +399,7 @@ def test_context_hash_changes_with_fact_version() -> None:
 
 
 def test_context_hash_changes_with_relation_evidence() -> None:
-    """Invariant 6 : une citation de preuve révélée change le hash (hachée)."""
+    """Invariant 6: a revealed evidence quote changes the hash (hashed)."""
     kwargs = dict(
         alias_index=_index(),
         arc=None,
@@ -433,7 +433,7 @@ def test_context_hash_changes_with_relation_evidence() -> None:
 
 
 def test_context_hash_changes_with_address_ranges() -> None:
-    """Invariant 6 : les bornes de plage d'appel entrent dans le hash."""
+    """Invariant 6: the address range bounds enter the hash."""
     kwargs = dict(
         alias_index=_index(),
         arc=None,
@@ -455,7 +455,7 @@ def test_context_hash_changes_with_address_ranges() -> None:
 
 
 def test_context_hash_changes_with_risk_version() -> None:
-    """Invariant 6 : une ref de risque (segment_id, version) change → hash change."""
+    """Invariant 6: a risk ref (segment_id, version) changes -> hash changes."""
     kwargs = dict(
         alias_index=_index(),
         arc=None,
@@ -477,7 +477,7 @@ def test_context_hash_changes_with_risk_version() -> None:
 
 
 def test_hard_window_signal() -> None:
-    """C2.2 : poem/system OU note de risque persistée → fenêtre difficile."""
+    """C2.2: poem/system OR persisted risk note -> hard window."""
     assert not is_hard_window(_window("林黛玉来到洛阳城。"), _bible())
     assert is_hard_window(_window("明月几时有。", seg_type=SegmentType.POEM), _bible())
     assert is_hard_window(_window("[系统] 获得奖励。", seg_type=SegmentType.SYSTEM), _bible())
@@ -505,11 +505,11 @@ def _typed_window(types: list[SegmentType], chapter_index: int = 2) -> Window:
 
 
 def test_hard_window_is_proportional() -> None:
-    """F-9/T9 : un segment dur isolé n'escalade plus tout le chapitre.
+    """F-9/T9: an isolated hard segment no longer escalates the whole chapter.
 
-    Seuil pré-enregistré `HARD_WINDOW_SHARE` = 20 % : 1 poème sur 10 segments
-    (10 %) ne déclenche rien ; 1 sur 5 (20 %) escalade d'un cran ; la moitié de
-    segments durs escalade de deux crans (sommet de l'échelle).
+    Pre-registered threshold `HARD_WINDOW_SHARE` = 20 %: 1 poem out of 10 segments
+    (10 %) triggers nothing; 1 out of 5 (20 %) escalates one notch; half
+    hard segments escalate two notches (top of the scale).
     """
     isolated = _typed_window([SegmentType.POEM] + [SegmentType.NARRATION] * 9)
     assert not is_hard_window(isolated, _bible())
@@ -538,7 +538,7 @@ def _bible_with_work_summary(version: int = 1, text: str = "Lin Daiyu quitte Luo
 
 
 def test_work_summary_injected_in_stable_prefix() -> None:
-    """Le résumé d'œuvre (`scope="work"`) entre dans le préfixe stable, pas ailleurs."""
+    """The work summary (`scope="work"`) enters the stable prefix, not elsewhere."""
     ctx = assemble_context(
         window=_window("林黛玉来到洛阳城。"),
         bible=_bible_with_work_summary(),
@@ -549,7 +549,7 @@ def test_work_summary_injected_in_stable_prefix() -> None:
         translator_model="m/translator",
         prompt_version="v1",
     )
-    assert "RÉSUMÉ DE L'ŒUVRE" in ctx.blocks[0]
+    assert "WORK SUMMARY" in ctx.blocks[0]
     assert "Lin Daiyu quitte Luoyang." in ctx.blocks[0]
     for block in ctx.blocks[1:]:
         assert "Lin Daiyu quitte Luoyang." not in block
@@ -557,10 +557,10 @@ def test_work_summary_injected_in_stable_prefix() -> None:
 
 
 def test_work_summary_absent_keeps_prompt_and_hash_unchanged() -> None:
-    """Sans résumé d'œuvre : ni section dans le préfixe, ni clé dans l'empreinte.
+    """Without a work summary: no section in the prefix, no key in the fingerprint.
 
-    La section et la clé du hash partagent le même prédicat (texte non vide) :
-    jamais de stale fantôme sur une œuvre sans résumé (invariant 6).
+    The section and the hash key share the same predicate (non-empty text):
+    never a phantom stale on a work without summary (invariant 6).
     """
     kwargs = dict(
         alias_index=_index(),
@@ -573,14 +573,14 @@ def test_work_summary_absent_keeps_prompt_and_hash_unchanged() -> None:
     bare = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=_bible(), **kwargs)
     empty = _bible_with_work_summary(text="")
     with_empty = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=empty, **kwargs)
-    assert "RÉSUMÉ DE L'ŒUVRE" not in bare.blocks[0]
+    assert "WORK SUMMARY" not in bare.blocks[0]
     assert bare.work_summary == ""
     assert with_empty.blocks[0] == bare.blocks[0]
     assert with_empty.context_hash == bare.context_hash
 
 
 def test_work_summary_in_stable_prefix_is_window_independent() -> None:
-    """Invariant 3 : le préfixe (résumé d'œuvre compris) ne dépend pas de la fenêtre."""
+    """Invariant 3: the prefix (work summary included) does not depend on the window."""
     bible = _bible_with_work_summary()
     kwargs = dict(
         bible=bible,
@@ -597,7 +597,7 @@ def test_work_summary_in_stable_prefix_is_window_independent() -> None:
 
 
 def test_context_hash_changes_with_work_summary_version() -> None:
-    """Invariant 6 : la ref (work, version) du résumé d'œuvre change → hash change."""
+    """Invariant 6: the (work, version) ref of the work summary changes -> hash changes."""
     kwargs = dict(
         alias_index=_index(),
         arc=None,
@@ -616,7 +616,7 @@ def test_context_hash_changes_with_work_summary_version() -> None:
 
 
 def test_context_hash_changes_with_work_summary_presence() -> None:
-    """Invariant 6 : l'apparition d'un résumé d'œuvre change l'empreinte."""
+    """Invariant 6: the appearance of a work summary changes the fingerprint."""
     kwargs = dict(
         alias_index=_index(),
         arc=None,
@@ -633,7 +633,7 @@ def test_context_hash_changes_with_work_summary_presence() -> None:
 
 
 def test_work_summary_clipped_to_budget() -> None:
-    """Résumé hors budget : troncature déterministe sur une fin de phrase."""
+    """Summary over budget: deterministic truncation on a sentence end."""
     long_text = "phrase. " * 1000
     ctx = assemble_context(
         window=_window("林黛玉来到洛阳城。"),
@@ -652,10 +652,10 @@ def test_work_summary_clipped_to_budget() -> None:
 
 
 def test_work_summary_clip_keeps_budget_with_early_abbreviation() -> None:
-    """Une abréviation « . » en tête ne doit pas vider le budget de troncature.
+    """A leading "." abbreviation must not empty the truncation budget.
 
-    La borne retenue est la dernière fin de phrase du budget (position maximale
-    sur tous les séparateurs), pas le premier type de séparateur présent.
+    The bound retained is the last sentence end within the budget (maximum position
+    over all separators), not the first separator type present.
     """
     long_text = "M. Tartempion " + "il dit ceci。il dit cela。" * 200
     ctx = assemble_context(
@@ -674,7 +674,7 @@ def test_work_summary_clip_keeps_budget_with_early_abbreviation() -> None:
 
 
 def test_work_summary_clip_keeps_ending_punctuation() -> None:
-    """« ! » / « ? » : la coupe inclut la ponctuation, pas le blanc qui suit."""
+    """The "!" / "?" cases: the cut includes the punctuation, not the whitespace that follows."""
     long_text = "il cria ! " * 400
     ctx = assemble_context(
         window=_window("林黛玉来到洛阳城。"),
@@ -691,7 +691,7 @@ def test_work_summary_clip_keeps_ending_punctuation() -> None:
 
 
 def test_effective_translator_escalates_hard_windows() -> None:
-    """C2.2 : la passe dure utilise le spec escaladé — clé ≠ passe basse (invariant 6)."""
+    """C2.2: the hard pass uses the escalated spec - key != low pass (invariant 6)."""
     cfg = RoleConfig(model="m/t")
     easy_cfg, easy_effort = effective_translator(cfg, _window("林黛玉来到洛阳城。"), _bible())
     assert (easy_cfg, easy_effort) == (cfg, None)
@@ -718,11 +718,11 @@ def test_effective_translator_escalates_hard_windows() -> None:
     assert h_hard.context_hash != h_base.context_hash, "clé ≠ passe basse"
 
 
-# --- D-5 : fiche bornée, facettes statut/camp --------------------------------
+# --- D-5: bounded card, status/camp facets --------------------------------
 
 
 def test_facts_card_is_bounded() -> None:
-    """D-5 : au-delà de `FACT_CARD_LIMIT`, la fiche montre les faits récents."""
+    """D-5: beyond `FACT_CARD_LIMIT`, the card shows the recent facts."""
     from factory.models.bible import FACT_CARD_LIMIT
 
     bible = _bible()
@@ -741,13 +741,13 @@ def test_facts_card_is_bounded() -> None:
         prompt_version="v1",
     )
     block = ctx.blocks[2]
-    assert block.count("fait :") == FACT_CARD_LIMIT
+    assert block.count("fact:") == FACT_CARD_LIMIT
     assert "fait 9" in block
     assert "fait 1" not in block, "le surplus ancien est écarté (borne visible)"
 
 
 def test_statut_and_camp_rendered() -> None:
-    """D-5 : les facettes structurées apparaissent en tête de fiche."""
+    """D-5: the structured facets appear at the head of the card."""
     bible = _bible()
     bible.facts = [
         CharacterFact(
@@ -769,12 +769,12 @@ def test_statut_and_camp_rendered() -> None:
         prompt_version="v1",
     )
     block = ctx.blocks[2]
-    assert "statut : vivant" in block
-    assert "camp : Empire" in block
+    assert "status: vivant" in block
+    assert "camp: Empire" in block
 
 
 def test_style_guide_legacy_chengyu_rendered_neutral() -> None:
-    """D-6 : lecture tolérante des anciens guides (`chengyu`) et libellés neutres."""
+    """D-6: tolerant reading of legacy guides (`chengyu`) and neutral labels."""
     bible = _bible()
     bible.style_guide = StyleGuide(
         work_id="w1",
@@ -798,4 +798,4 @@ def test_style_guide_legacy_chengyu_rendered_neutral() -> None:
     block = ctx.blocks[0]
     assert "expressions idiomatiques et figées : expressions de quatre caractères" in block
     assert "chengyu :" not in block
-    assert "noms et formes d'appel : tutoiement, honorifiques -sama" in block
+    assert "names and address forms : tutoiement, honorifiques -sama" in block

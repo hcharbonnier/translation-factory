@@ -1,10 +1,10 @@
-"""Invalidation longue : commits par chapitre et reprise (SQLite reel).
+"""Long invalidation: per-chapter commits and resume (real SQLite).
 
-Regression : `mark_stale` bouclait sur tous les chapitres puis ne faisait qu'un
-`flush`, le commit final etant laisse a l'appelant. Sur SQLite le verrou
-d'ecriture etait tenu pendant toute la boucle. Le mode `batch_commit` commite
-chaque chapitre et relache le verrou ; une panne laisse un prefixe `stale`
-reprenable de facon idempotente.
+Regression: `mark_stale` looped over all chapters then only did a
+`flush`, the final commit being left to the caller. On SQLite the write
+lock was held during the whole loop. The `batch_commit` mode commits
+each chapter and releases the lock; a failure leaves a `stale` prefix
+that can be resumed idempotently.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from factory.models.ir import Segment, SegmentType, Work, source_hash
 
 
 class CommitHookSession:
-    """Session proxy : execute un hook apres chaque commit reussi."""
+    """Session proxy: runs a hook after each successful commit."""
 
     def __init__(
         self,
@@ -149,7 +149,7 @@ async def test_mark_stale_commits_per_chapter_and_releases_lock(
                 )
             ).scalar_one()
             assert stale == 1, "seul le premier chapitre est marque a ce commit"
-            # Ecriture concurrente : le verrou doit etre relache entre chapitres.
+            # Concurrent write: the lock must be released between chapters.
             other.add(LlmCall(role="probe", model="stub", status="ok"))
             await other.commit()
         observed.append(stale)
@@ -183,7 +183,7 @@ async def test_mark_stale_partial_failure_resumes_idempotently(
     await _seed(session_factory)
 
     async def hook(commit_index: int) -> None:
-        # Commit 2 = deuxieme chapitre (deja commite) : panne apres.
+        # Commit 2 = second chapter (already committed): failure after.
         if commit_index == 2:
             raise RuntimeError("panne simulee")
 
@@ -235,7 +235,7 @@ async def test_mark_stale_bulk_skips_chapters_without_final_rows(
 async def test_mark_stale_bulk_chunks_large_work(
     lock_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """La voie atomique borne les clauses `IN` par lots de chapitres."""
+    """The atomic path bounds the `IN` clauses by chapter batches."""
     monkeypatch.setattr(invalidation, "STALE_CHAPTER_CHUNK", 2)
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
     await _seed(session_factory, chapters=5)
@@ -255,14 +255,14 @@ async def test_mark_stale_bulk_chunks_large_work(
 async def test_mark_stale_bulk_opt_out_does_not_commit(
     lock_engine: AsyncEngine,
 ) -> None:
-    """`batch_commit=False` laisse le commit a l'appelant (atomicite)."""
+    """`batch_commit=False` leaves the commit to the caller (atomicity)."""
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
     await _seed(session_factory, chapters=3)
 
     async with session_factory() as session:
         count = await mark_stale(session, "w-inv", [1, 2, 3], batch_commit=False)
         assert count == 3
-        # Une autre connexion ne voit pas les ecritures non commitees.
+        # Another connection does not see the uncommitted writes.
         async with session_factory() as other:
             statuses = (
                 (await other.execute(select(Translation.status))).scalars().all()

@@ -1,11 +1,11 @@
-"""Tests F-5 : cadre complet de la tentative guidée (scène, voisinage ±2, but).
+"""F-5 tests: full frame of the guided attempt (scene, +-2 neighborhood, goal).
 
-La réparation porte le cadre de la passe de traduction — préfixe stable, arc,
-entités, continuité, **analyse de scène** — puis les segments fautifs avec leur
-voisinage **±2** (source + traduction courante, « ne pas modifier »). Le `goal`
-différencie la correction d'un défaut (`repair`) de la re-traduction ciblée W4
-(`reformulate` : « autre formulation, même fidélité ») : deux demandes
-distinctes, deux clés d'idempotence distinctes (invariant 6).
+The repair carries the frame of the translation pass - stable prefix, arc,
+entities, continuity, **scene analysis** - then the faulty segments with their
+**+-2** neighborhood (source + current translation, "do not modify"). The `goal`
+distinguishes the correction of a defect (`repair`) from the targeted re-translation W4
+(`reformulate`: "another formulation, same fidelity"): two distinct
+requests, two distinct idempotency keys (invariant 6).
 """
 
 from __future__ import annotations
@@ -21,10 +21,10 @@ from factory.translation.repair import build_repair_messages
 def _context() -> SimpleNamespace:
     return SimpleNamespace(
         blocks=[
-            "PREFIX (consignes + guide de style + noyau de bible)",
+            "PREFIX (consignes + style guide + bible core)",
             "ARC",
-            "ENTITÉS (décisions + matrice d'appel)",
-            "CONTINUITÉ",
+            "ENTITÉS (décisions + address matrix)",
+            "CONTINUITY",
             "[fenêtre]",
         ],
         context_hash="hash",
@@ -48,7 +48,7 @@ def _scene() -> SceneAnalysis:
 
 
 def test_repair_messages_carry_the_scene_block() -> None:
-    """F-5 : l'analyse de scène (bloc de la passe de traduction) entre dans le cadre."""
+    """F-5: the scene analysis (block of the translation pass) enters the frame."""
     messages = build_repair_messages(
         cast(Any, _context()),
         cast(Any, _window()),
@@ -60,11 +60,11 @@ def test_repair_messages_carry_the_scene_block() -> None:
         scene=_scene(),
     )
     user = messages[1]["content"]
-    assert "== ANALYSE DE SCÈNE ==" in user
+    assert "== SCENE ANALYSIS ==" in user
     assert "dialogue vif" in user
     assert "林黛玉" in user
-    order = (user.index("CONTINUITÉ"), user.index("ANALYSE DE SCÈNE"), user.index("SEGMENTS"))
-    assert order == tuple(sorted(order)), "scène après la continuité, avant les segments"
+    order = (user.index("CONTINUITY"), user.index("SCENE ANALYSIS"), user.index("SEGMENTS"))
+    assert order == tuple(sorted(order)), "scene after continuity, before the segments"
 
 
 def test_repair_messages_skip_the_scene_block_without_scene() -> None:
@@ -77,11 +77,11 @@ def test_repair_messages_skip_the_scene_block_without_scene() -> None:
         [],
         "PROMPT",
     )[1]["content"]
-    assert "ANALYSE DE SCÈNE" not in user
+    assert "SCENE ANALYSIS" not in user
 
 
 def test_neighborhood_spans_two_segments_with_current_translations() -> None:
-    """F-5 : voisinage ±2 avec la traduction courante ; au-delà, rien."""
+    """F-5: +-2 neighborhood with the current translation; beyond, nothing."""
     user = build_repair_messages(
         cast(Any, _context()),
         cast(Any, _window()),
@@ -115,7 +115,7 @@ def test_failed_segments_are_never_rendered_as_neighbors() -> None:
 
 
 def test_shared_neighbor_is_rendered_once() -> None:
-    """Un voisin commun à deux segments fautifs n'est rendu qu'une fois."""
+    """A neighbor common to two faulty segments is rendered only once."""
     user = build_repair_messages(
         cast(Any, _context()),
         cast(Any, _window(7)),
@@ -132,7 +132,7 @@ def test_shared_neighbor_is_rendered_once() -> None:
 
 
 def test_reformulate_goal_asks_another_formulation() -> None:
-    """F-5 : `retranslate_segments` demande « autre formulation, même fidélité »."""
+    """F-5: `retranslate_segments` asks for "another formulation, same fidelity"."""
     user = build_repair_messages(
         cast(Any, _context()),
         cast(Any, _window()),
@@ -143,7 +143,7 @@ def test_reformulate_goal_asks_another_formulation() -> None:
         "PROMPT",
         goal="reformulate",
     )[1]["content"]
-    assert "SEGMENTS À REFORMULER" in user
+    assert "SEGMENTS TO REWORD" in user
     assert "autre formulation, même fidélité" in user
     assert "Corrige UNIQUEMENT" not in user
     assert repair_mod.NO_ADDITION_RULE not in user, (
@@ -161,13 +161,13 @@ def test_repair_goal_keeps_the_correction_instruction() -> None:
         [],
         "PROMPT",
     )[1]["content"]
-    assert "SEGMENTS À CORRIGER" in user
+    assert "SEGMENTS TO FIX" in user
     assert "Corrige UNIQUEMENT les segments listés" in user
     assert "autre formulation" not in user
 
 
 def test_goal_and_scene_enter_the_key() -> None:
-    """Deux demandes distinctes : jamais le même cache (invariant 6)."""
+    """Two distinct requests: never the same cache (invariant 6)."""
     ctx = cast(Any, _context())
     base = repair_mod.repair_key(ctx, ["s3"], [], [], 1, "m", repair_prompt="P")
     assert (
@@ -187,7 +187,7 @@ def test_goal_and_scene_enter_the_key() -> None:
 
 
 def test_scene_risk_namespace_is_distinct() -> None:
-    """F-9 : le second appel ciblé de scène a ses propres clés (jamais un rejeu)."""
+    """F-9: the second targeted scene call has its own keys (never a replay)."""
     ctx = cast(Any, _context())
     scene = SceneAnalysis(register_info="martial", risk_segments=["s3"])
     call = repair_mod.scene_risk_key(
@@ -213,7 +213,7 @@ def test_scene_risk_namespace_is_distinct() -> None:
 
 
 def test_scene_fingerprint_tracks_the_rendered_block() -> None:
-    """L'empreinte suit le bloc rendu : `None` ≠ scène vide ≠ autre scène."""
+    """The fingerprint follows the rendered block: `None` != empty scene != another scene."""
     ctx = cast(Any, _context())
     without = repair_mod.repair_key(ctx, ["s3"], [], [], 1, "m", repair_prompt="P")
     empty = repair_mod.repair_key(
@@ -240,7 +240,7 @@ def test_scene_fingerprint_tracks_the_rendered_block() -> None:
 
 
 def test_attempt_key_for_forwards_goal_and_scene() -> None:
-    """Le dispatch public partage le matériel exact des constructeurs (contrat)."""
+    """The public dispatch shares the exact material of the constructors (contract)."""
     ctx = cast(Any, _context())
     scene = _scene()
     assert repair_mod.attempt_key_for(
@@ -256,7 +256,7 @@ def test_attempt_key_for_forwards_goal_and_scene() -> None:
 
 
 def test_neighbor_translations_enter_the_key() -> None:
-    """Invariant 6 : le voisinage rendu est dans la cle, pas seulement le contexte."""
+    """Invariant 6: the rendered neighborhood is in the key, not only the context."""
     ctx = cast(Any, _context())
     window = cast(Any, _window())
     translations = _translations()
@@ -291,7 +291,7 @@ def test_neighbor_translations_enter_the_key() -> None:
 
 
 def test_attempt_key_for_forwards_neighbor_material() -> None:
-    """Le dispatch public recoit le voisinage rendu par `repair_window`."""
+    """The public dispatch receives the neighborhood rendered by `repair_window`."""
     ctx = cast(Any, _context())
     window = cast(Any, _window())
     translations = _translations()
@@ -305,7 +305,7 @@ def test_attempt_key_for_forwards_neighbor_material() -> None:
 
 
 def test_absent_window_and_empty_neighborhood_do_not_collide() -> None:
-    """`neighbors:none` (aucune fenetre) differe d'une fenetre sans voisin."""
+    """`neighbors:none` (no window) differs from a window without a neighbor."""
     ctx = cast(Any, _context())
     absent = repair_mod.repair_key(ctx, ["s1"], [], [], 1, "m", repair_prompt="P")
     empty_window = repair_mod.repair_key(
@@ -323,7 +323,7 @@ def test_absent_window_and_empty_neighborhood_do_not_collide() -> None:
 
 
 def test_scene_risk_pre_mutation_snapshot_keeps_original_key() -> None:
-    """La ligne `scene_risk` garde la cle de l'appel pris avant mutation."""
+    """The `scene_risk` row keeps the key of the call taken before mutation."""
     ctx = cast(Any, _context())
     window = cast(Any, _window())
     scene = _scene()
@@ -393,7 +393,7 @@ def test_attempt_key_and_prompt_include_term_constraints_and_strict() -> None:
 
 
 def test_repair_instruction_forbids_any_addition_or_omission() -> None:
-    """w008 : une reparation ne peut ni ajouter ni omettre de texte."""
+    """w008: a repair can neither add nor omit text."""
     user = build_repair_messages(
         cast(Any, _context()),
         cast(Any, _window()),
@@ -416,7 +416,7 @@ def test_repair_instruction_forbids_any_addition_or_omission() -> None:
 
 
 def test_constrained_repair_also_forbids_any_addition_or_omission() -> None:
-    """La regle couvre aussi une reparation guidee par un terme impose."""
+    """The rule also covers a repair guided by an imposed term."""
     constraints = {"s3": [repair_mod.TermConstraint("LAO", "le Vieux", "exact")]}
     user = build_repair_messages(
         cast(Any, _context()),
@@ -433,7 +433,7 @@ def test_constrained_repair_also_forbids_any_addition_or_omission() -> None:
 
 
 def test_strict_repair_forbids_additions_and_rewriting_the_rest() -> None:
-    """w008 : la reprise stricte insere le terme sans reformuler le reste."""
+    """w008: the strict retry inserts the term without reformulating the rest."""
     constraints = {"s3": [repair_mod.TermConstraint("LAO", "le Vieux", "exact")]}
     user = build_repair_messages(
         cast(Any, _context()),

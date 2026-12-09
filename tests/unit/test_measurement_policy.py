@@ -1,11 +1,11 @@
-"""Conventions d'unites de la politique de traduction, par oeuvre.
+"""Unit conventions of the translation policy, per work.
 
-La politique de noms existante est etendue d'un objet `measurements` a six
-dimensions. Toutes les dimensions valent `original` par defaut : une oeuvre
-existante (ou une politique stockee sans `measurements`) ne change ni de
-prefixe ni de `context_hash` pour les mesures. Le bloc horaire, lui, est
-toujours present (regle universelle des heures en chiffres) : il change le
-prefixe et le hash de toute oeuvre, independamment des mesures.
+The existing name policy is extended with a `measurements` object with six
+dimensions. All dimensions default to `original`: an existing work
+(or a stored policy without `measurements`) changes neither the prefix nor the
+`context_hash` for measurements. The time block, however, is always present
+(universal rule for times in digits): it changes the prefix and the hash of any
+work, regardless of measurements.
 """
 
 
@@ -101,7 +101,7 @@ def test_fingerprint_includes_measurements() -> None:
 
 
 def test_measurement_change_does_not_replay_prepass_naming() -> None:
-    """Une mesure ne doit pas changer la cle de nommage, mais change le contexte."""
+    """A measurement must not change the naming key, but changes the context."""
     metric = {"measurements": {"distance": "metric"}}
     assert name_policy_fingerprint(metric) == name_policy_fingerprint(None)
     assert name_policy_fingerprint({"characters": "keep"}) != name_policy_fingerprint(None)
@@ -113,11 +113,11 @@ def test_measurement_block_lists_each_dimension_and_rule() -> None:
         {"measurements": {"distance": "metric", "temperature": "celsius"}}
     )
     for label in (
-        "distance et longueur",
-        "poids",
+        "distance and length",
+        "weight",
         "volume",
-        "surface",
-        "vitesse",
+        "area",
+        "speed",
         "temperature",
     ):
         assert label in block
@@ -133,18 +133,18 @@ def test_default_policy_keeps_context_hash_and_stable_prefix() -> None:
     assert default.context_hash == explicit_default.context_hash
     assert default.stable_prefix == explicit_default.stable_prefix
     assert default.measurement_block == ""
-    # Le bloc horaire est toujours present (regle universelle) : le prefixe et
-    # le hash changent deliberement pour toute oeuvre, mesures ou non.
+    # The time block is always present (universal rule): the prefix and
+    # the hash change deliberately for any work, with or without measurements.
     assert default.time_block
     assert default.time_block in default.stable_prefix
-    # Garde de regression : le hash de cette fenetre a bascule une fois avec
-    # l'introduction du bloc horaire et la montee CONTEXT_RENDER_VERSION 6 -> 7,
-    # puis reste stable tant que le rendu ne change pas.
+    # Regression guard: the hash of this window flipped once with
+    # the introduction of the time block and the CONTEXT_RENDER_VERSION bump 6 -> 7,
+    # then stays stable as long as the rendering does not change.
     assert (
         default.context_hash
         == "994c5714b33e55b68fc4a9f3bf950462e91ddb900ca742896aecabe58ac2d1ab"
     )
-    assert "CONVENTIONS D'UNITES" not in default.stable_prefix
+    assert "UNIT CONVENTIONS" not in default.stable_prefix
 
 
 
@@ -160,8 +160,8 @@ def test_measurement_change_changes_hash_and_adds_block() -> None:
 def test_name_only_change_still_works_without_measurement_block() -> None:
     default = _assemble(None)
     names = _assemble({"characters": "keep"})
-    # La politique de noms ne contraint que la pre-passe : elle n'ajoute aucun
-    # bloc de mesures et ne change pas le contexte de traduction.
+    # The name policy only constrains the pre-pass: it adds no
+    # measurement block and does not change the translation context.
     assert names.measurement_block == ""
     assert names.context_hash == default.context_hash
     assert names.stable_prefix == default.stable_prefix
@@ -176,11 +176,11 @@ def test_slice_context_preserves_measurement_block() -> None:
     assert sliced.measurement_block in sliced.stable_prefix
 
 def test_confirmation_metadata_does_not_change_context_hash() -> None:
-    """Une metadonnee de confirmation (meme stockee dans le JSON) est ignoree.
+    """A confirmation metadata (even stored in the JSON) is ignored.
 
-    Le contrat est structurel : la confirmation vit hors de la politique. Ce
-    test verrouille aussi la robustesse si un jour une cle inconnue s'y glissait
-    (normalisation), pour que ni l'empreinte ni le contexte ne soient rejoues.
+    The contract is structural: confirmation lives outside the policy. This
+    test also locks robustness if an unknown key ever slipped in
+    (normalization), so that neither the fingerprint nor the context are replayed.
     """
     base = {"characters": "keep", "measurements": {"distance": "metric"}}
     with_confirmation = {

@@ -1,4 +1,4 @@
-"""W1 : comptes et rôles — matrice de droits, CRUD admin, révocation, journal d'audit."""
+"""W1: accounts and roles - rights matrix, admin CRUD, revocation, audit log."""
 
 from __future__ import annotations
 

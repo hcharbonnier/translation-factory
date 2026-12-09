@@ -1,8 +1,8 @@
-"""Couverture des bundles d'interface : cles manquantes, peremption, incrementale.
+"""UI bundle coverage: missing keys, staleness, incremental.
 
-Tests unitaires du module `factory.locales.coverage` : comparaison des cles,
-signal `source_changed` fonde sur l'empreinte d'etat, et fusion incrementale qui
-ne touche pas aux traductions existantes.
+Unit tests of the `factory.locales.coverage` module: key comparison,
+`source_changed` signal based on the state fingerprint, and incremental merge
+that does not touch existing translations.
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ def test_source_changed_requires_a_stored_digest() -> None:
     assert changed.source_changed is True
     assert changed.up_to_date is False
 
-    # Sans empreinte enregistree, la baseline est inconnue : pas de faux signal.
+    # Without a stored fingerprint, the baseline is unknown: no false signal.
     unknown = compute_coverage(source, target, code="fr", label="Français", origin="llm", state={})
     assert unknown.source_changed is False
     assert unknown.up_to_date is True
@@ -129,7 +129,7 @@ def test_incremental_source_contains_only_missing_keys_plus_help_context() -> No
     assert missing["strings"] == {"app.logout"}
     assert set(subset.strings) == {"app.logout"}
     assert set(subset.labels) == set()
-    # Le sujet d'aide est inclus comme contexte meme s'il existe deja dans la cible.
+    # The help topic is included as context even if it already exists in the target.
     assert set(subset.help) == {"app"}
 
 
@@ -145,7 +145,7 @@ def test_merge_missing_preserves_existing_translations() -> None:
     merged = merge_missing(target, translated, missing, source=source_bundle())
 
     assert merged.strings["app.logout"].text == "fr:new sign out"
-    # Les cles deja presentes ne sont pas ecrasees, meme si le contexte a ete traduit.
+    # Keys already present are not overwritten, even if the context was translated.
     assert merged.strings["app.title"].text == "fr:translation-factory"
     assert merged.help["app"].title == "fr:What this app does"
     assert merged.locale == "fr"

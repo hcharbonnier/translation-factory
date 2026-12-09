@@ -1,9 +1,9 @@
-"""Unit tests : fenêtrage adaptatif de la traduction (F-7).
+"""Unit tests: adaptive translation windowing (F-7).
 
-Découpage a priori des sous-fenêtres (`plan_translation_windows`, modèle
-`plan_judge_batches`), repli par division sur `LlmTruncatedError`, et
-chevauchement de continuité intra-chapitre (`window_tail`) — la règle uniforme
-partagée avec le replay d'invalidation.
+A priori splitting of sub-windows (`plan_translation_windows`, model
+`plan_judge_batches`), fallback by division on `LlmTruncatedError`, and
+intra-chapter continuity overlap (`window_tail`) - the uniform rule
+shared with the invalidation replay.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ async def db():
     await engine.dispose()
 
 
-# --- plan_translation_windows (découpage a priori) -----------------------------
+# --- plan_translation_windows (a priori splitting) -----------------------------
 
 
 def test_plan_translation_windows_splits_on_output_budget() -> None:
@@ -62,9 +62,9 @@ def test_plan_translation_windows_splits_on_output_budget() -> None:
     limits = ModelWindowLimits(max_output_tokens=1000)
     units = translator_mod.plan_translation_windows(segments, role=role, limits=limits)
     assert len(units) >= 2
-    # Contiguïté et ordre : la partition couvre chaque segment exactement une fois.
+    # Contiguity and order: the partition covers each segment exactly once.
     assert [s.index for unit in units for s in unit] == list(range(6))
-    # Déterminisme : la même entrée donne la même partition (replay possible).
+    # Determinism: the same input gives the same partition (replay possible).
     assert units == translator_mod.plan_translation_windows(
         segments, role=role, limits=limits
     )
@@ -72,8 +72,8 @@ def test_plan_translation_windows_splits_on_output_budget() -> None:
 
 def test_plan_translation_windows_keeps_oversized_segment_alone() -> None:
     segments = [_seg(1, i) for i in range(3)]
-    # Budget (10 × 0.8) < coût d'un seul segment (enveloppe JSON de 64 tokens) :
-    # chaque segment reste dans sa propre fenêtre, jamais abandonné.
+    # Budget (10 x 0.8) < cost of a single segment (JSON envelope of 64 tokens):
+    # each segment stays in its own window, never dropped.
     role = RoleConfig(model="m", max_token=10)
     units = translator_mod.plan_translation_windows(
         segments, role=role, limits=ModelWindowLimits()
@@ -98,7 +98,7 @@ def test_translation_division_keys_are_distinct_per_membership() -> None:
     assert len({base, left, right, swapped}) == 4
 
 
-# --- Repli par division sur LlmTruncatedError ---------------------------------
+# --- Fallback by division on LlmTruncatedError ---------------------------------
 
 
 def _assembled(segments: list[Segment]) -> AssembledContext:
@@ -118,7 +118,7 @@ def _assembled(segments: list[Segment]) -> AssembledContext:
 async def test_translate_window_divides_on_truncation(
     db: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
-    """F-7 : une fenêtre tronquée est divisée en deux — elle ne échoue pas entière."""
+    """F-7: a truncated window is divided in two - it does not fail as a whole."""
     segments = [_seg(1, i) for i in range(4)]
     context = _assembled(segments)
     seen: list[int] = []
@@ -146,15 +146,15 @@ async def test_translate_window_divides_on_truncation(
             translator_model="m/translator",
         )
     assert set(result) == {s.id for s in segments}
-    # Tentative entière (×2 : le repli « pensée » de complete_resilient), puis
-    # les deux moitiés — jamais de nouvelle tentative entière.
+    # Whole attempt (x2: the "thinking" fallback of complete_resilient), then
+    # the two halves - never a new whole attempt.
     assert seen == [4, 4, 2, 2]
 
 
 async def test_translate_window_rethrows_on_single_segment_truncation(
     db: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
-    """Une unité indivisible (un seul segment) re-lève la troncature : explicite."""
+    """An indivisible unit (a single segment) re-raises the truncation: explicit."""
     segments = [_seg(1, 0)]
     context = _assembled(segments)
 
@@ -176,7 +176,7 @@ async def test_translate_window_rethrows_on_single_segment_truncation(
             )
 
 
-# --- window_tail : chevauchement de continuité intra-chapitre ------------------
+# --- window_tail: intra-chapter continuity overlap -----------------------------
 
 
 def _two_chapter_work() -> Work:
@@ -193,8 +193,8 @@ def _two_chapter_work() -> Work:
 async def test_window_tail_prefers_intra_chapter_translations(
     db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """F-7 : une fenêtre médiane reprend la fin de la fenêtre précédente du
-    chapitre (traductions verbatim), pas la queue du chapitre précédent."""
+    """F-7: a middle window takes the end of the previous window of the
+    chapter (verbatim translations), not the tail of the previous chapter."""
     work = _two_chapter_work()
     async with db() as session:
         await persist.save_work(session, work)
@@ -225,7 +225,7 @@ async def test_window_tail_prefers_intra_chapter_translations(
 async def test_window_tail_falls_back_to_previous_chapter(
     db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Fenêtre en tête de chapitre → queue du chapitre précédent (historique)."""
+    """Window at chapter head -> tail of the previous chapter (history)."""
     work = _two_chapter_work()
     async with db() as session:
         await persist.save_work(session, work)
@@ -240,7 +240,7 @@ async def test_window_tail_falls_back_to_previous_chapter(
 
 
 def test_plan_translation_windows_subtracts_effective_reasoning_budget() -> None:
-    """Le budget de raisonnement effectif reduit le budget de sortie disponible."""
+    """The effective reasoning budget reduces the available output budget."""
     text = "x" * 600
     segments = [_seg(1, i, text) for i in range(30)]
     limits = ModelWindowLimits(max_output_tokens=10_000)
@@ -257,7 +257,7 @@ def test_plan_translation_windows_subtracts_effective_reasoning_budget() -> None
 
 
 def test_plan_translation_windows_effort_only_has_no_reserve() -> None:
-    """Profil `effort` (sans budget de tokens) : comportement historique."""
+    """`effort` profile (no token budget): historical behavior."""
     text = "x" * 600
     segments = [_seg(1, i, text) for i in range(12)]
     limits = ModelWindowLimits(max_output_tokens=10_000)
@@ -273,7 +273,7 @@ def test_plan_translation_windows_effort_only_has_no_reserve() -> None:
 
 
 def test_plan_translation_windows_subtracts_resolved_effective_budget() -> None:
-    """De bout en bout : le defaut resolu produit la meme fenetre qu'explicite."""
+    """End to end: the resolved default produces the same window as explicit."""
     text = "x" * 600
     segments = [_seg(1, i, text) for i in range(30)]
     limits = ModelWindowLimits(max_output_tokens=10_000)

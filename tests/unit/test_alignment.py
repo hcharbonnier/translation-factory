@@ -1,4 +1,4 @@
-"""Aligneur monotone à transitions m-n de la route chapitre (D-CH1)."""
+"""Monotonic m-n transition aligner for the chapter route (D-CH1)."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def test_one_to_one_passthrough() -> None:
 
 
 def test_detects_two_sources_fused_into_one_target() -> None:
-    # Deux segments courts, une traduction longue → groupe 2-1, sources fusionnées.
+    # Two short segments, one long translation -> group 2-1, sources merged.
     result = align_paragraphs(_src("aaaa", "bbbb"), ["aaaa bbbb cccc dddd"])
 
     assert len(result.groups) == 1
@@ -59,8 +59,8 @@ def test_mixed_alignment_is_monotonic_and_covers_all_sources() -> None:
 
     covered = [sid for g in result.groups for sid in g.source_ids]
     assert covered == ["s1", "s2", "s3", "s4"], "couverture totale, ordre source gardé"
-    # La cible surnuméraire « cc » est absorbée par une transition 2-2
-    # (s2+s3 ↔ 2 paragraphes) : fusions détectées, pas d'orphelin.
+    # The extra target "cc" is absorbed by a 2-2 transition
+    # (s2+s3 <-> 2 paragraphs): merges detected, no orphan.
     assert [g.kind for g in result.groups] == ["1-1", "2-2", "1-1"]
     assert result.groups[1].source_ids == ("s2", "s3")
     assert sum(result.kind_counts.values()) == 3
@@ -84,7 +84,7 @@ def test_empty_source_yields_no_group() -> None:
 
 
 def test_extreme_ratio_still_covers_every_source() -> None:
-    # 2 segments → 5 paragraphes : le plafond de fusion s'élève, couverture tenue.
+    # 2 segments -> 5 paragraphs: the merge ceiling rises, coverage held.
     result = align_paragraphs(_src("aa", "bb"), ["aaaa", "bbbb", "cccc", "dddd", "eeee"])
 
     covered = [sid for g in result.groups for sid in g.source_ids]
@@ -93,7 +93,7 @@ def test_extreme_ratio_still_covers_every_source() -> None:
 
 
 def test_ratio_beyond_four_to_one_is_still_aligned() -> None:
-    # 2 segments -> 9 paragraphes (ratio > 4:1) : aucun chapitre abandonné.
+    # 2 segments -> 9 paragraphs (ratio > 4:1): no chapter abandoned.
     targets = [f"para {i}" for i in range(9)]
     result = align_paragraphs(_src("aa", "bb"), targets)
 

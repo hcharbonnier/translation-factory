@@ -1,4 +1,4 @@
-"""W6.3 : provenance consultable — journal d'appels LLM, brouillons, manifestes."""
+"""W6.3: consultable provenance - LLM call log, drafts, manifests."""
 
 from __future__ import annotations
 
@@ -194,7 +194,7 @@ async def test_llm_calls_detail_exposes_has_debug_payload(harness: Harness) -> N
     assert with_debug["has_debug_payload"] is True
     without_debug = next(item for item in page["items"] if not item["payload_ref"])
     assert without_debug["has_debug_payload"] is False
-    # La liste ne renvoie toujours aucun corps complet.
+    # The list still returns no complete body.
     assert "request_payload" not in with_debug
     assert "response_payload" not in with_debug
 

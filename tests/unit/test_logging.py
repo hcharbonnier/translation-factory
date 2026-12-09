@@ -1,9 +1,9 @@
-"""Journalisation console du backend — stdout, niveau `FACTORY_LOG_LEVEL`, idempotence.
+"""Backend console logging - stdout, `FACTORY_LOG_LEVEL` level, idempotence.
 
-Le conteneur n'observe que stdout/stderr (`docker compose logs web worker`) : la
-racine de `logging` doit y être branchée au niveau `FACTORY_LOG_LEVEL`, sans
-doublon si le démarrage la configure plusieurs fois, et sans état résiduel
-après le test (les handlers posés sont retirés par la fixture).
+The container only observes stdout/stderr (`docker compose logs web worker`): the
+`logging` root must be wired there at the `FACTORY_LOG_LEVEL` level, without
+duplication if startup configures it several times, and without residual state
+after the test (the handlers set are removed by the fixture).
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ _MARKER = "_factory_stdout"
 
 @pytest.fixture
 def root() -> Iterator[logging.Logger]:
-    """Racine isolée : handlers et niveau restaurés à la sortie du test."""
+    """Isolated root: handlers and level restored on test exit."""
     logger = logging.getLogger()
     handlers = list(logger.handlers)
     level = logger.level
@@ -60,7 +60,7 @@ def test_alias_accepte_et_niveau_inconnu_refuse(root: logging.Logger) -> None:
 
     with pytest.raises(ValueError, match="FACTORY_LOG_LEVEL"):
         configure_logging("debugg")
-    # L'appel refusé ne configure rien (ni handler en plus, ni niveau modifié).
+    # The refused call configures nothing (no extra handler, no changed level).
     assert len(_console_handlers(root)) == 1
     assert root.level == logging.WARNING
 

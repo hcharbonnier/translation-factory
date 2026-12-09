@@ -1,10 +1,10 @@
-"""Cycle de vie des `qa_results` : un verdict ne survit pas à sa traduction.
+"""Lifecycle of `qa_results`: a verdict does not outlive its translation.
 
-Constat w007 : des QA d'anciennes tentatives (`stale` / `superseded`)
-remontaient dans les lectures et les agrégats, produisant des warnings `names`
-sur des segments dont le texte final était correct. Règle unique vérifiée ici :
-la suppression accompagne toute supersession, et la QA d'une ligne finale
-courante n'est jamais supprimée par erreur.
+Finding w007: QA of former attempts (`stale` / `superseded`)
+came back in the reads and the aggregates, producing `names` warnings
+on segments whose final text was correct. Single rule verified here:
+deletion accompanies every supersession, and the QA of a current final
+row is never deleted by mistake.
 """
 
 from __future__ import annotations
@@ -157,7 +157,7 @@ async def test_qa_rows_for_translation_excludes_stale_and_superseded(db) -> None
 
 
 async def test_qa_rows_for_translation_never_mixes_contexts(db) -> None:
-    """Une fenetre rejouee sous un nouveau contexte ne remonte pas l'ancienne QA."""
+    """A window replayed under a new context does not bring back the old QA."""
     async with db() as session:
         await _seed_segments(session)
         old = _translation("w1.c0001.p00000", attempt=1, status="flagged")

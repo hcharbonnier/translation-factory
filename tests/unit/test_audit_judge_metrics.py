@@ -1,4 +1,4 @@
-"""Tests unitaires de l'audit independant des metriques juge (sans LLM)."""
+"""Unit tests of the independent judge metrics audit (without LLM)."""
 
 from __future__ import annotations
 
@@ -87,8 +87,8 @@ def test_binary_metrics_not_accepted() -> None:
 
 
 def test_ece_perfect_calibration_is_zero() -> None:
-    # 10 segments dans [0,0.2) avec 10 % acceptes, 10 dans [0.8,1] avec 90 %
-    # acceptes : confiance = taux observe dans chaque tranche.
+    # 10 segments in [0,0.2) with 10 % accepted, 10 in [0.8,1] with 90 %
+    # accepted: confidence = observed rate in each bucket.
     human = ["accepted"] + ["repair"] * 9 + ["accepted"] * 9 + ["repair"]
     confidences = [0.1] * 10 + [0.9] * 10
     table = audit.reliability(human, confidences)
@@ -171,7 +171,7 @@ def test_machine_decision_penalty_and_blocking() -> None:
 
 
 def test_operational_decision_judge_is_advisory() -> None:
-    """D-J30 : le comparateur operationnel ne repare que sur le deterministe."""
+    """D-J30: the operational comparator repairs only on the deterministic check."""
     params = Params()
     major = _row(
         "w.c0001.p00001",

@@ -1,8 +1,8 @@
-"""Tests du controle de discipline des seuils pre-enregistres.
+"""Tests of the discipline check for pre-registered thresholds.
 
-Le controle est deterministe : il compare les constantes lues par AST au
-registre `config/thresholds.json` et exige, pour toute modification, une mise a
-jour du registre **et** un artefact de pre-enregistrement existant.
+The check is deterministic: it compares the constants read by AST to the
+`config/thresholds.json` registry and requires, for any modification, an update
+of the registry **and** an existing pre-registration artifact.
 """
 
 from __future__ import annotations

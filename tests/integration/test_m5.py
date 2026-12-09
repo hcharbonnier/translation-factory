@@ -1,9 +1,9 @@
-"""Intégration M5 : export EPUB + JSONL bilingue depuis l'IR.
+"""M5 integration: EPUB export + bilingual JSONL from the IR.
 
-Pipeline miniature avec LLM stub : ingestion → pré-passe → traduction, puis
-reconstruction de l'EPUB. Vérifie la validité du conteneur EPUB, la TOC, la
-typographie appliquée au dialogue (guillemets français), le glossaire, et le
-JSONL d'alignement (un objet par segment traduit). L'export est idempotent.
+Miniature pipeline with an LLM stub: ingestion -> pre-pass -> translation, then
+rebuilding the EPUB. Checks the validity of the EPUB container, the TOC, the
+typography applied to dialogue (French quotation marks), the glossary, and the
+alignment JSONL (one object per translated segment). The export is idempotent.
 """
 
 from __future__ import annotations
@@ -43,13 +43,13 @@ WORK = """第一章 醒来
 def _handler(model: str, body: dict[str, Any]) -> str:
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    if "traducteur littéraire" in system:
-        window_block = user.split("== FENÊTRE SOURCE")[1]
+    if "literary translator" in system:
+        window_block = user.split("== SOURCE WINDOW")[1]
         translations = []
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
             if '"' in source or "「" in source:
-                fr = '"Il est réveillé."'  # dialogue : guillemets droits (typographie en M5)
+                fr = '"Il est réveillé."'  # dialogue: straight quotes (typography in M5)
             elif "林黛玉" in source:
                 fr = "Lin Daiyu."
             elif "洛阳城" in source:
@@ -58,16 +58,16 @@ def _handler(model: str, body: dict[str, Any]) -> str:
                 fr = "Il vint."
             translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
-    if "Analyse de scène" in system:
+    if "Scene analysis" in system:
         return json.dumps(
             {"register": "martial", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
             ensure_ascii=False,
         )
-    if "correcteur bilingue" in system:
+    if "bilingual proofreader" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
-    if "Réparation ciblée" in system:
+    if "Targeted repair" in system:
         return json.dumps({"translations": []}, ensure_ascii=False)
-    if "extracteur" in system:
+    if "extractor" in system:
         return json.dumps(
             {
                 "entities": [
@@ -80,7 +80,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
             },
             ensure_ascii=False,
         )
-    if "guide de style" in system:
+    if "style guide" in system:
         return json.dumps(
             {
                 "voice": "3e personne",
@@ -101,7 +101,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     if "résumé de synthèse" in system:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
-    if "nommeur" in system:
+    if "namer" in system:
         payload = json.loads(user)
         decisions = []
         for e in payload["entites_a_trancher"]:
@@ -127,7 +127,7 @@ def _settings(artifacts_dir: Path):
 
 @pytest_asyncio.fixture
 async def db_setup(tmp_path: Path):
-    """Base SQLite + ingestion + pré-passe + traduction séquentielle de l'œuvre miniature."""
+    """SQLite database + ingestion + pre-pass + sequential translation of the miniature work."""
     engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
         connect_args={"timeout": 30},
@@ -168,14 +168,14 @@ async def db_setup(tmp_path: Path):
 
 
 async def test_export_epub_valid(db_setup) -> None:
-    """L'EPUB est un conteneur valide, avec TOC, typographie du dialogue et glossaire."""
+    """The EPUB is a valid container, with TOC, dialogue typography and glossary."""
     tmp_path, factory = db_setup
     async with factory() as session:
         result = await build_epub(session, "w1", tmp_path / "export")
 
     assert result.epub_path.exists()
     assert result.chapter_count == 3
-    assert result.segment_count == 8  # 5 segments de corps + 3 titres (E-4)
+    assert result.segment_count == 8  # 5 body segments + 3 titles (E-4)
 
     with zipfile.ZipFile(result.epub_path) as z:
         names = z.namelist()
@@ -190,14 +190,14 @@ async def test_export_epub_valid(db_setup) -> None:
         assert find("glossaire.xhtml")
         nav = z.read(find("nav.xhtml")).decode("utf-8")
         assert "chapter_0001.xhtml" in nav and "chapter_0003.xhtml" in nav
-        # Typographie appliquée : le dialogue (guillemets droits du stub) devient « ».
+        # Typography applied: the dialogue (straight quotes from the stub) becomes French quotes.
         ch1 = z.read(find("chapter_0001.xhtml")).decode("utf-8")
         assert "\u00ab" in ch1 and "\u00bb" in ch1
         assert "\u00ab\u00a0Il est réveillé.\u00a0\u00bb" in ch1
-        # Le glossaire contient les termes de la bible (chinois → français).
+        # The glossary contains the bible terms (Chinese -> French).
         gloss = z.read(find("glossaire.xhtml")).decode("utf-8")
         assert "林黛玉" in gloss and "Lin Daiyu" in gloss
-    # L'archive normalisee reste lisible par ebooklib (mimetype, OPF, nav, NCX).
+    # The normalized archive stays readable by ebooklib (mimetype, OPF, nav, NCX).
     from ebooklib import epub as ebooklib_epub
 
     parsed = ebooklib_epub.read_epub(str(result.epub_path))
@@ -206,16 +206,16 @@ async def test_export_epub_valid(db_setup) -> None:
 
 
 async def test_export_jsonl_alignment(db_setup) -> None:
-    """Le JSONL bilingue contient un objet par segment traduit, source↔cible alignés.
+    """The bilingual JSONL contains one object per translated segment, source<->target aligned.
 
-    E-7 : chaque ligne porte la provenance de la traduction publiée
-    (`context_hash`, modèle, statut, auteur de la décision)."""
+    E-7: each line carries the provenance of the published translation
+    (`context_hash`, model, status, decision author)."""
     tmp_path, factory = db_setup
     async with factory() as session:
         result = await build_epub(session, "w1", tmp_path / "export")
 
     lines = [ln for ln in result.jsonl_path.read_text(encoding="utf-8").splitlines() if ln]
-    assert len(lines) == 8  # 5 segments de corps + 3 titres (E-4)
+    assert len(lines) == 8  # 5 body segments + 3 titles (E-4)
     records = [json.loads(ln) for ln in lines]
     assert records == sorted(records, key=lambda r: (r["chapter"], r["segment"], r["id"]))
     for rec in records:
@@ -230,11 +230,11 @@ async def test_export_jsonl_alignment(db_setup) -> None:
         assert rec["model"]
         assert rec["status"] in ("accepted", "flagged")
         assert rec["author"] == "machine"
-    # Le dialogue du chapitre 1 est typographié (guillemets français) dans l'alignement.
+    # The dialogue of chapter 1 is typeset (French quotes) in the alignment.
     dialogue = next(r for r in records if r["id"] == "w1.c0001.p00002")
     assert dialogue["type"] == "dialogue"
     assert "\u00ab" in dialogue["target"] and "\u00bb" in dialogue["target"]
-    # E-4 : les titres sont des segments `title` (index 0), traduits comme les autres.
+    # E-4: the titles are `title` segments (index 0), translated like the others.
     titles = [r for r in records if r["type"] == "title"]
     assert len(titles) == 3
     assert all(r["segment"] == 0 and r["id"].endswith(".p00000") for r in titles)
@@ -242,7 +242,7 @@ async def test_export_jsonl_alignment(db_setup) -> None:
 
 
 async def test_export_jsonl_anchors_resolve(db_setup) -> None:
-    """Chaque ancre JSONL pointe vers un fichier et un id stables de l'EPUB."""
+    """Each JSONL anchor points to a stable file and id of the EPUB."""
     tmp_path, factory = db_setup
     async with factory() as session:
         result = await build_epub(session, "w1", tmp_path / "export_anchors")
@@ -260,14 +260,14 @@ async def test_export_jsonl_anchors_resolve(db_setup) -> None:
             content = z.read(member).decode("utf-8")
             assert f'id="{anchor}"' in content
         ch1 = z.read(next(n for n in names if n.endswith("chapter_0001.xhtml"))).decode("utf-8")
-    # Ancres de chapitre et de segment : section stable + paragraphes adresses.
+    # Chapter and segment anchors: stable section + addressed paragraphs.
     assert 'id="chapter-0001"' in ch1
     assert 'id="w1.c0001.p00001"' in ch1
     assert 'id="w1.c0001.p00002"' in ch1
 
 
 async def test_temporal_export_summary_exposes_artifact_ids(db_setup) -> None:
-    """L'activite Temporal expose les memes identifiants d'artefact que la webui."""
+    """The Temporal activity exposes the same artifact identifiers as the webui."""
     from factory.llm.artifacts import artifact_id
     from factory.temporal import deps as deps_mod
     from factory.temporal.activities.export import ExportSummary, export_activity
@@ -294,7 +294,7 @@ async def test_temporal_export_summary_exposes_artifact_ids(db_setup) -> None:
 
 
 async def test_export_title_segment_heading(db_setup) -> None:
-    """E-4 : le segment `title` traduit devient le titre du chapitre (h1)."""
+    """E-4: the translated `title` segment becomes the chapter title (h1)."""
     tmp_path, factory = db_setup
     async with factory() as session:
         result = await build_epub(session, "w1", tmp_path / "export_titles")
@@ -303,18 +303,18 @@ async def test_export_title_segment_heading(db_setup) -> None:
         ch1 = z.read(
             next(n for n in z.namelist() if n.endswith("chapter_0001.xhtml"))
         ).decode("utf-8")
-    # Titre traduit (stub) en h1, casse de titre ; jamais redoublé en paragraphe
-    # (le <title> du document porte le même intitulé, par design). L'id du titre
-    # est l'ID stable du segment `title`, ancre du JSONL.
+    # Translated title (stub) in h1, title case; never doubled as a paragraph
+    # (the document's <title> carries the same heading, by design). The title id
+    # is the stable ID of the `title` segment, anchor of the JSONL.
     assert '<h1 id="w1.c0001.p00000">Il Vint.</h1>' in ch1
     assert "<p>Il Vint.</p>" not in ch1
 
 
 async def test_export_reimplants_inline_tags_after_escaping(db_setup) -> None:
-    """Regression V11 : le balisage inline inventorie est reimplante, le reste echappe.
+    """Regression V11: the inventoried inline markup is reimplanted, the rest escaped.
 
-    Les tags connus (imbriques et adjacents) redeviennent du markup XHTML ; les
-    tags inconnus restent du texte echappe, jamais interpretes.
+    Known tags (nested and adjacent) become XHTML markup again; unknown
+    tags stay escaped text, never interpreted.
     """
     from sqlalchemy import select
 
@@ -353,10 +353,10 @@ async def test_export_reimplants_inline_tags_after_escaping(db_setup) -> None:
 
 
 async def test_export_refuses_title_only_work(db_setup) -> None:
-    """Un chapitre dont seul le titre est traduit ne rend aucun contenu : refus.
+    """A chapter whose only title is translated renders no content: refusal.
 
-    La condition porte sur les chapitres **rendus** (au moins un segment de corps
-    final), pas sur la seule presence de lignes de titre dans le JSONL.
+    The condition applies to the **rendered** chapters (at least one final body
+    segment), not on the mere presence of title rows in the JSONL.
     """
     from sqlalchemy import delete, select
 
@@ -386,7 +386,7 @@ async def test_export_refuses_title_only_work(db_setup) -> None:
 
 
 async def test_export_excludes_title_only_chapter_from_epub_and_jsonl(db_setup) -> None:
-    """Un chapitre titre-seul est exclu des deux sorties, pas seulement de l'EPUB."""
+    """A title-only chapter is excluded from both outputs, not only from the EPUB."""
     from sqlalchemy import delete, select
 
     from factory.db.orm import Segment as SegmentRow
@@ -427,7 +427,7 @@ async def test_export_excludes_title_only_chapter_from_epub_and_jsonl(db_setup) 
 
 
 async def test_export_toc_hierarchical(db_setup) -> None:
-    """E-7 : la TOC de l'EPUB est hiérarchique — une section nommée par arc."""
+    """E-7: the EPUB TOC is hierarchical - one named section per arc."""
     from sqlalchemy import select
 
     from factory.db.orm import Arc as ArcRow
@@ -459,10 +459,10 @@ async def test_export_toc_hierarchical(db_setup) -> None:
     assert "Volume 2 \u2014 La mont\u00e9e" in nav
     assert "chapter_0001.xhtml#chapter-0001" in nav
     assert "chapter_0003.xhtml#chapter-0003" in nav
-    # Structure imbriquée : les chapitres suivent leur section dans le nav.
+    # Nested structure: the chapters follow their section in the nav.
     assert nav.index("Volume 1") < nav.index("chapter_0001.xhtml")
     assert nav.index("Volume 2") < nav.index("chapter_0003.xhtml")
-    # Deux niveaux : la section d'arc contient une liste ordonnée de chapitres.
+    # Two levels: the arc section contains an ordered list of chapters.
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(nav, "html.parser")
@@ -485,14 +485,14 @@ async def test_export_toc_hierarchical(db_setup) -> None:
         outer = ncx_soup.find("navMap").find("navPoint", recursive=False)
         assert outer is not None
         assert outer.find("navPoint") is not None, "le NCX imbrique les chapitres sous l'arc"
-        # Aucun id duplique dans un document XHTML (ancres adressables).
+        # No duplicate id in an XHTML document (addressable anchors).
         for name in names:
             if not name.endswith(".xhtml"):
                 continue
             doc = BeautifulSoup(z.read(name).decode("utf-8"), "html.parser")
             ids = [tag["id"] for tag in doc.find_all(id=True)]
             assert len(ids) == len(set(ids)), name
-        # Tout lien de navigation (nav et NCX) resout son ancre.
+        # Every navigation link (nav and NCX) resolves its anchor.
         for href in re.findall(r'href="([^"]+)"', nav) + re.findall(r'src="([^"]+)"', ncx):
             if "#" not in href:
                 continue
@@ -503,7 +503,7 @@ async def test_export_toc_hierarchical(db_setup) -> None:
 
 
 async def test_export_toc_chapters_outside_arcs_stay_top_level(db_setup) -> None:
-    """Les chapitres hors de toute tranche d'arc restent au premier niveau."""
+    """Chapters outside any arc range stay at the first level."""
     from bs4 import BeautifulSoup
     from sqlalchemy import select
 
@@ -540,7 +540,7 @@ async def test_export_toc_chapters_outside_arcs_stay_top_level(db_setup) -> None
 
 
 async def test_export_toc_escapes_special_characters(db_setup) -> None:
-    """Un nom d'arc hostile est echappe dans le nav et le NCX, jamais interprete."""
+    """A hostile arc name is escaped in the nav and the NCX, never interpreted."""
     from bs4 import BeautifulSoup
     from sqlalchemy import select
 
@@ -565,12 +565,12 @@ async def test_export_toc_escapes_special_characters(db_setup) -> None:
         ncx = z.read(next(n for n in names if n.endswith("toc.ncx"))).decode("utf-8")
     assert "<1>" not in nav and "<1>" not in ncx
     assert "&amp; &lt;1&gt;" in nav and "&amp; &lt;1&gt;" in ncx
-    # Le texte affiche reste exactement le nom source, une fois decode.
+    # The displayed text stays exactly the source name, once decoded.
     assert BeautifulSoup(nav, "html.parser").find("span").get_text() == hostile
 
 
 async def test_export_idempotent(db_setup) -> None:
-    """Reconstruire l'export est idempotent : mêmes octets JSONL et même contenu EPUB."""
+    """Rebuilding the export is idempotent: same JSONL bytes and same EPUB content."""
     tmp_path, factory = db_setup
     out = tmp_path / "export"
     async with factory() as session:
@@ -595,13 +595,13 @@ async def test_export_idempotent(db_setup) -> None:
 
 
 def _epub_members(path: Path) -> dict[str, bytes]:
-    """Contenu de chaque membre EPUB (les métadonnées ZIP ne comptent pas)."""
+    """Content of each EPUB member (ZIP metadata does not count)."""
     with zipfile.ZipFile(path) as archive:
         return {name: archive.read(name) for name in archive.namelist()}
 
 
 async def test_export_jsonl_only(db_setup) -> None:
-    """Le CLI peut écrire le seul JSONL, avec le même contenu que l'export complet."""
+    """The CLI can write only the JSONL, with the same content as the full export."""
     from factory.export.epub import build_jsonl
 
     tmp_path, factory = db_setup
@@ -614,7 +614,7 @@ async def test_export_jsonl_only(db_setup) -> None:
 
 
 async def test_cli_export_jsonl_only(db_setup, monkeypatch) -> None:
-    """`export --jsonl-only` ecrit le JSONL sans EPUB (chemin CLI complet)."""
+    """`export --jsonl-only` writes the JSONL without EPUB (full CLI path)."""
     import asyncio
 
     from typer.testing import CliRunner
@@ -638,10 +638,10 @@ async def test_cli_export_jsonl_only(db_setup, monkeypatch) -> None:
 
 
 async def test_export_lang_follows_work(db_setup) -> None:
-    """Les métadonnées de langue (XHTML lang + DC language) suivent work.target_language.
+    """The language metadata (XHTML lang + DC language) follow work.target_language.
 
-    L'œuvre miniature est zh→fr par défaut ; on bascule ``target_language`` en ``en``
-    sans ré-ingestion : l'export doit refléter la nouvelle langue (pas un ``fr`` durci).
+    The miniature work is zh->fr by default; ``target_language`` is switched to ``en``
+    without re-ingestion: the export must reflect the new language (not a hardcoded ``fr``).
     """
     tmp_path, factory = db_setup
     async with factory() as session:
@@ -662,12 +662,12 @@ async def test_export_lang_follows_work(db_setup) -> None:
         assert 'xml:lang="en"' in ch1
         opf = z.read(find(".opf")).decode("utf-8")
         assert "<dc:language>en</dc:language>" in opf
-        # Langue source : BCP-47 de l'œuvre (zh-s), pas un « zh » durci.
+        # Source language: BCP-47 of the work (zh-s), not a hardcoded "zh".
         assert "zh-s" in opf
 
 
 async def test_export_progress_per_chapter(db_setup) -> None:
-    """W6 fine : un palier par chapitre, puis glossaire et écriture des fichiers."""
+    """W6 fine: one step per chapter, then glossary and file writing."""
     tmp_path, factory = db_setup
     events: list[dict] = []
 
@@ -689,7 +689,7 @@ async def test_export_progress_per_chapter(db_setup) -> None:
 
 
 async def test_export_notes_section(db_setup) -> None:
-    """E-5 : l'annexe « Notes » rend le paratexte retiré, non traduit ; absente sans option."""
+    """E-5: the "Notes" appendix renders the removed paratext, untranslated; absent without the option."""
     from factory.db.orm import ChapterAuthorNote
 
     tmp_path, factory = db_setup
@@ -705,7 +705,7 @@ async def test_export_notes_section(db_setup) -> None:
         names = z.namelist()
         notes_name = next(n for n in names if n.endswith("notes.xhtml"))
         content = z.read(notes_name).decode("utf-8")
-        # Notes **telles quelles** (langue source), avec leur chapitre et leur cause.
+        # Notes **as is** (source language), with their chapter and their cause.
         assert "Translator: Ash" in content
         assert "Fantasy Translations" in content
         assert "Chapitre 1" in content and "Chapitre 2" in content
@@ -720,7 +720,7 @@ async def test_export_notes_section(db_setup) -> None:
 
 
 async def test_export_notes_absent_without_notes(db_setup) -> None:
-    """E-5 : sans note enregistrée, l'option `notes` n'ajoute rien à l'EPUB."""
+    """E-5: without a recorded note, the `notes` option adds nothing to the EPUB."""
     tmp_path, factory = db_setup
     async with factory() as session:
         result = await build_epub(session, "w1", tmp_path / "export_none", notes=True)
@@ -729,10 +729,10 @@ async def test_export_notes_absent_without_notes(db_setup) -> None:
 
 
 def test_notes_item_escapes_attribute_context() -> None:
-    """E-5 : `source_language` hostile ne sort jamais du contexte d'attribut.
+    """E-5: a hostile `source_language` never escapes the attribute context.
 
-    Le `lang="..."` de l'annexe Notes doit échapper les guillemets — sinon un
-    code langue injecté à l'ingestion casse l'attribut du XHTML exporté.
+    The `lang="..."` of the Notes appendix must escape the quotes - otherwise a
+    language code injected at ingestion breaks the attribute of the exported XHTML.
     """
     import ebooklib.epub as epub
 

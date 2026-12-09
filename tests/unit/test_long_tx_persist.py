@@ -1,12 +1,12 @@
-"""Persistance longue : commits par lot et reprise (SQLite reel).
+"""Long persistence: per-batch commits and resume (real SQLite).
 
-Regression : `save_work` inserait toute l'oeuvre (purge + arcs + chapitres +
-segments) dans une seule transaction, et les resets admin supprimaient tous les
-`llm_calls` en un bloc. Sur SQLite le verrou d'ecriture etait tenu pendant toute
-l'operation, bloquant les autres ecrivains.
+Regression: `save_work` inserted the whole work (purge + arcs + chapters +
+segments) in a single transaction, and admin resets deleted all
+`llm_calls` in one block. On SQLite the write lock was held during the whole
+operation, blocking other writers.
 
-Ces tests utilisent une vraie base SQLite fichier avec un delai de verrou court
-(0.1 s) : une seconde session ecrit pendant l'operation et doit reussir.
+These tests use a real SQLite file database with a short lock timeout
+(0.1 s): a second session writes during the operation and must succeed.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from factory.models.ir import Segment, SegmentType, Work, source_hash
 
 
 class CommitHookSession:
-    """Session proxy : execute un hook apres chaque commit reussi."""
+    """Session proxy: runs a hook after each successful commit."""
 
     def __init__(
         self,
@@ -55,7 +55,7 @@ class CommitHookSession:
 
 @pytest_asyncio.fixture
 async def lock_engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
-    """Engine SQLite reel, WAL et delai de verrou court (echec rapide en test)."""
+    """Real SQLite engine, WAL and short lock timeout (fast failure in test)."""
     engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'persist-lock.db'}",
         connect_args={"timeout": 0.1},
@@ -106,7 +106,7 @@ async def test_save_work_commits_per_chapter_and_releases_lock(
     observed: list[int] = []
 
     async def hook(commit_index: int) -> None:
-        # Commit 1 = purge/fiche/arcs ; commit 2 = premier chapitre.
+        # Commit 1 = purge/sheet/arcs; commit 2 = first chapter.
         if commit_index != 2:
             return
         async with session_factory() as other:
@@ -114,7 +114,7 @@ async def test_save_work_commits_per_chapter_and_releases_lock(
                 await other.execute(select(func.count()).select_from(Chapter))
             ).scalar_one()
             assert committed == 1, "seul le premier chapitre est deja commite"
-            # Ecriture concurrente : le verrou doit etre relache entre deux lots.
+            # Concurrent write: the lock must be released between two batches.
             other.add(LlmCall(role="probe", model="stub", status="ok"))
             await other.commit()
         observed.append(committed)
@@ -143,7 +143,7 @@ async def test_save_work_failure_keeps_committed_chapters_and_marks_incomplete(
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
 
     async def hook(commit_index: int) -> None:
-        # Commit 3 = deuxieme chapitre (deja commite) : la panne survient apres.
+        # Commit 3 = second chapter (already committed): the failure occurs after.
         if commit_index == 3:
             raise RuntimeError("panne simulee")
 
@@ -159,7 +159,7 @@ async def test_save_work_failure_keeps_committed_chapters_and_marks_incomplete(
             .all()
         )
         work = await session.get(WorkRow, "w-long")
-    # Prefixe commite, chapitre courant annule, import non marque complet.
+    # Committed prefix, current chapter rolled back, import not marked complete.
     assert indexes == [1, 2]
     assert work is not None
     assert work.source_sha256 is None, "une ingestion interrompue n'est pas complete"
@@ -199,7 +199,7 @@ async def test_delete_llm_calls_batches_and_lets_a_concurrent_writer(
                 await other.execute(select(func.count()).select_from(LlmCall))
             ).scalar_one()
             assert remaining == 150, "le premier lot de 100 est parti"
-            # Insertion concurrente apres le premier lot : verrou relache.
+            # Concurrent insert after the first batch: lock released.
             other.add(LlmCall(role="late", model="stub", status="ok"))
             await other.commit()
         observed.append(remaining)

@@ -1,9 +1,9 @@
-"""Intégration : pipeline de traduction complet (M2).
+"""Integration: complete translation pipeline (M2).
 
-Ingestion → pré-passe (bible) → traduction (contexte → scène → traduction → QA →
-réparation) sur un corpus miniature avec LLM stub. Critère M2 : traductions
-persistées, QA enregistrée, idempotence (re-run sans doublon). Base SQLite fichier
-(le map parallèle du pré-passe ouvre une session par chapitre).
+Ingestion -> pre-pass (bible) -> translation (context -> scene -> translation -> QA ->
+repair) on a miniature corpus with an LLM stub. Criterion M2: translations
+persisted, QA recorded, idempotency (re-run without duplicate). SQLite file database
+(the parallel map of the pre-pass opens one session per chapter).
 """
 
 from __future__ import annotations
@@ -58,9 +58,9 @@ WORK = """第一章 醒来
 def _handler(model: str, body: dict) -> str:
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    # --- Analyse de scène (M2) : détectée sur le message utilisateur — le prompt
-    # système partage « guide de style » avec le prompt de pré-passe. ---
-    if "Analyse la scène de la fenêtre source" in user:
+    # --- Scene analysis (M2): detected on the user message - the system
+    # prompt shares "style guide" with the pre-pass prompt. ---
+    if "Analyze the scene of the source window" in user:
         return json.dumps(
             {
                 "register": "martial",
@@ -71,8 +71,8 @@ def _handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
-    # --- Pré-passe (M1) ---
-    if "extracteur" in system:
+    # --- Pre-pass (M1) ---
+    if "extractor" in system:
         return json.dumps(
             {
                 "entities": [
@@ -85,10 +85,10 @@ def _handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
-    # --- Traduction (M2) ---
-    if "correcteur bilingue" in system:
+    # --- Translation (M2) ---
+    if "bilingual proofreader" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
-    if "guide de style" in system and "traducteur littéraire" not in system:
+    if "style guide" in system and "literary translator" not in system:
         return json.dumps(
             {
                 "voice": "3e personne",
@@ -107,19 +107,19 @@ def _handler(model: str, body: dict) -> str:
         return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
-    if "Réparation ciblée" in system:
+    if "Targeted repair" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
         return json.dumps(
             {"translations": [{"id": sid, "target": f"Lin Daiyu {sid}"} for sid in seg_ids]},
             ensure_ascii=False,
         )
-    if "traducteur littéraire" in system:
-        window_block = user.split("== FENÊTRE SOURCE")[1]
+    if "literary translator" in system:
+        window_block = user.split("== SOURCE WINDOW")[1]
         translations = []
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
             if seg_id.endswith(".p00000"):
-                fr = "Titre."  # segment `title` (E-4) : texte distinct (sinon `check_loops`)
+                fr = "Titre."  # `title` segment (E-4): distinct text (otherwise `check_loops`)
             elif "林黛玉" in source:
                 fr = "Lin Daiyu."
             else:
@@ -128,7 +128,7 @@ def _handler(model: str, body: dict) -> str:
         return json.dumps({"translations": translations}, ensure_ascii=False)
     if "résumé de synthèse" in system:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
-    if "nommeur" in system:
+    if "namer" in system:
         payload = json.loads(user)
         decisions = []
         for e in payload["entites_a_trancher"]:
@@ -147,9 +147,9 @@ def _handler(model: str, body: dict) -> str:
 
 
 def _settings() -> Settings:
-    # `second_chance=False` **explicite** : le gate doit être fermé pour les tests
-    # de base même si `FACTORY_SECOND_CHANCE=1` traîne dans `.env` (les tests de
-    # seconde chance arment le gate via `_sc_settings()`).
+    # **Explicit** `second_chance=False`: the gate must be closed for the base
+    # tests even if `FACTORY_SECOND_CHANCE=1` lingers in `.env` (the second
+    # chance tests arm the gate via `_sc_settings()`).
     return Settings(
         second_chance=False,
         prompts_dir=REPO_ROOT / "prompts",
@@ -198,27 +198,27 @@ async def test_translation_pipeline(file_engine, tmp_path: Path) -> None:
         await session.commit()
 
         assert len(result.chapters) == 2
-        assert result.total_segments == 6  # 3 segments par chapitre (2 corps + titre E-4)
+        assert result.total_segments == 6  # 3 segments per chapter (2 body + E-4 title)
         assert result.total_accepted + result.total_flagged == result.total_segments
-        # A-8 (D-Q9) : œuvre à arc unique — la passe de couture est inutile,
-        # son saut est porté par le bilan du job, jamais silencieux ; les
-        # langues zh-s → fr sont des profils enregistrés (aucun repli).
+        # A-8 (D-Q9): single-arc work - the seam pass is useless,
+        # its skip is carried by the job summary, never silent; the
+        # zh-s -> fr languages are registered profiles (no fallback).
         assert result.seam_skipped is True
         assert result.profile_fallbacks == {}
 
-        # Les traductions sont persistées avec le terme de bible respecté.
+        # The translations are persisted with the bible term respected.
         translations = (await session.execute(select(Translation))).scalars().all()
         final = [t for t in translations if t.status in ("accepted", "flagged")]
         assert len(final) == 6
         for t in final:
             assert t.context_hash
             assert t.idempotency_key
-        # Le segment contenant 林黛玉 doit contenir "Lin Daiyu" (contrôle names).
+        # The segment containing 林黛玉 must contain "Lin Daiyu" (names check).
         daiyu_final = [t for t in final if "林黛玉" in (await session.get(Segment, t.segment_id)).source_text]
         assert daiyu_final
         assert all("Lin Daiyu" in t.texte for t in daiyu_final)
 
-        # Les résultats QA sont enregistrés (déterministe + juge).
+        # The QA results are recorded (deterministic + judge).
         qa = (await session.execute(select(QaResult))).scalars().all()
         kinds = {q.kind for q in qa}
         assert "deterministic" in kinds
@@ -228,14 +228,14 @@ async def test_translation_pipeline(file_engine, tmp_path: Path) -> None:
 async def test_judge_truncation_is_non_blocking_and_marks_unavailable(
     file_engine, tmp_path: Path
 ) -> None:
-    """Troncature du juge : le run continue, la traduction est persistée, la QA
-    juge est marquée indisponible avec `score=None` (jamais un `1.0` fabriqué)."""
+    """Judge truncation: the run continues, the translation is persisted, the judge
+    QA is marked unavailable with `score=None` (never a fabricated `1.0`)."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
     def truncating_judge(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             raise LlmTruncatedError("sortie tronquée")
         return _handler(model, body)
 
@@ -253,7 +253,7 @@ async def test_judge_truncation_is_non_blocking_and_marks_unavailable(
         )
         await session.commit()
 
-        # Le run n'a pas échoué : toutes les fenêtres sont publiées.
+        # The run did not fail: all the windows are published.
         assert result.total_segments == 6
         final = [
             t
@@ -280,17 +280,17 @@ async def test_judge_truncation_is_non_blocking_and_marks_unavailable(
 async def test_judge_empty_pass_is_non_blocking_and_marks_unavailable(
     file_engine, tmp_path: Path
 ) -> None:
-    """Passe vide (0.0, aucune issue) : indisponible borné, jamais un score 1.0.
+    """Empty pass (0.0, no issue): bounded unavailable, never a score 1.0.
 
-    Le run continue, les segments sont publiés sur les seuls contrôles
-    déterministes, et la QA juge porte `unavailable="empty"` avec `score=None`.
+    The run continues, the segments are published on the deterministic checks
+    alone, and the judge QA carries `unavailable="empty"` with `score=None`.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
     def empty_judge(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             return json.dumps({"issues": [], "confidence": 0.0, "notes": None})
         return _handler(model, body)
 
@@ -334,12 +334,12 @@ async def test_judge_empty_pass_is_non_blocking_and_marks_unavailable(
 async def test_rejudge_releases_sqlite_write_lock_before_judging(
     file_engine, tmp_path: Path
 ) -> None:
-    """Re-juge : la scene est validee avant les appels de juge.
+    """Re-judge: the scene is validated before the judge calls.
 
-    Sur SQLite, garder ouverte la transaction de `analyze_scene` pendant que
-    les passes du juge ecrivent leur `llm_calls` dans une session separee
-    bloque l'ecriture jusqu'au `database is locked`. Le prompt de scene est
-    modifie ici pour forcer un appel reel (et non un rejeu du cache).
+    On SQLite, keeping the `analyze_scene` transaction open while the
+    judge passes write their `llm_calls` in a separate session
+    blocks writing until `database is locked`. The scene prompt is
+    modified here to force a real call (and not a cache replay).
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -389,13 +389,13 @@ async def test_rejudge_releases_sqlite_write_lock_before_judging(
 async def test_retranslate_commits_scene_before_repair(
     file_engine, tmp_path: Path, monkeypatch
 ) -> None:
-    """Re-traduction ciblee : la scene est validee avant l'appel de reparation.
+    """Targeted re-translation: the scene is validated before the repair call.
 
-    Le journal `llm_calls` de `analyze_scene` est flushe. Tant qu'il n'est pas
-    commite, la session `_one_group` tient le verrou d'ecriture SQLite pendant
-    l'appel LLM de `repair_window`. Une seconde session (delai court) met a
-    jour `jobs` au demarrage de la reparation : elle doit passer, et le journal
-    de scene doit deja etre visible.
+    The `llm_calls` log of `analyze_scene` is flushed. As long as it is not
+    committed, the `_one_group` session holds the SQLite write lock during
+    the LLM call of `repair_window`. A second session (short timeout) updates
+    `jobs` at the start of the repair: it must pass, and the scene log
+    must already be visible.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -464,8 +464,8 @@ async def test_retranslate_commits_scene_before_repair(
 async def test_retranslate_passes_raw_unlimited_phase_concurrency(
     file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`llm_phase_concurrency=0` traverse tel quel et les chapitres adjacents
-    restent dans des vagues distinctes (jamais deux chapitres consecutifs)."""
+    """`llm_phase_concurrency=0` passes through as is and the adjacent chapters
+    stay in distinct waves (never two consecutive chapters)."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -510,10 +510,10 @@ async def test_retranslate_passes_raw_unlimited_phase_concurrency(
 async def test_retranslate_goal_follows_known_defects(
     file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Le but de re-traduction suit les defauts connus, sans changement de valeur.
+    """The re-translation goal follows the known defects, without value change.
 
-    Avec des defauts d'audit, l'appel et la cle de ligne portent `repair` ;
-    sans defaut fourni, ils portent `reformulate` (comportement historique).
+    With audit defects, the call and the row key carry `repair`;
+    without a provided defect, they carry `reformulate` (historical behavior).
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -595,12 +595,12 @@ async def test_retranslate_goal_follows_known_defects(
 async def test_retranslate_purges_old_window_qa_and_keeps_final_pair(
     file_engine, tmp_path: Path
 ) -> None:
-    """Reparation ciblee : les QA de l'ancienne publication de fenetre
-    disparaissent, la nouvelle paire est ancree sur la ligne finale courante.
+    """Targeted repair: the QA of the old window publication
+    disappear, the new pair is anchored on the current final row.
 
-    Constat w007 : l'ancre de fenetre (premier segment, hors cibles) gardait la
-    QA de l'ancienne tentative ; les segments non re-traduits continuaient de la
-    resoudre et le rapport agregeait un verdict perime.
+    Finding w007: the window anchor (first segment, outside targets) kept the
+    QA of the old attempt; the non-re-translated segments kept resolving it
+    and the report aggregated a stale verdict.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -683,10 +683,10 @@ async def test_retranslate_purges_old_window_qa_and_keeps_final_pair(
 async def test_rejudge_failure_preserves_previous_qa(
     file_engine, tmp_path: Path
 ) -> None:
-    """Un echec du juge ne supprime pas les paires QA precedentes.
+    """A judge failure does not delete the previous QA pairs.
 
-    Le remplacement des paires du chapitre est une seule transaction, apres
-    les appels de juge : aucun etat intermediaire sans paire n'est visible.
+    The replacement of the chapter pairs is a single transaction, after
+    the judge calls: no intermediate state without a pair is visible.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -736,17 +736,17 @@ async def test_rejudge_failure_preserves_previous_qa(
 async def test_rejudge_replaces_unavailable_marker_with_clean_verdict(
     file_engine, tmp_path: Path
 ) -> None:
-    """Un re-juge réussi remplace la marque `unavailable` par un verdict propre.
+    """A successful re-judge replaces the `unavailable` marker with a clean verdict.
 
-    L'indisponibilité est une donnée de la dernière évaluation, pas un état
-    définitif : le re-juge remplace la paire QA (jamais deux verdicts coexistants).
+    Unavailability is a datum of the last evaluation, not a definitive
+    state: the re-judge replaces the QA pair (never two coexisting verdicts).
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
     def truncating_judge(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             raise LlmTruncatedError("sortie tronquée")
         return _handler(model, body)
 
@@ -830,12 +830,12 @@ async def test_translation_is_idempotent(file_engine, tmp_path: Path) -> None:
 async def test_translation_resume_replays_segments_marked_stale(
     file_engine, tmp_path: Path
 ) -> None:
-    """Reprise CLI : un segment `stale` deja marque est re-traduit, jamais servi.
+    """CLI resume: an already marked `stale` segment is re-translated, never served.
 
-    Meme regle que Temporal (`_is_finalized`) : une ligne `stale` n'est pas
-    finale, donc la fenetre n'est pas finalisee et le point fixe reprend le
-    chapitre. L'historique stale reste consultable (append-only, invariant 9)
-    et une nouvelle ligne finale courante est publiee.
+    Same rule as Temporal (`_is_finalized`): a `stale` row is not
+    final, so the window is not finalized and the fixed point resumes the
+    chapter. The stale history stays consultable (append-only, invariant 9)
+    and a new current final row is published.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -895,8 +895,8 @@ async def test_translation_resume_replays_segments_marked_stale(
                 )
             )
         ).scalar_one()
-    # Le contexte n'a pas change : la meme cle d'idempotence republie la ligne
-    # (aucun doublon), sans en ajouter (invariant 6).
+    # The context has not changed: the same idempotency key republishes the row
+    # (no duplicate), without adding any (invariant 6).
     assert rows_after == rows_before
     assert stale == 0, "le segment stale doit etre republie avec une ligne finale"
     assert finals == 3, "une ligne finale courante par segment du chapitre 1"
@@ -914,7 +914,7 @@ async def _empty_delta(
     models,
     progress=None,
 ):
-    """Phase delta sans decouverte : aucun chapitre invalide."""
+    """Delta phase without discovery: no invalidated chapter."""
     return DeltaPhaseResult(work_id=work.id)
 
 
@@ -930,11 +930,11 @@ async def _delta_alias_invalidation(
     models,
     progress=None,
 ):
-    """Simule une decouverte delta : alias nouveau puis invalidation reelle.
+    """Simulate a delta discovery: new alias then real invalidation.
 
-    L'alias est rattache a une entite connue et present dans le texte des deux
-    chapitres : les fenetres changent reellement de `context_hash`, comme apres
-    une decouverte delta (les entites non decidees entrent dans la ref d'alias).
+    The alias is attached to a known entity and present in the text of both
+    chapters: the windows really change `context_hash`, as after
+    a delta discovery (undecided entities enter the alias ref).
     """
     entity_id = (
         await session.execute(
@@ -983,12 +983,12 @@ async def _delta_new_entity_chapter1(
     models,
     progress=None,
 ):
-    """Decouverte delta d'une entite presente seulement dans le chapitre 1.
+    """Delta discovery of an entity present only in chapter 1.
 
-    La forme `\u9192\u6765` (titre du chapitre 1) n'existe pas au chapitre 2 : seule
-    la fenetre du chapitre 1 change de `context_hash`. Ce cas isole la cascade de
-    continuite : re-traduire le chapitre 1 change son verbatim final, donc le
-    contexte du chapitre 2, sans que le chapitre 2 soit invalide par le delta.
+    The form `\u9192\u6765` (title of chapter 1) does not exist in chapter 2: only
+    the window of chapter 1 changes `context_hash`. This case isolates the continuity
+    cascade: re-translating chapter 1 changes its final verbatim, hence the
+    context of chapter 2, without chapter 2 being invalidated by the delta.
     """
     await persist_delta_entities(
         session,
@@ -1014,13 +1014,13 @@ async def _delta_new_entity_chapter1(
 async def test_delta_invalidated_chapters_are_retranslated_once(
     file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Le delta invalide des chapitres : une seule re-traduction, sans stale final.
+    """The delta invalidates chapters: a single re-translation, without final stale.
 
-    La passe initiale publie des lignes finales, puis la phase delta decouvre un
-    alias et marque les fenetres `stale`. Le job re-traduit exactement ces
-    chapitres une fois (memes chapitres, ordre canonique), les lignes finales ne
-    sont plus `stale` et les chapitres repassent `translated` / `flagged` : les
-    prerequis de l'audit (`accepted` / `flagged`) sont satisfaits.
+    The initial pass publishes final rows, then the delta phase discovers an
+    alias and marks the windows `stale`. The job re-translates exactly these
+    chapters once (same chapters, canonical order), the final rows are no
+    longer `stale` and the chapters go back to `translated` / `flagged`: the
+    audit prerequisites (`accepted` / `flagged`) are satisfied.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -1059,12 +1059,12 @@ async def test_delta_invalidated_chapters_are_retranslated_once(
         )
         await session.commit()
 
-    # Passe initiale (2 chapitres) + une re-traduction par chapitre invalide.
+    # Initial pass (2 chapters) + one re-translation per invalidated chapter.
     assert calls == [1, 2, 1, 2], "une seule re-traduction par chapitre invalide"
     assert result.delta_invalidated_chapters == [1, 2]
     assert result.delta_retranslated_chapters == [1, 2]
     assert result.delta_retranslation_segments == 6
-    # Les totaux portent les lignes finales, jamais le cumul des deux passes.
+    # The totals carry the final rows, never the sum of the two passes.
     assert result.total_segments == 6
     assert result.total_accepted + result.total_flagged == 6
     assert [e["phase"] for e in events if e["phase"] == "re_translation"], (
@@ -1086,8 +1086,8 @@ async def test_delta_invalidated_chapters_are_retranslated_once(
                 )
             )
         ).scalar_one()
-        # L'historique stale reste consultable (append-only), mais chaque
-        # segment a une ligne finale courante : l'audit voit le corpus complet.
+        # The stale history stays consultable (append-only), but each
+        # segment has a current final row: the audit sees the complete corpus.
         assert finals == 6
         stale_rows = (
             await session.execute(
@@ -1096,9 +1096,9 @@ async def test_delta_invalidated_chapters_are_retranslated_once(
         ).scalar_one()
         assert stale_rows == 6, "la re-traduction delta publie un nouveau hash"
 
-    # Reprise : un delta sans decouverte ne rejoue rien. Les lignes `stale`
-    # d'historique ne trompent pas `_is_finalized` et aucune ligne finale n'est
-    # dupliquee.
+    # Resume: a delta without discovery replays nothing. The `stale` history
+    # rows do not fool `_is_finalized` and no final row is
+    # duplicated.
     monkeypatch.setattr(translation_pipeline, "run_delta_phase", _empty_delta)
     async with session_factory() as session:
         work = await persist.load_work(session, "w1")
@@ -1136,7 +1136,7 @@ async def test_delta_invalidated_chapters_are_retranslated_once(
 async def test_delta_without_invalidation_adds_no_retranslation(
     file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Delta sans invalidation : aucune passe supplementaire (comportement inchange)."""
+    """Delta without invalidation: no additional pass (unchanged behavior)."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -1183,7 +1183,7 @@ async def test_delta_without_invalidation_adds_no_retranslation(
 async def test_delta_retranslation_failure_fails_the_job(
     file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Un echec de re-traduction echoue le job, jamais un succes avec du stale."""
+    """A re-translation failure fails the job, never a success with stale."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -1217,13 +1217,13 @@ async def test_delta_retranslation_failure_fails_the_job(
 async def test_delta_subset_invalidation_does_not_cascade(
     file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Une invalidation partielle reste bornee : pas de cascade dans la passe.
+    """A partial invalidation stays bounded: no cascade within the pass.
 
-    Le delta ne decouvre une entite que dans le chapitre 1. La re-traduction
-    change le verbatim final du chapitre 1, donc le `context_hash` du chapitre 2
-    (continuite) n'est plus reproductible. La passe bornee ne re-traduit pas le
-    chapitre 2 : il reste `translated` / `flagged` (l'audit le voit) et une
-    invalidation ulterieure le signalera. Ce test fige ce comportement assume.
+    The delta discovers an entity only in chapter 1. The re-translation
+    changes the final verbatim of chapter 1, so the `context_hash` of chapter 2
+    (continuity) is no longer reproducible. The bounded pass does not re-translate
+    chapter 2: it stays `translated` / `flagged` (the audit sees it) and a
+    later invalidation will flag it. This test freezes this assumed behavior.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -1244,7 +1244,7 @@ async def test_delta_subset_invalidation_does_not_cascade(
 
     def changing_handler(model: str, body: dict) -> str:
         out = _handler(model, body)
-        if "traducteur littéraire" not in body["messages"][0]["content"]:
+        if "literary translator" not in body["messages"][0]["content"]:
             return out
         user = body["messages"][1]["content"]
         match = re.search(r"\[w1\.c(\d+)\.p", user)
@@ -1301,12 +1301,12 @@ async def test_delta_subset_invalidation_does_not_cascade(
 async def test_out_of_run_invalidated_chapters_stay_stale(
     file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Un run borne ne re-traduit pas les chapitres invalides hors de son perimetre.
+    """A bounded run does not re-translate invalidated chapters outside its scope.
 
-    Le premier run finalise les deux chapitres. Le second est restreint au
-    chapitre 1 ; le delta invalide les deux (alias visible partout). La passe
-    bornee re-traduit le chapitre 1 (dans le run) et laisse le chapitre 2
-    `stale` : il figure dans `delta_invalidated_chapters`, pas dans
+    The first run finalizes both chapters. The second is restricted to
+    chapter 1; the delta invalidates both (alias visible everywhere). The bounded
+    pass re-translates chapter 1 (within the run) and leaves chapter 2
+    `stale`: it appears in `delta_invalidated_chapters`, not in
     `delta_retranslated_chapters`.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
@@ -1370,15 +1370,15 @@ async def test_out_of_run_invalidated_chapters_stay_stale(
 async def test_stop_keeps_finalized_chapters_and_reuses_paid_calls(
     file_engine, tmp_path: Path
 ) -> None:
-    """Un arrêt en cours de route ne perd pas le travail déjà fait (invariant 6).
+    """A stop mid-way does not lose the work already done (invariant 6).
 
-    Scénario : le chapitre 1 est finalisé, le chapitre 2 est interrompu (le
-    juge du chapitre 2 est annulé). Au relancement :
+    Scenario: chapter 1 is finalized, chapter 2 is interrupted (the
+    judge of chapter 2 is cancelled). On restart:
 
-    - le chapitre 1 **reste en base** et n'est **pas re-traduit** (`skipped`) ;
-    - le chapitre 2 est repris, mais ses appels LLM déjà payés (analyse de
-      scène, passe de traduction) sont **repris du cache idempotent** : le
-      relancement ne paie que ce qui a été interrompu.
+    - chapter 1 **stays in the database** and is **not re-translated** (`skipped`);
+    - chapter 2 is resumed, but its already paid LLM calls (scene analysis,
+      translation pass) are **replayed from the idempotent cache**: the
+      restart only pays for what was interrupted.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -1386,17 +1386,17 @@ async def test_stop_keeps_finalized_chapters_and_reuses_paid_calls(
     def kind_of(body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "Réparation ciblée" in system:
+        if "Targeted repair" in system:
             return "repair"
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             return "judge"
-        if "traducteur littéraire" in system:
+        if "literary translator" in system:
             return "translate"
-        if "Analyse la scène de la fenêtre source" in user:
+        if "Analyze the scene of the source window" in user:
             return "scene"
         return "other"
 
-    # --- Passe 1 : interrompue sur le juge du chapitre 2 --------------------
+    # --- Pass 1: interrupted on the judge of chapter 2 ----------------------
     async def interrupting(model: str, body: dict) -> tuple[str, Usage, int, float]:
         user = body["messages"][1]["content"]
         if kind_of(body) == "judge" and "w1.c0002" in user:
@@ -1421,7 +1421,7 @@ async def test_stop_keeps_finalized_chapters_and_reuses_paid_calls(
         ]
         assert len(final) == 3, "le chapitre 1 finalisé doit rester en base"
 
-    # --- Passe 2 : relance -------------------------------------------------
+    # --- Pass 2: restart ---------------------------------------------------
     replayed: list[str] = []
 
     def counting(model: str, body: dict) -> str:
@@ -1441,11 +1441,11 @@ async def test_stop_keeps_finalized_chapters_and_reuses_paid_calls(
 
     skipped = {c.chapter_index for c in result.chapters if c.skipped}
     assert skipped == {1}, f"le chapitre 1 finalisé doit être sauté, pas retraduit ({skipped})"
-    # La scène et la traduction du chapitre 2 ont été payées ET journalisées
-    # avant l'arrêt (frontières de commit de l'étape) : le relancement ne les
-    # rejoue pas — il ne paie que les passes de juge interrompues et les
-    # rondes de réparation, qui sont postérieures à l'arrêt.
-    assert "scene" not in replayed, f"analyse de scène rejouée : {replayed}"
+    # The scene and the translation of chapter 2 were paid AND logged
+    # before the stop (step commit boundaries): the restart does not replay
+    # them - it only pays for the interrupted judge passes and the
+    # repair rounds, which are after the stop.
+    assert "scene" not in replayed, f"scene analysis rejouée : {replayed}"
     assert "translate" not in replayed, f"passe de traduction rejouée : {replayed}"
     assert replayed, "le chapitre 2 doit bien reprendre son QA"
 
@@ -1466,15 +1466,15 @@ WORK4 = """第一章 醒来
 
 
 async def test_run_translation_multi_arc_reaches_fixed_point(file_engine, tmp_path: Path) -> None:
-    """Œuvre multi-arcs : le run clôture sur un point fixe M4, le re-run est un no-op.
+    """Multi-arc work: the run closes on an M4 fixed point, the re-run is a no-op.
 
-    Les arcs tournent en parallèle (invariant 8) : une couture peut être
-    traduite avec la continuité retombée sur la source, et le `context_hash`
-    (qui inclut la continuité verbatim) rend alors les chapitres suivants
-    périmés. La stabilisation de `run_translation` reprend tout cela dans
-    l'ordre de dépendance : le re-run ne re-traduit strictement rien — toute
-    requête LLM lèverait `AssertionError` — et n'ajoute aucune ligne
-    (invariant 6, une seule ligne finale par segment).
+    The arcs run in parallel (invariant 8): a seam may be
+    translated with the continuity fallen back on the source, and the `context_hash`
+    (which includes the continuity verbatim) then makes the following chapters
+    stale. The stabilization of `run_translation` resumes all of this in
+    dependency order: the re-run strictly re-translates nothing - any
+    LLM request would raise `AssertionError` - and adds no row
+    (invariant 6, a single final row per segment).
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     async with session_factory() as session:
@@ -1482,7 +1482,7 @@ async def test_run_translation_multi_arc_reaches_fixed_point(file_engine, tmp_pa
         path.write_text(WORK4, encoding="utf-8")
         work, rep = await pipeline.ingest_file(session, path, work_id="w1")
         assert not rep.fatal
-        # Découpage multi-arcs forcé : ch 1-2 / ch 3-4 (frontière de couture M4).
+        # Forced multi-arc split: ch 1-2 / ch 3-4 (M4 seam boundary).
         arc0 = (
             (await session.execute(select(ArcRow).where(ArcRow.work_id == "w1"))).scalars().first()
         )
@@ -1519,7 +1519,7 @@ async def test_run_translation_multi_arc_reaches_fixed_point(file_engine, tmp_pa
         await session.commit()
         assert result.total_segments == 12
         assert result.total_accepted + result.total_flagged == result.total_segments
-        # Multi-arcs : la passe de couture (stabilisation M4) a bien tourné.
+        # Multi-arc: the seam pass (M4 stabilization) did run.
         assert result.seam_skipped is False
 
     async with session_factory() as session:
@@ -1608,15 +1608,15 @@ async def _final_hashes(session) -> dict[str, str]:
 async def test_seam_excluded_from_parallel_and_matches_sequential(
     file_engine, tmp_path: Path, monkeypatch
 ) -> None:
-    """F1 : une couture n'est jamais traduite avant son predecesseur.
+    """F1: a seam is never translated before its predecessor.
 
-    Le fan-out des arcs est force dans l'ordre inverse (arc 1 avant arc 0), ce
-    qui, sans exclusion, traduirait le chapitre 3 (couture) avant le chapitre 2.
-    Avec la correction, le chapitre 3 n'apparait qu'apres le chapitre 2, dans la
-    passe M4 ordonnee, et le point fixe final egale le run sequentiel de
-    reference (memes `context_hash` par segment).
+    The arc fan-out is forced in reverse order (arc 1 before arc 0), which,
+    without exclusion, would translate chapter 3 (seam) before chapter 2.
+    With the fix, chapter 3 only appears after chapter 2, in the ordered
+    M4 pass, and the final fixed point equals the reference sequential run
+    (same `context_hash` per segment).
     """
-    # Reference sequentielle : chapitres traduits dans l'ordre N-1 -> N.
+    # Sequential reference: chapters translated in order N-1 -> N.
     await _seed_multi_arc_work(file_engine, tmp_path, "seq")
     ref_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     async with ref_factory() as session:
@@ -1637,7 +1637,7 @@ async def test_seam_excluded_from_parallel_and_matches_sequential(
             await session.commit()
         reference = await _final_hashes(session)
 
-    # Run parallele adversarial : groupes d'arcs executes a l'envers.
+    # Adversarial parallel run: arc groups executed backwards.
     parallel_engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'parallel.db'}",
         connect_args={"timeout": 30},
@@ -1652,7 +1652,7 @@ async def test_seam_excluded_from_parallel_and_matches_sequential(
 
         def recording_handler(model: str, body: dict) -> str:
             system = body["messages"][0]["content"]
-            if "traducteur littéraire" in system:
+            if "literary translator" in system:
                 user = body["messages"][1]["content"]
                 match = re.search(r"\[w1\.c(\d+)\.p\d+", user)
                 if match:
@@ -1695,7 +1695,7 @@ async def test_seam_excluded_from_parallel_and_matches_sequential(
             )
             await session.commit()
             assert result.total_segments == 12
-            # F2 : aucune ecriture dans l'etat partage de la passerelle.
+            # F2: no write into the gateway's shared state.
             assert "translator" not in gateway.models.window_limits
             final = await _final_hashes(session)
 
@@ -1717,12 +1717,12 @@ async def test_seam_excluded_from_parallel_and_matches_sequential(
 
 
 async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None:
-    """C2.2 : note de risque persistée → passe traducteur à effort élevé.
+    """C2.2: persisted risk note -> translator pass at high effort.
 
-    Le corps de requête porte `reasoning_effort: high` + `enable_thinking` pour
-    la fenêtre dure seulement ; l'autre chapitre reste en passe basse. Et
-    l'invalidation immédiate ne signale aucun stale (mêmes entrées des deux
-    côtés — pas d'invalidation de masse).
+    The request body carries `reasoning_effort: high` + `enable_thinking` for
+    the hard window only; the other chapter stays on the low pass. And
+    the immediate invalidation flags no stale (same inputs on both
+    sides - no mass invalidation).
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -1730,7 +1730,7 @@ async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None
     async with session_factory() as session:
         seg = (await session.execute(select(Segment).order_by(Segment.id))).scalars().first()
         assert seg is not None
-        # Note de risque du pré-passe persistée sur un segment du chapitre 1.
+        # Pre-pass risk note persisted on a segment of chapter 1.
         session.add(
             SegmentRisk(
                 segment_id=seg.id,
@@ -1760,7 +1760,7 @@ async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None
         await session.commit()
 
     translate_bodies = [
-        b for b in bodies if any("traducteur littéraire" in m["content"] for m in b["messages"])
+        b for b in bodies if any("literary translator" in m["content"] for m in b["messages"])
     ]
     assert len(translate_bodies) == 2
     hard = [b for b in translate_bodies if b.get("reasoning_effort") == "high"]
@@ -1771,7 +1771,7 @@ async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None
     )
     assert len(easy) == 1, "l'autre chapitre reste en passe basse"
 
-    # Mêmes entrées traduction / invalidation : aucun stale fantôme.
+    # Same translation / invalidation inputs: no phantom stale.
     from factory.audit.invalidation import find_stale_chapters
     from factory.context.alias_index import AliasIndex
 
@@ -1787,13 +1787,13 @@ async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None
 
 
 async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: Path) -> None:
-    """F-9/C2.2 : `scene.risk_segments` escalade la passe initiale.
+    """F-9/C2.2: `scene.risk_segments` escalates the initial pass.
 
-    L'analyse de scène arrive après l'assemblage : les segments à risque sont
-    re-traduits par un **second appel ciblé** (`goal="reformulate"`) à effort
-    élevé, avant la QA ; la passe initiale, elle, reste en effort bas. La
-    réparation QA conserve l'escalade des risques de scène ; elle est pilotée
-    ici par un contrôle deterministe bloquant (le juge est consultatif, D-J30).
+    The scene analysis arrives after assembly: the risk segments are
+    re-translated by a **second targeted call** (`goal="reformulate"`) at high
+    effort, before the QA; the initial pass stays at low effort. The
+    QA repair keeps the scene risk escalation; it is driven
+    here by a blocking deterministic check (the judge is advisory, D-J30).
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -1809,7 +1809,7 @@ async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: P
         bodies.append(body)
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "Analyse la scène de la fenêtre source" in user:
+        if "Analyze the scene of the source window" in user:
             return json.dumps(
                 {
                     "register": "martial",
@@ -1820,15 +1820,15 @@ async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: P
                 },
                 ensure_ascii=False,
             )
-        if "correcteur bilingue" in system:
-            # D-J30 : le juge est consultatif, aucun defaut n'est signale ici.
+        if "bilingual proofreader" in system:
+            # D-J30: the judge is advisory, no defect is flagged here.
             return json.dumps(
                 {"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False
             )
-        if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
-            # Defaut bloquant deterministe sur le segment a risque : la ronde QA
-            # reste pilotee par le deterministe (le juge ne repare jamais).
-            window_block = user.split("== FENÊTRE SOURCE")[1]
+        if "literary translator" in system and "SOURCE WINDOW" in user:
+            # Deterministic blocking defect on the risk segment: the QA round
+            # stays driven by the deterministic check (the judge never repairs).
+            window_block = user.split("== SOURCE WINDOW")[1]
             translations = []
             for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
                 sid, source = match.group(1), match.group(2).strip()
@@ -1842,11 +1842,11 @@ async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: P
                     fr = fr + " 昨夜"
                 translations.append({"id": sid, "target": fr})
             return json.dumps({"translations": translations}, ensure_ascii=False)
-        if "Réparation ciblée" in system:
+        if "Targeted repair" in system:
             seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
-            if "SEGMENTS À REFORMULER" in user:
-                # Le second appel cible ne corrige pas le residu : la QA doit
-                # encore le voir et declencher la ronde deterministe.
+            if "SEGMENTS TO REWORD" in user:
+                # The second targeted call does not fix the residue: the QA must
+                # still see it and trigger the deterministic round.
                 return json.dumps(
                     {
                         "translations": [
@@ -1876,18 +1876,18 @@ async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: P
     assert result.repair_attempts >= 1
 
     translate_bodies = [
-        b for b in bodies if any("traducteur littéraire" in m["content"] for m in b["messages"])
+        b for b in bodies if any("literary translator" in m["content"] for m in b["messages"])
     ]
     repair_bodies = [
-        b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+        b for b in bodies if any("Targeted repair" in m["content"] for m in b["messages"])
     ]
     reformulate_bodies = [
         b
         for b in repair_bodies
-        if "SEGMENTS À REFORMULER" in b["messages"][1]["content"]
+        if "SEGMENTS TO REWORD" in b["messages"][1]["content"]
     ]
     repair_round_bodies = [
-        b for b in repair_bodies if "SEGMENTS À CORRIGER" in b["messages"][1]["content"]
+        b for b in repair_bodies if "SEGMENTS TO FIX" in b["messages"][1]["content"]
     ]
     assert translate_bodies and repair_bodies
     assert all("reasoning_effort" not in b for b in translate_bodies), (
@@ -1900,9 +1900,9 @@ async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: P
     assert any(b.get("reasoning_effort") == "high" for b in repair_round_bodies), (
         "la réparation QA conserve l'escalade des risques de scène"
     )
-    # Ordre : second appel ciblé avant la première passe du juge.
+    # Order: second targeted call before the first judge pass.
     judge_index = next(
-        i for i, b in enumerate(bodies) if "correcteur bilingue" in b["messages"][0]["content"]
+        i for i, b in enumerate(bodies) if "bilingual proofreader" in b["messages"][0]["content"]
     )
     assert bodies.index(reformulate_bodies[0]) < judge_index
 
@@ -1910,13 +1910,13 @@ async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: P
 async def test_scene_risk_second_pass_keeps_effort_at_ladder_top(
     file_engine, tmp_path: Path
 ) -> None:
-    """F-9 (correctif revue) : au sommet de l'échelle, le second appel ciblé
-    porte quand même l'effort du spec.
+    """F-9 (review fix): at the top of the ladder, the second targeted call
+    still carries the spec's effort.
 
-    `escalate_effort` est un no-op au palier de tête : `repair_effort` est alors
-    `None`, mais `repair_model` (le spec) enregistré en clé `scene_risk` et en
-    provenance prétend `effort:<sommet>`. La requête doit l'envoyer
-    explicitement — sinon elle retombe sur l'effort de base du rôle.
+    `escalate_effort` is a no-op at the top tier: `repair_effort` is then
+    `None`, but `repair_model` (the spec) recorded under key `scene_risk` and in
+    provenance claims `effort:<top>`. The request must send it
+    explicitly - otherwise it falls back on the role's base effort.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -1925,7 +1925,7 @@ async def test_scene_risk_second_pass_keeps_effort_at_ladder_top(
         seg = (await session.execute(select(Segment).order_by(Segment.id))).scalars().first()
         assert seg is not None
         seg_id = seg.id
-        # Note de risque du pré-passe → fenêtre dure (1 cran)…
+        # Pre-pass risk note -> hard window (1 notch)...
         session.add(
             SegmentRisk(
                 segment_id=seg_id,
@@ -1942,7 +1942,7 @@ async def test_scene_risk_second_pass_keeps_effort_at_ladder_top(
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
         user = body["messages"][1]["content"]
-        if "Analyse la scène de la fenêtre source" in user:
+        if "Analyze the scene of the source window" in user:
             return json.dumps(
                 {
                     "register": "martial",
@@ -1955,8 +1955,8 @@ async def test_scene_risk_second_pass_keeps_effort_at_ladder_top(
             )
         return _handler(model, body)
 
-    # …couplée à une échelle courte `low → high` : le cran d'escalade atteint
-    # **le sommet**, où `escalate_effort` n'a plus rien à ajouter.
+    # ...coupled to a short `low -> high` ladder: the escalation notch reaches
+    # **the top**, where `escalate_effort` has nothing left to add.
     roles = dict(default_models().roles)
     roles["translator"] = RoleConfig(
         model="anthropic/claude-opus-4-1",
@@ -1979,8 +1979,8 @@ async def test_scene_risk_second_pass_keeps_effort_at_ladder_top(
     reformulate_bodies = [
         b
         for b in bodies
-        if any("Réparation ciblée" in m["content"] for m in b["messages"])
-        and "SEGMENTS À REFORMULER" in b["messages"][1]["content"]
+        if any("Targeted repair" in m["content"] for m in b["messages"])
+        and "SEGMENTS TO REWORD" in b["messages"][1]["content"]
     ]
     assert len(reformulate_bodies) == 1
     assert reformulate_bodies[0].get("reasoning_effort") == "high", (
@@ -1989,15 +1989,15 @@ async def test_scene_risk_second_pass_keeps_effort_at_ladder_top(
     )
 
 
-# --- Tests ciblés (correctifs de revue) : clés de réparation, persistance,    ---
-# --- ciblage des suspects, arrêt après 2 rondes, passes de juge renforcées.   ---
+# --- Targeted tests (review fixes): repair keys, persistence,                ---
+# --- suspect targeting, stop after 2 rounds, reinforced judge passes.       ---
 
 
 def test_repair_keys_ignore_llm_descriptions() -> None:
-    """Invariant 1 : la description libre du juge (texte LLM) n'entre pas dans les clés.
+    """Invariant 1: the judge's free description (LLM text) does not enter the keys.
 
-    Deux séries de défauts identiques (mêmes IDs, catégories, gravités) mais
-    décrites avec d'autres mots partagent la même clé d'appel et de ligne.
+    Two series of identical defects (same IDs, categories, severities) but
+    described with other words share the same call and row key.
     """
     from factory.context.alias_index import AliasIndex
     from factory.context.assembler import Continuity, Window, assemble_context
@@ -2063,19 +2063,19 @@ LONG_WORK = """第一章 窗前
 林黛玉说她已经等了很久很久的时间了。
 """
 
-SEG0 = "w1.c0001.p00000"  # segment `title` (E-4)
+SEG0 = "w1.c0001.p00000"  # `title` segment (E-4)
 SEG1 = "w1.c0001.p00001"
 SEG2 = "w1.c0001.p00002"
 SEG3 = "w1.c0001.p00003"
 
 
 def _long_work_handler(model: str, body: dict) -> str:
-    """Stub : traduction réelle (la branche `traducteur littéraire` est servie la
-    première), résidu CJK sur SEG2 (échec **bloquant**), juge sans défaut,
-    réparation qui corrige."""
+    """Stub: real translation (the `literary translator` branch is served
+    first), CJK residue on SEG2 (**blocking** failure), judge without defect,
+    repair that fixes."""
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
+    if "literary translator" in system and "SOURCE WINDOW" in user:
         return json.dumps(
             {
                 "translations": [
@@ -2083,8 +2083,8 @@ def _long_work_handler(model: str, body: dict) -> str:
                     {"id": SEG1, "target": "Il ouvrit les yeux sur le paysage dehors."},
                     {
                         "id": SEG2,
-                        # Résidu CJK : `cjk_residual` est bloquant (B-6) et
-                        # déclenche seul la réparation ciblée.
+                        # CJK residue: `cjk_residual` is blocking (B-6) and
+                        # alone triggers the targeted repair.
                         "target": "Il se remémora la pluie de la veille avec émotion, à 昨夜.",
                     },
                     {"id": SEG3, "target": "Lin Daiyu dit qu'elle avait attendu très longtemps déjà."},
@@ -2092,7 +2092,7 @@ def _long_work_handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
-    if "Analyse la scène de la fenêtre source" in user:
+    if "Analyze the scene of the source window" in user:
         return json.dumps(
             {
                 "register": "martial",
@@ -2103,13 +2103,13 @@ def _long_work_handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
-    if "correcteur bilingue" in system:
+    if "bilingual proofreader" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
-    if "Réparation ciblée" in system:
+    if "Targeted repair" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
-        if "SEGMENTS À REFORMULER" in user:
-            # F-9 : le second appel ciblé de scène ne corrige pas le défaut dans
-            # ce scénario — la QA doit encore le voir et déclencher la ronde.
+        if "SEGMENTS TO REWORD" in user:
+            # F-9: the second scene targeted call does not fix the defect in
+            # this scenario - the QA must still see it and trigger the round.
             return json.dumps(
                 {
                     "translations": [
@@ -2134,16 +2134,16 @@ def _long_work_handler(model: str, body: dict) -> str:
 
 
 async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path) -> None:
-    """F10/F7/F6 : échec **bloquant** seul (résidu de script) → réparation
-    ciblée, provenance préservée. (Depuis la gradation B-6, `omission` est un
-    contrôle `warning` et ne répare plus seul — voir
+    """F10/F7/F6: **blocking** failure alone (script residue) -> targeted
+    repair, provenance preserved. (Since gradation B-6, `omission` is a
+    `warning` check and no longer repairs alone - see
     `test_warning_only_failure_flags_without_repair`.)
 
-        - le message de réparation nomme le segment suspect, avec ses voisins
-          sains en lecture seule (cadre v2 : style, continuité, cohérence) ;
-    - les segments intacts gardent modèle traducteur + tentative 1 ;
-    - le segment réparé porte le modèle de réparation (escaladé) + sa tentative ;
-    - la clé de ligne dérive du matériel pré-réparation (pas du QA post-réparation).
+        - the repair message names the suspect segment, with its healthy
+          neighbors in read-only (v2 frame: style, continuity, consistency);
+    - the intact segments keep the translator model + attempt 1;
+    - the repaired segment carries the repair model (escalated) + its attempt;
+    - the row key derives from the pre-repair material (not the post-repair QA).
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     async with session_factory() as session:
@@ -2179,15 +2179,15 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         repair_bodies = [
             b
             for b in bodies
-            if any("Réparation ciblée" in m["content"] for m in b["messages"])
-            and "SEGMENTS À CORRIGER" in b["messages"][1]["content"]
+            if any("Targeted repair" in m["content"] for m in b["messages"])
+            and "SEGMENTS TO FIX" in b["messages"][1]["content"]
         ]
         assert len(repair_bodies) == 1
         repair_user = repair_bodies[0]["messages"][1]["content"]
         assert SEG2 in repair_user, "le message nomme le segment suspect"
         assert "segments suspects" in repair_user, "les suspects des contrôles sont nommés"
-        # Cadre v2 : les segments sains entrent en **voisins** (lecture seule,
-        # « ne pas modifier ») mais ne sont jamais des cibles de correction.
+        # v2 frame: the healthy segments enter as **neighbors** (read-only,
+        # "do not modify") but are never correction targets.
         assert f"[{SEG1}] voisin" in repair_user and f"[{SEG3}] voisin" in repair_user
         assert "ne pas modifier" in repair_user
         assert f"[{SEG1}] source :" not in repair_user and f"[{SEG3}] source :" not in repair_user, (
@@ -2202,19 +2202,19 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         assert set(rows) == {SEG0, SEG1, SEG2, SEG3}
         translator_spec = default_models().get("translator").spec
         repair_spec = escalate_effort(default_models().get("translator"))[0].spec
-        # Segments intacts : ligne initiale (modèle traducteur, tentative 1).
+        # Intact segments: initial row (translator model, attempt 1).
         for seg_id in (SEG1, SEG3):
             assert rows[seg_id].model == translator_spec
             assert rows[seg_id].attempt == 1
-        # Segment réparé : modèle de réparation escaladé, tentative de la ronde.
+        # Repaired segment: escalated repair model, attempt of the round.
         repaired = rows[SEG2]
         assert repaired.model == repair_spec
         assert repaired.model != translator_spec
         assert repaired.attempt == 1
-        # F6 : la clé de ligne dérive du QA pré-réparation (résidu CJK en échec),
-        # jamais du QA post-réparation (où plus aucun contrôle ne manque). La
-        # clé porte aussi l'empreinte de contenu du prompt de réparation
-        # (§6.1 : édition en place re-joue la tentative).
+        # F6: the row key derives from the pre-repair QA (CJK residue failing),
+        # never from the post-repair QA (where no check is missing anymore). The
+        # key also carries the content fingerprint of the repair prompt
+        # (section 6.1: in-place edit replays the attempt).
         work = await persist.load_work(session, "w1")
         assert work is not None
         s = _settings()
@@ -2229,9 +2229,9 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         pre_material = repair_mod._issues_digest(
             [SEG2], [], [DeterministicCheck(name="cjk_residual", passed=False)]
         )
-        # F-5 : le matériel porte en plus le but (`goal:repair`) et l'empreinte du
-        # bloc scène rendu (la scène stub de ce flux : registre `martial`,
-        # segment à risque SEG2).
+        # F-5: the material also carries the goal (`goal:repair`) and the fingerprint of the
+        # rendered scene block (the stub scene of this flow: `martial` register,
+        # risk segment SEG2).
         goal_part = "goal:repair"
         scene_part = repair_mod._scene_block_fingerprint(
             SceneAnalysis(register_info="martial", risk_segments=[SEG2])
@@ -2259,18 +2259,18 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
 
 
 def _unattributed_judge_handler(risk: list[str]):
-    """Stub F-6/D-J30 : defaut du juge **sans segment** (persistant), scene avec locus `risk`.
+    """Stub F-6/D-J30: judge defect **without segment** (persistent), scene with `risk` locus.
 
-    Traductions saines (aucun controle ne nomme de suspect) : le juge est
-    consultatif, son defaut non localise ne declenche jamais de reparation, meme
-    avec des locus probables dans la scene.
+    Healthy translations (no check names a suspect): the judge is
+    advisory, its non-localized defect never triggers a repair, even
+    with probable loci in the scene.
     """
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
-            window_block = user.split("== FENÊTRE SOURCE")[1]
+        if "literary translator" in system and "SOURCE WINDOW" in user:
+            window_block = user.split("== SOURCE WINDOW")[1]
             translations = []
             for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
                 seg_id, source = match.group(1), match.group(2).strip()
@@ -2282,7 +2282,7 @@ def _unattributed_judge_handler(risk: list[str]):
                     fr = "Il ouvrit les yeux."
                 translations.append({"id": seg_id, "target": fr})
             return json.dumps({"translations": translations}, ensure_ascii=False)
-        if "Analyse la scène de la fenêtre source" in user:
+        if "Analyze the scene of the source window" in user:
             return json.dumps(
                 {
                     "register": "martial",
@@ -2293,7 +2293,7 @@ def _unattributed_judge_handler(risk: list[str]):
                 },
                 ensure_ascii=False,
             )
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             return json.dumps(
                 {
                     "issues": [
@@ -2309,7 +2309,7 @@ def _unattributed_judge_handler(risk: list[str]):
                 },
                 ensure_ascii=False,
             )
-        if "Réparation ciblée" in system:
+        if "Targeted repair" in system:
             seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
             return json.dumps(
                 {"translations": [{"id": sid, "target": "Il ouvrit les yeux."} for sid in seg_ids]},
@@ -2323,7 +2323,7 @@ def _unattributed_judge_handler(risk: list[str]):
 async def test_judge_only_unattributed_major_never_repairs(
     file_engine, tmp_path: Path
 ) -> None:
-    """D-J30 : un `major` du juge non localise ne repare jamais, meme avec locus."""
+    """D-J30: a non-localized judge `major` never repairs, even with a locus."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
     bodies: list[dict] = []
@@ -2347,8 +2347,8 @@ async def test_judge_only_unattributed_major_never_repairs(
     repair_bodies = [
         b
         for b in bodies
-        if any("Réparation ciblée" in m["content"] for m in b["messages"])
-        and "SEGMENTS À CORRIGER" in b["messages"][1]["content"]
+        if any("Targeted repair" in m["content"] for m in b["messages"])
+        and "SEGMENTS TO FIX" in b["messages"][1]["content"]
     ]
     assert repair_bodies == [], "aucune reparation pilotee par le juge"
 
@@ -2356,7 +2356,7 @@ async def test_judge_only_unattributed_major_never_repairs(
 async def test_unattributed_defect_without_locus_flags_without_repair(
     file_engine, tmp_path: Path
 ) -> None:
-    """F-6 : sans locus probable, le défaut dégrade en `warning` — aucune réparation."""
+    """F-6: without a probable locus, the defect degrades to `warning` - no repair."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
     bodies: list[dict] = []
@@ -2378,29 +2378,29 @@ async def test_unattributed_defect_without_locus_flags_without_repair(
         assert result.flagged == 3, "défaut non localisable : la fenêtre reste flagged (B-3)"
 
     repair_bodies = [
-        b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+        b for b in bodies if any("Targeted repair" in m["content"] for m in b["messages"])
     ]
     assert repair_bodies == [], "aucune réparation déclenchée par un défaut non localisable"
 
 
 def _omission_only_handler(model: str, body: dict) -> str:
-    """Stub : omission seule sur SEG2 (contrôle `warning` depuis la gradation B-6)."""
+    """Stub: omission alone on SEG2 (`warning` check since gradation B-6)."""
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
+    if "literary translator" in system and "SOURCE WINDOW" in user:
         return json.dumps(
             {
                 "translations": [
                     {"id": SEG0, "target": "Le paysage."},
                     {"id": SEG1, "target": "Il ouvrit les yeux sur le paysage dehors."},
-                    {"id": SEG2, "target": "Il y songea."},  # cible trop courte : omission
+                    {"id": SEG2, "target": "Il y songea."},  # target too short: omission
                     {"id": SEG3, "target": "Lin Daiyu dit qu'elle avait attendu très longtemps déjà."},
                 ]
             },
             ensure_ascii=False,
         )
-    if "Réparation ciblée" in system and "SEGMENTS À REFORMULER" in user:
-        # F-9 : le second appel ciblé ne corrige pas l'omission dans ce scénario.
+    if "Targeted repair" in system and "SEGMENTS TO REWORD" in user:
+        # F-9: the second targeted call does not fix the omission in this scenario.
         return json.dumps(
             {"translations": [{"id": SEG2, "target": "Il y songea."}]},
             ensure_ascii=False,
@@ -2409,12 +2409,12 @@ def _omission_only_handler(model: str, body: dict) -> str:
 
 
 async def test_warning_only_failure_flags_without_repair(file_engine, tmp_path: Path) -> None:
-    """B-6 : un échec `warning` seul (omission) ne répare pas — il signale.
+    """B-6: a `warning` failure alone (omission) does not repair - it flags.
 
-    La fenêtre sort `flagged` (visible pour comparaison, invariant 5), aucune
-    réparation n'est lancée : jamais de réécriture déclenchée par un contrôle
-    non calibré. B-3 : le statut est **par segment** — seul le segment suspecté
-    (SEG2) est `flagged`, les deux autres sont `accepted`.
+    The window comes out `flagged` (visible for comparison, invariant 5), no
+    repair is launched: never a rewrite triggered by an uncalibrated check.
+    B-3: the status is **per segment** - only the suspected segment
+    (SEG2) is `flagged`, the other two are `accepted`.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     async with session_factory() as session:
@@ -2445,29 +2445,29 @@ async def test_warning_only_failure_flags_without_repair(file_engine, tmp_path: 
         )
         await session.commit()
         assert result.repair_attempts == 0
-        # B-3 : le doute est **localisé** (SEG2 suspecté par l'omission) — les
-        # segments sains sont publiés `accepted`, seul SEG2 est `flagged`.
+        # B-3: the doubt is **localized** (SEG2 suspected by the omission) - the
+        # healthy segments are published `accepted`, only SEG2 is `flagged`.
         assert result.accepted == 3
         assert result.flagged == 1
         repair_bodies = [
             b
             for b in bodies
-            if any("Réparation ciblée" in m["content"] for m in b["messages"])
-            and "SEGMENTS À CORRIGER" in b["messages"][1]["content"]
+            if any("Targeted repair" in m["content"] for m in b["messages"])
+            and "SEGMENTS TO FIX" in b["messages"][1]["content"]
         ]
         assert repair_bodies == [], "aucune réparation déclenchée par un contrôle warning"
 
 
 def _sticky_blocking_handler(model: str, body: dict) -> str:
-    """Stub : residu CJK bloquant sur SEG1, reparation qui ne corrige jamais.
+    """Stub: blocking CJK residue on SEG1, repair that never fixes.
 
-    Le juge ne signale rien (consultatif, D-J30) : seule la boucle deterministe
-    s'execute, jusqu'au plafond de rondes.
+    The judge flags nothing (advisory, D-J30): only the deterministic loop
+    runs, up to the round cap.
     """
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
-        window_block = user.split("== FENÊTRE SOURCE")[1]
+    if "literary translator" in system and "SOURCE WINDOW" in user:
+        window_block = user.split("== SOURCE WINDOW")[1]
         translations = []
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
@@ -2479,14 +2479,14 @@ def _sticky_blocking_handler(model: str, body: dict) -> str:
                 fr = "Il ouvrit les yeux."
             translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
-    if "Analyse la scène de la fenêtre source" in user:
+    if "Analyze the scene of the source window" in user:
         return json.dumps(
             {"register": "martial", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
             ensure_ascii=False,
         )
-    if "correcteur bilingue" in system:
+    if "bilingual proofreader" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
-    if "Réparation ciblée" in system:
+    if "Targeted repair" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
         return json.dumps(
             {
@@ -2508,11 +2508,11 @@ def _sticky_blocking_handler(model: str, body: dict) -> str:
 
 
 async def test_repair_stops_after_two_rounds(file_engine, tmp_path: Path) -> None:
-    """F8 : « max 2 tentatives » = 2 rondes de reparation, jamais une 3e.
+    """F8: "max 2 attempts" = 2 repair rounds, never a 3rd.
 
-    Un controle deterministe bloquant signale un defaut persistant (residu CJK)
-    et la reparation ne corrige rien : deux rondes s'executent (tentatives 1 et
-    2), puis la fenetre est publiee flaggee.
+    A blocking deterministic check flags a persistent defect (CJK residue)
+    and the repair fixes nothing: two rounds run (attempts 1 and
+    2), then the window is published flagged.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -2532,22 +2532,22 @@ async def test_repair_stops_after_two_rounds(file_engine, tmp_path: Path) -> Non
         )
         await session.commit()
         assert result.repair_attempts == 2, "exactement 2 rondes de réparation"
-        # B-3 : le défaut persistant est **localisé** (SEG1) — seul SEG1 est
-        # publié `flagged`, SEG2 et le titre (sans signal) restent `accepted`.
+        # B-3: the persistent defect is **localized** (SEG1) - only SEG1 is
+        # published `flagged`, SEG2 and the title (without signal) stay `accepted`.
         assert result.flagged == 1
         assert result.accepted == 2
 
         repair_bodies = [
-            b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+            b for b in bodies if any("Targeted repair" in m["content"] for m in b["messages"])
         ]
         assert len(repair_bodies) == 2, "la 3e ronde ne s'exécute jamais"
 
 
 async def test_hard_window_runs_reinforced_judge_passes(file_engine, tmp_path: Path) -> None:
-    """F3 : une fenêtre dure exécute bien le mode renforcé (10 passes distinctes).
+    """F3: a hard window does run the reinforced mode (10 distinct passes).
 
-    Le chapitre à note de risque passe à `judge_passes_reinforced` (10 amorces
-    distinctes) ; l'autre chapitre reste à `judge_passes` (3).
+    The chapter with a risk note switches to `judge_passes_reinforced` (10 distinct
+    seeds); the other chapter stays at `judge_passes` (3).
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -2584,7 +2584,7 @@ async def test_hard_window_runs_reinforced_judge_passes(file_engine, tmp_path: P
         await session.commit()
 
     judge_bodies = [
-        b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
+        b for b in bodies if any("bilingual proofreader" in m["content"] for m in b["messages"])
     ]
     reinforced = [
         b for b in judge_bodies if re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])
@@ -2600,11 +2600,11 @@ async def test_hard_window_runs_reinforced_judge_passes(file_engine, tmp_path: P
 
 
 def _clean_handler(model: str, body: dict) -> str:
-    """Stub : traductions saines (aucune réparation), juge sans défaut."""
+    """Stub: healthy translations (no repair), judge without defect."""
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
-        window_block = user.split("== FENÊTRE SOURCE")[1]
+    if "literary translator" in system and "SOURCE WINDOW" in user:
+        window_block = user.split("== SOURCE WINDOW")[1]
         translations = []
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
@@ -2616,20 +2616,20 @@ def _clean_handler(model: str, body: dict) -> str:
                 fr = "Il ouvrit les yeux."
             translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
-    if "Analyse la scène de la fenêtre source" in user:
+    if "Analyze the scene of the source window" in user:
         return json.dumps(
             {"register": "martial", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
             ensure_ascii=False,
         )
-    if "correcteur bilingue" in system:
+    if "bilingual proofreader" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
     return _handler(model, body)
 
 async def test_translation_progress_and_chapter_status(file_engine, tmp_path: Path) -> None:
-    """W6 fine : sous-étapes de progression (traduction + QA) et statut de chapitre.
+    """W6 fine: progress sub-steps (translation + QA) and chapter status.
 
-    Chaque chapitre déroule ses sous-étapes (scène, traduction, juge,
-    finalisation) ; `chapters.status` reflète le verdict QA de la fenêtre.
+    Each chapter runs its sub-steps (scene, translation, judge,
+    finalization); `chapters.status` reflects the QA verdict of the window.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -2656,35 +2656,35 @@ async def test_translation_progress_and_chapter_status(file_engine, tmp_path: Pa
         assert qa_events, "phase « qa » absente de la progression"
         trad_messages = " ".join(str(e.get("message", "")) for e in trad_events)
         qa_messages = " ".join(str(e.get("message", "")) for e in qa_events)
-        assert "analyse de scène" in trad_messages
+        assert "scene analysis" in trad_messages
         assert "passe de traduction" in trad_messages
         assert "finalisation" in trad_messages
         assert "juge" in qa_messages
         assert "verdict " in qa_messages
-        # Sous-étapes et paliers partagent l'échelle des chapitres de l'œuvre.
+        # Sub-steps and steps share the chapter scale of the work.
         structured = [e for e in events if e["phase"] in ("traduction", "qa")]
         for e in structured:
             assert e["total"] == 2
-            # W6 detail : legacy conserve + jauge globale (segments) et tache.
+            # W6 detail: legacy preserved + overall gauge (segments) and task.
             assert e["overall"]["label"] == "translate"
             assert e["overall"]["unit"] == "segments"
             assert "task" in e
         overall = [int(e["overall"]["current"]) for e in structured]
         assert overall == sorted(overall), "jauge globale de traduction monotone"
-        # Paliers de fin de chapitre : `chapitre i` sans détail de sous-étape.
+        # End-of-chapter steps: `chapitre i` without sub-step detail.
         completions = [e for e in trad_events if " · " not in str(e.get("message", ""))]
         assert [(e["message"], e["current"]) for e in completions] == [
             ("chapitre 1", 1),
             ("chapitre 2", 2),
         ]
-        # Les messages de sous-étape portent le chapitre courant.
+        # The sub-step messages carry the current chapter.
         assert all(str(e.get("message", "")).startswith("chapitre ") for e in qa_events)
 
         statuses = dict(
             (await session.execute(select(ChapterRow.index, ChapterRow.status))).all()
         )
         assert set(statuses) == {1, 2}
-        # `chapters.status` suit le verdict QA de chaque fenêtre.
+        # `chapters.status` follows the QA verdict of each window.
         for e in qa_events:
             message = str(e.get("message", ""))
             verdict = "translated" if "verdict accepted" in message else None
@@ -2696,7 +2696,7 @@ async def test_translation_progress_and_chapter_status(file_engine, tmp_path: Pa
 
 
 async def test_qa_progress_reports_repair_rounds(file_engine, tmp_path: Path) -> None:
-    """W6 fine : les rondes de réparation et le verdict flaggé sont visibles en progression."""
+    """W6 fine: the repair rounds and the flagged verdict are visible in progress."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -2715,9 +2715,9 @@ async def test_qa_progress_reports_repair_rounds(file_engine, tmp_path: Path) ->
             session, session_factory, work, gateway, _settings(), default_models(), progress=collect
         )
         await session.commit()
-        # B-3 : le doute est **localise** - SEG1 (chapitre 1, residu CJK bloquant)
-        # et le segment du chapitre 2 suspecte par `names` sont seuls `flagged` ;
-        # les deux segments sans signal restent `accepted`.
+        # B-3: the doubt is **localized** - SEG1 (chapter 1, blocking CJK residue)
+        # and the chapter 2 segment suspected by `names` are the only `flagged`;
+        # the two segments without signal stay `accepted`.
         assert result.total_flagged == 2
         assert result.total_accepted == 4
 
@@ -2734,10 +2734,10 @@ async def test_qa_progress_reports_repair_rounds(file_engine, tmp_path: Path) ->
 
 
 # ---------------------------------------------------------------------------
-# Seconde chance sur les segments flaggés (gate `settings.second_chance`) :
-# tentative de re-traduction guidée avec le modèle dédié, re-QA complet,
-# sélection du meilleur candidat (jamais contre le verdict du juge) — puis
-# publication ou statu quo, avec provenance complète (invariant 9).
+# Second chance on flagged segments (gate `settings.second_chance`):
+# guided re-translation attempt with the dedicated model, full re-QA,
+# selection of the best candidate (never against the judge verdict) - then
+# publication or status quo, with complete provenance (invariant 9).
 # ---------------------------------------------------------------------------
 
 SC_MODEL = "unsloth/qwen3.8-27b"
@@ -2753,7 +2753,7 @@ def _sc_settings() -> Settings:
 
 
 def _base_text(source: str) -> str:
-    """Traduction initiale stub : termes de bible respectés (contrôle `names`)."""
+    """Initial stub translation: bible terms respected (`names` check)."""
     if "林黛玉" in source:
         return "Lin Daiyu."
     if "洛阳城" in source:
@@ -2762,21 +2762,21 @@ def _base_text(source: str) -> str:
 
 
 def _sc_text(source: str) -> str:
-    """Re-traduction de seconde chance : même contenu, marqueur `Sc`."""
+    """Second chance re-translation: same content, `Sc` marker."""
     return "Sc " + _base_text(source)
 
 
 def _second_chance_handler(*, judge_flags_sc: bool):
-    """Handler avec seconde chance : le juge flaggue (confiance basse) les
-    traductions initiales et — sauf `judge_flags_sc` — valide les re-traductions
-    du modèle dédié (marqueur `Sc` dans le texte)."""
+    """Handler with second chance: the judge flags (low confidence) the
+    initial translations and - except `judge_flags_sc` - validates the
+    re-translations of the dedicated model (`Sc` marker in the text)."""
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        # Tentative de seconde chance : même prompt de réparation ciblée, rôle
-        # (modèle) dédié — ciblage par les IDs de segments du message.
-        if model == SC_MODEL and "Réparation ciblée" in system:
+        # Second chance attempt: same targeted repair prompt, dedicated
+        # (model) role - targeting by the segment IDs of the message.
+        if model == SC_MODEL and "Targeted repair" in system:
             pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
             return json.dumps(
                 {
@@ -2784,7 +2784,7 @@ def _second_chance_handler(*, judge_flags_sc: bool):
                         {
                             "id": sid,
                             "target": (
-                                "Sc Titre."  # segment `title` (E-4) : texte distinct
+                                "Sc Titre."  # `title` segment (E-4): distinct text
                                 if sid.endswith(".p00000")
                                 else _sc_text(src)
                             ),
@@ -2794,16 +2794,16 @@ def _second_chance_handler(*, judge_flags_sc: bool):
                 },
                 ensure_ascii=False,
             )
-        # Traduction initiale : dispatchée ici — le prompt de traduction cite
-        # « guide de style » (préfixe stable) et `_handler` répondrait avec le
-        # JSON du guide de style.
-        if "traducteur littéraire" in system:
-            window_block = user.split("== FENÊTRE SOURCE")[1]
+        # Initial translation: dispatched here - the translation prompt cites
+        # "style guide" (stable prefix) and `_handler` would answer with the
+        # style guide JSON.
+        if "literary translator" in system:
+            window_block = user.split("== SOURCE WINDOW")[1]
             translations = [
                 {
                     "id": m.group(1),
                     "target": (
-                        "Titre."  # segment `title` (E-4) : texte distinct (sinon `check_loops`)
+                        "Titre."  # `title` segment (E-4): distinct text (otherwise `check_loops`)
                         if m.group(1).endswith(".p00000")
                         else _base_text(m.group(2).strip())
                     ),
@@ -2811,7 +2811,7 @@ def _second_chance_handler(*, judge_flags_sc: bool):
                 for m in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block)
             ]
             return json.dumps({"translations": translations}, ensure_ascii=False)
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             flagged = judge_flags_sc or "Sc " not in user
             confidence = 0.35 if flagged else 0.95
             return json.dumps(
@@ -2823,9 +2823,9 @@ def _second_chance_handler(*, judge_flags_sc: bool):
 
 
 async def test_second_chance_rescues_flagged_window(file_engine, tmp_path: Path) -> None:
-    """Fenêtre flaggée → seconde chance → `accepted` publié avec `attempt=2` et le
-    modèle dédié ; compteurs et provenance (`llm_calls` rôle dédié, lignes
-    `translations`) à l'appui."""
+    """Flagged window -> second chance -> `accepted` published with `attempt=2` and the
+    dedicated model; counters and provenance (`llm_calls` dedicated role, `translations`
+    rows) in support."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -2843,12 +2843,12 @@ async def test_second_chance_rescues_flagged_window(file_engine, tmp_path: Path)
         )
         await session.commit()
 
-        # Le candidat de seconde chance (accepted) l'emporte sur le candidat
-        # initial (flagged) : publié, compté.
+        # The second chance candidate (accepted) wins over the initial
+        # candidate (flagged): published, counted.
         assert result.total_accepted == result.total_segments == 6
         assert result.total_flagged == 0
         assert result.total_second_chance == 6
-        assert result.total_second_chance_attempts == 2  # une tentative par fenêtre (2 chapitres)
+        assert result.total_second_chance_attempts == 2  # one attempt per window (2 chapters)
         assert result.total_repairs == 0
 
         rows = (await session.execute(select(Translation))).scalars().all()
@@ -2860,8 +2860,8 @@ async def test_second_chance_rescues_flagged_window(file_engine, tmp_path: Path)
             assert t.status == "accepted"
             assert t.idempotency_key
 
-        # Provenance : chaque appel de la seconde chance est journalisé sous le
-        # rôle dédié (invariant 9).
+        # Provenance: each second chance call is logged under the
+        # dedicated role (invariant 9).
         calls = (
             (await session.execute(select(LlmCall).where(LlmCall.role == SC_ROLE))).scalars().all()
         )
@@ -2872,9 +2872,9 @@ async def test_second_chance_rescues_flagged_window(file_engine, tmp_path: Path)
 async def test_second_chance_keeps_initial_candidate_when_still_flagged(
     file_engine, tmp_path: Path
 ) -> None:
-    """Seconde chance sans amélioration : le candidat initial est conservé et le
-    flag est publié comme avant — la tentative écartée reste lisible (bornage à
-    une seule tentative, provenance conservée)."""
+    """Second chance without improvement: the initial candidate is kept and the
+    flag is published as before - the discarded attempt stays readable (bounding to
+    a single attempt, provenance kept)."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -2892,11 +2892,11 @@ async def test_second_chance_keeps_initial_candidate_when_still_flagged(
         )
         await session.commit()
 
-        # Toujours flaggé des deux côtés, scores égaux → statu quo (jamais
-        # contre le verdict du juge, jamais de rejeu du candidat initial).
+        # Still flagged on both sides, equal scores -> status quo (never
+        # against the judge verdict, never a replay of the initial candidate).
         assert result.total_flagged == result.total_segments == 6
         assert result.total_second_chance == 0
-        assert result.total_second_chance_attempts == 2  # bornage : une tentative par fenêtre
+        assert result.total_second_chance_attempts == 2  # bounding: one attempt per window
 
         rows = (await session.execute(select(Translation))).scalars().all()
         final = [t for t in rows if t.status in ("accepted", "flagged")]
@@ -2905,18 +2905,18 @@ async def test_second_chance_keeps_initial_candidate_when_still_flagged(
             assert t.model == "anthropic/claude-opus-4-1", "candidat initial conservé"
             assert t.attempt == 1
             assert t.status == "flagged"
-        # La tentative écartée est conservée, jamais publiée (invariant 9).
+        # The discarded attempt is kept, never published (invariant 9).
         discarded = [t for t in rows if t.model == SC_MODEL]
         assert len(discarded) == 6
         assert all(t.status == "superseded" and t.attempt == 2 for t in discarded)
 
-        # Bornage : une seule tentative de seconde chance par fenêtre (2 chapitres).
+        # Bounding: a single second chance attempt per window (2 chapters).
         calls = (
             (await session.execute(select(LlmCall).where(LlmCall.role == SC_ROLE))).scalars().all()
         )
         assert len(calls) == 2
 
-        # Le re-QA de la tentative écartée est rattaché à sa ligne (provenance).
+        # The re-QA of the discarded attempt is attached to its row (provenance).
         qa_on_discarded = (
             (
                 await session.execute(
@@ -2932,8 +2932,8 @@ async def test_second_chance_keeps_initial_candidate_when_still_flagged(
 
 
 async def test_second_chance_gate_off_is_a_noop(file_engine, tmp_path: Path) -> None:
-    """Gate fermé (défaut) : comportement inchangé — aucune tentative, aucun
-    compteur, aucune ligne sous le modèle dédié."""
+    """Gate closed (default): unchanged behavior - no attempt, no
+    counter, no row under the dedicated model."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -2964,18 +2964,18 @@ async def test_second_chance_gate_off_is_a_noop(file_engine, tmp_path: Path) -> 
 
 
 # ---------------------------------------------------------------------------
-# Garde anti-écrasement de la phase différée : un segment n'est rééligible que
-# si sa ligne publiée par la passe de traduction est toujours sa ligne courante
-# `flagged`, sans brouillon en attente — une édition humaine gagne toujours.
+# Anti-overwrite guard of the deferred phase: a segment is eligible again only
+# if its row published by the translation pass is still its current
+# `flagged` row, without a pending draft - a human edition always wins.
 # ---------------------------------------------------------------------------
 
 
 async def _sc_guard_run(
     session_factory, tmp_path: Path, interject, handler=None
 ) -> translation_pipeline.ChapterResult:
-    """(1) passe de traduction d'un chapitre (gate ouvert) collectant le candidat
-    de seconde chance, (2) `interject(session_factory, candidate)` avant la phase
-    (édition humaine simulée), (3) exécution directe de la phase différée."""
+    """(1) translation pass of a chapter (gate open) collecting the second chance
+    candidate, (2) `interject(session_factory, candidate)` before the phase
+    (simulated human edition), (3) direct execution of the deferred phase."""
     settings = _sc_settings()
     models = default_models()
     queue: list = []
@@ -3062,8 +3062,8 @@ async def _previous_final_row(session_factory, segment_id: str):
 
 
 async def _human_edit(session_factory, candidate) -> str:
-    """Édition humaine directe (`review.edit_segment`) : la ligne `human`
-    supplante la ligne publiée et devient la ligne courante `accepted`."""
+    """Direct human edition (`review.edit_segment`): the `human` row
+    supersedes the published row and becomes the current `accepted` row."""
     return await _apply_human_edit(session_factory, candidate.sc_targets[0])
 
 
@@ -3090,8 +3090,8 @@ async def _apply_human_edit(session_factory, seg_id: str) -> str:
 
 
 async def _human_draft(session_factory, candidate) -> str:
-    """Proposition humaine en attente (`review.edit_segment`, `evaluate=true`) :
-    une ligne `draft` est ajoutée mais la ligne publiée reste courante."""
+    """Pending human proposal (`review.edit_segment`, `evaluate=true`):
+    a `draft` row is added but the published row stays current."""
     seg_id = candidate.sc_targets[0]
     previous = await _previous_final_row(session_factory, seg_id)
     async with session_factory() as session:
@@ -3114,9 +3114,9 @@ async def _human_draft(session_factory, candidate) -> str:
 
 
 async def test_second_chance_guard_respects_human_edit(file_engine, tmp_path: Path) -> None:
-    """Garde : une retouche humaine rend le segment inéligible — aucune ligne de
-    seconde chance pour lui, la ligne humaine survit ; les segments intacts sont
-    traités normalement (une tentative par fenêtre)."""
+    """Guard: a human edit makes the segment ineligible - no second chance
+    row for it, the human row survives; the intact segments are
+    processed normally (one attempt per window)."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -3138,7 +3138,7 @@ async def test_second_chance_guard_respects_human_edit(file_engine, tmp_path: Pa
     async with session_factory() as session:
         rows = (await session.execute(select(Translation))).scalars().all()
 
-        # Le segment édité par un humain : jamais re-traduit, jamais réécrit.
+        # The human-edited segment: never re-translated, never rewritten.
         assert [t for t in rows if t.segment_id == seg_touched and t.model == SC_MODEL] == []
         touched_rows = [t for t in rows if t.segment_id == seg_touched]
         human_rows = [t for t in touched_rows if t.model == "human"]
@@ -3147,7 +3147,7 @@ async def test_second_chance_guard_respects_human_edit(file_engine, tmp_path: Pa
         latest = max(touched_rows, key=lambda t: (t.attempt, t.id))
         assert latest.id == human_rows[0].id, "la ligne humaine reste la ligne courante"
 
-        # Le segment intact est bien pris en charge par la seconde chance.
+        # The intact segment is indeed handled by the second chance.
         sc_rows = [t for t in rows if t.segment_id == seg_free and t.model == SC_MODEL]
         assert len(sc_rows) == 1
         assert sc_rows[0].status == "accepted"
@@ -3155,9 +3155,9 @@ async def test_second_chance_guard_respects_human_edit(file_engine, tmp_path: Pa
 
 
 async def test_second_chance_guard_respects_pending_draft(file_engine, tmp_path: Path) -> None:
-    """Garde : un brouillon humain en attente rend le segment inéligible — ni
-    re-traduction ni réécriture ; la proposition et la ligne publiée restent
-    intactes, les segments intacts sont traités normalement."""
+    """Guard: a pending human draft makes the segment ineligible - neither
+    re-translation nor rewrite; the proposal and the published row stay
+    intact, the intact segments are processed normally."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -3179,7 +3179,7 @@ async def test_second_chance_guard_respects_pending_draft(file_engine, tmp_path:
     async with session_factory() as session:
         rows = (await session.execute(select(Translation))).scalars().all()
 
-        # Le segment à proposition en attente : jamais re-traduit, jamais réécrit.
+        # The segment with a pending proposal: never re-translated, never rewritten.
         assert [t for t in rows if t.segment_id == seg_touched and t.model == SC_MODEL] == []
         touched_rows = [t for t in rows if t.segment_id == seg_touched]
         draft_rows = [t for t in touched_rows if t.status == "draft"]
@@ -3188,7 +3188,7 @@ async def test_second_chance_guard_respects_pending_draft(file_engine, tmp_path:
             t for t in touched_rows if t.status == "flagged"
         ], "la ligne publiée flaggée n'est pas réécrite par la phase"
 
-        # Le segment intact est bien pris en charge par la seconde chance.
+        # The intact segment is indeed handled by the second chance.
         sc_rows = [t for t in rows if t.segment_id == seg_free and t.model == SC_MODEL]
         assert len(sc_rows) == 1
         assert sc_rows[0].status == "accepted"
@@ -3196,8 +3196,8 @@ async def test_second_chance_guard_respects_pending_draft(file_engine, tmp_path:
 
 
 async def test_second_chance_calls_are_batched_at_end_of_run(file_engine, tmp_path: Path) -> None:
-    """Les appels de la seconde chance sont groupés en fin de run : aucun appel
-    du rôle dédié n'est journalisé avant le dernier appel de traduction du run."""
+    """The second chance calls are grouped at the end of the run: no call
+    of the dedicated role is logged before the last translation call of the run."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -3215,7 +3215,7 @@ async def test_second_chance_calls_are_batched_at_end_of_run(file_engine, tmp_pa
         )
         await session.commit()
 
-        assert result.total_second_chance_attempts == 2  # une tentative par fenêtre (2 chapitres)
+        assert result.total_second_chance_attempts == 2  # one attempt per window (2 chapters)
         calls = (
             (
                 await session.execute(select(LlmCall).where(LlmCall.run_id == "translate-w1"))
@@ -3234,19 +3234,19 @@ async def test_second_chance_calls_are_batched_at_end_of_run(file_engine, tmp_pa
 
 
 # ---------------------------------------------------------------------------
-# Correctifs de la phase différée : visibilité des lignes publiées, garde par
-# ID épinglé, re-vérification à l'écriture, reprise d'un run interrompu, et
-# une seule paire QA par ligne publiée.
+# Deferred phase fixes: visibility of published rows, guard by
+# pinned ID, re-check at write time, resume of an interrupted run, and
+# a single QA pair per published row.
 # ---------------------------------------------------------------------------
 
 
 async def test_translate_chapter_second_chance_sees_committed_rows(
     file_engine, tmp_path: Path
 ) -> None:
-    """La finalisation est engagée avant la phase différée : avec
-    `session_factory` (chemin Temporal), la garde doit voir les lignes publiées
-    depuis les sessions de la phase — sinon elle lit un état vide, abandonne
-    tout et la seconde_chance ne tourne jamais (silencieusement)."""
+    """Finalization is committed before the deferred phase: with
+    `session_factory` (Temporal path), the guard must see the published rows
+    from the phase sessions - otherwise it reads an empty state, abandons
+    everything and the second_chance never runs (silently)."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -3280,10 +3280,10 @@ async def test_translate_chapter_second_chance_sees_committed_rows(
 async def test_second_chance_guard_ignores_superseded_history(
     file_engine, tmp_path: Path
 ) -> None:
-    """La garde identifie la ligne courante par son **ID épinglé** : une ligne
-    supplantée à tentative plus haute (réparation, ancienne seconde chance) ne
-    doit pas la faire échouer — sinon la fenêtre est abandonnée silencieusement
-    dès qu'un historique de tentatives existe."""
+    """The guard identifies the current row by its **pinned ID**: a row
+    superseded at a higher attempt (repair, old second chance) must
+    not make it fail - otherwise the window is abandoned silently
+    as soon as an attempt history exists."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -3328,10 +3328,10 @@ async def test_second_chance_guard_ignores_superseded_history(
 async def test_second_chance_guard_rechecked_before_writes(
     file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """La garde est **re-vérifiée à l'écriture** : une édition humaine survenue
-    pendant l'appel de re-traduction (fenêtre TOCTOU entre la première
-    vérification et les écritures) exclut le segment — jamais contre une
-    décision humaine, jamais de ligne de seconde chance pour lui."""
+    """The guard is **re-checked at write time**: a human edition occurring
+    during the re-translation call (TOCTOU window between the first
+    check and the writes) excludes the segment - never against a
+    human decision, never a second chance row for it."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -3358,11 +3358,11 @@ async def test_second_chance_guard_rechecked_before_writes(
 
     async with session_factory() as session:
         rows = (await session.execute(select(Translation))).scalars().all()
-    # Le segment édité pendant l'appel : jamais écrit par la phase.
+    # The segment edited during the call: never written by the phase.
     assert [t for t in rows if t.segment_id == seg_edited and t.model == SC_MODEL] == []
     human_rows = [t for t in rows if t.segment_id == seg_edited and t.model == "human"]
     assert len(human_rows) == 1 and human_rows[0].status == "accepted"
-    # Le segment intact est pris en charge normalement.
+    # The intact segment is handled normally.
     sc_rows = [t for t in rows if t.segment_id == seg_free and t.model == SC_MODEL]
     assert len(sc_rows) == 1 and sc_rows[0].status == "accepted"
 
@@ -3370,17 +3370,17 @@ async def test_second_chance_guard_rechecked_before_writes(
 async def test_second_chance_recovers_candidate_after_lost_run(
     file_engine, tmp_path: Path
 ) -> None:
-    """Reprise : la file d'un run interrompu meurt avec lui — un passage
-    ultérieur saute le chapitre « déjà finalisé » mais **re-collecte** la
-    fenêtre `flagged` sans tentative persistée (une tentative par fenêtre,
-    jamais deux)."""
+    """Resume: the queue of an interrupted run dies with it - a later
+    pass skips the "already finalized" chapter but **re-collects** the
+    `flagged` window without a persisted attempt (one attempt per window,
+    never two)."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
     settings = _sc_settings()
     models = default_models()
 
-    # (1) passe de traduction : le candidat est collecté dans une file… perdue
-    # avec le run interrompu (jamais traitée).
+    # (1) translation pass: the candidate is collected in a queue... lost
+    # with the interrupted run (never processed).
     async with session_factory() as session:
         work = await persist.load_work(session, "w1")
         assert work is not None
@@ -3415,14 +3415,14 @@ async def test_second_chance_recovers_candidate_after_lost_run(
             judge_prompt=judge_prompt, judge_confirm_prompt=judge_confirm_prompt,
             repair_prompt=repair_prompt,
             second_chance_cfg=translation_pipeline._second_chance_cfg(models, settings),
-            sc_queue=[],  # la file meurt avec le run interrompu
+            sc_queue=[],  # the queue dies with the interrupted run
             session_factory=session_factory,
         )
         await session.commit()
         chapter_index = chapter.index
 
-    # (2) reprise : le chapitre est sauté (déjà finalisé) mais la fenêtre due
-    # est re-collectée et la phase différée tourne.
+    # (2) resume: the chapter is skipped (already finalized) but the due window
+    # is re-collected and the deferred phase runs.
     async with session_factory() as session:
         gateway = build_stub_gateway(
             session, make_transport(_second_chance_handler(judge_flags_sc=False)),
@@ -3445,7 +3445,7 @@ async def test_second_chance_recovers_candidate_after_lost_run(
         )
     assert rows and all(t.status == "accepted" for t in rows)
 
-    # (3) bornage : un second passage ne re-collecte rien (tentative persistée).
+    # (3) bounding: a second pass re-collects nothing (persisted attempt).
     async with session_factory() as session:
         gateway = build_stub_gateway(
             session, make_transport(_second_chance_handler(judge_flags_sc=False)),
@@ -3464,17 +3464,17 @@ async def test_second_chance_recovers_candidate_after_lost_run(
 async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
     file_engine, tmp_path: Path
 ) -> None:
-    """Publication SC : une ligne re-publiée **à l'identique** (ancre de la QA
-    de fenêtre, hors cibles) ne porte jamais deux paires QA de même nature —
-    la paire post-SC remplace la paire pré-SC (le verdict décrit le texte
-    courant)."""
+    """SC publication: a row republished **identically** (window QA
+    anchor, outside targets) never carries two QA pairs of the same nature -
+    the post-SC pair replaces the pre-SC pair (the verdict describes the current
+    text)."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if model == SC_MODEL and "Réparation ciblée" in system:
+        if model == SC_MODEL and "Targeted repair" in system:
             pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
             return json.dumps(
                 {
@@ -3482,7 +3482,7 @@ async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
                         {
                             "id": sid,
                             "target": (
-                                "Sc Titre."  # segment `title` (E-4) : texte distinct
+                                "Sc Titre."  # `title` segment (E-4): distinct text
                                 if sid.endswith(".p00000")
                                 else _sc_text(src)
                             ),
@@ -3492,13 +3492,13 @@ async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
                 },
                 ensure_ascii=False,
             )
-        if "traducteur littéraire" in system:
-            window_block = user.split("== FENÊTRE SOURCE")[1]
+        if "literary translator" in system:
+            window_block = user.split("== SOURCE WINDOW")[1]
             translations = [
                 {
                     "id": m.group(1),
                     "target": (
-                        "Titre."  # segment `title` (E-4) : texte distinct (sinon `check_loops`)
+                        "Titre."  # `title` segment (E-4): distinct text (otherwise `check_loops`)
                         if m.group(1).endswith(".p00000")
                         else _base_text(m.group(2).strip())
                     ),
@@ -3506,15 +3506,15 @@ async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
                 for m in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block)
             ]
             return json.dumps({"translations": translations}, ensure_ascii=False)
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             if "Sc " in user:
                 return json.dumps(
                     {"issues": [], "confidence": 0.95, "notes": "ok"}, ensure_ascii=False
                 )
-            # Un seul défaut `minor` sur le **dernier** segment de la fenêtre :
-            # cibles = ce segment seul, l'ancre (premier segment) est re-publiée
-            # à l'identique par la sélection.
-            candidate_block = user.split("== TRADUCTION CANDIDATE ==")[1]
+            # A single `minor` defect on the **last** segment of the window:
+            # targets = this segment alone, the anchor (first segment) is republished
+            # identically by the selection.
+            candidate_block = user.split("== CANDIDATE TRANSLATION ==")[1]
             seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", candidate_block)
             return json.dumps(
                 {
@@ -3562,25 +3562,25 @@ async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
 
 
 def _disagreement_handler(*, silent_confidence: float = 0.3):
-    """Stub : désaccord inter-passes sur la présence d'un défaut `major+` (B-6).
+    """Stub: inter-pass disagreement on the presence of a `major+` defect (B-6).
 
-    Mode par défaut : la passe 1/3 signale un `major` sur SEG1 (confiance 0.9),
-    les passes 2/3 et 3/3 sont silencieuses (confiance < seuil) → agrégat sans
-    défaut conservé mais confiance basse = verdict `flagged`, dissidence `major+`
-    1/3 → le re-juge renforcé (10 passes, saines) doit s'exécuter **avant**
-    publication. Mode renforcé : toutes saines (confiance 0.9) → accepté.
+    Default mode: pass 1/3 flags a `major` on SEG1 (confidence 0.9),
+    passes 2/3 and 3/3 are silent (confidence < threshold) -> aggregate without
+    retained defect but low confidence = `flagged` verdict, `major+` dissent
+    1/3 -> the reinforced re-judge (10 passes, healthy) must run **before**
+    publication. Reinforced mode: all healthy (confidence 0.9) -> accepted.
     """
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
-            window_block = user.split("== FENÊTRE SOURCE")[1]
+        if "literary translator" in system and "SOURCE WINDOW" in user:
+            window_block = user.split("== SOURCE WINDOW")[1]
             translations = []
             for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
                 seg_id, source = match.group(1), match.group(2).strip()
                 if seg_id.endswith(".p00000"):
-                    # Segment `title` (E-4) : texte distinct (sinon `check_loops`).
+                    # `title` segment (E-4): distinct text (otherwise `check_loops`).
                     fr = "Le paysage."
                 elif "林黛玉" in source:
                     fr = '"Bonjour," dit Lin Daiyu.'
@@ -3588,7 +3588,7 @@ def _disagreement_handler(*, silent_confidence: float = 0.3):
                     fr = "Il ouvrit les yeux."
                 translations.append({"id": seg_id, "target": fr})
             return json.dumps({"translations": translations}, ensure_ascii=False)
-        if "Analyse la scène de la fenêtre source" in user:
+        if "Analyze the scene of the source window" in user:
             return json.dumps(
                 {
                     "register": "martial",
@@ -3599,7 +3599,7 @@ def _disagreement_handler(*, silent_confidence: float = 0.3):
                 },
                 ensure_ascii=False,
             )
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             m = re.search(r"\(passe (\d+)/(\d+)\)", user)
             passe, total = (int(m.group(1)), int(m.group(2))) if m else (1, 1)
             if total == 3 and passe == 1:
@@ -3629,12 +3629,12 @@ def _disagreement_handler(*, silent_confidence: float = 0.3):
 
 
 def _no_disagreement_handler():
-    """Stub : verdict `flagged` sans désaccord — aucune clé `major+`, confiance
-    basse sur **toutes** les passes (dissidence 0.0 → pas de re-juge)."""
+    """Stub: `flagged` verdict without disagreement - no `major+` key, low
+    confidence on **all** the passes (dissent 0.0 -> no re-judge)."""
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             return json.dumps({"issues": [], "confidence": 0.3, "notes": ""}, ensure_ascii=False)
         return _disagreement_handler()(model, body)
 
@@ -3644,12 +3644,12 @@ def _no_disagreement_handler():
 async def test_flagged_window_rejudges_on_interpass_disagreement(
     file_engine, tmp_path: Path
 ) -> None:
-    """B-6 : le verdict `flagged` n'est publié qu'après re-juge renforcé si le
-    désaccord inter-passes atteint le seuil (1/3 de dissidence `major+` ici).
+    """B-6: the `flagged` verdict is published only after a reinforced re-judge if the
+    inter-pass disagreement reaches the threshold (1/3 `major+` dissent here).
 
-    Séquence attendue : 3 passes par défaut (dissidence 1/3 ≥ seuil) → re-juge
-    en mode renforcé (10 passes saines) → la fenêtre est publiée **acceptée**,
-    sans réparation. La confiance auto-déclarée ne déclenche jamais le re-juge.
+    Expected sequence: 3 default passes (dissent 1/3 >= threshold) -> re-judge
+    in reinforced mode (10 healthy passes) -> the window is published **accepted**,
+    without repair. The self-declared confidence never triggers the re-judge.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -3672,14 +3672,14 @@ async def test_flagged_window_rejudges_on_interpass_disagreement(
         assert result.accepted == 3, "le re-juge renforcé tranche : fenêtre saine"
 
     judge_bodies = [
-        b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
+        b for b in bodies if any("bilingual proofreader" in m["content"] for m in b["messages"])
     ]
     default_passes = [b for b in judge_bodies if re.search(r"\(passe \d+/3\)", b["messages"][1]["content"])]
     reinforced = [b for b in judge_bodies if re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])]
     assert len(default_passes) == 3, "le premier jugement reste à 3 passes"
     assert len(reinforced) == 10, "le re-juge renforcé s'exécute avant publication"
     repair_bodies = [
-        b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+        b for b in bodies if any("Targeted repair" in m["content"] for m in b["messages"])
     ]
     assert repair_bodies == [], "aucune réparation : le juge a tranché sain"
 
@@ -3696,8 +3696,8 @@ async def test_flagged_window_rejudges_on_interpass_disagreement(
 async def test_flagged_window_without_disagreement_does_not_rejudge(
     file_engine, tmp_path: Path
 ) -> None:
-    """B-6 : sans désaccord inter-passes (aucune clé `major+`), pas de re-juge —
-    le verdict `flagged` (confiance sous le seuil) est publié avec ses 3 passes.
+    """B-6: without inter-pass disagreement (no `major+` key), no re-judge -
+    the `flagged` verdict (confidence below the threshold) is published with its 3 passes.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -3719,29 +3719,29 @@ async def test_flagged_window_without_disagreement_does_not_rejudge(
         assert result.flagged == 3, "verdict défavorable sans signal localisable : fenêtre entière"
 
     judge_bodies = [
-        b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
+        b for b in bodies if any("bilingual proofreader" in m["content"] for m in b["messages"])
     ]
     assert len(judge_bodies) == 3, "aucun re-juge sans désaccord"
     assert not any(re.search(r"\(passe \d+/10\)", b["messages"][1]["content"]) for b in judge_bodies)
 
 
 def _sc_disagreement_handler():
-    """Stub : traductions initiales flagguées sans défaut (confiance basse, pas
-    de désaccord) ; le re-QA de seconde chance (3 passes) est **en désaccord** :
-    passe 1/3 signale un `major`, passes 2/3 silencieuses (confiance basse) →
-    verdict `flagged` en désaccord `major+` (1/3) ; le re-juge renforcé
-    (10 passes saines) tranche `accepted`."""
+    """Stub: initial translations flagged without defect (low confidence, no
+    disagreement); the second chance re-QA (3 passes) is **in disagreement**:
+    pass 1/3 flags a `major`, passes 2/3 silent (low confidence) ->
+    `flagged` verdict in `major+` disagreement (1/3); the reinforced re-judge
+    (10 healthy passes) settles `accepted`."""
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "traducteur littéraire" in system:
-            window_block = user.split("== FENÊTRE SOURCE")[1]
+        if "literary translator" in system:
+            window_block = user.split("== SOURCE WINDOW")[1]
             translations = [
                 {
                     "id": m.group(1),
                     "target": (
-                        "Titre."  # segment `title` (E-4) : texte distinct (sinon `check_loops`)
+                        "Titre."  # `title` segment (E-4): distinct text (otherwise `check_loops`)
                         if m.group(1).endswith(".p00000")
                         else _base_text(m.group(2).strip())
                     ),
@@ -3749,7 +3749,7 @@ def _sc_disagreement_handler():
                 for m in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block)
             ]
             return json.dumps({"translations": translations}, ensure_ascii=False)
-        if model == SC_MODEL and "Réparation ciblée" in system:
+        if model == SC_MODEL and "Targeted repair" in system:
             pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
             return json.dumps(
                 {
@@ -3757,7 +3757,7 @@ def _sc_disagreement_handler():
                         {
                             "id": sid,
                             "target": (
-                                "Sc Titre."  # segment `title` (E-4) : texte distinct
+                                "Sc Titre."  # `title` segment (E-4): distinct text
                                 if sid.endswith(".p00000")
                                 else _sc_text(src)
                             ),
@@ -3767,7 +3767,7 @@ def _sc_disagreement_handler():
                 },
                 ensure_ascii=False,
             )
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             m = re.search(r"\(passe (\d+)/(\d+)\)", user)
             passe, total = (int(m.group(1)), int(m.group(2))) if m else (1, 1)
             if "Sc " not in user:
@@ -3804,11 +3804,11 @@ def _sc_disagreement_handler():
 async def test_second_chance_rejudges_on_interpass_disagreement(
     file_engine, tmp_path: Path
 ) -> None:
-    """B-6 : la porte de re-juge vaut aussi pour la seconde chance — un verdict
-    `flagged` (donc comparé, parfois publié) n'est pas laissé à un jugement en
-    désaccord inter-passes. Séquence : re-QA de seconde chance à 3 passes en
-    désaccord (1/3) → re-juge renforcé (10 passes saines) → candidat publié
-    `accepted`. Une seule bascule par fenêtre, jamais de boucle."""
+    """B-6: the re-judge gate also applies to the second chance - a `flagged`
+    verdict (thus compared, sometimes published) is not left to a judgment in
+    inter-pass disagreement. Sequence: second chance re-QA at 3 passes in
+    disagreement (1/3) -> reinforced re-judge (10 healthy passes) -> candidate published
+    `accepted`. A single switch per window, never a loop."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
 
@@ -3840,7 +3840,7 @@ async def test_second_chance_rejudges_on_interpass_disagreement(
         assert t.model == SC_MODEL and t.status == "accepted"
 
     judge_bodies = [
-        b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
+        b for b in bodies if any("bilingual proofreader" in m["content"] for m in b["messages"])
     ]
     sc_default = [
         b
@@ -3866,8 +3866,8 @@ async def test_second_chance_rejudges_on_interpass_disagreement(
 
 
 async def test_f7_subwindows_cover_long_chapter(file_engine, tmp_path: Path) -> None:
-    """F-7 : un chapitre long est traduit par sous-fenêtres (`context_hash` par
-    sous-fenêtre) — il ne échoue pas entièrement, et la reprise est gratuite."""
+    """F-7: a long chapter is translated by sub-windows (`context_hash` per
+    sub-window) - it does not fail entirely, and the resume is free."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     long_work = "第一章 醒来\n" + "\n".join(f"他睁开眼睛{i}。" for i in range(10)) + "\n"
     async with session_factory() as session:
@@ -3883,7 +3883,7 @@ async def test_f7_subwindows_cover_long_chapter(file_engine, tmp_path: Path) -> 
         )
         await session.commit()
 
-    # Plafond de sortie minuscule → chaque segment dans sa propre sous-fenêtre.
+    # Tiny output cap -> each segment in its own sub-window.
     roles = dict(default_models().roles)
     roles["translator"] = RoleConfig(model="anthropic/claude-opus-4-1", max_token=100)
     models = ModelsConfig(version=1, roles=roles)
@@ -3910,10 +3910,10 @@ async def test_f7_subwindows_cover_long_chapter(file_engine, tmp_path: Path) -> 
             .all()
         )
         assert len(rows) == 11
-        # context_hash par sous-fenêtre : plusieurs fenêtres pour un seul chapitre.
+        # context_hash per sub-window: several windows for a single chapter.
         assert len({r.context_hash for r in rows}) >= 2
 
-    # Reprise : chaque sous-fenêtre finalisée est sautée — zéro appel LLM.
+    # Resume: each finalized sub-window is skipped - zero LLM call.
     async with session_factory() as session:
         work = await persist.load_work(session, "w1")
         assert work is not None

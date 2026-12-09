@@ -744,11 +744,11 @@ def test_split_challenge_payload() -> None:
             {
                 "role": "user",
                 "content": (
-                    "== CAS À ÉVALUER ==\n"
+                    "== CASES TO EVALUATE ==\n"
                     "Évalue uniquement chaque case listée.\n\n"
                     "[C001]\nSource : un.\nTraduction candidate : deux.\n\n"
                     "[C002]\nSource : trois.\nTraduction candidate : quatre.\n\n"
-                    "SEED0 (passe 1/3)\n\nLangue de sortie : français.\n"
+                    "SEED0 (pass 1/3)\n\nOutput language : français.\n"
                 ),
             },
         ],
@@ -760,7 +760,7 @@ def test_split_challenge_payload() -> None:
     assert right["prompt_segment_ids"] == ["C002"]
     assert "[C001]" in left["messages"][1]["content"]
     assert "[C002]" not in left["messages"][1]["content"]
-    assert "(passe 1/3)" in left["messages"][1]["content"]
+    assert "(pass 1/3)" in left["messages"][1]["content"]
 
 
 def test_split_enriched_payload() -> None:
@@ -773,11 +773,11 @@ def test_split_enriched_payload() -> None:
             {
                 "role": "user",
                 "content": (
-                    "== FENÊTRE SOURCE (à traduire) ==\n"
+                    "== SOURCE WINDOW (to translate) ==\n"
                     "[p1|narration] un.\n[p2|narration] deux.\n"
-                    "\n== TRADUCTION CANDIDATE ==\n"
+                    "\n== CANDIDATE TRANSLATION ==\n"
                     "[p1] one.\n[p2] two.\n"
-                    "\nSEED0 (passe 1/3)\n\nLangue de sortie : français.\n"
+                    "\nSEED0 (pass 1/3)\n\nOutput language : français.\n"
                 ),
             },
         ],
@@ -790,7 +790,7 @@ def test_split_enriched_payload() -> None:
     assert "[p2|narration]" not in left["messages"][1]["content"]
     assert "[p1] one." in left["messages"][1]["content"]
     assert "[p2] two." not in left["messages"][1]["content"]
-    assert "(passe 1/3)" in right["messages"][1]["content"]
+    assert "(pass 1/3)" in right["messages"][1]["content"]
 
 
 # ---------------------------------------------------------------------------
@@ -1073,10 +1073,10 @@ def _challenge_payload(audit_id: str, ids: list[str], set_name: str = "challenge
             {
                 "role": "user",
                 "content": (
-                    "== CAS À ÉVALUER ==\n"
+                    "== CASES TO EVALUATE ==\n"
                     "Évalue uniquement chaque case listée.\n\n"
                     f"{blocks}\n\n"
-                    "SEED0 (passe 1/3)\n\nLangue de sortie : français.\n"
+                    "SEED0 (pass 1/3)\n\nOutput language : français.\n"
                 ),
             },
         ],
@@ -1783,7 +1783,7 @@ def _repair_content(
     lines.append("")
     lines.append("Angle d'abord l'exactitude du sens et la completude.")
     lines.append("")
-    lines.append("Langue de sortie : francais.")
+    lines.append("Output language : francais.")
     return "\n".join(lines) + "\n"
 
 

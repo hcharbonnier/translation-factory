@@ -1,13 +1,13 @@
-"""Traduction i18n : un commit par lot, verrou SQLite relache entre deux lots.
+"""i18n translation: one commit per batch, SQLite lock released between two batches.
 
-Regression : `translate_bundle` ouvrait une seule transaction pour tout le
-bundle. Sur SQLite, le premier `INSERT` du journal `llm_calls` prenait le verrou
-d'ecriture et le gardait jusqu'au commit final - les autres jobs (pre-passe,
-finalisation) echouaient alors en `database is locked` apres le delai d'attente.
+Regression: `translate_bundle` opened a single transaction for the whole
+bundle. On SQLite, the first `INSERT` of the `llm_calls` journal took the write
+lock and held it until the final commit - the other jobs (pre-pass,
+finalization) then failed with `database is locked` after the timeout.
 
-Ces tests utilisent une vraie base SQLite fichier avec un delai de verrou court :
-pendant que la traduction tourne, une **seconde session** met a jour une ligne
-`jobs` entre deux lots et relit les lignes `llm_calls` commitees.
+These tests use a real SQLite file database with a short lock timeout:
+while the translation runs, a **second session** updates a `jobs` row between
+two batches and re-reads the committed `llm_calls` rows.
 """
 
 from __future__ import annotations
@@ -30,16 +30,16 @@ from factory.locales.translate import TranslatedItem, translate_bundle
 
 
 class RecordingGateway:
-    """Passerelle factice : journalise un `llm_calls` par lot.
+    """Fake gateway: journals one `llm_calls` per batch.
 
-    Entre deux lots (index > 0), une session distincte met a jour la ligne
-    `jobs` puis compte les lignes `llm_calls` visibles. Avec l'ancien code
-    (transaction unique), l'UPDATE se heurte au verrou d'ecriture encore tenu par
-    le lot precedent ; avec un commit par lot, il passe et le compteur vaut
-    exactement le nombre de lots deja commites.
+    Between two batches (index > 0), a distinct session updates the `jobs` row
+    then counts the visible `llm_calls` rows. With the old code
+    (single transaction), the UPDATE hits the write lock still held by the
+    previous batch; with one commit per batch, it passes and the counter equals
+    exactly the number of batches already committed.
 
-    `cache_aware` simule la reprise de la passerelle reelle : une ligne `ok`
-    existante pour la cle d'idempotence est reutilisee sans nouvel insert.
+    `cache_aware` simulates the resume of the real gateway: an existing `ok`
+    row for the idempotency key is reused without a new insert.
     """
 
     def __init__(
@@ -86,9 +86,9 @@ class RecordingGateway:
                     await other.execute(select(func.count()).select_from(LlmCall))
                 ).scalar_one()
             self.committed_counts.append(count)
-            # La progression annoncee pour les lots precedents correspond aux
-            # lignes reellement commitees : le callback n'a pas couru en avance
-            # sur le commit.
+            # The progress announced for the previous batches matches the
+            # rows actually committed: the callback did not run ahead
+            # of the commit.
             assert self.last_progress_done == index, (
                 f"progression {self.last_progress_done} pour {index} lots visibles"
             )
@@ -119,10 +119,10 @@ class RecordingGateway:
 
 
 class ConcurrentGateway:
-    """Passerelle factice concurrente : mesure le recouvrement, n'ecrit pas en base.
+    """Concurrent fake gateway: measures overlap, does not write to the DB.
 
-    `delays` fixe un delai par index de lot (lu dans la cle d'idempotence) : les
-    lots peuvent ainsi finir dans un ordre different de leur ordre d'emission.
+    `delays` sets a delay per batch index (read from the idempotency key): the
+    batches can thus finish in an order different from their emission order.
     """
 
     def __init__(self, delay: float = 0.02, delays: dict[int, float] | None = None) -> None:
@@ -172,7 +172,7 @@ class ConcurrentGateway:
 
 @pytest_asyncio.fixture
 async def lock_engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
-    """Engine SQLite reel, WAL et delai de verrou court (echec rapide en test)."""
+    """Real SQLite engine, WAL and short lock timeout (fast failure in test)."""
     engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'locales-lock.db'}",
         connect_args={"timeout": 0.1},
@@ -194,7 +194,7 @@ async def lock_engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
 
 
 def _source_bundle(items: int = 85) -> Bundle:
-    """85 chaines = 3 lots de 40 (`chunk_items` borne a 40 elements)."""
+    """85 strings = 3 batches of 40 (`chunk_items` capped at 40 elements)."""
     return Bundle(
         locale="en",
         label="English",
@@ -283,7 +283,7 @@ async def test_translate_bundle_failure_keeps_committed_chunks(
     with pytest.raises(RuntimeError, match="panne simulee"):
         await _run(session_factory, gateway, tmp_path, progress)
 
-    # Les deux premiers lots sont acquis malgre l'echec du troisieme.
+    # The first two batches are acquired despite the failure of the third.
     assert gateway.committed_counts == [1, 2]
     assert progress == [(1, 3), (2, 3)]
     assert (await _scalar_count(session_factory, LlmCall)) == 2
@@ -296,7 +296,7 @@ async def test_translate_bundle_failure_keeps_committed_chunks(
 async def test_failed_chunk_is_rolled_back_after_its_flush(
     lock_engine: AsyncEngine, tmp_path: Path
 ) -> None:
-    """Un lot qui echoue apres son flush n'est pas commite a moitie."""
+    """A batch that fails after its flush is not half committed."""
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
     job_id = await _seed_job(session_factory)
     gateway = RecordingGateway(session_factory, job_id, fail_after_flush_at=1)
@@ -305,7 +305,7 @@ async def test_failed_chunk_is_rolled_back_after_its_flush(
     with pytest.raises(RuntimeError, match="flush du lot"):
         await _run(session_factory, gateway, tmp_path, progress)
 
-    # Le lot 0 est commite, le lot 1 (deja flushe) est annule a la fermeture.
+    # Batch 0 is committed, batch 1 (already flushed) is rolled back on close.
     assert gateway.committed_counts == [1]
     assert progress == [(1, 3)]
     assert (await _scalar_count(session_factory, LlmCall)) == 1
@@ -314,7 +314,7 @@ async def test_failed_chunk_is_rolled_back_after_its_flush(
 async def test_progress_failure_happens_after_the_chunk_commit(
     lock_engine: AsyncEngine, tmp_path: Path
 ) -> None:
-    """Un echec de progression survient apres le commit et ne le defait pas."""
+    """A progress failure occurs after the commit and does not undo it."""
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
     job_id = await _seed_job(session_factory)
     gateway = RecordingGateway(session_factory, job_id)
@@ -329,8 +329,8 @@ async def test_progress_failure_happens_after_the_chunk_commit(
             on_progress_raises_at=1,
         )
 
-    # Le lot 0 est deja commite quand le callback echoue ; la progression reste
-    # en phase avec les lignes visibles (jamais en avance).
+    # Batch 0 is already committed when the callback fails; the progress stays
+    # in phase with the visible rows (never ahead).
     assert progress == [(1, 3)]
     assert (await _scalar_count(session_factory, LlmCall)) == 1
 
@@ -338,7 +338,7 @@ async def test_progress_failure_happens_after_the_chunk_commit(
 async def test_resume_reuses_committed_chunks_by_idempotency_key(
     lock_engine: AsyncEngine, tmp_path: Path
 ) -> None:
-    """Apres un echec, la reprise reutilise les lots commites (cles inchangees)."""
+    """After a failure, the resume reuses the committed batches (unchanged keys)."""
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
     job_id = await _seed_job(session_factory)
     first = RecordingGateway(session_factory, job_id, fail_at=2)
@@ -361,11 +361,11 @@ async def test_resume_reuses_committed_chunks_by_idempotency_key(
 async def test_translate_bundle_runs_chunks_concurrently_in_order(
     lock_engine: AsyncEngine, tmp_path: Path, concurrency: int
 ) -> None:
-    """Avec une fabrique, les lots tournent en parallele mais restent ordonnes.
+    """With a factory, the batches run in parallel but stay ordered.
 
-    `concurrency=0` (illimite) et `3` couvrent les deux bornes ; les delais
-    inverses forcent des arrivees non monotones, pour prouver que la progression
-    l'est malgre tout.
+    `concurrency=0` (unlimited) and `3` cover both bounds; inverted delays
+    force non-monotonic arrivals, to prove that progress is monotonic
+    anyway.
     """
     session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
     gateway = ConcurrentGateway(delays={0: 0.05, 1: 0.02, 2: 0.005})
@@ -385,11 +385,11 @@ async def test_translate_bundle_runs_chunks_concurrently_in_order(
             concurrency=concurrency,
         )
 
-    # Les lots finissent dans l'ordre inverse de leur emission : le resultat ne
-    # doit pas en dependre.
+    # The batches finish in the reverse order of their emission: the result must
+    # not depend on it.
     assert gateway.completion_order == [2, 1, 0]
 
-    # Tous les lots sont traduits, et les resultats suivent l'ordre des lots.
+    # All batches are translated, and the results follow the batch order.
     assert len(calls) == 3
     assert [call.idempotency_key.split(":c")[1].split(":")[0] for call in calls] == [
         "0",
@@ -401,13 +401,13 @@ async def test_translate_bundle_runs_chunks_concurrently_in_order(
     assert bundle.strings["key.0"].text == "fr:source 0"
     assert bundle.strings["key.84"].text == "fr:source 84"
     assert len(bundle.strings) == 85
-    # `first_model` vient du premier lot, jamais de la premiere arrivee.
+    # `first_model` comes from the first batch, never from the first arrival.
     assert bundle.generator == "llm:stub-0"
 
-    # Progression monotone (compteur partage sous verrou), jamais l'ordre d'arrivee.
+    # Monotonic progress (shared counter under lock), never the arrival order.
     assert progress == [(1, 3), (2, 3), (3, 3)]
 
-    # Le fan-out est reellement parallele : plusieurs lots en vol, sessions dediees.
+    # The fan-out is really parallel: several batches in flight, dedicated sessions.
     assert gateway.peak > 1
     assert len({id(session) for session in gateway.sessions}) == 3
 

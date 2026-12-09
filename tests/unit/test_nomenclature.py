@@ -1,4 +1,4 @@
-"""Tests de la nomenclature : candidats mécaniques par type, ordre de fréquence."""
+"""Nomenclature tests: mechanical candidates per type, frequency order."""
 
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ def test_all_decisions_justified() -> None:
 
 
 def test_identity_nomenclature_outside_zh_is_undecided() -> None:
-    """Hors règle mécanique, l'entité reste non décidée : aucune terminologie forcée."""
+    """Outside a mechanical rule, the entity stays undecided: no forced terminology."""
     d = decide(_ent("Le Châtelain", EntityType.CHARACTER), source_language="fr")
     assert d.target_form is None
     assert d.mechanical_form is None
@@ -115,14 +115,14 @@ def test_identity_nomenclature_outside_zh_is_undecided() -> None:
 
 
 def test_identity_nomenclature_zh_default_unchanged() -> None:
-    """Le défaut (source zh) conserve la romanisation pinyin (non-régression)."""
+    """The default (zh source) keeps pinyin romanization (non-regression)."""
     d = decide(_ent("林黛玉", EntityType.CHARACTER), source_language="zh-s")
     assert d.target_form == "Lin Daiyu"
     assert "pinyin" in d.strategie
 
 
 def test_hepburn_nomenclature_character_spaced() -> None:
-    """Japonais : romanisation Hepburn mot à mot capitalisée (pykakasi)."""
+    """Japanese: word-by-word capitalized Hepburn romanization (pykakasi)."""
     d = decide(_ent("田中太郎", EntityType.CHARACTER), source_language="ja")
     assert d.target_form == "Tanaka Tarou"
     assert d.strategie == "hepburn"
@@ -130,14 +130,14 @@ def test_hepburn_nomenclature_character_spaced() -> None:
 
 
 def test_hepburn_nomenclature_non_character_nospace() -> None:
-    """Japonais hors personnage : romanisation jointive (aucune table sémantique)."""
+    """Japanese non-character: joined romanization (no semantic table)."""
     d = decide(_ent("魔王", EntityType.FACTION), source_language="ja")
     assert d.target_form == "Maou"
     assert d.strategie == "hepburn"
 
 
 def test_mechanical_candidates_character_default_first_and_variants() -> None:
-    """Le candidat par défaut vient en tête ; ordre et espacement sont bornés."""
+    """The default candidate comes first; order and spacing are bounded."""
     candidates = mechanical_candidates(_ent("林黛玉", EntityType.CHARACTER), "zh-s")
     assert candidates[0] == "Lin Daiyu", "la forme mécanique par défaut est première"
     assert len(candidates) == len(set(candidates)), "liste dédupliquée"
@@ -147,12 +147,12 @@ def test_mechanical_candidates_character_default_first_and_variants() -> None:
 
 
 def test_mechanical_candidates_identity_profile_empty() -> None:
-    """Profil identité : aucun candidat mécanique, l'entité reste non décidée."""
+    """Identity profile: no mechanical candidate, the entity stays undecided."""
     assert mechanical_candidates(_ent("Le Châtelain", EntityType.CHARACTER), "fr") == []
 
 
 def test_mechanical_candidates_place_has_space_variant() -> None:
-    """Hors personnage : la variante syllabes espacées est fournie, jamais en tête."""
+    """Non-character: the spaced-syllable variant is provided, never first."""
     candidates = mechanical_candidates(_ent("洛阳", EntityType.PLACE), "zh-s")
     assert candidates[0] == "Luoyang"
     assert "Luo Yang" in candidates
@@ -173,7 +173,7 @@ def test_mechanical_candidates_deterministic_and_capped(
 
 
 def test_mechanical_candidate_version_is_exposed() -> None:
-    """La version du générateur entre dans la clé d'idempotence du nommage."""
+    """The generator version enters the naming idempotency key."""
     assert MECHANICAL_CANDIDATE_VERSION >= 1
 
 
@@ -208,8 +208,8 @@ async def test_identity_proposal_is_not_persisted(session: AsyncSession) -> None
 
 
 async def test_mechanical_decision_persists_null_confidence(session: AsyncSession) -> None:
-    """N5 (migration 0020) : une décision mécanique persiste `confidence=NULL` —
-    jamais routée sur la confiance (revue N3)."""
+    """N5 (migration 0020): a mechanical decision persists `confidence=NULL` -
+    never routed on confidence (review N3)."""
     from sqlalchemy import select
 
     from factory.db.orm import Entity as EntityRow
@@ -241,15 +241,15 @@ async def test_mechanical_decision_persists_null_confidence(session: AsyncSessio
     assert rows[0].confidence is None
 
 
-# --- w002 (3) : collisions de forme cible -----------------------------------
+# --- w002 (3): target form collisions ---------------------------------------
 
 
 def test_mechanical_collision_is_marked_without_leaking_in_target_form() -> None:
-    """小明 et 肖明 partagent « Xiao Ming » : marquage interne, cible non annotee.
+    """小明 and 肖明 share "Xiao Ming": internal marking, target not annotated.
 
-    Le marquage vit dans la `justification` (décisions / admin), jamais dans
-    `target_form` : celui-ci entre tel quel dans le prompt de traduction, la QA
-    et l'export.
+    The marking lives in the `justification` (decisions / admin), never in
+    `target_form`: the latter enters as-is into the translation prompt, the QA
+    and the export.
     """
     entities = [
         _ent("小明", EntityType.CHARACTER, freq=5),
@@ -267,7 +267,7 @@ def test_mechanical_collision_is_marked_without_leaking_in_target_form() -> None
 
 
 def test_collision_marks_are_order_independent() -> None:
-    """Le rang dépend de la fréquence, jamais de l'ordre d'entrée."""
+    """The rank depends on frequency, never on input order."""
     winner = _ent("小明", EntityType.CHARACTER, freq=5)
     loser = _ent("肖明", EntityType.CHARACTER, freq=2)
     forward = {
@@ -282,7 +282,7 @@ def test_collision_marks_are_order_independent() -> None:
 
 
 def test_unique_target_forms_are_untouched() -> None:
-    """Aucune collision : les formes mecaniques restent inchangees."""
+    """No collision: the mechanical forms stay unchanged."""
     decisions = build_decisions(
         [_ent("林黛玉", EntityType.CHARACTER), _ent("贾宝玉", EntityType.CHARACTER)]
     )

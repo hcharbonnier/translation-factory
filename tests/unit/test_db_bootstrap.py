@@ -1,10 +1,10 @@
-"""Bootstrap des reglages effectifs : le pool reel suit `app_settings` (D-M23).
+"""Bootstrap of effective settings: the real pool follows `app_settings` (D-M23).
 
-`make_engine` dimensionne son pool depuis `llm_phase_concurrency` /
-`arc_concurrency`. Les valeurs administratives vivent en base ; le helper
-d'amorcage doit les lire avant que le moteur long de `web` / worker / jobs CLI
-ne soit cree, sinon le pool reste dimensionne sur le seul `.env` (regression
-`capacity=30` alors que la base demande 50).
+`make_engine` sizes its pool from `llm_phase_concurrency` /
+`arc_concurrency`. The administrative values live in the database; the bootstrap
+helper must read them before the long-lived engine of `web` / worker / CLI jobs
+is created, otherwise the pool stays sized on `.env` alone (regression
+`capacity=30` while the database asks for 50).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from factory.llm.config_store import set_setting
 
 
 def _env_settings(tmp_path: Path) -> Settings:
-    """Reglages d'environnement : phase 4, arc 2 (soit une pointe historique 10)."""
+    """Environment settings: phase 4, arc 2 (i.e. a historical peak of 10)."""
     return Settings(
         _env_file=None,
         db_url=f"sqlite+aiosqlite:///{tmp_path / 'bootstrap.db'}",
@@ -34,7 +34,7 @@ def _env_settings(tmp_path: Path) -> Settings:
 
 
 async def _seed(tmp_path: Path, *, phase: int, arc: int) -> Settings:
-    """Ecrit des lignes `app_settings` (schema prepare) et rend la base `.env`."""
+    """Writes `app_settings` rows (schema ready) and returns the base `.env`."""
     base = _env_settings(tmp_path)
     engine = make_engine(base)
     try:
@@ -57,7 +57,7 @@ def _pool_timeout(engine: AsyncEngine) -> float:
 
 
 async def test_empty_app_settings_returns_env_defaults(tmp_path: Path) -> None:
-    """Base neuve sans `app_settings` : les valeurs `.env` sont rendues telles quelles."""
+    """New database without `app_settings`: the `.env` values are returned as is."""
     base = _env_settings(tmp_path)
     resolved = await resolve_effective_settings(base)
     assert resolved.llm_phase_concurrency == 4
@@ -66,7 +66,7 @@ async def test_empty_app_settings_returns_env_defaults(tmp_path: Path) -> None:
 
 
 async def test_app_settings_primes_phase_and_arc(tmp_path: Path) -> None:
-    """`app_settings` (phase 50, arc 2) prime sur `.env` (phase 4, arc 2)."""
+    """`app_settings` (phase 50, arc 2) prevails over `.env` (phase 4, arc 2)."""
     base = await _seed(tmp_path, phase=50, arc=2)
     resolved = await resolve_effective_settings(base)
     assert resolved.llm_phase_concurrency == 50
@@ -74,9 +74,9 @@ async def test_app_settings_primes_phase_and_arc(tmp_path: Path) -> None:
 
     engine = make_engine(resolved)
     try:
-        # Pointe 2 * (1 + 50) = 102 : pool_size plafonne a 100, overflow 20.
-        # Capacite 120 couvre la pointe ; 150 n'est atteint qu'a phase 0
-        # (plafond backend complet, voir le test suivant).
+        # Peak 2 * (1 + 50) = 102: pool_size capped at 100, overflow 20.
+        # Capacity 120 covers the peak; 150 is reached only at phase 0
+        # (full backend ceiling, see next test).
         peak = 2 * (1 + 50)
         assert engine.pool.size() == 100
         assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
@@ -88,8 +88,8 @@ async def test_app_settings_primes_phase_and_arc(tmp_path: Path) -> None:
 
 
 async def test_regression_env_only_pool_is_30_while_effective_is_larger(tmp_path: Path) -> None:
-    """Regression du chemin prefixe : `make_engine(get_settings())` donne 30,
-    le helper resout 50 en base et le moteur reel depasse 30."""
+    """Prefix-path regression: `make_engine(get_settings())` gives 30,
+    the helper resolves 50 in the database and the real engine exceeds 30."""
     base = _env_settings(tmp_path)
     env_engine = make_engine(base)
     try:
@@ -98,7 +98,7 @@ async def test_regression_env_only_pool_is_30_while_effective_is_larger(tmp_path
     finally:
         await env_engine.dispose()
 
-    # Meme fichier SQLite : la ligne administrative est ecrite apres coup.
+    # Same SQLite file: the administrative row is written afterwards.
     base = await _seed(tmp_path, phase=50, arc=2)
     resolved = await resolve_effective_settings(base)
     assert resolved.llm_phase_concurrency == 50
@@ -113,8 +113,8 @@ async def test_regression_env_only_pool_is_30_while_effective_is_larger(tmp_path
 
 
 async def test_unlimited_phase_effective_reaches_full_sqlite_ceiling(tmp_path: Path) -> None:
-    """Phase 0 en base (aucune limite de phase) : le moteur effectif atteint le
-    plafond backend complet 100 + 50 = 150, timeout 120 s."""
+    """Phase 0 in the database (no phase limit): the effective engine reaches the
+    full backend ceiling 100 + 50 = 150, timeout 120 s."""
     base = await _seed(tmp_path, phase=0, arc=2)
     resolved = await resolve_effective_settings(base)
     assert resolved.llm_phase_concurrency == 0
@@ -132,7 +132,7 @@ async def test_unlimited_phase_effective_reaches_full_sqlite_ceiling(tmp_path: P
 def _track_bootstrap_engine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[dict[str, AsyncEngine], list[AsyncEngine]]:
-    """Capture le moteur d'amorcage et les appels a `dispose`."""
+    """Captures the bootstrap engine and the `dispose` calls."""
     created: dict[str, AsyncEngine] = {}
     disposed: list[AsyncEngine] = []
     real_make = db_engine.make_engine
@@ -159,7 +159,7 @@ def _track_bootstrap_engine(
 
 
 async def test_bootstrap_engine_is_disposed(tmp_path: Path, monkeypatch) -> None:
-    """Le moteur d'amorcage est toujours libere : aucune connexion ne reste ouverte."""
+    """The bootstrap engine is always released: no connection stays open."""
     base = _env_settings(tmp_path)
     created, disposed = _track_bootstrap_engine(monkeypatch)
 
@@ -173,7 +173,7 @@ async def test_bootstrap_engine_is_disposed(tmp_path: Path, monkeypatch) -> None
 async def test_bootstrap_engine_disposed_when_schema_preparation_fails(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """Une exception pendant la preparation libere quand meme le moteur."""
+    """An exception during preparation still releases the engine."""
     base = _env_settings(tmp_path)
     created, disposed = _track_bootstrap_engine(monkeypatch)
 
@@ -193,7 +193,7 @@ async def test_bootstrap_engine_disposed_when_schema_preparation_fails(
 async def test_bootstrap_does_not_log_and_real_engine_logs_effective_capacity(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
-    """Seul le moteur reel journalise, avec la capacite effective (phase 50)."""
+    """Only the real engine logs, with the effective capacity (phase 50)."""
     base = await _seed(tmp_path, phase=50, arc=2)
     caplog.clear()
     monkeypatch.setattr(db_engine, "_logged_pool_configs", set())

@@ -1,4 +1,4 @@
-"""Propriété anti-spoiler des alias et entités à date (V-4/H3, D-1)."""
+"""Anti-spoiler property of aliases and entities as of a date (V-4/H3, D-1)."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def test_future_alias_is_never_rendered(revealed: int, chapter: int) -> None:
         assert "Révélation future" in context.blocks[2]
 
 
-# --- D-4 : lien d'alias daté (révélation d'identité) — H3 étendu -------------
+# --- D-4: dated alias link (identity reveal) - H3 extended -----------------
 
 
 @settings(max_examples=200, derandomize=True, deadline=None)
@@ -75,13 +75,13 @@ def test_future_alias_is_never_rendered(revealed: int, chapter: int) -> None:
     chapter=st.integers(min_value=1, max_value=30),
 )
 def test_identity_reveal_link_never_leaks_before_its_date(reveal: int, chapter: int) -> None:
-    """H3 étendu (D-4/D-1) : le lien `alias_of` daté ne fuite jamais avant sa date.
+    """H3 extended (D-4/D-1): the dated `alias_of` link never leaks before its date.
 
-    « le vieux mendiant » (dès le ch1) est un alias de « l'Empereur » (révélé au
-    chapitre `reveal`) : avant la révélation, les deux entités restent distinctes
-    et la carte du mendiant ne contient ni l'identité ni les faits de l'Empereur ;
-    à partir de la révélation (D-1 « reste »), le lien est **consommé** —
-    l'identité est rendue et la fiche de l'Empereur amorce la fenêtre.
+    "the old beggar" (from ch1) is an alias of "the Emperor" (revealed at
+    chapter `reveal`): before the revelation, the two entities stay distinct
+    and the beggar's card contains neither the identity nor the Emperor's facts;
+    from the revelation on (D-1 "remains"), the link is **consumed** -
+    the identity is rendered and the Emperor's sheet seeds the window.
     """
     bible = Bible(
         work_id="w1",
@@ -142,11 +142,11 @@ def test_identity_reveal_link_never_leaks_before_its_date(reveal: int, chapter: 
         assert "l'Empereur" not in context.blocks[2], "identité jamais divulguée par la carte"
         assert "règne sur l'Empire" not in context.blocks[2], "faits de l'identité jamais attirés"
     else:
-        # D-1 : à la révélation, le lien est consommé dans le rendu.
+        # D-1: at the revelation, the link is consumed in the rendering.
         assert "alias de l'Empereur" in context.blocks[2]
         if chapter >= 5:
-            # La fiche de l'Empereur rejoint la fenêtre (index) — ses faits
-            # restent bornés à leur propre date de révélation.
+            # The Emperor's sheet joins the window (index) - its facts
+            # remain bounded to their own reveal date.
             assert context.present_entity_ids == ["e_beggar", "e_emperor"]
             assert "règne sur l'Empire" in context.blocks[2]
         else:

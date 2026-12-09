@@ -1,8 +1,8 @@
-"""Statistiques de traduction publiée : flaggés, traducteur, seconde chance.
+"""Published translation statistics: flagged, translator, second chance.
 
-`GET /works` et `GET /works/{id}` exposent `translations` (ablation,
-`docs/rapport.md` §6) : taux de signalés global, taux du modèle traducteur, et
-part des flaggés originaux réparés par le modèle de seconde chance.
+`GET /works` and `GET /works/{id}` expose `translations` (ablation,
+`docs/rapport.md` §6): global flagged rate, translator model rate, and
+share of the original flagged repaired by the second chance model.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ SEG_IDS = tuple(f"w1.c0001.p{i:05d}" for i in range(1, 6))
 
 @pytest_asyncio.fixture
 async def seeded(engine) -> None:
-    """Une œuvre aux producteurs mixtes : traducteur, seconde chance, humain."""
+    """A work with mixed producers: translator, second chance, human."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     work = Work(
         id="w1",
@@ -66,7 +66,7 @@ async def seeded(engine) -> None:
                     status=status,
                 )
             )
-        # Ligne supplantée : jamais comptée (périmètre = publication courante).
+        # Superseded row: never counted (scope = current publication).
         session.add(
             Translation(
                 segment_id=SEG_IDS[1],
@@ -78,7 +78,7 @@ async def seeded(engine) -> None:
                 status="superseded",
             )
         )
-        # Specs de seconde chance connues via les appels journalisés (rôle dédié).
+        # Second chance specs known via the logged calls (dedicated role).
         session.add(
             LlmCall(
                 run_id="translate-w1",
@@ -87,10 +87,10 @@ async def seeded(engine) -> None:
                 idempotency_key="sc-1",
             )
         )
-        # Appel de seconde chance d'une AUTRE œuvre, sur le modèle du traducteur :
-        # jamais classant pour `w1` (les specs sont scopées aux runs de l'œuvre) —
-        # sans quoi `m/t` basculerait en seconde chance et `translator_performed`
-        # tomberait à 0.
+        # Second chance call of ANOTHER work, on the translator model:
+        # never classifying for `w1` (the specs are scoped to the work runs) -
+        # otherwise `m/t` would switch to second chance and `translator_performed`
+        # would drop to 0.
         session.add(
             LlmCall(
                 run_id="translate-w2",
@@ -113,9 +113,9 @@ async def test_works_report_translation_stats(seeded, client) -> None:
     assert stats["translator_performed"] == 2
     assert stats["translator_flagged"] == 1
     assert stats["translator_flagged_pct"] == pytest.approx(50.0)
-    # Specs avec suffixes (`|thinking:on`) rattachées à la seconde chance via
-    # les appels journalisés ; « flaggés originaux » = traducteur flaggé + sc —
-    # dénominateur servi par l'API (`flagged_original`), jamais redéfini client.
+    # Specs with suffixes (`|thinking:on`) attached to the second chance via
+    # the logged calls; "original flagged" = flagged translator + sc -
+    # denominator served by the API (`flagged_original`), never redefined client-side.
     assert stats["second_chance_used"] == 2
     assert stats["second_chance_repaired"] == 1
     assert stats["flagged_original"] == 3

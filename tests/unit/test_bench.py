@@ -1,8 +1,8 @@
-"""Tests du banc d'essai stratifié (C2.4) : strates, échantillonnage, `run_bench`.
+"""Tests of the stratified benchmark (C2.4): strata, sampling, `run_bench`.
 
-Couvre les helpers purs **et** le flux complet `run_bench` avec passerelle stub :
-câblage des sondes, arithmétique d'extrapolation (les sondes ne polluent jamais
-`cost_usd`/`est_*`), `warnings()` et `summary()`.
+Covers the pure helpers **and** the full `run_bench` flow with a stub gateway:
+probe wiring, extrapolation arithmetic (the probes never pollute
+`cost_usd`/`est_*`), `warnings()` and `summary()`.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def _seg(chapter: int, index: int, text: str, seg_type: SegmentType = SegmentTyp
 
 
 def _work() -> Work:
-    """4 chapitres : dialogue / poésie / lore dense / action."""
+    """4 chapters: dialogue / poetry / dense lore / action."""
     chapters = [
         Chapter(
             index=1,
@@ -80,7 +80,7 @@ def test_segment_strata_classification() -> None:
 
 
 def test_sample_stratified_covers_rare_strata() -> None:
-    """Le tirage couvre les strates rares (poésie) avant les strates communes."""
+    """The sampling covers the rare strata (poetry) before the common strata."""
     work = _work()
     sampled, strata = bench.sample_stratified(work, _index(), 3)
     indices = {c.index for c in sampled.chapters}
@@ -96,7 +96,7 @@ def test_sample_stratified_lore_vs_action() -> None:
     work = _work()
     sampled, strata = bench.sample_stratified(work, _index(), 4)
     assert {c.index for c in sampled.chapters} == {1, 2, 3, 4}
-    # Ch.3 : narration dense en entités → lore ; narration nue → action.
+    # Ch.3: entity-dense narration -> lore; bare narration -> action.
     assert strata.get("lore") == 1
     assert strata.get("action") == 2
 
@@ -117,11 +117,11 @@ def test_alloc_quotas_is_integer_partition() -> None:
 
 
 def test_sample_stratified_window_is_contiguous() -> None:
-    """L'échantillon est une fenêtre **contiguë** (continuité narrative).
+    """The sample is a **contiguous** window (narrative continuity).
 
-    Même quand la poésie (strate rare) est isolée en fin d'œuvre, la fenêtre ne
-    se disloque pas : la continuité (résumé précédent, dernières lignes
-    traduites) prime — arbitrage documenté dans `sample_stratified`.
+    Even when the poetry (rare stratum) is isolated at the end of the work, the window does
+    not fall apart: continuity (previous summary, last translated lines)
+    prevails - trade-off documented in `sample_stratified`.
     """
     chapters = [
         Chapter(index=1, segments=[_seg(1, 1, "「你好。」", SegmentType.DIALOGUE)]),
@@ -136,13 +136,13 @@ def test_sample_stratified_window_is_contiguous() -> None:
     indices = [c.index for c in sampled.chapters]
     assert indices == list(range(indices[0], indices[0] + 3)), "fenêtre contiguë"
     assert len(indices) == 3
-    # Déterministe : deux tirages identiques.
+    # Deterministic: two identical draws.
     again, _ = bench.sample_stratified(work, AliasIndex([]), 3)
     assert [c.index for c in again.chapters] == indices
 
 
 def test_probe_segments_spreads_across_chapters() -> None:
-    """Les sondes se répartissent sur les chapitres (pas les premiers segments)."""
+    """The probes spread across the chapters (not the first segments)."""
     chapters = [
         Chapter(
             index=i,
@@ -157,7 +157,7 @@ def test_probe_segments_spreads_across_chapters() -> None:
     work = Work(id="w1", title="T", chapters=chapters)
     probes = bench._probe_segments(work, _index(), 3)
     assert [p.chapter_index for p in probes] == [1, 2, 3], "un segment par chapitre et par tour"
-    # La strate la plus rare de l'échantillon (dialogue) passe en premier.
+    # The rarest stratum of the sample (dialogue) comes first.
     assert all(p.type == SegmentType.DIALOGUE for p in probes)
     wider = bench._probe_segments(work, _index(), 5)
     assert len(wider) == 5
@@ -190,10 +190,10 @@ def test_bench_result_warnings_empty_sample() -> None:
 
 
 def test_bench_result_from_dict_round_trip() -> None:
-    """`from_dict(as_dict())` restitue le bilan (job `bench` relu par la CLI).
+    """`from_dict(as_dict())` restores the report (job `bench` read back by the CLI).
 
-    Les tuples du rapport de contamination reviennent de `jobs.result` en listes
-    (JSON) : la relecture les reconvertit ; les `warnings` sont recalculés.
+    The tuples of the contamination report come back from `jobs.result` as lists
+    (JSON): the read-back converts them; the `warnings` are recomputed.
     """
     result = bench.BenchResult(
         work_id="w",
@@ -234,12 +234,12 @@ def test_bench_result_from_dict_round_trip() -> None:
 
 
 # ---------------------------------------------------------------------------
-# `run_bench` complet avec passerelle stub (trous du test unitaire, écart 6).
+# full `run_bench` with stub gateway (gaps of the unit test, gap 6).
 # ---------------------------------------------------------------------------
 
 
 def _bench_work() -> Work:
-    """4 chapitres × 2 segments, une entité par chapitre (sondes possibles partout)."""
+    """4 chapters x 2 segments, one entity per chapter (probes possible everywhere)."""
     chapters = [
         Chapter(
             index=i,
@@ -254,7 +254,7 @@ def _bench_work() -> Work:
 
 
 async def _seed(session: AsyncSession, work: Work) -> None:
-    """Œuvre + bible minimale (entités, alias, décisions) sans pré-passe LLM."""
+    """Minimal work + bible (entities, aliases, decisions) without LLM prepass."""
     await persist.save_work(session, work)
     session.add(
         orm.Entity(id="e1", work_id=work.id, type="character", canonical_form="林黛玉", first_chapter=1)
@@ -274,37 +274,37 @@ def _settings(tmp_path: Path) -> Settings:
 
 
 def _handler(model: str, body: dict) -> str:
-    """Stub pipeline + sondes : la branche masquée renvoie un nom reconstruit.
+    """Stub pipeline + probes: the masked branch returns a reconstructed name.
 
-    Réponse **différente** selon que l'entrée de sonde est masquée ou non : le
-    score de reconstruction n'est pas tautologique (une régression du masquage
-    le ramènerait à 0).
+    **Different** response depending on whether the probe input is masked or not: the
+    reconstruction score is not tautological (a masking regression would
+    bring it back to 0).
     """
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    if "Analyse la scène de la fenêtre source" in user:
+    if "Analyze the scene of the source window" in user:
         return json.dumps(
             {"register": "neutre", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
             ensure_ascii=False,
         )
-    if "Balayage delta" in system:
+    if "Delta sweep" in system:
         return json.dumps({"entities": []}, ensure_ascii=False)
-    if "Traduis la fenêtre source" in user:
+    if "Translate the source window" in user:
         translations = [
             {"id": seg_id, "target": "Lin Daiyu vint." if "林黛玉" in source else "Il vint."}
             for seg_id, source in re.findall(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", user)
         ]
         return json.dumps({"translations": translations}, ensure_ascii=False)
-    if "Évalue la traduction candidate avec la grille MQM" in user:
+    if "Evaluate the candidate translation with the MQM grid" in user:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
-    if "Réparation ciblée" in system:
+    if "Targeted repair" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
         return json.dumps(
             {"translations": [{"id": sid, "target": f"Lin Daiyu {sid}"} for sid in seg_ids]},
             ensure_ascii=False,
         )
     if "sans contexte d'œuvre" in system:
-        if "correcteur bilingue" in system:
+        if "bilingual proofreader" in system:
             conf = 0.5 if any(p in user for p in pseudonyms_for("zh-s")) else 0.9
             return json.dumps({"issues": [], "confidence": conf, "notes": "ok"}, ensure_ascii=False)
         if get_profile("zh-s").name_mask in user:
@@ -316,7 +316,7 @@ def _handler(model: str, body: dict) -> str:
 async def test_run_bench_excludes_probe_cost_from_extrapolation(
     engine, tmp_path: Path
 ) -> None:
-    """Écart 1 : les sondes ne polluent ni `cost_usd`, ni `est_cost_usd`/`est_llm_calls`."""
+    """Gap 1: the probes pollute neither `cost_usd` nor `est_cost_usd`/`est_llm_calls`."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     async with session_factory() as session:
         work = _bench_work()
@@ -365,7 +365,7 @@ async def test_run_bench_excludes_probe_cost_from_extrapolation(
 async def test_run_bench_contamination_wiring_and_summary(
     engine, tmp_path: Path
 ) -> None:
-    """Câblage des sondes dans `run_bench` + `warnings()`/`summary()`."""
+    """Wiring of the probes in `run_bench` + `warnings()`/`summary()`."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     async with session_factory() as session:
         work = _bench_work()
@@ -407,7 +407,7 @@ async def test_run_bench_contamination_wiring_and_summary(
 
 
 async def test_run_bench_progress_per_phase(engine, tmp_path: Path) -> None:
-    """W6 fine : le banc expose sa progression (échantillon, traduction, sondes, extrapolation)."""
+    """W6 fine: the bench exposes its progress (sample, translation, probes, extrapolation)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     events: list[dict] = []
 
@@ -436,7 +436,7 @@ async def test_run_bench_progress_per_phase(engine, tmp_path: Path) -> None:
     for phase in ("échantillon", "sondes de contamination", "extrapolation"):
         seg = [e for e in events if e["phase"] == phase]
         assert [e["current"] for e in seg] == [0, 1], phase
-    # La progression de traduction de l'échantillon est relaissée telle quelle.
+    # The sample's translation progress is relayed as is.
     trad = [e for e in events if e["phase"] == "traduction"]
     assert trad, "progression de traduction de l'échantillon absente"
     assert all(e["total"] == 2 for e in trad), "échelle = les 2 chapitres échantillonnés"

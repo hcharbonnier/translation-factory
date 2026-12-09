@@ -1,13 +1,13 @@
-"""Banc contrastif à verdict connu pour `check_gender_agreement` (V-15/H13, C-4).
+"""Contrastive bench with known verdict for `check_gender_agreement` (V-15/H13, C-4).
 
-Cas construits (pronoms de sujet nuls, participes au verbe être) : la mesure
-précision/rappel du contrôle doit rester à 100 % sur l'**enveloppe de
-conception** — la contradiction franche (marqueurs du genre opposé présents,
-aucun marqueur du genre attendu). Les cas hors enveloppe (demi-erreur
-« il est venue ») sont des **faux négatifs connus**, testés à part et documentés
-— jamais mesurés comme un échec du banc.
+Constructed cases (null subject pronouns, past participles): the
+precision/recall measurement of the check must stay at 100 % on the
+**design envelope** - the outright contradiction (markers of the opposite
+gender present, no marker of the expected gender). Cases outside the envelope
+(half-error "il est venue") are **known false negatives**, tested separately
+and documented - never measured as a bench failure.
 
-Démarre `warning` : la promotion en `blocking` (§2.2) suppose ce banc vert.
+Starts as `warning`: promotion to `blocking` (section 2.2) assumes this bench green.
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ _INDEX = AliasIndex([("Lin Daiyu", "e1")])
 _INDEX_TWO = AliasIndex([("Lin Daiyu", "e1"), ("Jia Baoyu", "e2")])
 
 
-# (libellé, bible, alias_index, traductions, verdict attendu)
+# (label, bible, alias_index, translations, expected verdict)
 BENCH: list[tuple[str, Bible, AliasIndex, dict[str, str], bool]] = [
     (
         "pronom sujet nul au masculin (entité féminine)",
@@ -177,7 +177,7 @@ BENCH: list[tuple[str, Bible, AliasIndex, dict[str, str], bool]] = [
 
 
 def test_gender_agreement_bench_precision_and_recall() -> None:
-    """V-15 : précision = rappel = 100 % sur l'enveloppe du banc contrastif."""
+    """V-15: precision = recall = 100 % on the envelope of the contrastive bench."""
     true_positive = false_positive = false_negative = 0
     for label, bible, index, translations, expected_passed in BENCH:
         check = check_gender_agreement(
@@ -213,10 +213,10 @@ def test_violation_is_reported_on_its_segment() -> None:
 
 
 def test_out_of_envelope_half_error_is_a_known_false_negative() -> None:
-    """Hors enveloppe : « il est venue » porte les deux marqueurs — non signalé.
+    """Outside the envelope: "il est venue" carries both markers - not flagged.
 
-    Demi-erreur documentée (FN connu du contrôle, mesurée par le banc) : le
-    contrôle ne signale que la contradiction franche, jamais un mélange.
+    Documented half-error (known FN of the check, measured by the bench): the
+    check only flags the outright contradiction, never a mix.
     """
     check = check_gender_agreement(
         _window(1, "Lin Daiyu"),
@@ -229,7 +229,7 @@ def test_out_of_envelope_half_error_is_a_known_false_negative() -> None:
 
 
 def test_check_is_inert_without_target_gender_markers() -> None:
-    """Cible sans marqueurs (en) : inerte — jamais un marqueur approximatif."""
+    """Target without markers (en): inert - never an approximate marker."""
     check = check_gender_agreement(
         _window(1, "Lin Daiyu"),
         {"s1": "He came to the palace."},

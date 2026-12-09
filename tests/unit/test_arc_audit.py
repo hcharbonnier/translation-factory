@@ -1,4 +1,4 @@
-"""Unit tests : audit de cohérence (M4) — contrôles purs, sans LLM ni base."""
+"""Unit tests: consistency audit (M4) - pure checks, without LLM or DB."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def _alias_index() -> AliasIndex:
 
 
 def test_term_variant_detected() -> None:
-    """Le terme de bible absent de la traduction est signalé."""
+    """The bible term absent from the translation is flagged."""
     segments = [_seg("s1", "林黛玉说了一句话。")]
     translations = {"s1": "Elle dit quelque chose."}
     findings = check_term_variants(segments, translations, _bible(), _alias_index())
@@ -71,15 +71,15 @@ def test_term_variant_detected() -> None:
     assert findings[0].kind == "term_variant"
     assert findings[0].entity_id == "e1"
     assert findings[0].segment_id == "s1"
-    # Décision exacte portée pour la réparation (constat w005) : forme source
-    # et forme cible, jamais déduites de la traduction.
+    # Exact decision carried for the repair (w005 finding): source form
+    # and target form, never inferred from the translation.
     assert findings[0].source_form == "林黛玉"
     assert findings[0].target_form == "Lin Daiyu"
 
 
 
 def test_term_variant_no_finding_when_term_present() -> None:
-    """Pas de signalement si le terme de bible est présent."""
+    """No finding if the bible term is present."""
     segments = [_seg("s1", "林黛玉说了一句话。")]
     translations = {"s1": "Lin Daiyu dit quelque chose."}
     findings = check_term_variants(segments, translations, _bible(), _alias_index())
@@ -87,7 +87,7 @@ def test_term_variant_no_finding_when_term_present() -> None:
 
 
 def test_entity_without_decision_not_flagged() -> None:
-    """Une entité sans décision dans le source n'est pas une variante de terme."""
+    """An entity without a decision in the source is not a term variant."""
     segments = [_seg("s1", "他来到洛阳城。")]
     translations = {"s1": "Il vient à la ville."}
     findings = check_term_variants(segments, translations, _bible(), _alias_index())
@@ -95,9 +95,9 @@ def test_entity_without_decision_not_flagged() -> None:
 
 
 def test_new_entity_detected() -> None:
-    """Une entité présente mais sans décision est signalée."""
+    """An entity present but without a decision is flagged."""
     bible = _bible()
-    bible.decisions = []  # aucune décision
+    bible.decisions = []  # no decision
     segments = [_seg("s1", "林黛玉说了一句话。")]
     findings = check_new_entities(segments, bible, _alias_index())
     assert len(findings) == 1
@@ -106,14 +106,14 @@ def test_new_entity_detected() -> None:
 
 
 def test_new_entity_no_finding_when_decided() -> None:
-    """Pas de signalement si l'entité a une décision."""
+    """No finding if the entity has a decision."""
     segments = [_seg("s1", "林黛玉说了一句话。")]
     findings = check_new_entities(segments, _bible(), _alias_index())
     assert findings == []
 
 
 def test_tu_vous_inconsistency_detected() -> None:
-    """Un mélange tu/vous incohérent est signalé."""
+    """An inconsistent tu/vous mix is flagged."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -138,7 +138,7 @@ def test_tu_vous_inconsistency_detected() -> None:
 
 
 def test_tu_vous_consistent() -> None:
-    """Pas de signalement si le tu/vous est cohérent avec la règle."""
+    """No finding if the tu/vous is consistent with the rule."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -162,7 +162,7 @@ def test_tu_vous_consistent() -> None:
 
 
 def test_audit_result_properties() -> None:
-    """Les propriétés de AuditResult filtrent correctement."""
+    """AuditResult properties filter correctly."""
     from factory.audit.arc_audit import AuditFinding
 
     result = AuditResult(
@@ -180,7 +180,7 @@ def test_audit_result_properties() -> None:
 
 
 def test_finding_severity_and_blocking_targets() -> None:
-    """G-4 : seuls les `blocking` avec segment rouvrent une traduction."""
+    """G-4: only `blocking` findings with a segment reopen a translation."""
     from factory.audit.arc_audit import AuditFinding
 
     result = AuditResult(
@@ -202,7 +202,7 @@ def test_finding_severity_and_blocking_targets() -> None:
     assert len(result.blocking_findings()) == 3
 
 def test_term_variant_uses_decisions_at_date() -> None:
-    """G-3 : une décision valide au chapitre 2 ne juge pas le chapitre 1."""
+    """G-3: a decision valid at chapter 2 does not judge chapter 1."""
     from factory.context.assembler import _decision_by_entity
 
     bible = _bible()
@@ -236,7 +236,7 @@ def test_term_variant_uses_decisions_at_date() -> None:
 
 
 def test_term_variant_ignores_unrevealed_entity() -> None:
-    """G-3 : un alias non encore révélé n'entre pas dans l'audit."""
+    """G-3: an alias not yet revealed does not enter the audit."""
     segments = [_seg("s1", "林黛玉说了一句话。", chapter_index=1)]
     hidden = check_term_variants(
         segments,
@@ -257,7 +257,7 @@ def test_term_variant_ignores_unrevealed_entity() -> None:
 
 
 def test_tu_vous_rule_at_date_and_segment_localized() -> None:
-    """G-3 : règle en vigueur au chapitre, signalement sur le seul segment fautif."""
+    """G-3: rule in force at the chapter, finding on the single faulty segment."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -301,7 +301,7 @@ def test_tu_vous_rule_at_date_and_segment_localized() -> None:
 
 
 def test_new_entity_at_date_is_localized() -> None:
-    """G-3 : entité non révélée invisible ; signalement porté par le segment."""
+    """G-3: unrevealed entity invisible; finding carried by the segment."""
     bible = _bible()
     bible.decisions = []
     index = _alias_index()
@@ -323,7 +323,7 @@ def test_new_entity_at_date_is_localized() -> None:
     assert shown[0].segment_id == "s2"
 
 def test_unknown_audit_kind_is_warning_and_never_targets() -> None:
-    """G-4 : un futur type d'audit ne rouvre rien par défaut."""
+    """G-4: a future audit type reopens nothing by default."""
     from factory.audit.arc_audit import AuditFinding
 
     result = AuditResult(
@@ -343,7 +343,7 @@ def _short_form_bible(
     *,
     entity_type: EntityType = EntityType.CHARACTER,
 ) -> tuple[Bible, AliasIndex]:
-    """Bible minimale pour les cas de forme courte (audit des termes)."""
+    """Minimal bible for short-form cases (term audit)."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -392,7 +392,7 @@ def _short_form_bible(
 def test_term_variant_accepts_short_target_for_short_source_alias(
     canonical: str, alias: str, target: str, translation: str
 ) -> None:
-    """FP mesure : un alias source court admet un bord court de la forme cible."""
+    """Measured FP: a short source alias admits a short edge of the target form."""
     bible, index = _short_form_bible(canonical, (canonical, alias), target)
     findings = check_term_variants(
         [_seg("s1", f"{alias} parle.")],
@@ -404,7 +404,7 @@ def test_term_variant_accepts_short_target_for_short_source_alias(
 
 
 def test_term_variant_canonical_source_keeps_full_target_requirement() -> None:
-    """La forme canonique complete du source n'ouvre pas la tolerance."""
+    """The complete canonical form of the source does not open the tolerance."""
     bible, index = _short_form_bible(
         "\u79c3\u9e6b\u674e\u8000",
         ("\u79c3\u9e6b\u674e\u8000", "\u674e\u8000"),
@@ -422,7 +422,7 @@ def test_term_variant_canonical_source_keeps_full_target_requirement() -> None:
 
 
 def test_term_variant_canonical_source_single_word_target_stays_blocking() -> None:
-    """Le bord d'un seul mot reste refuse quand le source dit le nom complet."""
+    """A single-word edge stays refused when the source says the full name."""
     bible, index = _short_form_bible(
         "\u661f\u8000\u8054\u90a6",
         ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
@@ -439,10 +439,10 @@ def test_term_variant_canonical_source_single_word_target_stays_blocking() -> No
 
 
 def test_term_variant_generic_target_for_short_source_alias_is_accepted() -> None:
-    """FP w002 : `联邦` generique rendu `la Federation` (decision longue) est admis.
+    """FP w002: generic `联邦` rendered `la Federation` (long decision) is admitted.
 
-    Aligne l'audit sur le controle deterministe des noms : un alias source
-    strictement plus court/generique n'exige pas la variante specifique complete.
+    Aligns the audit with the deterministic name check: a strictly shorter/generic
+    source alias does not require the complete specific variant.
     """
     bible, index = _short_form_bible(
         "\u661f\u8000\u8054\u90a6",
@@ -460,10 +460,10 @@ def test_term_variant_generic_target_for_short_source_alias_is_accepted() -> Non
 
 
 def test_term_variant_generic_head_for_short_source_alias_is_accepted() -> None:
-    """La tete generique (`晶脑` -> `cerveau`) est admise quand le source generise.
+    """The generic head (`晶脑` -> `cerveau`) is admitted when the source genericizes.
 
-    Meme tolerance que le controle deterministe ; la forme specifique complete
-    n'est exigee que si le source emploie la forme canonique.
+    Same tolerance as the deterministic check; the complete specific form
+    is required only if the source uses the canonical form.
     """
     bible, index = _short_form_bible(
         "\u7247\u5f0f\u6676\u8111",
@@ -481,7 +481,7 @@ def test_term_variant_generic_head_for_short_source_alias_is_accepted() -> None:
 
 
 def test_term_variant_generic_source_without_generic_token_stays_blocking() -> None:
-    """Source generique mais cible sans aucun jeton distinctif : terme absent."""
+    """Generic source but target without any distinctive token: term absent."""
     bible, index = _short_form_bible(
         "\u661f\u8000\u8054\u90a6",
         ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
@@ -499,7 +499,7 @@ def test_term_variant_generic_source_without_generic_token_stays_blocking() -> N
 
 
 def test_term_variant_specific_different_source_stays_blocking() -> None:
-    """Forme source specifique differente (longueur egale) : tolerance fermee."""
+    """Different specific source form (equal length): tolerance closed."""
     bible, index = _short_form_bible(
         "\u661f\u8000\u8054\u90a6",
         ("\u661f\u8000\u8054\u90a6", "\u661f\u8000\u8054\u76df"),
@@ -516,7 +516,7 @@ def test_term_variant_specific_different_source_stays_blocking() -> None:
 
 
 def test_term_variant_two_word_name_never_reduces_to_one_token() -> None:
-    """`Jiang Meng` ne peut pas etre satisfait par `Jiang` seul."""
+    """`Jiang Meng` cannot be satisfied by `Jiang` alone."""
     bible, index = _short_form_bible(
         "\u5b5f\u6c5f",
         ("\u5b5f\u6c5f",),
@@ -532,7 +532,7 @@ def test_term_variant_two_word_name_never_reduces_to_one_token() -> None:
 
 
 def test_term_variant_canonical_source_with_other_entity_prefix_stays_blocking() -> None:
-    """Source canonique : une cible au prefixe generique d'une autre entite reste bloquante."""
+    """Canonical source: a target with the generic prefix of another entity stays blocking."""
     bible, index = _short_form_bible(
         "\u661f\u8000\u8054\u90a6",
         ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
@@ -549,7 +549,7 @@ def test_term_variant_canonical_source_with_other_entity_prefix_stays_blocking()
 
 
 def test_term_variant_punctuated_target_accepts_contiguous_run() -> None:
-    """La virgule interne de la forme cible reste dans le bord contigu."""
+    """The internal comma of the target form stays in the contiguous edge."""
     bible, index = _short_form_bible(
         "\u79c3\u9e6b\u674e\u8000",
         ("\u79c3\u9e6b\u674e\u8000", "\u674e\u8000"),
@@ -565,7 +565,7 @@ def test_term_variant_punctuated_target_accepts_contiguous_run() -> None:
 
 
 def test_term_variant_spaceless_target_stays_strict() -> None:
-    """Une cible CJK n'a pas de bord de mot : le prefixe court reste signale."""
+    """A CJK target has no word edge: the short prefix stays flagged."""
     bible, index = _short_form_bible(
         "\u661f\u8000\u8054\u90a6",
         ("\u661f\u8000\u8054\u90a6", "\u8054\u90a6"),
@@ -583,7 +583,7 @@ def test_term_variant_spaceless_target_stays_strict() -> None:
 
 
 def test_term_variant_profile_without_stopwords_stays_strict() -> None:
-    """Profil cible sans stopwords : aucune tolerance de bord court."""
+    """Target profile without stopwords: no short-edge tolerance."""
     bible, index = _short_form_bible(
         "\u79c3\u9e6b\u674e\u8000",
         ("\u79c3\u9e6b\u674e\u8000", "\u674e\u8000"),
@@ -600,7 +600,7 @@ def test_term_variant_profile_without_stopwords_stays_strict() -> None:
 
 
 def test_term_variant_multi_entity_segment_flags_only_missing_one() -> None:
-    """Deux entites dans un segment : seule celle dont la cible manque est signalee."""
+    """Two entities in a segment: only the one whose target is missing is flagged."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -649,7 +649,7 @@ def test_term_variant_multi_entity_segment_flags_only_missing_one() -> None:
 
 
 def test_term_variant_inverted_name_remains_blocking() -> None:
-    """Un nom inverse (Meng Jiang pour Jiang Meng) reste un ecart bloquant."""
+    """An inverted name (Meng Jiang for Jiang Meng) stays a blocking discrepancy."""
     bible, index = _short_form_bible(
         "\u5b5f\u6c5f",
         ("\u5b5f\u6c5f",),
@@ -666,7 +666,7 @@ def test_term_variant_inverted_name_remains_blocking() -> None:
 
 
 def test_term_variant_omitted_term_remains_blocking() -> None:
-    """Une omission complete (cerveau de cristal absent) reste bloquante."""
+    """A complete omission (cerveau de cristal absent) stays blocking."""
     bible, index = _short_form_bible(
         "\u7247\u5f0f\u6676\u8111",
         ("\u7247\u5f0f\u6676\u8111", "\u6676\u8111"),
@@ -683,7 +683,7 @@ def test_term_variant_omitted_term_remains_blocking() -> None:
 
 
 def test_term_variant_equal_or_longer_alias_does_not_open_tolerance() -> None:
-    """Un alias de longueur egale ou superieure garde le comportement strict."""
+    """An alias of equal or greater length keeps the strict behavior."""
     bible, index = _short_form_bible(
         "Li Yao",
         ("Li Yao", "Li Yao le Vautour"),
@@ -699,7 +699,7 @@ def test_term_variant_equal_or_longer_alias_does_not_open_tolerance() -> None:
 
 
 def test_term_variant_short_source_alias_unrelated_target_still_fails() -> None:
-    """Alias source court + nom etranger en cible : toujours un defaut."""
+    """Short source alias + foreign name in target: always a defect."""
     bible, index = _short_form_bible(
         "\u79c3\u9e6b\u674e\u8000",
         ("\u79c3\u9e6b\u674e\u8000", "\u674e\u8000"),
@@ -715,7 +715,7 @@ def test_term_variant_short_source_alias_unrelated_target_still_fails() -> None:
 
 
 def test_term_variant_short_run_covers_latin_alias_stray() -> None:
-    """Un run court legitime couvre l'alias latin qu'il contient (pas de parasite)."""
+    """A legitimate short run covers the Latin alias it contains (no stray)."""
     bible, index = _short_form_bible(
         "Li Yao",
         ("Li Yao", "Li"),

@@ -1,4 +1,4 @@
-"""W5 : parcours end-to-end léger — login → pause → retouche bible → reprise."""
+"""W5: light end-to-end path - login -> pause -> bible edit -> resume."""
 
 from __future__ import annotations
 
@@ -122,15 +122,15 @@ async def harness(engine, tmp_path) -> E2EHarness:
 
 
 async def test_login_pause_bible_edit_resume(harness: E2EHarness) -> None:
-    """Parcours W5 : login → pause d'une étape → retouche de bible → reprise."""
+    """W5 path: login -> pause of a stage -> bible edit -> resume."""
     client = harness.client()
     async with client:
-        # 1. Connexion (seed admin/admin, avertisissement de mot de passe).
+        # 1. Login (seed admin/admin, password warning).
         headers = await login(client, "admin", "admin")
         me = (await client.get("/api/auth/me")).json()
         assert me["must_change_password"] is True
 
-        # 2. Lancement d'une étape et pause coopérative.
+        # 2. Launch of a stage and cooperative pause.
         created = await client.post(
             "/api/works/w1/jobs",
             headers=headers,
@@ -143,8 +143,8 @@ async def test_login_pause_bible_edit_resume(harness: E2EHarness) -> None:
         assert paused.status_code == 200
         assert paused.json()["status"] == "paused"
 
-        # 3. Retouche de la bible pendant la pause : nouvelle version `human`
-        #    + invalidation des segments dépendants (invariants 2/6).
+        # 3. Bible edit during the pause: new `human` version
+        #    + invalidation of the dependent segments (invariants 2/6).
         edit = await client.patch(
             "/api/works/w1/bible/entities/e1",
             headers=headers,
@@ -160,7 +160,7 @@ async def test_login_pause_bible_edit_resume(harness: E2EHarness) -> None:
         assert edit.json()["decision"]["auteur"] == "human"
         assert edit.json()["impact"]["stale_chapters"] == [1]
 
-        # 4. Reprise : l'étape reprend là où elle s'est arrêtée, sans doublon.
+        # 4. Resume: the stage resumes where it stopped, without duplicates.
         resumed = await client.post(f"/api/jobs/{job_id}/resume", headers=headers)
         assert resumed.status_code == 200
         harness.events["release"].set()
@@ -172,7 +172,7 @@ async def test_login_pause_bible_edit_resume(harness: E2EHarness) -> None:
             translations = (await session.execute(select(Translation))).scalars().all()
             actions = {a.action for a in (await session.execute(select(AuditLog))).scalars().all()}
         assert {t.status for t in translations} == {"stale"}
-        # Traçabilité complète du parcours (invariant 9).
+        # Full traceability of the path (invariant 9).
         assert {
             "auth.login",
             "job.start",

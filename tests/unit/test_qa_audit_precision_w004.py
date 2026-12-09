@@ -1,20 +1,20 @@
-"""Précision QA/audit du run w004 : faux positifs réels et vrais positifs.
+"""QA/audit precision of run w004: real false positives and true positives.
 
-Chaque fixture reprend un segment exact du run w004 (`w004.c0001/2/3`) et fige
-le comportement attendu :
+Each fixture reuses an exact segment of run w004 (`w004.c0001/2/3`) and pins
+the expected behavior:
 
-- `小黑点` n'est pas une mention de Xiao Hei (alias imbriqué dans un composé) ;
-- `le Vieux` est reconnu dans ses contractions françaises (`du Vieux`,
-  `au Vieux`) mais reste absent de « mon garçon » (vrai positif bloquant) ;
-- `cristal-cerveau` est reconnu au pluriel irrégulier (`cristaux-cerveaux`) ;
-- la matrice T-V asymétrique 李耀 -> 肥龙 (`vous`) n'est pas appliquée à
-  l'envers : le registre explicite du source (`你` = tu) tranche, sans
-  oscillation ;
-- « par Li Yao » n'est pas l'antécédent de « elle » (l'appareil, pas Li Yao),
-  alors qu'un « Elle » attribuable à une entité seule reste signalé ;
-- `九千五` (9500) rendu « neuf mille cinq » (9005) est une erreur bloquante.
+- `小黑点` is not a mention of Xiao Hei (alias nested in a compound);
+- `le Vieux` is recognized in its French contractions (`du Vieux`,
+  `au Vieux`) but stays absent from "mon garcon" (blocking true positive);
+- `cristal-cerveau` is recognized in the irregular plural (`cristaux-cerveaux`);
+- the asymmetric T-V matrix 李耀 -> 肥龙 (`vous`) is not applied in
+  reverse: the explicit register of the source (`你` = tu) decides, without
+  oscillation;
+- "par Li Yao" is not the antecedent of "elle" (the device, not Li Yao),
+  whereas an "Elle" attributable to a single entity is still flagged;
+- `九千五` (9500) rendered "neuf mille cinq" (9005) is a blocking error.
 
-Hermétique : aucun LLM, aucune base, aucun pipeline.
+Hermetic: no LLM, no database, no pipeline.
 """
 
 from __future__ import annotations
@@ -149,7 +149,7 @@ def _visible() -> set[str]:
 
 
 def test_term_variant_compound_alias_ignored_in_audit() -> None:
-    """`小黑点` (petits points) n'est pas la mention de l'entité Xiao Hei."""
+    """`小黑点` (little dots) is not the mention of the entity Xiao Hei."""
     bible = _bible()
     seg = _seg(
         "w004.c0001.p00026",
@@ -168,7 +168,7 @@ def test_term_variant_compound_alias_ignored_in_audit() -> None:
 
 
 def test_term_variant_article_contraction_accepted_in_audit() -> None:
-    """`le Vieux` est présent dans « du Vieux » / « au Vieux »."""
+    """`le Vieux` is present in "du Vieux" / "au Vieux"."""
     bible = _bible()
     segments = [
         _seg(
@@ -197,7 +197,7 @@ def test_term_variant_article_contraction_accepted_in_audit() -> None:
 
 
 def test_term_variant_true_positive_le_vieux_absent_still_blocking() -> None:
-    """`老爹` rendu « mon garçon » : le terme imposé manque, blocage conservé."""
+    """`老爹` rendered "mon garcon": the imposed term is missing, blocking preserved."""
     bible = _bible()
     seg = _seg(
         "w004.c0002.p00075",
@@ -225,7 +225,7 @@ def test_term_variant_true_positive_le_vieux_absent_still_blocking() -> None:
 
 
 def test_term_variant_plural_hyphen_compound_accepted_in_audit() -> None:
-    """`cristal-cerveau` est reconnu dans « cristaux-cerveaux »."""
+    """`cristal-cerveau` is recognized in "cristaux-cerveaux"."""
     bible = _bible()
     segments = [
         _seg(
@@ -254,17 +254,17 @@ def test_term_variant_plural_hyphen_compound_accepted_in_audit() -> None:
 
 
 def test_term_contractions_require_decided_article() -> None:
-    """`du/au` ne sont admis que pour une forme décidée avec article définie."""
+    """`du/au` are only allowed for a decided form with a definite article."""
     assert term_check.term_present("le Vieux", "du Vieux", MatchMode.EXACT)
     assert term_check.term_present("le Vieux", "au Vieux", MatchMode.EXACT)
     assert term_check.term_present("les Anciens", "des Anciens", MatchMode.EXACT)
-    # Sans article dans la forme décidée, aucune contraction n'est fabriquée :
-    # la forme nue reste exigée.
+    # Without an article in the decided form, no contraction is fabricated:
+    # the bare form is still required.
     assert not term_check.term_present("le Vieux", "vieux", MatchMode.EXACT)
 
 
 def test_term_plural_alternation_does_not_accept_another_word() -> None:
-    """La tolérance de pluriel ne reconnaît pas un autre composé."""
+    """Plural tolerance does not recognize another compound."""
     assert term_check.term_present(
         "cristal-cerveau", "cristaux-cerveaux", MatchMode.PREFERRED
     )
@@ -280,12 +280,12 @@ def test_term_plural_alternation_does_not_accept_another_word() -> None:
 
 
 def test_tu_vous_asymmetric_fallback_does_not_apply_reversed_rule() -> None:
-    """Matrice 李耀->肥龙 « vous » + source `你` : conflit, aucune règle inverse.
+    """Matrix 李耀->肥龙 "vous" + source `你`: conflict, no reverse rule.
 
-    p00076 (李耀 parle) : la règle dirigée « vous » contredit le registre source
-    « tu » ; sans scène, on s'abstient au lieu d'appliquer la règle inverse ou de
-    trancher au hasard. p00077 (肥龙 parle) suit la règle inverse « tu », donc
-    cohérent.
+    p00076 (李耀 speaks): the directed rule "vous" contradicts the source register
+    "tu"; without a scene, we abstain instead of applying the reverse rule or
+    deciding at random. p00077 (肥龙 speaks) follows the reverse rule "tu", so
+    consistent.
     """
     bible = _bible()
     segments = [
@@ -319,7 +319,7 @@ def test_tu_vous_asymmetric_fallback_does_not_apply_reversed_rule() -> None:
 
 
 def test_tu_vous_audit_asymmetric_does_not_apply_reversed_rule() -> None:
-    """L'audit ne signale ni p00076 (conflit) ni p00077 (règle inverse cohérente)."""
+    """The audit flags neither p00076 (conflict) nor p00077 (consistent reverse rule)."""
     bible = _bible()
     segments = [
         _seg(
@@ -351,10 +351,10 @@ def test_tu_vous_audit_asymmetric_does_not_apply_reversed_rule() -> None:
 
 
 def test_tu_vous_conflict_between_matrix_and_source_abstains() -> None:
-    """Conflit matrice « vous » / source `你` : les deux sorties passent.
+    """Conflict matrix "vous" / source `你`: both outputs pass.
 
-    Sans scène, trancher au hasard produirait un faux positif (tu) ou une
-    oscillation (vous). L'abstention est le compromis documenté.
+    Without a scene, deciding at random would produce a false positive (tu) or an
+    oscillation (vous). Abstention is the documented compromise.
     """
     bible = _bible()
     seg = _seg(
@@ -380,7 +380,7 @@ def test_tu_vous_conflict_between_matrix_and_source_abstains() -> None:
 
 
 def test_tu_vous_true_positive_when_source_is_formal() -> None:
-    """Source `您` (vous) rendu « tu » : la règle dirigée reste appliquée."""
+    """Source `您` (vous) rendered "tu": the directed rule stays applied."""
     bible = _bible()
     seg = _seg(
         "w004.c0001.p00090",
@@ -403,7 +403,7 @@ def test_tu_vous_true_positive_when_source_is_formal() -> None:
 
 
 def test_tu_vous_p00035_laowang_informal_passes() -> None:
-    """p00035 : 李耀 -> 老王 (« vous ») mais source `你` ; « tu » n'est pas un FP."""
+    """p00035: 李耀 -> 老王 ("vous") but source `你`; "tu" is not an FP."""
     bible = _bible()
     seg = _seg(
         "w004.c0003.p00035",
@@ -433,10 +433,10 @@ def test_tu_vous_p00035_laowang_informal_passes() -> None:
 
 
 def test_tu_vous_direction_inferred_without_source_register() -> None:
-    """Sans marqueur source, le locuteur est attribué : seule sa règle s'applique.
+    """Without a source marker, the speaker is attributed: only its rule applies.
 
-    `李耀` parle à `肥龙` (règle 李耀 -> 肥龙 « vous ») ; la règle inverse
-    (肥龙 -> 李耀 « tu ») ne doit pas être appliquée.
+    `李耀` speaks to `肥龙` (rule 李耀 -> 肥龙 "vous"); the reverse rule
+    (肥龙 -> 李耀 "tu") must not be applied.
     """
     bible = _bible()
     seg = _seg(
@@ -469,11 +469,11 @@ def test_tu_vous_direction_inferred_without_source_register() -> None:
 
 
 def test_tu_vous_scene_matrix_wins_over_source_register() -> None:
-    """Avec une scène, la matrice datée prime : `您` n'est pas un raccourci.
+    """With a scene, the dated matrix wins: `您` is not a shortcut.
 
-    La source dit `你` (tu) mais la scène établit 李耀 -> 肥龙 (« vous ») :
-    une traduction tutoyante reste signalée. Sans scène, le registre source
-    aurait tranché ; c'est le compromis documenté, limité au repli sans scène.
+    The source says `你` (tu) but the scene establishes 李耀 -> 肥龙 ("vous"):
+    a tutoying translation is still flagged. Without a scene, the source register
+    would have decided; this is the documented compromise, limited to the no-scene fallback.
     """
     bible = _bible()
     seg = _seg(
@@ -508,10 +508,10 @@ def test_tu_vous_scene_matrix_wins_over_source_register() -> None:
 
 
 def test_tu_vous_indeterminate_direction_is_not_judged() -> None:
-    """Deux règles symétriques contradictoires, aucun registre, aucune scène.
+    """Two contradictory symmetric rules, no register, no scene.
 
-    Le récit cite deux noms autour de guillemets mais n'est pas un dialogue :
-    la direction ne doit pas être inventée, le segment n'est pas jugé.
+    The narration cites two names around quotation marks but is not a dialogue:
+    the direction must not be invented, the segment is not judged.
     """
     bible = _bible()
     seg = _seg(
@@ -533,7 +533,7 @@ def test_tu_vous_indeterminate_direction_is_not_judged() -> None:
 
 
 def test_tu_vous_compound_alias_is_not_a_pair_member() -> None:
-    """`小黑点` ne rend pas Xiao Hei présent dans un couple T-V."""
+    """`小黑点` does not make Xiao Hei present in a T-V pair."""
     bible = _bible()
     rule = AddressRule(
         entity_a="w004.e_ly", entity_b="w004.e_xh", form="vous", version=1
@@ -557,11 +557,11 @@ def test_tu_vous_compound_alias_is_not_a_pair_member() -> None:
     assert findings == []
 
 
-# --- Genre ------------------------------------------------------------------
+# --- Gender -----------------------------------------------------------------
 
 
 def test_gender_agent_phrase_is_not_the_antecedent() -> None:
-    """p00024 : « elle » reprend l'appareil, pas Li Yao (« par Li Yao »)."""
+    """p00024: "elle" refers to the device, not Li Yao ("par Li Yao")."""
     bible = _bible()
     seg = _seg(
         "w004.c0001.p00024",
@@ -583,7 +583,7 @@ def test_gender_agent_phrase_is_not_the_antecedent() -> None:
 
 
 def test_gender_standalone_entity_opposite_pronoun_still_flagged() -> None:
-    """Vrai positif conservé : entité masculine seule reprise par « Elle »."""
+    """True positive preserved: a lone masculine entity referred to by "Elle"."""
     bible = _bible()
     seg = _seg("w004.c0001.p00100", "小黑走了进来.", SegmentType.NARRATION)
     check = det.check_gender_agreement(
@@ -596,11 +596,11 @@ def test_gender_standalone_entity_opposite_pronoun_still_flagged() -> None:
     assert not check.passed
 
 
-# --- Nombres ----------------------------------------------------------------
+# --- Numbers ----------------------------------------------------------------
 
 
 def test_numbers_jiuqianwu_is_blocking_and_localized() -> None:
-    """`九千五` (9500) rendu « neuf mille cinq » (9005) : erreur bloquante."""
+    """`九千五` (9500) rendered "neuf mille cinq" (9005): blocking error."""
     seg = _seg(
         "w004.c0003.p00039",
         "老王显然识货,接过光幕仪扫了一眼,直接说道:\"一口价,九千五!\"",
@@ -619,7 +619,7 @@ def test_numbers_jiuqianwu_is_blocking_and_localized() -> None:
 
 
 def test_numbers_jiuqianwu_correct_target_passes() -> None:
-    """La même valeur rendue « neuf mille cinq cents » (9500) passe."""
+    """The same value rendered "neuf mille cinq cents" (9500) passes."""
     seg = _seg(
         "w004.c0003.p00039",
         "\"一口价,九千五!\"",

@@ -1,12 +1,12 @@
-"""Arbitrage §6.1 (27/10) : l'empreinte de **contenu** du prompt entre dans les clés.
+"""Arbitration §6.1 (27/10): the **content** fingerprint of the prompt enters the keys.
 
-Les clés d'idempotence ne portent plus seulement le **nom** de version
-(`prompt_version="v5"`) : chaque étape à prompt fichier y ajoute le digest du
-prompt **effectif** (patron `_seeds_digest` de `judge_key` et de
-`chapter_rule_idempotency_key`). Éditer un fichier de `prompts/{version}/` en
-place re-joue exactement l'étape concernée — la convention « pas d'édition
-silencieuse d'une version livrée » redevient mécaniquement vérifiable
-(invariant 6). Jamais le texte brut dans une clé, seulement des digests.
+The idempotency keys no longer carry only the version **name**
+(`prompt_version="v5"`): each file-prompt stage adds the digest of the
+**effective** prompt (pattern `_seeds_digest` of `judge_key` and of
+`chapter_rule_idempotency_key`). Editing a file in `prompts/{version}/` in
+place replays exactly the affected stage - the convention "no silent editing
+of a released version" becomes mechanically verifiable
+(invariant 6). Never raw text in a key, only digests.
 """
 
 from __future__ import annotations

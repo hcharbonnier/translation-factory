@@ -1,4 +1,4 @@
-"""Tests du rapport d'anomalies : trous, doublons, tronqués, arrêt du pipeline."""
+"""Anomaly report tests: holes, duplicates, truncated, pipeline stop."""
 
 import pytest
 
@@ -42,8 +42,8 @@ def test_truncated_warning() -> None:
 
 
 def test_empty_work_is_fatal() -> None:
-    # Plan ingestion TXT (D-T4) : une œuvre sans texte est un échec explicite,
-    # jamais un succès à zéros silencieux.
+    # TXT ingestion plan (D-T4): a work without text is an explicit failure,
+    # never a silent zero success.
     rep = build_report("w001", [Chapter(index=1, char_count=0, segments=[])])
     assert rep.empty == [1]
     assert rep.empty_work
@@ -92,4 +92,4 @@ def test_raise_on_fatal_hole() -> None:
 
 def test_no_raise_when_clean() -> None:
     rep = build_report("w001", _chapters(1, 2, 3))
-    raise_on_fatal(rep)  # ne doit pas lever
+    raise_on_fatal(rep)  # must not raise

@@ -1,4 +1,4 @@
-"""Logique des sondes M sur corpus synthétique contrôlé (V-5)."""
+"""M probe logic on a controlled synthetic corpus (V-5)."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _segment(chapter: int, segment_type: SegmentType, *, index: int) -> Segment:
 
 
 def test_variant_cap_residual_zero_without_silent_cap() -> None:
-    """D-3 : la sonde mesure le reliquat — le plan de lots couvre tous les candidats."""
+    """D-3: the probe measures the residual - the batch plan covers all candidates."""
     groups = {
         "han": [_mention("Han")] * 5,
         "hannah": [_mention("Hannah")] * 3,
@@ -65,7 +65,7 @@ def test_variant_cap_residual_zero_without_silent_cap() -> None:
 
 
 def test_variant_cap_alerts_when_pairs_escape_the_plan(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Un plafond qui revient (paires hors lots) réveille la sonde (reliquat > 0)."""
+    """A cap that returns (pairs outside batches) wakes the probe (residual > 0)."""
     groups = {
         "名000": [_mention("名000")],
         "名000号": [_mention("名000号")],
@@ -86,10 +86,10 @@ def test_variant_cap_alerts_when_pairs_escape_the_plan(monkeypatch: pytest.Monke
 
 
 def test_variant_cap_min_len_threads_profile_threshold() -> None:
-    """La sonde mesure le même ensemble que le réducteur : `min_len` est porté.
+    """The probe measures the same set as the reducer: `min_len` is carried.
 
-    Sans ce seuil, `resolve_variants` (profil `TermRules.variant_min_len`) et la
-    sonde (défaut) mesurent deux ensembles de candidats différents.
+    Without this threshold, `resolve_variants` (profile `TermRules.variant_min_len`) and the
+    probe (default) measure two different candidate sets.
     """
     groups = {
         "han": [_mention("Han")] * 2,
@@ -127,7 +127,7 @@ def test_hard_window_rate_and_causes() -> None:
 
 
 def test_hard_window_rate_counts_isolated_hard_segment_below_share() -> None:
-    """F-9 : un segment dur isolé sous le seuil n'est pas une fenêtre escaladée."""
+    """F-9: an isolated hard segment below the threshold is not an escalated window."""
     bible = Bible(work_id="w1", version=1)
     segments = [
         _segment(1, SegmentType.POEM, index=1),
@@ -171,12 +171,12 @@ def test_typography_delta_counts_real_changes_and_skips_empty_input() -> None:
 
 
 # ---------------------------------------------------------------------------
-# ratio_calibration (V-7, H5) : loi connue, bornes réelles, faux positifs.
+# ratio_calibration (V-7, H5): known law, real bounds, false positives.
 # ---------------------------------------------------------------------------
 
 
 def _pair_records(ratios: list[float], source_language: str = "zh-s", target_language: str = "en"):
-    """Enregistrements (source_chars, target_chars, src, tgt) de ratios exacts."""
+    """Records (source_chars, target_chars, src, tgt) of exact ratios."""
     return [
         (100, max(1, round(100 * ratio)), source_language, target_language)
         for ratio in ratios
@@ -184,8 +184,8 @@ def _pair_records(ratios: list[float], source_language: str = "zh-s", target_lan
 
 
 def test_ratio_calibration_known_law_quantiles() -> None:
-    """Loi connue : ratios en suite arithmétique — les quantiles 1 %/99 % sont
-    ceux de l'interpolation linéaire, pas d'une approximation silencieuse."""
+    """Known law: ratios in arithmetic progression - the 1%/99% quantiles are
+    those of linear interpolation, not of a silent approximation."""
     ratios = [1.0 + 0.1 * i for i in range(100)]  # 1.00, 1.01, …, 10.90
     result = probes.probe_ratio_calibration(_pair_records(ratios))
 
@@ -196,7 +196,7 @@ def test_ratio_calibration_known_law_quantiles() -> None:
 
 
 def test_ratio_calibration_human_translations_all_in_bounds() -> None:
-    """Corpus humain dans les bornes actuelles : aucun faux positif, verdict ok."""
+    """Human corpus within the current bounds: no false positive, verdict ok."""
     result = probes.probe_ratio_calibration(_pair_records([2.0] * 20))
 
     assert result.verdict == "ok"
@@ -206,10 +206,10 @@ def test_ratio_calibration_human_translations_all_in_bounds() -> None:
 
 
 def test_ratio_calibration_flags_are_false_positives_and_alerts() -> None:
-    """Toute traduction humaine signalée est un faux positif : > 5 % ⇒ alert, la sonde
-    propose les bornes par famille sans jamais les muter ; au-delà des bornes
-    de famille du script source (B-9 : han (0.5, 6.0)), c'est un défaut visible
-    du contrôle réel."""
+    """Any flagged human translation is a false positive: > 5% => alert, the probe
+    proposes the per-family bounds without ever mutating them; beyond the
+    family bounds of the source script (B-9: han (0.5, 6.0)), it is a visible defect
+    of the real check."""
     result = probes.probe_ratio_calibration(
         _pair_records([2.0] * 10 + [0.2, 7.0])
     )
@@ -222,11 +222,11 @@ def test_ratio_calibration_flags_are_false_positives_and_alerts() -> None:
 
 
 def test_ratio_calibration_uses_the_real_check_ratio_bounds() -> None:
-    """La sonde réutilise le contrôle réel : la paire du corpus décide, pas une
-    copie des règles. B-9 : sur paire non calibrée, le repli n'est plus
-    (0.5, 3.0) mais les bornes de famille du script source + médiane de
-    fenêtre — le ratio 3,5 zh→en (le faux positif massif de H5, 20/20
-    chapitres) n'est plus signalé ; un aberrant hors famille l'est toujours."""
+    """The probe reuses the real check: the corpus pair decides, not a
+    copy of the rules. B-9: on an uncalibrated pair, the fallback is no longer
+    (0.5, 3.0) but the family bounds of the source script + window
+    median - the 3.5 zh->en ratio (the massive false positive of H5, 20/20
+    chapters) is no longer flagged; an outlier outside the family still is."""
     in_fr = probes.probe_ratio_calibration([(100, 350, "zh-s", "fr")])
     assert in_fr.detail["flagged_current"] == 0, "calibré zh→fr : 3,5 ∈ (0.5, 4.0)"
 
@@ -240,14 +240,14 @@ def test_ratio_calibration_uses_the_real_check_ratio_bounds() -> None:
 
 
 def test_ratio_calibration_skipped_without_data() -> None:
-    """Règle anti-faux-vert : sans corpus, la sonde ne valide rien."""
+    """Anti-false-green rule: without a corpus, the probe validates nothing."""
     result = probes.probe_ratio_calibration([])
     assert result.verdict == "skipped"
     assert result.value is None
 
 
 def test_ratio_calibration_groups_by_script_family() -> None:
-    """Les quantiles sont groupés par famille de scripts, jamais globaux."""
+    """Quantiles are grouped by script family, never global."""
     result = probes.probe_ratio_calibration(
         _pair_records([2.0] * 5) + _pair_records([0.8] * 5, "en", "fr")
     )
@@ -257,7 +257,7 @@ def test_ratio_calibration_groups_by_script_family() -> None:
 
 
 def test_ratio_records_from_jsonl_roundtrip(tmp_path: Path) -> None:
-    """La sonde consomme le JSONL de V-11 tel quel — seul pont documenté."""
+    """The probe consumes the V-11 JSONL as-is - the only documented bridge."""
     path = tmp_path / "parallel.jsonl"
     rows = [
         {
@@ -292,12 +292,12 @@ def test_ratio_records_from_jsonl_roundtrip(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# copy-of-source (V-13, H11) : banc FP/FN des contrôles génériques à seuil.
+# copy-of-source (V-13, H11): FP/FN bench of the generic threshold checks.
 # ---------------------------------------------------------------------------
 
 
 def _v13_pairs(n: int = 8) -> list[tuple[str, str, str]]:
-    """Paires synthétiques zh→en : de **vraies** traductions (négatifs réels simulés)."""
+    """Synthetic zh->en pairs: **real** translations (simulated real negatives)."""
     pairs: list[tuple[str, str, str]] = []
     for i in range(n):
         zh = (
@@ -313,8 +313,8 @@ def _v13_pairs(n: int = 8) -> list[tuple[str, str, str]]:
 
 
 def test_copy_of_source_probe_ok_on_real_translations() -> None:
-    """Banc V-13 sain : vraies traductions sans signalement, copies toutes
-    rattrapées, témoin court laissé en paix → verdict ok."""
+    """Healthy V-13 bench: real translations unflagged, all copies
+    caught, short witness left in peace -> verdict ok."""
     result = probes.probe_copy_of_source(_v13_pairs())
     assert result.verdict == "ok"
     assert result.value == 0.0
@@ -329,10 +329,10 @@ def test_copy_of_source_probe_ok_on_real_translations() -> None:
 
 
 def test_copy_of_source_probe_alerts_on_false_positives() -> None:
-    """Une « traduction » qui copie le source n'est pas un négatif : signalée
-    comme faux positif → FP au-dessus du seuil ⇒ alert."""
+    """A "translation" that copies the source is not a negative: flagged
+    as a false positive -> FP above the threshold => alert."""
     copied = _v13_pairs(6)[0][0]
-    bad = (copied, copied, "en")  # cible = source glissée parmi les négatifs
+    bad = (copied, copied, "en")  # target = source slipped among the negatives
     result = probes.probe_copy_of_source(_v13_pairs(6) + [bad])
     assert result.verdict == "alert"
     per = result.detail["per_control"]
@@ -341,8 +341,8 @@ def test_copy_of_source_probe_alerts_on_false_positives() -> None:
 
 
 def test_copy_of_source_probe_alerts_on_false_negatives() -> None:
-    """Seuil impossible (101 %) : les copies passent inaperçues — tout
-    non-signalement d'un positif fabriqué est un faux négatif ⇒ alert."""
+    """Impossible threshold (101%): the copies go unnoticed - any
+    non-flag of a fabricated positive is a false negative => alert."""
     result = probes.probe_copy_of_source(_v13_pairs(4), copy_ratio=101.0)
     assert result.verdict == "alert"
     assert result.detail["per_control"]["copy_of_source"]["fn"] == 4
@@ -352,7 +352,7 @@ def test_copy_of_source_probe_alerts_on_false_negatives() -> None:
 
 
 def test_copy_of_source_probe_skipped_without_records() -> None:
-    """Règle anti-faux-vert : sans corpus réel, la sonde ne valide rien."""
+    """Anti-false-green rule: without a real corpus, the probe validates nothing."""
     result = probes.probe_copy_of_source([])
     assert result.verdict == "skipped"
     assert result.value is None
@@ -451,13 +451,13 @@ def test_copy_of_source_probe_latin_zero_copy_passes_full_copy_alerts() -> None:
 
 
 # ---------------------------------------------------------------------------
-# judge_agreement (V-8, H9) : désaccord inter-passes — dépend de V-8a.
+# judge_agreement (V-8, H9): inter-pass disagreement - depends on V-8a.
 # ---------------------------------------------------------------------------
 
 
 def test_judge_agreement_measures_windows_with_v8a_votes() -> None:
-    """Fenêtres : l'une unanime, l'autre en dissidence 1/3 (seuil de re-juge),
-    la troisième pré-V-8a — la mesure documente, elle ne note pas."""
+    """Windows: one unanimous, another in 1/3 dissent (re-judge threshold),
+    the third pre-V-8a - the measure documents, it does not score."""
     unanimous = ((), (), ())
     dissident = (
         (("w1.c0001.p00001", "accuracy", "major"),),
@@ -482,7 +482,7 @@ def test_judge_agreement_skipped_without_windows() -> None:
 
 
 def test_judge_agreement_pre_v8a_alone_is_zero_not_guessed() -> None:
-    """Fenêtre entièrement pré-V-8a : désaccord non calculable → 0 (jamais supposé)."""
+    """Window entirely pre-V-8a: disagreement not computable -> 0 (never assumed)."""
     result = probes.probe_judge_agreement([(None, None, None)])
     assert result.value == 0.0
     assert result.detail["windows_with_votes"] == 0
@@ -494,8 +494,8 @@ def test_judge_agreement_pre_v8a_alone_is_zero_not_guessed() -> None:
 
 
 def test_propose_ratio_bounds_measures_current_and_proposed() -> None:
-    """La sonde mesure le FP des bornes actuelles et propose les quantiles
-    élargis — elle ne mute jamais les bornes (§2.2)."""
+    """The probe measures the FP of the current bounds and proposes the widened
+    quantiles - it never mutates the bounds (§2.2)."""
     records = [("dialogue", 10, 40, "zh-s", "fr")] * 40 + [
         ("dialogue", 10, 200, "zh-s", "fr")
     ] * 20
@@ -531,7 +531,7 @@ def _names_bible() -> tuple[Bible, AliasIndex]:
 
 
 def test_probe_names_fp_and_fn_profile() -> None:
-    """Le banc `names` : FP sur vraies traductions, FN sur formes altérées."""
+    """The `names` bench: FP on real translations, FN on altered forms."""
     bible, index = _names_bible()
     records = [
         ("s1", "林黛玉说话。", "Lin Daiyu parla."),
@@ -557,7 +557,7 @@ def test_probe_names_clean_corpus_is_ok() -> None:
 
 
 def test_probe_judge_severity_diagnostic() -> None:
-    """Sonde informative : rappel du juge sur ce que l'humain refuse."""
+    """Informative probe: judge recall on what the human refuses."""
     result = probes.probe_judge_severity(
         [
             ("s1", True, True),
@@ -575,8 +575,8 @@ def test_probe_judge_severity_diagnostic() -> None:
 
 
 # ---------------------------------------------------------------------------
-# credits (V-14, H12) : banc FP/FN de la détection des crédits (E-5b).
-# Extraits minimaux versionnés — le corpus réel (example/) est git-ignoré.
+# credits (V-14, H12): FP/FN bench of credit detection (E-5b).
+# Versioned minimal excerpts - the real corpus (example/) is git-ignored.
 # ---------------------------------------------------------------------------
 
 _CREDIT_EN = "Translator:\u00a0Strivon, Ash\u00a0\u00a0Editor:\u00a0Geoffrey_, Lancent"
@@ -585,7 +585,7 @@ _CREDITS_WITNESS = "The translator nodded."
 
 
 def test_probe_credits_rule_bank_is_ok() -> None:
-    """Crédits réels (règle `en`) sur 20 chapitres + témoin épinglé."""
+    """Real credits (`en` rule) on 20 chapters + pinned witness."""
     chapters = [
         (f"c{i}", f"{_CREDIT_EN}\nThe hero {i} nodded.\nStory beat {i}.") for i in range(20)
     ]
@@ -602,7 +602,7 @@ def test_probe_credits_rule_bank_is_ok() -> None:
 
 
 def test_probe_credits_structural_bank_is_ok() -> None:
-    """Crédits sans mot-clé connu : repli structurel 20/20 (cause `repeated-header`)."""
+    """Credits without a known keyword: structural fallback 20/20 (cause `repeated-header`)."""
     chapters = [
         (f"o{i}", f"{_CREDIT_STRUCTURAL}\nStory beat {i}.") for i in range(20)
     ]
@@ -616,7 +616,7 @@ def test_probe_credits_structural_bank_is_ok() -> None:
 
 
 def test_probe_credits_2_of_20_repetition_is_not_paratext() -> None:
-    """Seuil 80 % (fixé par V-14) : 2/20 répétitions n'est pas du paratexte."""
+    """80% threshold (fixed by V-14): 2/20 repetitions is not paratext."""
     chapters = [
         (f"c{i}", f"{_CREDIT_EN}\nThe hero {i} nodded.") for i in range(20)
     ]
@@ -630,7 +630,7 @@ def test_probe_credits_2_of_20_repetition_is_not_paratext() -> None:
 
 
 def test_probe_credits_alerts_on_false_negatives() -> None:
-    """Un paratexte attendu non détecté (1/20, sans mot-clé) est un FN."""
+    """An expected paratext not detected (1/20, without keyword) is an FN."""
     chapters = [
         (f"c{i}", f"{_CREDIT_EN}\nThe hero {i} nodded.") for i in range(20)
     ]
@@ -645,7 +645,7 @@ def test_probe_credits_alerts_on_false_negatives() -> None:
 
 
 def test_probe_credits_alerts_on_false_positives() -> None:
-    """Une litanie de récit en tête de 20/20 chapitres est retirée (FP connu)."""
+    """A narrative litany at the head of 20/20 chapters is removed (known FP)."""
     chapters = [
         (f"c{i}", f"Night fell over the city.\nThe hero {i} nodded.") for i in range(20)
     ]
@@ -667,7 +667,7 @@ def test_probe_credits_skipped_without_data() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Rapport uniforme (V-10a) : schema, serialisation deterministe, chemin, CLI.
+# Uniform report (V-10a): schema, deterministic serialization, path, CLI.
 # ---------------------------------------------------------------------------
 
 
@@ -1184,12 +1184,12 @@ def test_cli_judge_agreement_help_names_key_shape() -> None:
 
 
 # ---------------------------------------------------------------------------
-# judge-length-bias (V-9, H8) : transport stub biaise/neutre et CLI bornee.
+# judge-length-bias (V-9, H8): biased/neutral stub transport and bounded CLI.
 # ---------------------------------------------------------------------------
 
 
 def test_probe_judge_length_bias_biased_stub_alerts_with_negative_sign() -> None:
-    """Stub biaise (penalise les sorties longues) : correlation negative, alert."""
+    """Biased stub (penalizes long outputs): negative correlation, alert."""
     result = probes.probe_judge_length_bias(
         probes.synthetic_length_bias_items(mode="biased", count=120)
     )
@@ -1204,7 +1204,7 @@ def test_probe_judge_length_bias_biased_stub_alerts_with_negative_sign() -> None
 
 
 def test_probe_judge_length_bias_neutral_stub_is_ok() -> None:
-    """Stub neutre : le score ne suit pas la longueur, la sonde n'accuse pas."""
+    """Neutral stub: the score does not follow length, the probe does not accuse."""
     result = probes.probe_judge_length_bias(
         probes.synthetic_length_bias_items(mode="neutral", count=120)
     )
@@ -1215,7 +1215,7 @@ def test_probe_judge_length_bias_neutral_stub_is_ok() -> None:
 
 
 def test_probe_judge_length_bias_handles_empty_and_single_item() -> None:
-    """Pas de division par zero : moins de trois elements mesurables = skipped."""
+    """No division by zero: fewer than three measurable elements = skipped."""
     empty = probes.probe_judge_length_bias([])
     single = probes.probe_judge_length_bias(
         [probes.ScoredItem("s1", 100, 150, 80.0)]
@@ -1235,7 +1235,7 @@ def test_probe_judge_length_bias_handles_empty_and_single_item() -> None:
 
 
 def test_probe_judge_length_bias_zero_variance_is_skipped() -> None:
-    """Aucune variation de longueur : l'association n'est pas calculable."""
+    """No length variation: the association is not computable."""
     items = [
         probes.ScoredItem(f"s{i}", 100, 150, 80.0 + i) for i in range(10)
     ]
@@ -1246,7 +1246,7 @@ def test_probe_judge_length_bias_zero_variance_is_skipped() -> None:
 
 
 def test_probe_judge_length_bias_skips_zero_source_or_target_length() -> None:
-    """Aucune division par zero : les longueurs nulles sont ecartees."""
+    """No division by zero: null lengths are discarded."""
     items = [
         probes.ScoredItem("ok0", 100, 120, 90.0),
         probes.ScoredItem("ok1", 100, 140, 85.0),
@@ -1261,7 +1261,7 @@ def test_probe_judge_length_bias_skips_zero_source_or_target_length() -> None:
 
 
 def test_probe_judge_length_bias_bucket_split_handles_odd_and_even_sizes() -> None:
-    """Le split median exclut la mediane impaire et garde des tailles egales."""
+    """The median split excludes the odd median and keeps equal sizes."""
     odd = [
         probes.ScoredItem(f"o{i}", 100, 100 + 10 * i, 100.0 - i)
         for i in range(5)
@@ -1281,7 +1281,7 @@ def test_probe_judge_length_bias_bucket_split_handles_odd_and_even_sizes() -> No
 
 
 def test_pearson_p_value_stays_finite_and_bounded() -> None:
-    """Le helper ne rend ni NaN ni inf, et reste dans [0, 1]."""
+    """The helper yields neither NaN nor inf, and stays within [0, 1]."""
     assert probes._pearson_p_value(None, 10) is None
     assert probes._pearson_p_value(0.3, 2) is None
     assert probes._pearson_p_value(1.0, 10) == 0.0

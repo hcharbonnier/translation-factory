@@ -1,9 +1,9 @@
-"""Export EPUB : la decision de bible du titre de l'oeuvre fait foi (E-4).
+"""EPUB export: the work title bible decision prevails (E-4).
 
-Regression du titre faux : quand la bible tranche 「修真四万年」 en « Quarante
-mille ans de cultivation », l'export DC doit preferer cette decision a la ligne
-`work_metadata` produite par l'etape metadonnees, et tracer la provenance.
-Aucun appel LLM : la base est construite a la main.
+Regression for the wrong title: when the bible decides 「修真四万年」 as "Quarante
+mille ans de cultivation", the DC export must prefer this decision over the
+`work_metadata` row produced by the metadata step, and trace the provenance.
+No LLM call: the database is built by hand.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ async def _seed(
             type="narration",
         )
     )
-    # L'etape metadonnees a produit une conversion fausse : 4 000 au lieu de 40 000.
+    # The metadata step produced a wrong conversion: 4 000 instead of 40 000.
     session.add(
         WorkMetadataRow(
             work_id=WORK_ID,
@@ -153,7 +153,7 @@ async def test_export_prefers_bible_title_decision(
 async def test_export_repairs_legacy_work_metadata_without_bible_decision(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
-    """Une ligne work_metadata fautive est reparee a l'export, jamais emise."""
+    """A faulty work_metadata row is repaired at export, never emitted."""
     async with session_factory() as session:
         await _seed(session, with_bible_title=False)
     async with session_factory() as session:
@@ -169,7 +169,7 @@ async def test_export_repairs_legacy_work_metadata_without_bible_decision(
 async def test_export_uses_valid_work_metadata_without_bible_decision(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
-    """Une ligne work_metadata coherente est attribuee a work_metadata."""
+    """A coherent work_metadata row is attributed to work_metadata."""
     async with session_factory() as session:
         await _seed(session, with_bible_title=False, meta_title=TITLE_CORRECT)
     async with session_factory() as session:
@@ -183,7 +183,7 @@ async def test_export_uses_valid_work_metadata_without_bible_decision(
 async def test_export_falls_back_to_source_when_legacy_metadata_unrepairable(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
-    """Une ligne historique irreparee ne produit jamais de nombre faux."""
+    """An unrepaired legacy row never produces a wrong number."""
     async with session_factory() as session:
         await _seed(
             session,
@@ -202,7 +202,7 @@ async def test_export_falls_back_to_source_when_legacy_metadata_unrepairable(
 
 
 class _FakeGateway:
-    """Passerelle hermétique : rend le titre cible fourni, sans appel réseau."""
+    """Hermetic gateway: returns the provided target title, without network call."""
 
     def __init__(self, title: str) -> None:
         self.title = title
@@ -250,7 +250,7 @@ async def _run_metadata(
 async def test_metadata_step_uses_bible_decision(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Une décision de bible tranche le titre, même si le modèle produit 4 000."""
+    """A bible decision settles the title, even if the model produces 4 000."""
     result, persisted, gateway = await _run_metadata(
         session_factory, with_bible_title=True, model_title=TITLE_WRONG
     )
@@ -264,7 +264,7 @@ async def test_metadata_step_uses_bible_decision(
 async def test_metadata_step_repairs_wrong_quantity(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Sans décision, 4 000 est réparé en 40 000 : plus de repli source."""
+    """Without a decision, 4 000 is repaired to 40 000: no more source fallback."""
     result, persisted, _gateway = await _run_metadata(
         session_factory, with_bible_title=False, model_title=TITLE_WRONG
     )
@@ -276,7 +276,7 @@ async def test_metadata_step_repairs_wrong_quantity(
 async def test_metadata_step_repairs_arabic_source_quantity(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Un titre source en chiffres arabes est réparé de la même façon."""
+    """A source title in Arabic numerals is repaired the same way."""
     result, persisted, _gateway = await _run_metadata(
         session_factory,
         with_bible_title=False,
@@ -290,7 +290,7 @@ async def test_metadata_step_repairs_arabic_source_quantity(
 async def test_metadata_step_repairs_and_preserves_chapter_range(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """La plage de chapitres du titre traduit survit à la réparation."""
+    """The chapter range of the translated title survives the repair."""
     result, persisted, _gateway = await _run_metadata(
         session_factory,
         with_bible_title=False,
@@ -305,7 +305,7 @@ async def test_metadata_step_repairs_and_preserves_chapter_range(
 async def test_metadata_step_w003_title_exact(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Cas w003 : « chapitres 1 à 3 » conservé, 40 000 produit."""
+    """Case w003: "chapitres 1 à 3" preserved, 40 000 produced."""
     result, persisted, _gateway = await _run_metadata(
         session_factory,
         with_bible_title=False,
@@ -319,7 +319,7 @@ async def test_metadata_step_w003_title_exact(
 async def test_metadata_step_falls_back_to_source_when_unrepairable(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Sans expression fautive localisable, le titre source fait foi."""
+    """Without a localizable faulty expression, the source title prevails."""
     result, persisted, _gateway = await _run_metadata(
         session_factory, with_bible_title=False, model_title="Cultivation immortelle"
     )
@@ -330,7 +330,7 @@ async def test_metadata_step_falls_back_to_source_when_unrepairable(
 async def test_metadata_step_accepts_french_word_quantity(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """`quarante mille` vaut 40 000 : pas de faux négatif, pas de repli."""
+    """`quarante mille` equals 40 000: no false negative, no fallback."""
     result, persisted, _gateway = await _run_metadata(
         session_factory, with_bible_title=False, model_title=TITLE_CORRECT
     )
@@ -341,7 +341,7 @@ async def test_metadata_step_accepts_french_word_quantity(
 async def test_export_of_repaired_metadata_keeps_coherent_provenance(
     session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
-    """Le titre réparé par l'étape métadonnées est attribué à work_metadata."""
+    """The title repaired by the metadata step is attributed to work_metadata."""
     async with session_factory() as session:
         await _seed(session, with_bible_title=False)
     gateway = _FakeGateway(TITLE_WRONG)

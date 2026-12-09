@@ -1,11 +1,11 @@
-"""Tests F-2 : lecture de la scène (bloc ANALYSE DE SCÈNE).
+"""F-2 tests: scene reading (SCENE ANALYSIS block).
 
-Le bloc scène injecté au traducteur devient **contraignant** (T2) : l'intention
-`intent` de chaque référence (`preserve`/`adapt`/`gloss`), la politesse par
-locuteur dans le vocabulaire de la matrice d'appel (`Speaker.politeness`,
-énuméré) et la forme de surface des locuteurs non rattachés (candidats delta,
-D-9). Les consignes vivent dans le fragment partagé `translate-constraints.md`
-(R7/F2 : traduction et réparation).
+The scene block injected to the translator becomes **binding** (T2): the
+`intent` of each reference (`preserve`/`adapt`/`gloss`), the politeness per
+speaker in the vocabulary of the address matrix (`Speaker.politeness`,
+enumerated) and the surface form of unattached speakers (delta candidates,
+D-9). The instructions live in the shared fragment `translate-constraints.md`
+(R7/F2: translation and repair).
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ from factory.translation.translator import load_constraints_fragment, load_trans
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROMPTS_DIR = REPO_ROOT / "prompts"
 
-# Vocabulaire de la matrice d'appel : forme T-V canonique + niveau de registre,
-# plus le repli `unknown` (jamais une décision).
+# Vocabulary of the address matrix: canonical T-V form + register level,
+# plus the `unknown` fallback (never a decision).
 MATRIX_POLITENESS = ("unknown", "tu", "vous", "familier", "neutre", "respectueux", "honorifique")
 
 INTENT_LITERALS = ("preserve", "adapt", "gloss")
@@ -45,19 +45,19 @@ def test_speaker_politeness_defaults_to_unknown() -> None:
 
 @pytest.mark.parametrize("value", ["humble", "respectful", "", "tu/vous"])
 def test_speaker_politeness_rejects_free_text(value: str) -> None:
-    """F-2 : la politesse est énumérée — plus de texte libre hors vocabulaire."""
+    """F-2: politeness is enumerated - no more free text outside the vocabulary."""
     with pytest.raises(ValidationError):
         Speaker(segment_id="s1", entity="林黛玉", politeness=value)
 
 
 def test_speaker_schema_advertises_the_enum_to_the_llm() -> None:
-    """Le schéma strict envoyé au modèle porte l'énumération (décodeur guidé)."""
+    """The strict schema sent to the model carries the enumeration (guided decoder)."""
     schema = strict_json_schema(Speaker)
     assert set(schema["properties"]["politeness"]["enum"]) == set(MATRIX_POLITENESS)
 
 
 def test_scene_prompt_declares_the_contract() -> None:
-    """`scene.md` : surface des non rattachés, politesse énumérée, `intent` explicite."""
+    """`scene.md`: surface of the unattached, enumerated politeness, explicit `intent`."""
     prompt = load_scene_prompt(PROMPTS_DIR, "v5")
     assert "forme de surface" in prompt, "locuteurs non rattachés → surface (candidats delta)"
     assert "verbatim" in prompt, "surface = sous-chaîne exacte du texte source"
@@ -69,7 +69,7 @@ def test_scene_prompt_declares_the_contract() -> None:
 
 
 def test_constraints_fragment_binds_scene_reading() -> None:
-    """Le fragment partagé porte la consigne de lecture du bloc scène (T2)."""
+    """The shared fragment carries the scene block reading instruction (T2)."""
     fragment = load_constraints_fragment(PROMPTS_DIR, "v5")
     for literal in INTENT_LITERALS:
         assert f"`{literal}`" in fragment, f"intention `{literal}` non contraignante"
@@ -77,7 +77,7 @@ def test_constraints_fragment_binds_scene_reading() -> None:
 
 
 def test_scene_reading_rules_reach_translate_and_repair() -> None:
-    """R7/F2 : la réparation lit les mêmes consignes que la passe de traduction."""
+    """R7/F2: repair reads the same instructions as the translation pass."""
     for loader in (load_translate_prompt, load_repair_prompt):
         prompt = _format_prompt_text(loader(PROMPTS_DIR, "v5"), "zh-s", "fr")
         assert "Politesse par locuteur" in prompt, loader.__name__
@@ -85,7 +85,7 @@ def test_scene_reading_rules_reach_translate_and_repair() -> None:
 
 
 def test_unattached_speaker_surface_becomes_delta_candidate() -> None:
-    """F-2 : `speakers[].entity` non rattaché → candidat du delta (D-9)."""
+    """F-2: unattached `speakers[].entity` -> delta candidate (D-9)."""
     scene = SceneAnalysis(
         speakers=[
             Speaker(segment_id="s1", entity="unknown"),
@@ -104,10 +104,10 @@ def test_unattached_speaker_surface_becomes_delta_candidate() -> None:
 
 
 def test_pronoun_speaker_surface_never_becomes_delta_candidate() -> None:
-    """F-2 : un pronom n'est pas une forme — jamais une entité parasite.
+    """F-2: a pronoun is not a form - never a parasitic entity.
 
-    Une surface comme `他` serait sinon un alias sous-chaîne présent dans tout
-    le corpus (`new_entity_chapters` = tous les chapitres).
+    A surface like `他` would otherwise be a substring alias present in the whole
+    corpus (`new_entity_chapters` = all chapters).
     """
     scene = SceneAnalysis(
         speakers=[
@@ -126,7 +126,7 @@ def test_pronoun_speaker_surface_never_becomes_delta_candidate() -> None:
 
 
 def test_speaker_surface_must_be_verbatim_source_substring() -> None:
-    """Defense en profondeur : une reponse cible n'entre jamais dans le delta."""
+    """Defense in depth: a target response never enters the delta."""
     scene = SceneAnalysis(
         speakers=[
             Speaker(segment_id="s1", entity="Li Yao"),

@@ -1,8 +1,8 @@
-"""Intégration : workflows Temporal (M3).
+"""Integration: Temporal workflows (M3).
 
-Cinq tests : complétion, continue-as-new, reprise après crash du worker,
-idempotence d'activité (retry sans re-appel LLM), arrêt par signal de budget.
-Base SQLite fichier (les activités ouvrent des sessions concurrentes).
+Five tests: completion, continue-as-new, resume after worker crash,
+activity idempotency (retry without re-calling the LLM), stop by budget signal.
+SQLite file database (activities open concurrent sessions).
 """
 
 from __future__ import annotations
@@ -75,17 +75,17 @@ WORK = """第一章 醒来
 def _handler(model: str, body: dict[str, Any]) -> str:
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
-    # --- Traduction (M3) : marqueurs uniques, à vérifier AVANT « guide de style ».
-    #     « guide de style » apparaît aussi dans scene.md et translate.md, ce qui
-    #     détournerait sinon les appels scène/traduction vers la branche guide. ---
-    if "traducteur littéraire" in system:
-        window_block = user.split("== FENÊTRE SOURCE")[1]
+    # --- Translation (M3): unique markers, to check BEFORE "style guide".
+    #     "style guide" also appears in scene.md and translate.md, which would
+    #     otherwise divert scene/translation calls to the guide branch. ---
+    if "literary translator" in system:
+        window_block = user.split("== SOURCE WINDOW")[1]
         translations = []
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
             if seg_id.endswith(".p00000"):
-                # Segment `title` (E-4) : traduction distincte — sinon `check_loops`
-                # signale la répétition titre/corps et la fenêtre part en seconde chance.
+                # `title` segment (E-4): distinct translation - otherwise `check_loops`
+                # flags the title/body repetition and the window goes to second chance.
                 fr = "Titre."
             elif "林黛玉" in source:
                 fr = "Lin Daiyu."
@@ -95,27 +95,27 @@ def _handler(model: str, body: dict[str, Any]) -> str:
                 fr = "Il vint."
             translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
-    if "Analyse de scène" in system:
+    if "Scene analysis" in system:
         return json.dumps(
             {"register": "martial", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
             ensure_ascii=False,
         )
-    if "correcteur bilingue" in system:
+    if "bilingual proofreader" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
-    if "Réparation ciblée" in system:
+    if "Targeted repair" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
         return json.dumps(
             {"translations": [{"id": sid, "target": "Lin Daiyu."} for sid in seg_ids]},
             ensure_ascii=False,
         )
-    # --- Balayage delta (D-9) : avant « extracteur » (le prompt delta contient
-    #     aussi « extracteur » dans son préambule). Découvertes vides : le delta
-    #     n'altère pas les scénarios de traduction, seul le compteur d'appels
-    #     (+1 balayage par chapitre du lot) en rend compte. ---
-    if "Balayage delta" in system:
+    # --- Delta sweep (D-9): before "extractor" (the delta prompt also contains
+    #     "extractor" in its preamble). Empty discoveries: the delta
+    #     does not alter the translation scenarios, only the call counter
+    #     (+1 sweep per chapter of the batch) accounts for it. ---
+    if "Delta sweep" in system:
         return json.dumps({"entities": []}, ensure_ascii=False)
-    # --- Pré-passe (M1) ---
-    if "extracteur" in system:
+    # --- Pre-pass (M1) ---
+    if "extractor" in system:
         return json.dumps(
             {
                 "entities": [
@@ -128,7 +128,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
             },
             ensure_ascii=False,
         )
-    if "guide de style" in system:
+    if "style guide" in system:
         return json.dumps(
             {
                 "voice": "3e personne",
@@ -151,7 +151,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
     if "métadonnées" in system:
         return json.dumps({"title": "Le Réveil", "author": "Cao Xueqin"}, ensure_ascii=False)
-    if "nommeur" in system:
+    if "namer" in system:
         payload = json.loads(user)
         decisions = []
         for e in payload["entites_a_trancher"]:
@@ -170,8 +170,8 @@ def _handler(model: str, body: dict[str, Any]) -> str:
 
 
 def _settings(artifacts_dir: Path) -> Settings:
-    # G-2 : l'audit stylistique LLM est couvert par les tests dédiés ; les
-    # scénarios d'orchestration comptent les appels, on le coupe ici.
+    # G-2: the LLM style audit is covered by the dedicated tests; the
+    # orchestration scenarios count calls, so it is turned off here.
     return Settings(
         prompts_dir=REPO_ROOT / "prompts",
         artifacts_dir=artifacts_dir,
@@ -221,7 +221,7 @@ async def _final_count(
 
 
 def _chapter_segment_ids(chapter_index: int) -> Any:
-    """Sous-requete des segments d'un chapitre de l'oeuvre de test `w1`."""
+    """Subquery of the segments of a chapter of the test work `w1`."""
     return (
         select(Segment.id)
         .join(Chapter, Segment.chapter_id == Chapter.id)
@@ -232,7 +232,7 @@ def _chapter_segment_ids(chapter_index: int) -> Any:
 async def _chapter_row_count(
     session_factory: async_sessionmaker[AsyncSession], chapter_index: int
 ) -> int:
-    """Toutes les lignes `translations` d'un chapitre (historique compris)."""
+    """All the `translations` rows of a chapter (history included)."""
     async with session_factory() as session:
         return int(
             (
@@ -295,7 +295,7 @@ def _init_deps(
 
 @pytest_asyncio.fixture
 async def db_setup(tmp_path: Path):
-    """Base SQLite fichier + ingestion + pré-passe (hors Temporal)."""
+    """SQLite file database + ingestion + pre-pass (outside Temporal)."""
     engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
         connect_args={"timeout": 30},
@@ -310,7 +310,7 @@ async def db_setup(tmp_path: Path):
 
 @pytest_asyncio.fixture
 async def temporal_env(db_setup):
-    """Temporal time-skipping + deps (sans worker ; le test gère le worker)."""
+    """Temporal time-skipping + deps (without worker; the test manages the worker)."""
     tmp_path, session_factory = db_setup
     counter: dict[str, int] = {"n": 0}
     _init_deps(session_factory, tmp_path, counter)
@@ -322,7 +322,7 @@ async def temporal_env(db_setup):
 # --- Tests ---
 
 async def test_book_workflow_completes(temporal_env) -> None:
-    """4 arcs (1 chapitre chacun), concurrency=4 : complétion normale."""
+    """4 arcs (1 chapter each), concurrency=4: normal completion."""
     client, counter, tmp_path, session_factory = temporal_env
     worker = _make_worker(
         client, [translate_chapter_activity, budget_status_activity, summarize_activity,
@@ -341,10 +341,10 @@ async def test_book_workflow_completes(temporal_env) -> None:
             task_queue=TASK_QUEUE,
         )
         result = cast(BookSummary, await handle.result())
-        # Le point fixe de reprise revalide les coutures que le parallelisme a
-        # laissees sur la source ; le compteur exact du premier run depend donc
-        # de l'entrelacement. La propriete precise est la reprise stable :
-        # le second run complet ne produit aucun appel LLM supplementaire.
+        # The resume fixed point revalidates the seams that the parallelism left
+        # on the source; the exact counter of the first run thus depends
+        # on the interleaving. The precise property is the stable resume:
+        # the second full run produces no additional LLM call.
         calls_after_first = counter["n"]
         again = await client.start_workflow(
             BookWorkflow.run,
@@ -360,12 +360,12 @@ async def test_book_workflow_completes(temporal_env) -> None:
 
 
 async def test_seam_chapters_excluded_from_parallel_arcs(temporal_env) -> None:
-    """F1 : le premier chapitre d'un arc non initial n'est pas traduit en parallele.
+    """F1: the first chapter of a non-initial arc is not translated in parallel.
 
-    Chapitres 1-2 (arc 0), 3-4 (arc 1) en concurrence 2. Le chapitre 3 (couture)
-    est exclu du child workflow d'arc et n'apparait que dans les activites de
-    couture ordonnees ; le resultat final reste complet et un second run ne
-    produit aucun appel LLM (point fixe idempotent).
+    Chapters 1-2 (arc 0), 3-4 (arc 1) with concurrency 2. Chapter 3 (seam)
+    is excluded from the arc child workflow and only appears in the ordered
+    seam activities; the final result remains complete and a second run
+    produces no LLM call (idempotent fixed point).
     """
     client, counter, _tmp_path, session_factory = temporal_env
     translate_starts: list[int] = []
@@ -426,7 +426,7 @@ async def test_seam_chapters_excluded_from_parallel_arcs(temporal_env) -> None:
 
 
 async def test_continue_as_new(temporal_env) -> None:
-    """4 arcs, concurrency=2 : 2 lots, 1 continue-as-new."""
+    """4 arcs, concurrency=2: 2 batches, 1 continue-as-new."""
     client, counter, tmp_path, session_factory = temporal_env
     worker = _make_worker(
         client, [translate_chapter_activity, budget_status_activity, summarize_activity,
@@ -459,7 +459,7 @@ async def test_continue_as_new(temporal_env) -> None:
 
 
 async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
-    """Crash du worker au gate : reprise sans doublon (start_local)."""
+    """Worker crash at the gate: resume without duplicate (start_local)."""
     tmp_path, session_factory = db_setup
     counter: dict[str, int] = {"n": 0}
     _init_deps(session_factory, tmp_path, counter)
@@ -486,7 +486,7 @@ async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
 
         await _wait_for_gate(handle)
 
-        # Crash du worker 1.
+        # Worker 1 crash.
         await worker1.shutdown()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await wt1
@@ -500,7 +500,7 @@ async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
         result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=60))
 
         assert result.total_segments == 6
-        assert counter["n"] == 13  # 2 chapitres × 5 appels + 2 balayages delta + métadonnées
+        assert counter["n"] == 13  # 2 chapters x 5 calls + 2 delta sweeps + metadata
         assert await _final_count(session_factory, "w1") == 6
 
         await worker2.shutdown()
@@ -511,7 +511,7 @@ async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
 
 
 async def test_activity_idempotent_on_retry(temporal_env) -> None:
-    """Activité flaky : retry sans re-appel LLM (idempotence)."""
+    """Flaky activity: retry without re-calling the LLM (idempotency)."""
     client, counter, tmp_path, session_factory = temporal_env
     flaky_state: dict[str, bool] = {"failed": False}
 
@@ -545,16 +545,16 @@ async def test_activity_idempotent_on_retry(temporal_env) -> None:
         )
         result = cast(BookSummary, await handle.result())
     assert result.total_segments == 3
-    assert counter["n"] == 7  # pas 13 : le retry ne re-appelle pas le LLM (+ balayage delta + métadonnées)
+    assert counter["n"] == 7  # not 13: the retry does not re-call the LLM (+ delta sweep + metadata)
     assert await _final_count(session_factory, "w1") == 3
 
 
 async def test_budget_stop_signal(db_setup) -> None:
-    """Signal stop au gate : le workflow échoue, seul le chapitre 1 est traduit.
+    """Stop signal at the gate: the workflow fails, only chapter 1 is translated.
 
-    `start_local()` (et non time-skipping) : le time-skipping traite l'exception
-    `BudgetStopped` levée au gate comme un échec de tâche *réessayable*, ce qui fait
-    tourner le workflow en boucle de replay au lieu de le conclure.
+    `start_local()` (and not time-skipping): time-skipping treats the `BudgetStopped`
+    exception raised at the gate as a *retryable* task failure, which makes
+    the workflow loop in replay instead of concluding it.
     """
     tmp_path, session_factory = db_setup
     counter: dict[str, int] = {"n": 0}
@@ -582,7 +582,7 @@ async def test_budget_stop_signal(db_setup) -> None:
             with pytest.raises(Exception) as exc_info:
                 await asyncio.wait_for(handle.result(), timeout=60)
         assert "run stoppé" in str(exc_info.value.cause)
-        assert counter["n"] == 5  # seul le chapitre 1 (5 appels) — pas de métadonnées (échec)
+        assert counter["n"] == 5  # only chapter 1 (5 calls) - no metadata (failure)
         assert await _final_count(session_factory, "w1") == 3
     finally:
         await env.shutdown()
@@ -601,12 +601,12 @@ async def _wait_until_paused(handle: WorkflowHandle) -> None:
 
 
 async def test_pause_between_batches_stops_new_arcs(db_setup) -> None:
-    """BF-01 : pause entre deux lots (`gate=False`) — aucun nouveau lot ne démarre.
+    """BF-01: pause between two batches (`gate=False`) - no new batch starts.
 
-    Le signal est envoyé **pendant** le lot 1 ; à la frontière de lot, la pause
-    bloque tout : aucune activité supplémentaire n'est lancée avant `resume`
-    (assertion sur les activités réellement exécutées, pas seulement les signaux
-    émis — l'ancien comportement continuait à traduire et facturer).
+    The signal is sent **during** batch 1; at the batch boundary, the pause
+    blocks everything: no additional activity is launched before `resume`
+    (assertion on the activities actually executed, not only the signals
+    emitted - the old behavior kept translating and billing).
     """
     tmp_path, session_factory = db_setup
     counter: dict[str, int] = {"n": 0}
@@ -658,7 +658,7 @@ async def test_pause_between_batches_stops_new_arcs(db_setup) -> None:
             await _wait_until_paused(handle)
             release_first.set()
 
-            # Frontière de lot : la pause bloque — aucun chapitre suivant ne démarre.
+            # Batch boundary: the pause blocks - no following chapter starts.
             await asyncio.sleep(1.0)
             assert starts == [1], "aucun nouveau lot d'arcs pendant la pause"
             assert await _final_count(session_factory, "w1") == 3
@@ -666,22 +666,22 @@ async def test_pause_between_batches_stops_new_arcs(db_setup) -> None:
             await handle.signal("resume")
             result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=90))
         assert result.total_segments == 9
-        # F1 : les chapitres 2 et 3 sont des coutures (arcs non initiaux) et ne
-        # passent plus par l'activite d'arc parallele ; le point fixe de reprise
-        # les traduit via `seam_activity`. Aucun nouvel arc n'a demarre pendant
-        # la pause (seul le chapitre 1 de l'arc initial a ete lance).
+        # F1: chapters 2 and 3 are seams (non-initial arcs) and no longer
+        # go through the parallel arc activity; the resume fixed point
+        # translates them via `seam_activity`. No new arc started during
+        # the pause (only chapter 1 of the initial arc was launched).
         assert starts == [1]
-        assert counter["n"] == 19  # 3 chapitres x 5 appels + 3 balayages delta + metadonnees
+        assert counter["n"] == 19  # 3 chapters x 5 calls + 3 delta sweeps + metadata
     finally:
         await env.shutdown()
 
 
 async def test_pause_between_seams_blocks_the_next_activity(temporal_env) -> None:
-    """BF-01 : une pause pendant une couture bloque la couture suivante.
+    """BF-01: a pause during a seam blocks the following seam.
 
-    Les trois premiers arcs ont `arc_index > 0` et tiennent dans le premier lot :
-    trois coutures sont donc enchaînées sans frontière de lot entre elles. Le
-    quatrième est cousu après le dernier lot (A-4), une fois la pause levée.
+    The first three arcs have `arc_index > 0` and fit in the first batch:
+    three seams are thus chained without a batch boundary between them. The
+    fourth is sewn after the last batch (A-4), once the pause is lifted.
     """
     client, _counter, _tmp_path, _session_factory = temporal_env
     first_started, release_first = asyncio.Event(), asyncio.Event()
@@ -724,20 +724,20 @@ async def test_pause_between_seams_blocks_the_next_activity(temporal_env) -> Non
         await handle.signal("pause")
         release_first.set()
 
-        # La première couture se termine, puis le workflow atteint la frontière
-        # de pause avant la seconde — jamais deux coutures pendant une pause.
+        # The first seam finishes, then the workflow reaches the pause
+        # boundary before the second - never two seams during a pause.
         await _wait_for_gate(handle)
         assert starts == [1]
 
         await handle.signal("resume")
         await asyncio.wait_for(handle.result(), timeout=90)
-    # Coutures des lots, puis point fixe de reprise (harmonisation CLI) : le
-    # plan complet [1, 2, 3, 4] est rejoue une seconde fois en cloture.
+    # Batch seams, then resume fixed point (CLI harmonization): the
+    # complete plan [1, 2, 3, 4] is replayed a second time at closing.
     assert starts == [1, 2, 3, 4, 1, 2, 3, 4]
 
 
 async def test_last_batch_seam_stabilizes_cascade(temporal_env) -> None:
-    """Le dernier (et unique) lot est cousu, puis la cascade est bornée par l'arc."""
+    """The last (and only) batch is sewn, then the cascade is bounded by the arc."""
     client, _counter, _tmp_path, _session_factory = temporal_env
     starts: list[int] = []
 
@@ -780,17 +780,17 @@ async def test_last_batch_seam_stabilizes_cascade(temporal_env) -> None:
         )
         await handle.result()
 
-    # Cascade bornee dans la couture du lot, puis point fixe de reprise qui
-    # revalide le plan complet [1, 2, 3] (harmonisation avec le CLI).
+    # Cascade bounded in the batch seam, then resume fixed point that
+    # revalidates the complete plan [1, 2, 3] (harmonization with the CLI).
     assert starts == [2, 3, 1, 2, 3]
 
 
 async def test_resume_stabilizes_segment_marked_stale_during_pause(db_setup) -> None:
-    """Reprise : un segment `stale` apparu pendant une pause est re-traduit.
+    """Resume: a `stale` segment that appeared during a pause is re-translated.
 
-    Temporal ne rejoue pas une activite d'arc deja terminee. Sans le point fixe
-    de reprise, le chapitre 1 resterait `stale` jusqu'a l'audit ; avec lui, le
-    plan complet est revalide comme dans `run_translation` (meme regle).
+    Temporal does not replay an already finished arc activity. Without the resume
+    fixed point, chapter 1 would stay `stale` until the audit; with it, the
+    complete plan is revalidated as in `run_translation` (same rule).
     """
     tmp_path, session_factory = db_setup
     counter: dict[str, int] = {"n": 0}
@@ -822,7 +822,7 @@ async def test_resume_stabilizes_segment_marked_stale_during_pause(db_setup) -> 
                 id="book-w1",
                 task_queue=TASK_QUEUE,
             )
-            # Lot [ch1, ch2] termine : la seconde moitie reste a faire.
+            # Batch [ch1, ch2] finished: the second half remains to be done.
             await _wait_for_gate(handle)
             async with session_factory() as session:
                 await session.execute(
@@ -840,7 +840,7 @@ async def test_resume_stabilizes_segment_marked_stale_during_pause(db_setup) -> 
             result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=90))
             calls_after_resume = counter["n"]
             rows_after_resume = await _chapter_row_count(session_factory, 1)
-            # Idempotence : une reprise stable ne produit aucun nouvel appel.
+            # Idempotency: a stable resume produces no new call.
             again = await env.client.start_workflow(
                 BookWorkflow.run,
                 args=["w1", arcs, 2, False, 0],
@@ -877,12 +877,12 @@ async def test_resume_stabilizes_segment_marked_stale_during_pause(db_setup) -> 
 
 
 async def test_resume_resews_seam_after_upstream_change(db_setup) -> None:
-    """Reprise : une couture dont l'amont a change pendant la pause est recousue.
+    """Resume: a seam whose upstream changed during the pause is resewn.
 
-    Chapitre 1 (arc 0) et chapitres 2-3 (arc 1) sont termines ; on modifie le
-    texte publie du chapitre 1, ce qui change la continuite (`window_tail`) du
-    chapitre 2. Sa couture n'est pas marquee `stale` en base : seul le point fixe
-    de reprise revalide son `context_hash` et le re-traduit.
+    Chapter 1 (arc 0) and chapters 2-3 (arc 1) are finished; the published text
+    of chapter 1 is modified, which changes the continuity (`window_tail`) of
+    chapter 2. Its seam is not marked `stale` in the database: only the resume
+    fixed point revalidates its `context_hash` and re-translates it.
     """
     tmp_path, session_factory = db_setup
     counter: dict[str, int] = {"n": 0}
@@ -914,9 +914,9 @@ async def test_resume_resews_seam_after_upstream_change(db_setup) -> None:
                 id="book-w1",
                 task_queue=TASK_QUEUE,
             )
-            await _wait_for_gate(handle)  # lot 1 : chapitre 1
+            await _wait_for_gate(handle)  # batch 1: chapter 1
             await handle.signal("resume")
-            await _wait_for_gate(handle)  # lot 2 : chapitres 2-3
+            await _wait_for_gate(handle)  # batch 2: chapters 2-3
             async with session_factory() as session:
                 rows = (
                     await session.execute(
@@ -935,7 +935,7 @@ async def test_resume_resews_seam_after_upstream_change(db_setup) -> None:
             result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=90))
             calls_after_resume = counter["n"]
             rows_after_resume = await _chapter_row_count(session_factory, 2)
-            # Idempotence : la couture recousue ne bouge plus au run suivant.
+            # Idempotency: the resewn seam no longer moves on the next run.
             again = await env.client.start_workflow(
                 BookWorkflow.run,
                 args=["w1", arcs, 1, False, 0],
@@ -953,11 +953,11 @@ async def test_resume_resews_seam_after_upstream_change(db_setup) -> None:
 
 
 async def test_resume_fixpoint_is_idempotent(temporal_env) -> None:
-    """Deux reprises completes : meme plan, aucun travail duplique.
+    """Two complete resumes: same plan, no duplicated work.
 
-    Le second run rejoue toutes les activites d'arc, mais le point fixe
-    (`_is_finalized`) saute chaque chapitre : aucun appel LLM, aucune ligne
-    ajoutee. Le plan de reprise est deterministe (`resume_stabilization_order`).
+    The second run replays all the arc activities, but the fixed point
+    (`_is_finalized`) skips each chapter: no LLM call, no row
+    added. The resume plan is deterministic (`resume_stabilization_order`).
     """
     client, counter, _tmp_path, session_factory = temporal_env
     arcs = [
@@ -1006,10 +1006,10 @@ async def test_resume_fixpoint_is_idempotent(temporal_env) -> None:
 
 
 async def test_only_chapters_scope_limits_activities(temporal_env) -> None:
-    """BF-02 : `only_chapters` limité aux activités **réellement** lancées.
+    """BF-02: `only_chapters` limited to the activities **actually** launched.
 
-    Le périmètre demandé est porté jusqu'aux arcs du workflow (filtrage par
-    `build_arcs`) : un run limité au chapitre 2 ne traduit que le chapitre 2.
+    The requested scope is carried down to the workflow arcs (filtering by
+    `build_arcs`): a run limited to chapter 2 translates only chapter 2.
     """
     client, counter, tmp_path, session_factory = temporal_env
     starts: list[int] = []
@@ -1028,8 +1028,8 @@ async def test_only_chapters_scope_limits_activities(temporal_env) -> None:
                  invalidate_activity, work_metadata_activity]
     )
     async with worker:
-        # Ce que `build_arcs(work, {"only_chapters": [2]})` produit : l'arc 0
-        # restreint au chapitre 2, l'arc 1 sans chapitre restant (retiré).
+        # What `build_arcs(work, {"only_chapters": [2]})` produces: arc 0
+        # restricted to chapter 2, arc 1 with no remaining chapter (removed).
         arcs = [ArcInfo(arc_id="w1.a00", arc_index=0, chapter_indices=[2])]
         handle = await client.start_workflow(
             BookWorkflow.run,
@@ -1041,14 +1041,14 @@ async def test_only_chapters_scope_limits_activities(temporal_env) -> None:
     assert starts == [2]
     assert result.total_segments == 3
     assert await _final_count(session_factory, "w1") == 3
-    assert counter["n"] == 7  # un seul chapitre traduit (+ balayage delta + métadonnées)
+    assert counter["n"] == 7  # only one chapter translated (+ delta sweep + metadata)
 
 
 async def test_force_retranslates_finalized_chapters(db_setup) -> None:
-    """BF-02 : `force` re-traduit les chapitres finalisés (même sémantique que le local).
+    """BF-02: `force` re-translates finalized chapters (same semantics as local).
 
-    Sans `force`, un chapitre finalisé est sauté (idempotence, aucun appel LLM) ;
-    avec `force`, de nouvelles tentatives sont publiées — QA et routage compris.
+    Without `force`, a finalized chapter is skipped (idempotency, no LLM call);
+    with `force`, new attempts are published - QA and routing included.
     """
     tmp_path, session_factory = db_setup
     counter: dict[str, int] = {"n": 0}
@@ -1084,11 +1084,11 @@ async def test_force_retranslates_finalized_chapters(db_setup) -> None:
 
 
 def test_all_defined_activities_registered_on_worker() -> None:
-    """Toute activité définie est enregistrée sur le worker de production.
+    """Every defined activity is registered on the production worker.
 
-    Un workflow qui schedule une activité absente de `ACTIVITIES` échoue en
-    production (« not registered ») alors que les tests passent — leurs workers
-    sont construits à la main.
+    A workflow that schedules an activity missing from `ACTIVITIES` fails in
+    production ("not registered") while the tests pass - their workers
+    are built by hand.
     """
     registered = set(ACTIVITIES)
     for info in pkgutil.iter_modules(activities_pkg.__path__):

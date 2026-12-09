@@ -1,4 +1,4 @@
-"""W6.4/W6.5 : budget, archivage d'œuvre, santé système, sessions personnelles."""
+"""W6.4/W6.5: budget, work archiving, system health, personal sessions."""
 
 from __future__ import annotations
 
@@ -152,14 +152,14 @@ async def test_llm_jobs_refused_while_budget_paused(harness: Harness) -> None:
         assert refused.status_code == 409
         assert "budget" in refused.json()["detail"]
 
-        # Le pipeline complet enchaîne des étapes LLM : même refus.
+        # The full pipeline chains LLM stages: same refusal.
         refused_pipeline = await client.post(
             "/api/works/w1/jobs", headers=headers, json={"stage": "pipeline", "params": {}}
         )
         assert refused_pipeline.status_code == 409
         assert "budget" in refused_pipeline.json()["detail"]
 
-        # Les étapes sans LLM restent pilotables.
+        # Stages without LLM remain controllable.
         export = await client.post(
             "/api/works/w1/jobs", headers=headers, json={"stage": "export", "params": {}}
         )
@@ -218,7 +218,7 @@ async def test_archive_refused_with_active_job(harness: Harness) -> None:
 
 
 class _ProbeBridge:
-    """Pont Temporal factice : seule la sonde de joignabilité répond."""
+    """Fake Temporal bridge: only the reachability probe answers."""
 
     def __init__(self, result: TemporalReachability) -> None:
         self._result = result
@@ -256,8 +256,8 @@ def _service(health: dict[str, Any], name: str) -> dict[str, Any]:
 
 async def test_system_health_not_configured(harness: Harness) -> None:
     health = await _health(harness)
-    # Ni pont Temporal ni backend LLM dans ce harnais : deux états
-    # `not_configured`, donc un ensemble dégradé, jamais un faux « ok ».
+    # Neither Temporal bridge nor LLM backend in this harness: two states
+    # `not_configured`, so a degraded set, never a fake "ok".
     assert health["status"] == "degraded"
     db = _service(health, "db")
     assert db["ok"] is True
@@ -349,8 +349,8 @@ async def test_system_health_llm_all_reachable_including_401(
     )
     health = await _health(harness)
     llm = _service(health, "llm")
-    # Une réponse HTTP 401 prouve la joignabilité : elle ne rend pas le backend
-    # « hors service » (seul un échec de transport le fait).
+    # An HTTP 401 response proves reachability: it does not make the backend
+    # "out of service" (only a transport failure does).
     assert llm["ok"] is True
     assert llm["status"] == "ok"
     assert "2/2" in llm["detail"]
@@ -381,7 +381,7 @@ async def test_system_health_llm_probes_backends_concurrently(
         )
 
     monkeypatch.setattr(system_router, "probe_backend", fake_probe)
-    # Chaque sonde attend l'autre : une exécution séquentielle expirerait ici.
+    # Each probe waits for the other: a sequential execution would time out here.
     llm = _service(await _health(harness), "llm")
     assert llm["ok"] is True
 
@@ -437,7 +437,7 @@ async def test_probe_backend_http_response_or_transport_failure() -> None:
     assert down.status_code is None
     assert "ConnectError" in (down.detail or "")
 
-    # Une URL avec identifiants ne fuit jamais dans l'erreur courte.
+    # A URL with credentials never leaks into the short error.
     secret = types.SimpleNamespace(
         id="bk_secret", name="secret", base_url="https://user:pass@backend.invalid/v1"
     )
@@ -446,7 +446,7 @@ async def test_probe_backend_http_response_or_transport_failure() -> None:
     assert "user:pass" not in (secret_down.detail or "")
     assert "://" not in (secret_down.detail or "")
 
-    # Une adresse invalide est un échec de transport, pas une exception API.
+    # An invalid address is a transport failure, not an API exception.
     bad = types.SimpleNamespace(id="bk_bad", name="bad", base_url="http://[::1")
     bad_result = await probe_backend(
         bad, transport=httpx.MockTransport(lambda _request: httpx.Response(200))
@@ -459,8 +459,8 @@ async def test_personal_sessions_list_and_revoke(make_client, app) -> None:
     await make_user(app, "alice", "motdepasse1", "editor")
     alice = await make_client()
     await login(alice, "alice", "motdepasse1")
-    # Deuxième login : la session courante est la dernière ouverte (cookies), le
-    # jeton CSRF doit être celui-là.
+    # Second login: the current session is the last opened (cookies), the
+    # CSRF token must be that one.
     headers = await login(alice, "alice", "motdepasse1")
 
     sessions = (await alice.get("/api/auth/sessions")).json()
@@ -474,7 +474,7 @@ async def test_personal_sessions_list_and_revoke(make_client, app) -> None:
     assert revoked.status_code == 200
     assert len((await alice.get("/api/auth/sessions")).json()) == 1
 
-    # Une session étrangère n'est jamais révocable depuis son compte.
+    # A foreign session is never revocable from its account.
     bob = await make_client()
     bob_headers = await login(bob, "admin", "admin")
     foreign = await bob.delete(f"/api/auth/sessions/{current['id']}", headers=bob_headers)

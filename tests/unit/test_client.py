@@ -1,10 +1,10 @@
-"""Retries applicatifs de la passerelle LLM (D-M25 revise).
+"""Application-level retries of the LLM gateway (D-M25 revised).
 
-Le SDK est emis avec `num_retries=0` ; la passerelle porte l'unique couche de
-retry. Chaque tentative franchit la porte de debit juste avant son emission,
-les pannes transitoires seules sont rejouees, et l'epuisement remonte en
-`LlmTransportError` (jamais en `LlmResponseError`, donc aucun replay de
-reparation). Horloge et sommeil sont injectes : aucun test n'attend.
+The SDK is emitted with `num_retries=0`; the gateway carries the single retry
+layer. Each attempt passes the rate gate just before its emission,
+only transient failures are replayed, and exhaustion surfaces as
+`LlmTransportError` (never as `LlmResponseError`, so no repair
+replay). Clock and sleep are injected: no test waits.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class FakeClock:
 
 
 class TransientError(Exception):
-    """Exception SDK simulee, avec code HTTP et en-tetes optionnels."""
+    """Simulated SDK exception, with HTTP code and optional headers."""
 
     def __init__(
         self,
@@ -135,7 +135,7 @@ def test_retryable_statuses(status: int) -> None:
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
 def test_non_retryable_statuses_ignore_timeout_text(status: int) -> None:
-    """Un code HTTP tranche : 400/401/403/404/422 ne sont jamais rejoues."""
+    """A decisive HTTP code: 400/401/403/404/422 are never replayed."""
     assert not _is_retryable_transport_error(TransientError(status, "timeout while reading"))
 
 
@@ -160,7 +160,7 @@ async def _complete(gateway: Any, session: AsyncSession, key: str = "k"):
 async def test_429_then_success_is_gated_each_attempt(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Chaque tentative franchit la porte ; le backoff et l'espacement s'appliquent."""
+    """Each attempt passes the gate; backoff and spacing apply."""
     clock = FakeClock()
     registry = RateLimitRegistry()
     gate = registry.gate("default:http://stub", 0.5)
@@ -191,7 +191,7 @@ async def test_429_then_success_is_gated_each_attempt(
     assert parsed.a == 1
     assert len(calls) == 2, "429 transitoire rejoue une fois"
     assert [item[0] for item in acquisitions] == ["default:http://stub"] * 2
-    # t=0 (1re emission) ; backoff 0,5 s ; la porte impose 2 s d'espacement.
+    # t=0 (1st emission); backoff 0.5 s; the gate imposes 2 s spacing.
     assert acquisitions[0][2] == pytest.approx(0.0)
     assert acquisitions[1][2] == pytest.approx(2.0)
     assert clock.delays == [pytest.approx(0.5), pytest.approx(1.5)]
@@ -200,7 +200,7 @@ async def test_429_then_success_is_gated_each_attempt(
 async def test_backoff_releases_concurrency_slot(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Le slot de concurrence est libere avant le backoff (pas de famine)."""
+    """The concurrency slot is released before backoff (no starvation)."""
     limiter = asyncio.Semaphore(1)
     locked_during_backoff: list[bool] = []
     phases_during_backoff: list[list[str]] = []
@@ -392,7 +392,7 @@ async def test_auth_failure_is_not_retried(
 async def test_transport_fallback_emissions_are_gated_and_retried(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Le repli json_schema -> tool_call est une emission gatee, retryable."""
+    """The json_schema -> tool_call fallback is a gated, retryable emission."""
     clock = FakeClock()
     registry = RateLimitRegistry()
     acquisitions: list[tuple[str, float]] = []
@@ -453,7 +453,7 @@ async def test_cancellation_stops_retries(
 async def test_backoff_sets_rate_limited_then_running(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Pendant le backoff le HUD est `rate_limited`, l'emission est `running`."""
+    """During backoff the HUD is `rate_limited`, the emission is `running`."""
     phases_at_sleep: list[list[str]] = []
     phases_at_send: list[list[str]] = []
 

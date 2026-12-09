@@ -1,4 +1,4 @@
-"""Couverture du context_hash par les données rendues (V-3/H4, A-1/A-2)."""
+"""Coverage of the context_hash by the rendered data (V-3/H4, A-1/A-2)."""
 
 from __future__ import annotations
 

@@ -1,10 +1,10 @@
-"""Convention horaire de la politique de traduction, par oeuvre.
+"""Time convention of the translation policy, per work.
 
-La convention est un choix unique (``auto`` | ``12h`` | ``24h``) resolu depuis
-le profil de la langue cible quand il vaut ``auto``. Le bloc horaire est
-toujours injecte au traducteur (regle universelle : une heure s'ecrit toujours
-en chiffres), ce qui change deliberement le prefixe et le ``context_hash`` de
-toute oeuvre.
+The convention is a single choice (``auto`` | ``12h`` | ``24h``) resolved from
+the target language profile when it is ``auto``. The time block is
+always injected into the translator (universal rule: a time is always written
+in digits), which deliberately changes the prefix and the ``context_hash`` of
+every work.
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ def test_fingerprints_include_times_but_naming_stays_name_only() -> None:
 
 
 def test_naming_payload_and_block_ignore_times() -> None:
-    """Le nommage ne recoit jamais la convention horaire (aucun rejeu)."""
+    """Naming never receives the time convention (no replay)."""
     assert policy_payload({"times": "12h"}) == policy_payload(None)
     assert policy_payload({"times": "24h"}) == policy_payload({"times": "auto"})
     assert policy_block({"times": "12h"}) == policy_block(None)
@@ -133,18 +133,18 @@ def test_naming_payload_and_block_ignore_times() -> None:
 
 def test_time_policy_block_always_contains_digit_rule() -> None:
     auto = time_policy_block(None, "fr")
-    assert "CONVENTIONS HORAIRES" in auto
-    assert "chiffres" in auto
-    assert "jamais en toutes lettres" in auto
+    assert "TIME CONVENTIONS" in auto
+    assert "digits" in auto
+    assert "never spelled out" in auto
     assert "14:30" in auto
-    assert "24 heures" in auto
-    assert "deux heures et demie" in auto
-    assert "midi" in auto
+    assert "24-hour" in auto
+    assert "two thirty" in auto
+    assert "noon" in auto
     twelve = time_policy_block({"times": "12h"}, "fr")
-    assert "12 heures" in twelve
+    assert "12-hour" in twelve
     assert "2:30 PM" in twelve
-    assert "choix explicite" in twelve
-    assert "24 heures" not in twelve
+    assert "explicit choice" in twelve
+    assert "24-hour" not in twelve
 
 
 def test_time_block_reaches_translator_and_repair_not_prepass_or_judge() -> None:
@@ -154,9 +154,9 @@ def test_time_block_reaches_translator_and_repair_not_prepass_or_judge() -> None
     repair = build_repair_messages(
         context, context.window, [], {}, [], [], "PROMPT", target_language="fr"
     )[1]["content"]
-    assert "CONVENTIONS HORAIRES" in repair
+    assert "TIME CONVENTIONS" in repair
     judge = build_judge_messages(context, {}, "PROMPT", target_language="fr")[1]["content"]
-    assert "CONVENTIONS HORAIRES" not in judge
+    assert "TIME CONVENTIONS" not in judge
     issue = QaIssue(
         segment_id=context.window.segments[0].id,
         category=QaCategory.ACCURACY,
@@ -167,9 +167,9 @@ def test_time_block_reaches_translator_and_repair_not_prepass_or_judge() -> None
         context, {issue.segment_id: "x"}, issue, "CONFIRM"
     )
     assert confirmation is not None
-    assert "CONVENTIONS HORAIRES" not in confirmation[1]["content"]
-    assert "CONVENTIONS HORAIRES" not in context.scene_prefix
-    assert "CONVENTIONS HORAIRES" not in policy_block({"times": "12h"})
+    assert "TIME CONVENTIONS" not in confirmation[1]["content"]
+    assert "TIME CONVENTIONS" not in context.scene_prefix
+    assert "TIME CONVENTIONS" not in policy_block({"times": "12h"})
     assert "times" not in policy_payload({"times": "12h"})
 
 
@@ -178,7 +178,7 @@ def test_time_change_changes_context_hash_and_slice_preserves_block() -> None:
     twelve = _assemble({"times": "12h"})
     assert auto.context_hash != twelve.context_hash
     assert auto.stable_prefix != twelve.stable_prefix
-    assert "CONVENTIONS HORAIRES" in auto.stable_prefix
+    assert "TIME CONVENTIONS" in auto.stable_prefix
     assert "14:30" in auto.stable_prefix
     assert "2:30 PM" in twelve.stable_prefix
     sliced = slice_context(twelve, [twelve.window.segments[0].id])

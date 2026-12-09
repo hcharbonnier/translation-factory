@@ -1,7 +1,7 @@
-"""Tests de l'outillage M6 : accord inter-annotateurs et statistiques MQM.
+"""Tests for the M6 tooling: inter-annotator agreement and MQM statistics.
 
-Aucun appel LLM, aucun reseau : les valeurs connues sont verifiees a la main
-(Cohen, Fleiss, Krippendorff), les IC et tests sont deterministes.
+No LLM call, no network: the known values are verified by hand
+(Cohen, Fleiss, Krippendorff), the CIs and tests are deterministic.
 """
 
 from __future__ import annotations

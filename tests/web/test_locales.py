@@ -1,9 +1,9 @@
-"""W7 : langues de l'interface — bundle JSON + traduction par le modèle configuré.
+"""W7: interface languages - JSON bundle + translation by the configured model.
 
-Le bundle source (anglais) est traduit par lots via la passerelle LLM (rôle
-`translator`, journal `llm_calls`) et écrit dans `locales/<code>.json` ; la
-liste et la lecture des bundles sont publiques (l'écran de connexion doit
-pouvoir choisir sa langue), la traduction est réservée aux éditeurs.
+The source bundle (English) is translated in batches via the LLM gateway (role
+`translator`, log `llm_calls`) and written to `locales/<code>.json`; the
+list and reading of bundles are public (the login screen must be able
+to choose its language), the translation is reserved for editors.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from tests.web.conftest import login, make_user
 
 
 def fake_translate(_model: str, body: dict[str, Any]) -> str:
-    """Traduction factice : chaque champ reçu est préfixé « ES: »."""
+    """Fake translation: each received field is prefixed "ES:"."""
     payload = json.loads(body["messages"][-1]["content"])
     items: list[dict[str, Any]] = []
     for item in payload["items"]:
@@ -131,7 +131,7 @@ async def harness(engine, tmp_path: Path) -> AsyncIterator[LocalesHarness]:
 
 
 async def wait_translation(client: httpx.AsyncClient, code: str) -> dict[str, Any]:
-    """Suit la traduction de fond jusqu'à son état final."""
+    """Follows the background translation to its final state."""
     for _ in range(200):
         response = await client.get(f"/api/locales/{code}/progress")
         assert response.status_code == 200, response.text
@@ -143,7 +143,7 @@ async def wait_translation(client: httpx.AsyncClient, code: str) -> dict[str, An
 
 
 async def test_locale_list_is_public(harness: LocalesHarness) -> None:
-    """La liste des langues est lisible sans authentification (écran de login)."""
+    """The language list is readable without authentication (login screen)."""
     async with harness.client() as client:
         response = await client.get("/api/locales")
     assert response.status_code == 200
@@ -178,7 +178,7 @@ async def test_translate_locale_requires_editor(harness: LocalesHarness) -> None
 
 
 async def test_translate_locale_writes_bundle_and_logs_calls(harness: LocalesHarness) -> None:
-    """Le bundle est traduit par le modèle configuré, écrit, et tracé."""
+    """The bundle is translated by the configured model, written, and traced."""
     async with harness.client() as client:
         headers = await login(client, "alice", "password123")
         started = await client.post(
@@ -191,7 +191,7 @@ async def test_translate_locale_writes_bundle_and_logs_calls(harness: LocalesHar
         assert payload["status"] == "done", payload
         assert payload["total"] >= 1
 
-        # Le bundle est relisible depuis l'API et depuis le disque.
+        # The bundle is re-readable from the API and from disk.
         bundle = (await client.get("/api/locales/es")).json()
         assert bundle["locale"] == "es"
         assert bundle["label"] == "Español"
@@ -202,7 +202,7 @@ async def test_translate_locale_writes_bundle_and_logs_calls(harness: LocalesHar
         assert bundle["help"]["app"]["steps"] == ["ES:Import", "ES:Translate"]
         assert (harness.locales_dir / "es.json").is_file()
 
-        # L'etat persistant conserve le libelle demande (lu par le bandeau live).
+        # The persistent state keeps the requested label (read by the live banner).
         state_file = (
             Path(harness.app.state.orchestrator.settings.artifacts_dir)
             / "i18n"
@@ -212,12 +212,12 @@ async def test_translate_locale_writes_bundle_and_logs_calls(harness: LocalesHar
         assert state["label"] == "Español"
         assert state["status"] == "done"
 
-        # La langue apparaît dans la liste.
+        # The language appears in the list.
         listed = (await client.get("/api/locales")).json()
         assert [item["code"] for item in listed["locales"]] == ["en", "es"]
         assert [item["origin"] for item in listed["locales"]] == ["source", "llm"]
 
-        # Tracé : chaque appel est journalisé avec le rôle et la version de prompt.
+        # Traced: each call is logged with the role and the prompt version.
         async with harness.session_factory() as session:
             calls = list((await session.execute(select(LlmCall))).scalars())
         assert calls, "aucun appel LLM journalisé"
@@ -225,13 +225,13 @@ async def test_translate_locale_writes_bundle_and_logs_calls(harness: LocalesHar
         assert {call.prompt_version for call in calls} == {"v5"}
         assert all(call.status == "ok" for call in calls)
 
-        # Journal d'audit.
+        # Audit log.
         async with harness.session_factory() as session:
             rows = list((await session.execute(select(AuditLog))).scalars())
         actions = [row.action for row in rows]
         assert "locales.translate" in actions
 
-    # Les chaînes et l'aide portent bien le lien libellé → aide (contrat JSON).
+    # The strings and the help carry the label -> help link (JSON contract).
     raw = json.loads((harness.locales_dir / "es.json").read_text(encoding="utf-8"))
     assert raw["strings"]["app.logout"]["help"] == "app"
     assert raw["strings"]["app.title"]["help"] is None
@@ -240,12 +240,12 @@ async def test_translate_locale_writes_bundle_and_logs_calls(harness: LocalesHar
 async def test_translate_locale_rejects_bad_code(harness: LocalesHarness) -> None:
     async with harness.client() as client:
         headers = await login(client, "alice", "password123")
-        # Code trop long : refusé par la validation du schéma.
+        # Code too long: refused by the schema validation.
         response = await client.post(
             "/api/locales", json={"code": "../../etc/passwd", "label": "x"}, headers=headers
         )
         assert response.status_code == 422
-        # Code invalide : refusé par la validation du code de langue.
+        # Invalid code: refused by the language code validation.
         response = await client.post(
             "/api/locales", json={"code": "..", "label": "x"}, headers=headers
         )
@@ -257,7 +257,7 @@ async def test_translate_locale_rejects_bad_code(harness: LocalesHarness) -> Non
 async def test_delete_locale_is_admin_only(harness: LocalesHarness) -> None:
     async with harness.client() as client:
         headers = await login(client, "alice", "password123")
-        # L'éditeur ne peut supprimer aucune langue (rôle vérifié en premier).
+        # The editor cannot delete any language (role checked first).
         response = await client.delete("/api/locales/en", headers=headers)
         assert response.status_code == 403
 
@@ -269,7 +269,7 @@ async def test_delete_locale_is_admin_only(harness: LocalesHarness) -> None:
 
     async with harness.client() as admin:
         headers = await login(admin, "admin", "admin")
-        # La langue source est protégée, même pour un administrateur.
+        # The source language is protected, even for an administrator.
         response = await admin.delete("/api/locales/en", headers=headers)
         assert response.status_code == 400
 
@@ -293,11 +293,11 @@ async def test_locale_codes_are_normalised(harness: LocalesHarness, code: str) -
         await wait_translation(client, code.lower().replace("_", "-"))
 
 
-# ------------------------------------------------------------- couverture
+# ------------------------------------------------------------- coverage
 
 
 def _translated_target() -> Bundle:
-    """Cible complete (meme contenu que la source) pour tester la couverture."""
+    """Complete target (same content as the source) to test coverage."""
     return Bundle(
         locale="es",
         label="Español",
@@ -335,7 +335,7 @@ def _coverage_of(payload: dict[str, Any], code: str) -> dict[str, Any]:
 
 
 async def test_coverage_reports_complete_language(harness: LocalesHarness) -> None:
-    """Langue complete et baseline a jour : couverture pleine, rien a mettre a jour."""
+    """Complete language and up-to-date baseline: full coverage, nothing to update."""
     save_bundle(harness.locales_dir / "es.json", _translated_target())
     _write_state(harness, "es", {"status": "done", "source_digest": bundle_digest(source_bundle())})
 
@@ -353,7 +353,7 @@ async def test_coverage_reports_complete_language(harness: LocalesHarness) -> No
     assert es["up_to_date"] is True
     assert payload["needs_update"] == 0
     assert payload["source_total"] == 4
-    # La langue source est toujours complete.
+    # The source language is always complete.
     en = _coverage_of(payload, "en")
     assert en["origin"] == "source"
     assert en["missing"] == 0
@@ -361,7 +361,7 @@ async def test_coverage_reports_complete_language(harness: LocalesHarness) -> No
 
 
 async def test_coverage_reports_missing_keys(harness: LocalesHarness) -> None:
-    """Une cible partielle expose le nombre et un echantillon borne des cles manquantes."""
+    """A partial target exposes the count and a bounded sample of the missing keys."""
     target = _translated_target()
     del target.strings["app.logout"]
     del target.labels["nav.dashboard"]
@@ -381,7 +381,7 @@ async def test_coverage_reports_missing_keys(harness: LocalesHarness) -> None:
 
 
 async def test_coverage_reports_source_changed(harness: LocalesHarness) -> None:
-    """Une empreinte d'etat differente signale une source perimee."""
+    """A different state digest signals a stale source."""
     save_bundle(harness.locales_dir / "es.json", _translated_target())
     _write_state(harness, "es", {"status": "done", "source_digest": "deadbeefdeadbeef"})
 
@@ -396,7 +396,7 @@ async def test_coverage_reports_source_changed(harness: LocalesHarness) -> None:
 
 
 async def test_coverage_reports_empty_target(harness: LocalesHarness) -> None:
-    """Une cible vide (aucune cle) est entierement manquante."""
+    """An empty target (no key) is entirely missing."""
     save_bundle(
         harness.locales_dir / "es.json",
         Bundle(locale="es", label="Español", source_locale="en", generator="llm:stub"),
@@ -414,7 +414,7 @@ async def test_coverage_reports_empty_target(harness: LocalesHarness) -> None:
 
 
 async def test_update_translates_only_missing_keys(harness: LocalesHarness) -> None:
-    """Une cible incomplete (source inchangee) est completee sans re-traduire le reste."""
+    """An incomplete target (unchanged source) is completed without re-translating the rest."""
     async with harness.client() as client:
         headers = await login(client, "alice", "password123")
         started = await client.post(
@@ -423,7 +423,7 @@ async def test_update_translates_only_missing_keys(harness: LocalesHarness) -> N
         assert started.status_code == 200, started.text
         await wait_translation(client, "es")
 
-        # Simule une traduction interrompue : une cle manque dans la cible.
+        # Simulates an interrupted translation: one key is missing in the target.
         target = load_bundle(harness.locales_dir / "es.json")
         del target.strings["app.logout"]
         save_bundle(harness.locales_dir / "es.json", target)
@@ -444,10 +444,10 @@ async def test_update_translates_only_missing_keys(harness: LocalesHarness) -> N
 
         updated = load_bundle(harness.locales_dir / "es.json")
         assert updated.strings["app.logout"].text == "ES:Sign out"
-        # Les traductions existantes sont conservees telles quelles.
+        # The existing translations are kept as they are.
         assert updated.strings["app.title"].text == "ES:translation-factory"
         assert updated.labels["nav.dashboard"].simple == "ES:My books"
-        # Le sujet d'aide inclus comme contexte n'ecrase pas la traduction existante.
+        # The help topic included as context does not overwrite the existing translation.
         assert updated.help["app"].title == "ES:What this app does"
 
         state = json.loads(
@@ -468,7 +468,7 @@ async def test_update_translates_only_missing_keys(harness: LocalesHarness) -> N
         assert _coverage_of(coverage, "es")["up_to_date"] is True
 
 async def test_coverage_ignores_malformed_bundle(harness: LocalesHarness) -> None:
-    """Un fichier JSON invalide est ignore, sans faire echouer la couverture."""
+    """An invalid JSON file is ignored, without making the coverage fail."""
     (harness.locales_dir / "bad.json").write_text("{not json", encoding="utf-8")
 
     async with harness.client() as client:
@@ -482,7 +482,7 @@ async def test_coverage_ignores_malformed_bundle(harness: LocalesHarness) -> Non
 
 
 async def test_coverage_missing_locales_dir_is_server_error(harness: LocalesHarness) -> None:
-    """Un repertoire de locales absent est une erreur de configuration explicite."""
+    """A missing locales directory is an explicit configuration error."""
     harness.app.state.orchestrator.settings.locales_dir = harness.locales_dir / "missing"
 
     async with harness.client() as client:
@@ -493,7 +493,7 @@ async def test_coverage_missing_locales_dir_is_server_error(harness: LocalesHarn
 
 
 async def test_source_changed_update_retranslates_full_bundle(harness: LocalesHarness) -> None:
-    """Une source modifiee declenche une re-traduction complete, pas incrementale."""
+    """A modified source triggers a complete re-translation, not an incremental one."""
     async with harness.client() as client:
         headers = await login(client, "alice", "password123")
         started = await client.post(
@@ -502,8 +502,8 @@ async def test_source_changed_update_retranslates_full_bundle(harness: LocalesHa
         assert started.status_code == 200, started.text
         await wait_translation(client, "es")
 
-        # La source gagne une cle apres la premiere traduction : l'empreinte
-        # d'etat ne correspond plus et la couverture signale la peremption.
+        # The source gains a key after the first translation: the state
+        # digest no longer matches and the coverage reports the staleness.
         changed_source = source_bundle()
         changed_source.strings["app.new"] = BundleString(
             text="New key", context="Added after the first translation."
@@ -541,7 +541,7 @@ async def test_source_changed_update_retranslates_full_bundle(harness: LocalesHa
 
 
 async def test_concurrent_updates_start_only_once(harness: LocalesHarness) -> None:
-    """Deux demandes simultanees pour le meme code : une seule tache demarre."""
+    """Two simultaneous requests for the same code: a single task starts."""
     async with harness.client() as client:
         headers = await login(client, "alice", "password123")
         first, second = await asyncio.gather(
@@ -563,7 +563,7 @@ async def test_concurrent_updates_start_only_once(harness: LocalesHarness) -> No
     assert bundle.strings["app.title"].text == "ES:translation-factory"
 
 async def test_update_up_to_date_locale_is_conflict(harness: LocalesHarness) -> None:
-    """Une langue complete et a jour n'est pas re-traduite par erreur."""
+    """A complete and up-to-date language is not re-translated by mistake."""
     async with harness.client() as client:
         headers = await login(client, "alice", "password123")
         started = await client.post(
@@ -580,7 +580,7 @@ async def test_update_up_to_date_locale_is_conflict(harness: LocalesHarness) -> 
     assert "jour" in response.json()["detail"]
 
 async def test_legacy_target_without_digest_establishes_baseline(harness: LocalesHarness) -> None:
-    """Une cible sans empreinte n'est pas signalee perimee ; le premier run pose la baseline."""
+    """A target without a digest is not reported stale; the first run sets the baseline."""
     target = _translated_target()
     del target.strings["app.logout"]
     save_bundle(harness.locales_dir / "es.json", target)

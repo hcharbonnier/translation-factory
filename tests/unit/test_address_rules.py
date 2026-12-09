@@ -1,4 +1,4 @@
-"""Tests de la matrice d'appel (C1.6) : extraction persistée, T-V, idempotence."""
+"""Tests of the address matrix (C1.6): persisted extraction, T-V, idempotence."""
 
 from __future__ import annotations
 
@@ -38,8 +38,8 @@ def _char(zh: str) -> ExtractedEntity:
 
 
 async def _resolved(session: AsyncSession, tmp_path: Path, work: Work, extractions) -> list:
-    # IR persistée d'abord (comme en prod, après ingestion) : `entities` a une FK
-    # stricte vers `works`.
+    # Persisted IR first (as in prod, after ingestion): `entities` has a strict FK
+    # to `works`.
     await save_work(session, work)
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     return await reduce_mod.resolve_entities(
@@ -48,7 +48,7 @@ async def _resolved(session: AsyncSession, tmp_path: Path, work: Work, extractio
 
 
 async def test_address_rules_persisted(session: AsyncSession, tmp_path: Path) -> None:
-    """Extraction → matrice : couple, forme T-V, borne de départ, auteur=prepass."""
+    """Extraction -> matrix: pair, T-V form, start bound, author=prepass."""
     work = Work(id="w1", title="T")
     extractions = {
         1: _ext(
@@ -88,7 +88,7 @@ async def test_address_rules_persisted(session: AsyncSession, tmp_path: Path) ->
 async def test_address_forms_attached_to_merged_variants(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Les formes extraites rattachent l'entité par sa variante (canonique)."""
+    """The extracted forms attach the entity through its variant (canonical)."""
 
     def handler(model: str, body: dict) -> str:
         return alias_batch_response([("黛玉", "林黛玉", True)])
@@ -118,7 +118,7 @@ async def test_address_forms_attached_to_merged_variants(
 async def test_form_change_creates_versioned_ranges(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Tu puis vous en cours d'œuvre : deux règles versionnées, plages consécutives."""
+    """Tu then vous mid-work: two versioned rules, consecutive ranges."""
     work = Work(id="w1", title="T")
     extractions = {
         1: _ext(
@@ -151,9 +151,9 @@ async def test_form_change_creates_versioned_ranges(
 async def test_alternating_forms_keep_true_ranges(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Alternance tu/vous/tu : trois plages justes, jamais « vous » pour toujours.
+    """Alternating tu/vous/tu: three correct ranges, never "vous" forever.
 
-    L'ancien découpage par premières apparitions attribuait [2, ∞) à `vous`.
+    The former split by first appearances assigned [2, inf) to `vous`.
     """
     work = Work(id="w1", title="T")
     extractions = {
@@ -187,8 +187,8 @@ async def test_alternating_forms_keep_true_ranges(
 async def test_same_chapter_forms_last_entry_wins(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Deux formes au même chapitre : la dernière entrée de l'extraction gagne
-    (jamais de plage inversée `to = from - 1`)."""
+    """Two forms in the same chapter: the last extraction entry wins
+    (never an inverted range `to = from - 1`)."""
     work = Work(id="w1", title="T")
     extractions = {
         1: _ext(
@@ -212,8 +212,8 @@ async def test_same_chapter_forms_last_entry_wins(
 async def test_address_matrix_rewritten_on_change(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une matrice changée remplace les lignes `prepass` du couple (projection
-    dérivée) — une re-extraction enrichie ne perd pas les nouvelles plages."""
+    """A changed matrix replaces the pair's `prepass` rows (derived
+    projection) - a richer re-extraction does not lose the new ranges."""
     work = Work(id="w1", title="T")
     ext1 = {
         1: _ext(
@@ -245,7 +245,7 @@ async def test_address_matrix_rewritten_on_change(
 
 
 async def test_address_rules_idempotent(session: AsyncSession, tmp_path: Path) -> None:
-    """Un couple déjà présent n'est pas réécrit (re-persistance sans doublon)."""
+    """An already present pair is not rewritten (re-persistence without duplicate)."""
     work = Work(id="w1", title="T")
     extractions = {
         1: _ext(
@@ -264,7 +264,7 @@ async def test_address_rules_idempotent(session: AsyncSession, tmp_path: Path) -
 
 
 async def test_unknown_forms_skipped(session: AsyncSession, tmp_path: Path) -> None:
-    """Un couple dont une forme ne rattachent à aucune entité est ignoré."""
+    """A pair where one form attaches to no entity is ignored."""
     work = Work(id="w1", title="T")
     extractions = {
         1: _ext(
@@ -281,7 +281,7 @@ async def test_unknown_forms_skipped(session: AsyncSession, tmp_path: Path) -> N
 
 
 async def test_same_entity_pair_skipped(session: AsyncSession, tmp_path: Path) -> None:
-    """Un couple reflexif (a → a) n'a pas de règle d'appel."""
+    """A reflexive pair (a -> a) has no address rule."""
     work = Work(id="w1", title="T")
     extractions = {
         1: _ext(
@@ -299,7 +299,7 @@ async def test_same_entity_pair_skipped(session: AsyncSession, tmp_path: Path) -
 async def test_extracted_rules_activate_tu_vous_check(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Les règles extraites rendent le check tu/vous de l'audit actif (écart B4)."""
+    """The extracted rules make the audit's tu/vous check active (gap B4)."""
     from factory.audit.arc_audit import check_tu_vous
     from factory.context.alias_index import AliasIndex
     from factory.db.orm import Work as WorkRow

@@ -1,4 +1,4 @@
-"""Fold de fiches de faits (D-5) : plafond, contradictions, dates, idempotence."""
+"""Fact-card fold (D-5): cap, contradictions, dates, idempotence."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ async def _persist_facts(
 
 
 def test_apply_fact_fold_condensed_supersedes_batch() -> None:
-    """Le condensé remplace le lot replié, daté du plus grand chapitre replié."""
+    """The condensed entry replaces the folded batch, dated from the largest folded chapter."""
 
     class _StubSession:
         def __init__(self) -> None:
@@ -83,10 +83,10 @@ def test_apply_fact_fold_condensed_supersedes_batch() -> None:
 
 
 def test_apply_fact_fold_condensed_date_clamped_to_sources() -> None:
-    """Invariant 3 : une date de condensé trop ancienne est bornée aux sources.
+    """Invariant 3: a condensed date that is too old is clamped to the sources.
 
-    La borne « jamais antérieur au plus grand chapitre replié » est appliquée
-    par le code, jamais confiée au seul prompt du fold.
+    The bound "never earlier than the largest folded chapter" is applied
+    by the code, never delegated to the fold prompt alone.
     """
 
     class _StubSession:
@@ -107,7 +107,7 @@ def test_apply_fact_fold_condensed_date_clamped_to_sources() -> None:
 
 
 def test_apply_fact_fold_empty_is_noop() -> None:
-    """Un fold vide (ni condensé, ni contradiction) n'écrit rien."""
+    """An empty fold (neither condensed nor contradiction) writes nothing."""
 
     class _StubSession:
         def add(self, row: object) -> None:  # pragma: no cover
@@ -121,7 +121,7 @@ def test_apply_fact_fold_empty_is_noop() -> None:
 
 
 def test_apply_fact_fold_contradiction_keeps_survivor() -> None:
-    """Une contradiction : le survivant est conservé (daté comme au départ)."""
+    """A contradiction: the survivor is kept (dated as at the start)."""
 
     class _StubSession:
         def __init__(self) -> None:
@@ -147,7 +147,7 @@ def test_apply_fact_fold_contradiction_keeps_survivor() -> None:
 async def test_fold_facts_triggers_above_card_limit(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Au-delà de `FACT_CARD_LIMIT` faits courants : fold ; sinon rien."""
+    """Above `FACT_CARD_LIMIT` current facts: fold; otherwise nothing."""
 
     def handler(model: str, body: dict) -> str:
         user = body["messages"][1]["content"]
@@ -182,7 +182,7 @@ async def test_fold_facts_triggers_above_card_limit(
     assert len(current) == 1
     assert current[0].fact == "condensé"
 
-    # Re-pli (clé d'idempotence) : aucune écriture nouvelle.
+    # Re-fold (idempotence key): no new write.
     gateway2 = build_stub_gateway(session, make_transport(handler), tmp_path)
     written_again = await reduce_mod.fold_facts(
         gateway2, session, work, resolved, prompt_version="v1", model="m"
@@ -193,7 +193,7 @@ async def test_fold_facts_triggers_above_card_limit(
 async def test_fold_facts_not_triggered_under_limit(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Sous le plafond : aucun appel, les faits restent tels quels."""
+    """Under the cap: no call, the facts stay as they are."""
     work = Work(id="w1", title="T")
     await persist.save_work(session, work)
     extractions = {
@@ -210,7 +210,7 @@ async def test_fold_facts_not_triggered_under_limit(
 async def test_persist_facts_statut_and_camp(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """D-5 : les facettes `statut`/`camp` sont portées par le fait persisté."""
+    """D-5: the `statut`/`camp` facets are carried by the persisted fact."""
     work = Work(id="w1", title="T")
     await persist.save_work(session, work)
     extractions = {

@@ -1,4 +1,4 @@
-"""Tests de l'analyse de scène (rôle analyst) : messages, parsing, idempotence."""
+"""Scene analysis tests (`analyst` role): messages, parsing, idempotency."""
 
 from __future__ import annotations
 
@@ -43,12 +43,12 @@ def test_scene_messages_include_context() -> None:
     ctx = _context()
     messages = scene_mod.build_scene_messages(ctx, "PROMPT_SCÈNE")
     assert messages[0] == {"role": "system", "content": "PROMPT_SCÈNE"}
-    assert "FENÊTRE SOURCE" in messages[1]["content"]
+    assert "SOURCE WINDOW" in messages[1]["content"]
     assert "林黛玉说话。" in messages[1]["content"]
 
 
 def test_scene_messages_exclude_style_guide() -> None:
-    """R12/F10/F-4 : pas de guide complet, mais l'extrait voix/temps (F-4)."""
+    """R12/F10/F-4: no full guide, but the voice/tense excerpt (F-4)."""
     from factory.models.bible import StyleGuide
 
     seg = Segment(
@@ -76,9 +76,9 @@ def test_scene_messages_exclude_style_guide() -> None:
         prompt_version="v1",
     )
     user = scene_mod.build_scene_messages(ctx, "PROMPT_SCÈNE")[1]["content"]
-    assert "GUIDE DE STYLE" not in user, "le guide complet reste hors du message de scène"
+    assert "STYLE GUIDE" not in user, "le guide complet reste hors du message de scène"
     assert "voix : 3e personne" in user, "F-4 : voix/temps dans le préfixe-scène"
-    assert "NOYAU DE LA BIBLE" in user
+    assert "BIBLE CORE" in user
 
 
 def _context_variant(
@@ -123,11 +123,11 @@ def _context_variant(
 
 
 def test_scene_key_stable_under_style_edit() -> None:
-    """Une retouche du guide hors voix/temps ne re-paie pas l'analyse de scène.
+    """An edit of the guide outside voice/tense does not re-pay the scene analysis.
 
-    Le préfixe-scène ne porte pas le guide complet (R12/F10) : l'empreinte scène
-    ignore donc les facettes absentes du message, alors que le `context_hash`
-    (traduction) change bien.
+    The scene prefix does not carry the full guide (R12/F10): the scene fingerprint
+    therefore ignores the facets absent from the message, whereas the `context_hash`
+    (translation) does change.
     """
     a = _context_variant(style_version=1, style_content={"poetry": "rime"})
     b = _context_variant(style_version=2, style_content={"poetry": "vers libre"})
@@ -138,10 +138,10 @@ def test_scene_key_stable_under_style_edit() -> None:
 
 
 def test_scene_key_tracks_voice_tense_edit() -> None:
-    """F-4 : voix/temps entrent dans le préfixe-scène — la retouche re-paie l'analyse.
+    """F-4: voice/tense enter the scene prefix - the edit re-pays the analysis.
 
-    Le message de scène change : la clé doit changer (invariant 6). Le régime
-    est **contenu** (l'empreinte du bloc rendu), pas la version agrégée.
+    The scene message changes: the key must change (invariant 6). The regime
+    is **content** (the fingerprint of the rendered block), not the aggregate version.
     """
     a = _context_variant(style_version=1, style_content={"voice": "3e personne", "tense": "passé"})
     b = _context_variant(style_version=1, style_content={"voice": "1re personne", "tense": "passé"})
@@ -151,7 +151,7 @@ def test_scene_key_tracks_voice_tense_edit() -> None:
 
 
 def test_scene_key_changes_with_window() -> None:
-    """Garde-fou symétrique : un changement de fenêtre change la clé de scène."""
+    """Symmetrical safeguard: a window change changes the scene key."""
     a = _context_variant(source_hash="a" * 64)
     b = _context_variant(source_hash="b" * 64)
     assert scene_mod.scene_key(a, "m/analyst", scene_prompt="PROMPT") != scene_mod.scene_key(
@@ -160,7 +160,7 @@ def test_scene_key_changes_with_window() -> None:
 
 
 def test_scene_key_tracks_prompt_content() -> None:
-    """Éditer `scene.md` en place re-joue l'analyse (§6.1, invariant 6)."""
+    """Editing `scene.md` in place replays the analysis (§6.1, invariant 6)."""
     a = _context_variant(source_hash="a" * 64)
     assert scene_mod.scene_key(a, "m/analyst", scene_prompt="PROMPT") != scene_mod.scene_key(
         a, "m/analyst", scene_prompt="autre PROMPT"
@@ -175,7 +175,7 @@ def test_scene_to_text() -> None:
         risk_segments=["w1.c0002.p00001"],
     )
     text = scene_mod.scene_to_text(scene)
-    assert "Registre : martial" in text
+    assert "Register: martial" in text
     assert "sous-entendu" in text
     assert "w1.c0002.p00001" in text
 
@@ -226,4 +226,4 @@ async def test_analyze_scene_idempotent(session: AsyncSession, tmp_path: Path) -
     await scene_mod.analyze_scene(
         gateway, session, ctx, scene_prompt="PROMPT", prompt_version="v1", analyst_model="m/analyst"
     )
-    assert calls == 1, "l'analyse de scène doit être mise en cache (idempotence)"
+    assert calls == 1, "the scene analysis must be cached (idempotence)"

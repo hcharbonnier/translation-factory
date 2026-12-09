@@ -1,6 +1,6 @@
-"""Tests des correctifs ouverts : F1 (IDs de segment), F3 (guide de style au
-juge), F4 (alias dans le contexte), F6 (conseil par lots), F7 (résumé d'arc
-dans l'empreinte).
+"""Open fix tests: F1 (segment IDs), F3 (style guide to
+the judge), F4 (aliases in the context), F6 (council in batches), F7 (arc summary
+in the fingerprint).
 """
 
 from __future__ import annotations
@@ -42,14 +42,14 @@ def _chapter() -> Chapter:
     return Chapter(index=2, title="c2", char_count=12, segments=(_segment(1), _segment(2)))
 
 
-# --- F1 : les IDs de segment parviennent à l'extracteur ------------------------
+# --- F1: segment IDs reach the extractor --------------------------------------
 
 
 def test_map_chapter_text_carries_segment_ids() -> None:
-    """Le map envoie l'identifiant de chaque segment.
+    """The map sends the identifier of each segment.
 
-    Sans lui, le modèle invente des `segment_id` (`seg-1`) et `persist_risks`
-    rejette toutes les notes : le canal « risques » était mort.
+    Without it, the model invents `segment_id` values (`seg-1`) and `persist_risks`
+    rejects all the notes: the "risks" channel was dead.
     """
     text = map_mod._chapter_text(_chapter())
     assert "[w1.c0002.p00001] 林黛玉说话。" in text
@@ -57,7 +57,7 @@ def test_map_chapter_text_carries_segment_ids() -> None:
 
 
 def test_map_key_includes_input_version() -> None:
-    """Le format de l'entrée entre dans la clé : changer la forme rejoue l'extraction."""
+    """The input format enters the key: changing the form replays the extraction."""
     work = Work(id="w1", title="T")
     chapter = _chapter()
     key = map_mod._map_key(work, chapter, "v1", "m", system_prompt="PROMPT")
@@ -70,8 +70,8 @@ def test_map_key_includes_input_version() -> None:
     assert key != map_mod._map_key(work, chapter, "v1", "m", system_prompt="autre PROMPT"), (
         "l'empreinte de contenu du prompt change la clé (§6.1 : édition en place)"
     )
-    # La version du format d'entrée est dans la clé : préfixer les segments par
-    # leur ID change la demande, donc l'extraction est rejouée (invariant 1).
+    # The input format version is in the key: prefixing the segments with
+    # their ID changes the request, so the extraction is replayed (invariant 1).
     assert map_mod.MAP_INPUT_VERSION == 2
     assert key != map_mod.idempotency_key(
         "map",
@@ -86,16 +86,16 @@ def test_map_key_includes_input_version() -> None:
 
 
 def test_strip_segment_id_prefix() -> None:
-    """Le préfixe d'ID rendu par le modèle est retiré (forme = sous-chaîne source)."""
+    """The ID prefix returned by the model is stripped (form = source substring)."""
     assert strip_segment_id_prefix("[w1.c0002.p00001] 林黛玉") == "林黛玉"
     assert strip_segment_id_prefix("林黛玉") == "林黛玉"
     assert strip_segment_id_prefix("[w1.c0002.p00001]") == ""
-    # Pas de retrait au milieu d'une forme.
+    # No stripping in the middle of a form.
     assert strip_segment_id_prefix("林[黛]玉") == "林[黛]玉"
 
 
 def test_mentions_strip_segment_id_prefix() -> None:
-    """Les mentions collectées portent la forme normalisée."""
+    """The collected mentions carry the normalized form."""
     from factory.prepass.reduce import _collect_mentions
 
     extraction = ChapterExtraction.model_validate(
@@ -119,7 +119,7 @@ def test_mentions_strip_segment_id_prefix() -> None:
     assert [m.form for m in mentions] == ["林黛玉"]
 
 
-# --- F3 : le juge reçoit le guide de style ------------------------------------
+# --- F3: the judge receives the style guide ----------------------------------
 
 
 def _bible_with_style() -> Bible:
@@ -149,29 +149,29 @@ def _context_with_style() -> object:
 
 
 def test_judge_receives_style_guide() -> None:
-    """Le juge note l'axe `style` de la grille MQM : il lui faut le référentiel."""
+    """The judge scores the `style` axis of the MQM grid: it needs the reference."""
     ctx = _context_with_style()
     messages = judge_mod.build_judge_messages(
         ctx, {"w1.c0002.p00001": "trad"}, "PROMPT", pass_index=0, passes=3, target_language="fr"
     )
     user = messages[1]["content"]
     assert "troisième personne limitée" in user
-    assert "== GUIDE DE STYLE ==" in user
+    assert "== STYLE GUIDE ==" in user
 
 
 def test_style_guide_isolated_from_core_bible() -> None:
-    """Le guide de style est un bloc à part : le noyau de bible n'y est pas."""
+    """The style guide is a separate block: the bible core is not in it."""
     ctx = _context_with_style()
-    assert ctx.style_guide.startswith("== GUIDE DE STYLE ==")
-    assert "NOYAU DE LA BIBLE" not in ctx.style_guide
-    assert "NOYAU DE LA BIBLE" in ctx.blocks[0]
+    assert ctx.style_guide.startswith("== STYLE GUIDE ==")
+    assert "BIBLE CORE" not in ctx.style_guide
+    assert "BIBLE CORE" in ctx.blocks[0]
 
 
-# --- F4 : les alias figurent dans le bloc entités ------------------------------
+# --- F4: aliases appear in the entities block --------------------------------
 
 
 def test_entities_block_lists_aliases() -> None:
-    """L'analyse de scène doit produire un « alias exact » : elle doit les voir."""
+    """The scene analysis must produce an "exact alias": it must see them."""
     bible = Bible(
         work_id="w1",
         version=1,
@@ -209,11 +209,11 @@ def test_entities_block_lists_aliases() -> None:
     assert "alias : 林黛玉, 颦儿" in block
 
 
-# --- F6 : le conseil arbitre par lots -------------------------------------------
+# --- F6: the council arbitrates in batches -----------------------------------
 
 
 async def test_council_arbitrates_in_batches(session: AsyncSession, tmp_path: Path) -> None:
-    """Un appel du conseil pour plusieurs désaccords (et non un par désaccord)."""
+    """One council call for several disagreements (and not one per disagreement)."""
     from factory.db.orm import Entity as EntityRow
     from factory.db.orm import Work as WorkRow
     from factory.models.bible import EntityType
@@ -298,7 +298,7 @@ async def test_council_arbitrates_in_batches(session: AsyncSession, tmp_path: Pa
 async def test_council_missing_decision_falls_back(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Un désaccord sans décision dans la réponse garde la proposition du relecteur."""
+    """A disagreement without a decision in the response keeps the reviewer's proposal."""
     from factory.db.orm import Entity as EntityRow
     from factory.db.orm import Work as WorkRow
     from factory.models.bible import EntityType
@@ -309,7 +309,7 @@ async def test_council_missing_decision_falls_back(
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         if "conseil" in system.lower():
-            return json.dumps({"decisions": []})  # le conseil ne tranche rien
+            return json.dumps({"decisions": []})  # the council decides nothing
         payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
         return json.dumps(
             {
@@ -354,15 +354,15 @@ async def test_council_missing_decision_falls_back(
     )
     assert len(outcome.corrections) == 1
     assert outcome.corrections[0].target_form == "Proposition"
-    # Conseil muet : la proposition du relecteur hérite de la stratégie source
-    # et porte quand même une confiance (jamais de décision council non tracée).
+    # Silent council: the reviewer's proposal inherits the source strategy
+    # and still carries a confidence (never an untraced council decision).
     assert outcome.corrections[0].auteur == "council"
     assert outcome.corrections[0].strategie == "council : s"
     assert outcome.corrections[0].confidence == 0.0
     assert outcome.corrections[0].valid_from_chapter == 1
 
 
-# --- F7 : le résumé d'arc entre dans l'empreinte du contexte --------------------
+# --- F7: the arc summary enters the context fingerprint ----------------------
 
 
 def _arc_bible(version: int) -> Bible:
@@ -376,7 +376,7 @@ def _arc_bible(version: int) -> Bible:
 
 
 def test_arc_summary_version_in_context_hash() -> None:
-    """Une correction du résumé d'arc ré-invalidates les traductions de l'arc."""
+    """A correction of the arc summary re-invalidates the arc translations."""
     from factory.models.ir import Arc
 
     window = Window(work_id="w1", chapter_index=2, segments=(_segment(1),))
@@ -399,7 +399,7 @@ def test_arc_summary_version_in_context_hash() -> None:
 
 
 def test_arc_summary_without_version_is_stable() -> None:
-    """Sans résumé d'arc, l'empreinte ne dépend pas d'un résumé absent."""
+    """Without an arc summary, the fingerprint does not depend on an absent summary."""
     from factory.models.ir import Arc
 
     window = Window(work_id="w1", chapter_index=2, segments=(_segment(1),))

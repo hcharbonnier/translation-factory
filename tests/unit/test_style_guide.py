@@ -1,4 +1,4 @@
-"""Tests de l'échantillonnage du guide de style (R15) et de ses clés (invariant 6)."""
+"""Style guide sampling tests (R15) and its keys (invariant 6)."""
 
 from __future__ import annotations
 
@@ -32,11 +32,11 @@ def _extractions(n: int) -> dict[int, ChapterExtraction]:
     return {i: _extraction(registers[i % 3], f"résumé {i}") for i in range(1, n + 1)}
 
 
-# --- R15 : échantillon stratifié et réparti -----------------------------------
+# --- R15: stratified and spread sample ---------------------------------------
 
 
 def test_sample_chapters_spreads_across_work() -> None:
-    """Pas seulement les 3 premiers chapitres : début, milieu et fin sont couverts."""
+    """Not only the first 3 chapters: start, middle and end are covered."""
     picked = style_mod.sample_chapters(_extractions(30))
     assert 1 in picked, "le début de l'œuvre est échantillonné"
     assert 30 in picked, "la fin de l'œuvre est échantillonné"
@@ -70,13 +70,13 @@ def test_build_style_messages_uses_sample() -> None:
     assert user.count("Chapitre") > 3
 
 
-# --- invariant 6 : le format d'entrée entre dans la clé ------------------------
+# --- invariant 6: the input format enters the key ----------------------------
 
 
 async def test_style_guide_key_covers_input_version(
     session: AsyncSession, tmp_path: Path, monkeypatch
 ) -> None:
-    """Changer l'échantillonnage re-rédige le guide (jamais servi du cache)."""
+    """Changing the sampling rewrites the guide (never served from cache)."""
     payload = json.dumps(
         {
             "voice": "v",
@@ -116,11 +116,11 @@ async def test_style_guide_key_covers_input_version(
     assert calls == 2, "format d'entrée différent → nouvel appel (invariant 6)"
 
 
-# --- D-6 : extraits source stratifiés et libellés neutres --------------------
+# --- D-6: stratified source excerpts and neutral labels ----------------------
 
 
 def test_source_excerpts_carry_segment_id_and_are_capped() -> None:
-    """D-6 : 3–6 extraits source stratifiés, datés par `segment_id`."""
+    """D-6: 3-6 stratified source excerpts, dated by `segment_id`."""
     from factory.models.ir import Chapter, Segment
 
     def chapter(index: int) -> Chapter:
@@ -145,7 +145,7 @@ def test_source_excerpts_carry_segment_id_and_are_capped() -> None:
 
 
 def test_build_style_messages_include_source_excerpts() -> None:
-    """D-6 : les extraits source s'ajoutent aux résumés échantillonnés."""
+    """D-6: the source excerpts are added to the sampled summaries."""
     from factory.models.ir import Chapter, Segment
 
     segment = Segment(
@@ -168,7 +168,7 @@ def test_build_style_messages_include_source_excerpts() -> None:
 
 
 def test_system_prompt_is_neutral_and_names_new_fields() -> None:
-    """D-6 : rendu neutre — pas de règle linguistique en dur, champs nommés."""
+    """D-6: neutral rendering - no hardcoded linguistic rule, named fields."""
     prompt = style_mod.build_system_prompt("zh-s", "fr")
     assert "chengyu" not in prompt, "libellé zh-specific levé"
     assert "idioms_fixed_expressions" in prompt

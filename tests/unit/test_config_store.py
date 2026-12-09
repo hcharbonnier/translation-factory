@@ -1,8 +1,8 @@
-"""`llm/config_store.py` — configuration LLM en base (D-M1, M1 socle).
+"""`llm/config_store.py` - LLM configuration in the database (D-M1, M1 base).
 
-Couvre : schéma typé `SETTING_SCHEMAS` (D-M26), CRUD backends/modèles/rôles,
-`spec` avec `backend:<id>` (D-M8), journal de versions (D-M4/D-M12), secrets
-jamais en clair (D-M3/D-M11).
+Covers: typed schema `SETTING_SCHEMAS` (D-M26), backends/models/roles CRUD,
+`spec` with `backend:<id>` (D-M8), version journal (D-M4/D-M12), secrets
+never in clear (D-M3/D-M11).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def _master_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_setting_schemas_inventory() -> None:
-    """Le registre porte l'inventaire complet de l'ex-`.env` (§6.3)."""
+    """The registry carries the complete inventory of the former `.env` (§6.3)."""
     expected = {
         "budget_usd",
         "budget_token_cap",
@@ -92,7 +92,7 @@ def test_setting_schemas_inventory() -> None:
 
 
 def test_setting_labels_and_help_exist_in_en() -> None:
-    """Chaque reglage du registre a un libelle et une aide dans le bundle anglais."""
+    """Each registry setting has a label and help in the English bundle."""
     bundle = json.loads(Path("locales", "en.json").read_text(encoding="utf-8"))
     strings = bundle["strings"]
     for key in cs.SETTING_SCHEMAS:
@@ -205,7 +205,7 @@ def test_setting_strict_types() -> None:
 
 
 def test_setting_phase_concurrency_accepts_zero() -> None:
-    """0 = illimité : le réglage admin l'accepte, les négatifs restent refusés."""
+    """0 = unlimited: the admin setting accepts it, negatives stay refused."""
     spec = cs.SETTING_SCHEMAS["llm_phase_concurrency"]
     assert spec.minimum == 0
     assert spec.default == 4
@@ -388,7 +388,7 @@ async def test_create_backend_without_master_key_refuses_secret(
         await cs.create_backend(
             session, name="x", provider="openai", base_url="http://localhost:4000/v1", api_key="sk-1"
         )
-    # Sans authentification (inférence locale) : toujours possible.
+    # Without authentication (local inference): always possible.
     backend = await cs.create_backend(
         session, name="local", provider="ollama", base_url="http://localhost:11434/v1"
     )
@@ -396,7 +396,7 @@ async def test_create_backend_without_master_key_refuses_secret(
 
 
 async def test_backend_extra_headers_sealed_and_redacted(session: AsyncSession) -> None:
-    """En-têtes = credentials : chiffrés au repos, indices seuls en sortie (D-M3/D-M11)."""
+    """Headers = credentials: encrypted at rest, hints only on output (D-M3/D-M11)."""
     backend = await cs.create_backend(
         session,
         name="hdr",
@@ -414,9 +414,9 @@ async def test_backend_extra_headers_sealed_and_redacted(session: AsyncSession) 
 
 
 async def test_backend_headers_refuse_empty_values(session: AsyncSession) -> None:
-    """Un en-tête sans valeur écraserait silencieusement la valeur calculée :
-    `Authorization: ` vide remplace la clé API et l'appel part non authentifié
-    (le endpoint répond alors « Missing Authentication header »)."""
+    """A header without a value would silently overwrite the computed value:
+    an empty `Authorization: ` replaces the API key and the call goes unauthenticated
+    (the endpoint then answers "Missing Authentication header")."""
     with pytest.raises(cs.ConfigError, match="écrase la clé API"):
         await cs.create_backend(
             session,
@@ -467,7 +467,7 @@ async def test_backend_contract(session: AsyncSession) -> None:
 
 
 async def test_backend_rate_limit_override_and_snapshot(session: AsyncSession) -> None:
-    """Surcharge nullable : valeur stockee, heritee par NULL, effacee par clear."""
+    """Nullable override: value stored, inherited by NULL, erased by clear."""
     backend = await cs.create_backend(
         session, name="rate", provider="p", base_url="u", rate_limit_per_second=2.5
     )
@@ -501,7 +501,7 @@ async def test_update_backend_rename_and_key(session: AsyncSession) -> None:
 
 
 async def test_delete_backend_refused_while_models_remain(session: AsyncSession) -> None:
-    """La garde porte sur les modèles **ajoutés** du backend, pas sur les rôles."""
+    """The guard covers the models **added** to the backend, not the roles."""
     backend = await cs.create_backend(session, name="b", provider="p", base_url="u")
     await cs.upsert_model(session, backend.id, model_name="m/1")
     with pytest.raises(cs.ConflictError, match="ajouté"):
@@ -510,9 +510,9 @@ async def test_delete_backend_refused_while_models_remain(session: AsyncSession)
 
 
 async def test_delete_backend_purges_catalog_candidates(session: AsyncSession) -> None:
-    """Seuls les modèles **ajoutés** bloquent : les candidats de catalogue
-    (relevé fournisseur, jamais ajoutés) ne sont qu'un cache et partent avec
-    le backend."""
+    """Only **added** models block: catalog candidates
+    (provider listing, never added) are just a cache and leave with
+    the backend."""
     backend = await cs.create_backend(session, name="b", provider="p", base_url="u")
     await cs.upsert_model(session, backend.id, model_name="m/candidat", active=False)
     await cs.upsert_model(session, backend.id, model_name="m/autre", active=False)
@@ -521,8 +521,8 @@ async def test_delete_backend_purges_catalog_candidates(session: AsyncSession) -
 
 
 async def test_delete_backend_clears_orphan_role_assignments(session: AsyncSession) -> None:
-    """Sans modèle enregistré, le backend part ; les affectations orphelines
-    (modèle jamais enregistré) sont retirées avec lui, jamais laissées fantômes."""
+    """Without a registered model, the backend leaves; orphan assignments
+    (model never registered) are removed with it, never left as phantoms."""
     backend = await cs.create_backend(session, name="b", provider="p", base_url="u")
     await cs.save_role(session, "translator", backend_id=backend.id, model="m/jamais-enregistré")
     unassigned = await cs.delete_backend(session, backend.id)
@@ -540,7 +540,7 @@ async def test_delete_backend_ok(session: AsyncSession) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Raisonnement : leviers portes par le ROLE, bornes par le profil du modele
+# Reasoning: levers carried by the ROLE, bounds by the model profile
 # ---------------------------------------------------------------------------
 
 
@@ -644,7 +644,7 @@ async def test_role_thinking_false_with_effort_refused(session: AsyncSession) ->
 
 
 async def test_model_manual_without_metadata_guardrail(session: AsyncSession) -> None:
-    """Profil inconnu : raisonnement demande refuse, raisonnement coupe autorise."""
+    """Unknown profile: requested reasoning refused, cut reasoning allowed."""
     backend = await _backend(session)
     row = await cs.upsert_model(session, backend.id, model_name="m/custom", source="manual")
     assert row.source == "manual" and row.reasoning_options is None
@@ -657,7 +657,7 @@ async def test_model_manual_without_metadata_guardrail(session: AsyncSession) ->
             thinking=True,
             reasoning_effort="whatever",
         )
-    # Le kill-switch reste autorise : le role ne demande plus de raisonnement.
+    # The kill-switch stays allowed: the role no longer requests reasoning.
     role = await cs.save_role(
         session,
         "judge",
@@ -669,7 +669,7 @@ async def test_model_manual_without_metadata_guardrail(session: AsyncSession) ->
 
 
 async def test_reasoning_guard_classification_and_save(session: AsyncSession) -> None:
-    """Garde de borne : budget dur, effort indicatif, toggle, impose, inconnu."""
+    """Bound guard: hard budget, indicative effort, toggle, forced, unknown."""
     backend = await _backend(session)
     budget = await cs.upsert_model(
         session,
@@ -702,7 +702,7 @@ async def test_reasoning_guard_classification_and_save(session: AsyncSession) ->
     assert reasoning_compatibility(mandatory.reasoning_options).status == "incompatible"
     assert reasoning_compatibility(unknown.reasoning_options).status == "incompatible"
 
-    # Bornes dures et indicatives : autorisees avec raisonnement.
+    # Hard and indicative bounds: allowed with reasoning.
     await cs.save_role(
         session,
         "analyst",
@@ -727,7 +727,7 @@ async def test_reasoning_guard_classification_and_save(session: AsyncSession) ->
         thinking=True,
     )
 
-    # Raisonnement impose : refuse meme avec thinking false (kill-switch ignore).
+    # Forced reasoning: refused even with thinking false (kill-switch ignored).
     for thinking in (None, True, False):
         with pytest.raises(cs.ReasoningCompatibilityError, match="impose le raisonnement"):
             await cs.save_role(
@@ -738,7 +738,7 @@ async def test_reasoning_guard_classification_and_save(session: AsyncSession) ->
                 thinking=thinking,
             )
 
-    # Profil inconnu : refuse si le role demande du raisonnement, autorise sinon.
+    # Unknown profile: refused if the role requests reasoning, allowed otherwise.
     with pytest.raises(cs.ReasoningCompatibilityError, match="aucun profil"):
         await cs.save_role(
             session, "reviewer", backend_id=backend.id, model="m/unknown", thinking=True
@@ -749,7 +749,7 @@ async def test_reasoning_guard_classification_and_save(session: AsyncSession) ->
 
 
 async def test_reasoning_guard_applies_to_impact_preview(session: AsyncSession) -> None:
-    """L'apercu d'impact refuse la meme projection non bornable que `save_role`."""
+    """The impact preview refuses the same unbounded projection as `save_role`."""
     backend = await _backend(session)
     await cs.upsert_model(session, backend.id, model_name="m/unknown")
     await cs.save_role(
@@ -757,17 +757,17 @@ async def test_reasoning_guard_applies_to_impact_preview(session: AsyncSession) 
     )
     with pytest.raises(cs.ReasoningCompatibilityError, match="aucun profil"):
         await cs.role_impact(session, "judge", thinking=True)
-    # La projection qui coupe la pensee reste valide.
+    # The projection that cuts thinking stays valid.
     impact = await cs.role_impact(session, "judge", thinking=False)
     assert "thinking:off" in impact["new_spec"]
 
 
 async def test_delete_model_allowed_when_assigned(session: AsyncSession) -> None:
-    """Un modèle assigné reste supprimable — avec avertissement (rôles retournés).
+    """An assigned model stays deletable - with a warning (roles returned).
 
-    Les affectations meurent **avec** le modèle : le rôle redevient « à
-    assigner » (jamais une assignation fantôme) et la suppression n'est jamais
-    refusée, elle est signalée.
+    Assignments die **with** the model: the role becomes "to
+    assign" again (never a phantom assignment) and the deletion is never
+    refused, it is flagged.
     """
     backend = await _backend(session)
     await cs.upsert_model(session, backend.id, model_name="m/1")
@@ -777,13 +777,13 @@ async def test_delete_model_allowed_when_assigned(session: AsyncSession) -> None
     assert await cs.get_model(session, backend.id, "m/1") is None
     assert "judge" not in await cs.load_roles(session), "l'affectation meurt avec le modèle"
     assert not await cs.config_ready(session)
-    # Sans affectation : liste vide.
+    # Without assignment: empty list.
     await cs.upsert_model(session, backend.id, model_name="m/2")
     assert await cs.delete_model(session, backend.id, "m/2") == []
 
 
 # ---------------------------------------------------------------------------
-# Rôles (D-M9 : validation structurelle, D-M8 : spec avec backend)
+# Roles (D-M9: structural validation, D-M8: spec with backend)
 # ---------------------------------------------------------------------------
 
 
@@ -855,7 +855,7 @@ async def test_effort_ladder_refused_on_non_effort_profiles(session: AsyncSessio
 
 
 async def test_spec_carries_backend_id(session: AsyncSession) -> None:
-    """D-M8 : le `spec` porte l'id stable du backend, jamais le nom affiché."""
+    """D-M8: the `spec` carries the backend's stable id, never the display name."""
     backend = await cs.create_backend(
         session, name="affiché", provider="p", base_url="u", api_key="sk-1234567890ab"
     )
@@ -879,7 +879,7 @@ async def test_spec_carries_backend_id(session: AsyncSession) -> None:
     assert cfg.backend_id == backend.id
     assert cfg.spec == f"{backend.id}:m/t|thinking:on|effort:high|max_token:4096|temp:0.2"
     assert "affiché" not in cfg.spec
-    # Renommer le backend (D-M19) : le `spec` ne bouge pas.
+    # Renaming the backend (D-M19): the `spec` does not move.
     await cs.update_backend(session, backend.id, name="autre")
     assert (await cs.load_models_config(session)).get("translator").spec == cfg.spec
 
@@ -905,10 +905,10 @@ async def test_spec_with_reasoning_budget(session: AsyncSession) -> None:
 
 
 async def test_reasoning_comes_from_role_not_model(session: AsyncSession) -> None:
-    """Decision operateur : deux roles partageant le modele pensent differemment.
+    """Operator decision: two roles sharing the model think differently.
 
-    Les colonnes legacy du modele ne sont plus lues, meme si elles portent une
-    valeur : seule la ligne de role decide.
+    The model's legacy columns are no longer read, even if they carry a
+    value: only the role row decides.
     """
     backend = await _backend(session)
     model = await cs.upsert_model(
@@ -917,7 +917,7 @@ async def test_reasoning_comes_from_role_not_model(session: AsyncSession) -> Non
         model_name="m/shared",
         reasoning_options={"type": "effort", "values": ["low", "high"]},
     )
-    # Valeurs legacy simulees (comme une base migree avant edition des roles).
+    # Simulated legacy values (like a database migrated before roles editing).
     model.thinking = True
     model.reasoning_effort = "low"
     await session.flush()
@@ -946,7 +946,7 @@ async def test_reasoning_comes_from_role_not_model(session: AsyncSession) -> Non
 
 
 async def test_role_temperature_default_override_and_clear(session: AsyncSession) -> None:
-    """F-9/T11 : température par rôle — défaut, override explicite, retrait, bornes."""
+    """F-9/T11: per-role temperature - default, explicit override, removal, bounds."""
     backend = await _backend(session)
     await cs.upsert_model(session, backend.id, model_name="m/t")
     await cs.save_role(session, "translator", backend_id=backend.id, model="m/t")
@@ -961,7 +961,7 @@ async def test_role_temperature_default_override_and_clear(session: AsyncSession
     assert cfg.temperature == 0.7
     assert cfg.spec.endswith("|temp:0.7")
 
-    # Retrait : le défaut du rôle reprend (jamais une valeur inventée persistée).
+    # Removal: the role default takes over (never an invented value persisted).
     await cs.save_role(session, "translator", backend_id=backend.id, model="m/t")
     assert (await cs.load_models_config(session)).get("translator").temperature == 0.2
 
@@ -977,7 +977,7 @@ async def test_role_temperature_default_override_and_clear(session: AsyncSession
 
 
 async def test_role_impact_projects_temperature(session: AsyncSession) -> None:
-    """F-9 : l'aperçu d'impact projette la température comme `save_role`."""
+    """F-9: the impact preview projects the temperature like `save_role`."""
     backend = await _backend(session)
     await cs.upsert_model(session, backend.id, model_name="m/t")
     await cs.save_role(session, "translator", backend_id=backend.id, model="m/t")
@@ -997,7 +997,7 @@ async def test_role_impact_projects_temperature(session: AsyncSession) -> None:
 
 
 async def test_role_impact_projects_reasoning(session: AsyncSession) -> None:
-    """L'aperçu d'impact projette thinking/effort/budget comme `save_role`."""
+    """The impact preview projects thinking/effort/budget like `save_role`."""
     backend = await _backend(session)
     await cs.upsert_model(
         session,
@@ -1024,7 +1024,7 @@ async def test_role_impact_projects_reasoning(session: AsyncSession) -> None:
 
 
 async def test_ladder_filtered_on_published_values(session: AsyncSession) -> None:
-    """D-M20 : échelle filtrée sur les paliers publiés ; toggle/budget sans escalade."""
+    """D-M20: ladder filtered on the published tiers; toggle/budget without escalation."""
     backend = await _backend(session)
     await cs.upsert_model(
         session,
@@ -1046,7 +1046,7 @@ async def test_ladder_filtered_on_published_values(session: AsyncSession) -> Non
     )
     await cs.save_role(session, "judge", backend_id=backend.id, model="m/2")
     assert (await cs.load_models_config(session)).get("judge").effort_ladder == ()
-    # Sans profil publié, le défaut est conservé.
+    # Without a published profile, the default is kept.
     await cs.upsert_model(session, backend.id, model_name="m/3")
     await cs.save_role(session, "reviewer", backend_id=backend.id, model="m/3")
     assert (await cs.load_models_config(session)).get("reviewer").effort_ladder == (
@@ -1055,7 +1055,7 @@ async def test_ladder_filtered_on_published_values(session: AsyncSession) -> Non
 
 
 async def test_effective_models_dev_override(session: AsyncSession) -> None:
-    """D-M13 : `dev_override_model` force un seul modèle pour tous les rôles."""
+    """D-M13: `dev_override_model` forces a single model for all roles."""
     backend = await _backend(session)
     await cs.upsert_model(session, backend.id, model_name="m/t")
     await cs.save_role(session, "translator", backend_id=backend.id, model="m/t")
@@ -1067,7 +1067,7 @@ async def test_effective_models_dev_override(session: AsyncSession) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Journal de versions (D-M4/D-M12) et instantané sans secret (D-M11)
+# Version journal (D-M4/D-M12) and secret-free snapshot (D-M11)
 # ---------------------------------------------------------------------------
 
 
@@ -1091,7 +1091,7 @@ async def test_version_bump_and_snapshot_without_secret(session: AsyncSession) -
 
 
 async def test_config_version_is_applicative(session: AsyncSession) -> None:
-    """D-M4 : compteur applicatif — jamais dérivé du chiffrement."""
+    """D-M4: application counter - never derived from encryption."""
     assert await cs.current_config_version(session) == 0
     await cs.set_setting(session, "arc_concurrency", 4)
     await cs.set_setting(session, "arc_concurrency", 5)
@@ -1107,7 +1107,7 @@ async def test_setting_change_without_value_change_still_journals(
 
 
 async def test_effective_settings_base_primes_over_env(session: AsyncSession) -> None:
-    """D-M23 : la base prime sur `.env` — valeur absente = valeur de base."""
+    """D-M23: the database prevails over `.env` - absent value = base value."""
     from factory.config import Settings
 
     base = Settings(_env_file=None, budget_usd=42.0, llm_timeout=11.0)
@@ -1124,7 +1124,7 @@ async def test_effective_settings_base_primes_over_env(session: AsyncSession) ->
 
 
 async def test_upsert_model_preserves_provenance_on_partial_update(session: AsyncSession) -> None:
-    """Contrat §0.2 : champ absent = valeur conservée, y compris provenance (invariant 9)."""
+    """Contract §0.2: absent field = value kept, including provenance (invariant 9)."""
     from datetime import UTC, datetime
 
     backend = await _backend(session)
@@ -1147,15 +1147,15 @@ async def test_upsert_model_preserves_provenance_on_partial_update(session: Asyn
     assert row.reasoning_options == {"type": "toggle"}
     assert row.raw == raw_before and row.fetched_at == fetched_before
     assert row.active is False
-    # `None` explicite efface, contrairement au champ absent.
+    # An explicit `None` erases, unlike the absent field.
     row = await cs.upsert_model(session, backend.id, model_name="m/1", reasoning_options=None)
     assert row.reasoning_options is None
     assert row.raw == raw_before, "la provenance reste, même après effacement d'un réglage"
 
 
 async def test_model_active_marks_instance_membership(session: AsyncSession) -> None:
-    """`active` distingue le modèle ajouté à l'instance du candidat de catalogue :
-    seul un modèle actif alimente le sélecteur de la page Rôles."""
+    """`active` distinguishes the model added to the instance from the catalog candidate:
+    only an active model feeds the Roles page selector."""
     backend = await _backend(session)
     row = await cs.upsert_model(session, backend.id, model_name="m/added")
     assert row.active is True, "un ajout via l'API rejoint l'instance"
@@ -1163,13 +1163,13 @@ async def test_model_active_marks_instance_membership(session: AsyncSession) -> 
     assert {m.model_name for m in await cs.list_models(session, active=True)} == {"m/added"}
     assert {m.model_name for m in await cs.list_models(session, active=False)} == {"m/candidate"}
     assert len(await cs.list_models(session)) == 2
-    # Retiré de l'instance sans effacer la ligne (métadonnées conservées).
+    # Removed from the instance without erasing the row (metadata kept).
     row = await cs.upsert_model(session, backend.id, model_name="m/added", active=False)
     assert row.active is False
 
 
 async def test_effort_ladder_ordering_shared_with_yaml(session: AsyncSession) -> None:
-    """Règle d'ordre unique (D-M21) : accepté ici = valide pour l'escalade et le ré-import."""
+    """Single ordering rule (D-M21): accepted here = valid for escalation and re-import."""
     backend = await _backend(session)
     await cs.upsert_model(session, backend.id, model_name="m/free")
     with pytest.raises(cs.ConfigError, match="strictement croissant"):
@@ -1185,7 +1185,7 @@ async def test_effort_ladder_ordering_shared_with_yaml(session: AsyncSession) ->
 async def test_dev_override_env_fallback_preserves_reasoning(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D-M13 : repli `OPENAI_MODEL` (pré-import) ; réglages de raisonnement conservés."""
+    """D-M13: `OPENAI_MODEL` fallback (pre-import); reasoning settings kept."""
     backend = await _backend(session)
     await cs.upsert_model(
         session,
@@ -1258,14 +1258,14 @@ async def test_resolve_model_window_limits_uses_sdk_card_without_db_row(
     )
 
 # ---------------------------------------------------------------------------
-# Raisonnement effectif (resolveur) dans le `spec` et l'apercu d'impact
+# Effective reasoning (resolver) in the `spec` and the impact preview
 # ---------------------------------------------------------------------------
 
 
 async def test_effective_reasoning_budget_default_enters_spec(
     session: AsyncSession,
 ) -> None:
-    """Profil `budget_tokens` sans borne : le defaut 20 % est dans le `spec`."""
+    """`budget_tokens` profile without bound: the 20 % default is in the `spec`."""
     backend = await _backend(session)
     await cs.upsert_model(
         session,
@@ -1284,7 +1284,7 @@ async def test_effective_reasoning_budget_default_enters_spec(
 async def test_effective_reasoning_effort_default_enters_spec(
     session: AsyncSession,
 ) -> None:
-    """Profil `effort` sans borne : le plus bas palier publie est dans le `spec`."""
+    """`effort` profile without bound: the lowest published tier is in the `spec`."""
     backend = await _backend(session)
     await cs.upsert_model(
         session,
@@ -1323,7 +1323,7 @@ async def test_explicit_reasoning_values_are_not_defaulted(
 async def test_role_impact_projects_effective_reasoning(
     session: AsyncSession,
 ) -> None:
-    """L'apercu affiche le meme raisonnement effectif que la config active."""
+    """The preview shows the same effective reasoning as the active config."""
     backend = await _backend(session)
     await cs.upsert_model(
         session,
@@ -1346,7 +1346,7 @@ async def test_role_impact_projects_effective_reasoning(
 async def test_dev_override_recomputes_effective_reasoning(
     session: AsyncSession,
 ) -> None:
-    """La surcharge dev recalcule le defaut contre les limites du modele dev."""
+    """The dev override recomputes the default against the dev model's limits."""
     backend = await _backend(session)
     await cs.upsert_model(
         session,
@@ -1357,7 +1357,7 @@ async def test_dev_override_recomputes_effective_reasoning(
     await cs.save_role(
         session, "judge", backend_id=backend.id, model="m/orig", max_token=10_000
     )
-    # Modele de surcharge : plafond de sortie publie plus petit, minimum bas.
+    # Override model: smaller published output ceiling, low minimum.
     await cs.upsert_model(
         session,
         backend.id,
@@ -1368,10 +1368,10 @@ async def test_dev_override_recomputes_effective_reasoning(
     await cs.set_setting(session, "dev_override_model", "m/dev")
     cfg = (await cs.effective_models(session)).get("judge")
     assert cfg.model == "m/dev"
-    # Plafond effectif = min(3000 publie, 10000 du role) = 3000 -> 600.
+    # Effective ceiling = min(3000 published, 10000 from role) = 3000 -> 600.
     assert cfg.reasoning_budget == 600
     assert "budget:600" in cfg.spec
-    # La config stockee reste resolue contre le modele d'origine.
+    # The stored config stays resolved against the original model.
     stored = (await cs.load_models_config(session)).get("judge")
     assert stored.model == "m/orig"
     assert stored.reasoning_budget == 2_000
@@ -1380,7 +1380,7 @@ async def test_dev_override_recomputes_effective_reasoning(
 async def test_dev_override_drops_defaults_from_original_model(
     session: AsyncSession,
 ) -> None:
-    """Aucun defaut derive de l'ancien modele ne fuit sur la surcharge."""
+    """No default derived from the old model leaks onto the override."""
     backend = await _backend(session)
     await cs.upsert_model(
         session,
@@ -1394,7 +1394,7 @@ async def test_dev_override_drops_defaults_from_original_model(
     base = (await cs.load_models_config(session)).get("judge")
     assert base.reasoning_budget == 2_000, "le modele d'origine resout un defaut"
 
-    # Modele de surcharge sans profil publie : aucun defaut ne doit le suivre.
+    # Override model without a published profile: no default must follow it.
     await cs.upsert_model(session, backend.id, model_name="m/plain", reasoning_options=None)
     await cs.set_setting(session, "dev_override_model", "m/plain")
     cfg = (await cs.effective_models(session)).get("judge")

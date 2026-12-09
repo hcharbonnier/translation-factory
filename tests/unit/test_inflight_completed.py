@@ -1,8 +1,8 @@
-"""Instantane des appels LLM recemment termines (HUD du bandeau).
+"""Snapshot of recently completed LLM calls (banner HUD).
 
-Le registre en vol n'est pas modifie : `snapshot()` continue de ne rendre que
-les appels en vol, et `completed_snapshot()` expose le cache borne des termines
-avec un statut final et une duree figee, sans payload.
+The in-flight registry is not modified: `snapshot()` keeps returning only
+the in-flight calls, and `completed_snapshot()` exposes the bounded cache of
+completed ones with a final status and a frozen duration, without payload.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ def test_completed_snapshot_terminal_status_and_frozen_elapsed(
     assert row["llm_call_id"] == 42
     assert set(row) == EXPECTED_KEYS
 
-    # La duree est figee : une lecture plus tardive ne la fait pas grandir.
+    # The duration is frozen: a later read does not make it grow.
     clock["now"] += 10.0
     assert inflight.completed_snapshot()[0]["elapsed_ms"] == 1250
     assert inflight.snapshot() == [], "les termines ne sont pas des appels en vol"

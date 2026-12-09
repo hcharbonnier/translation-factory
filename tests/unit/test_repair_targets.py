@@ -1,10 +1,10 @@
-"""Tests F-6 : reparation **locale** - cibles deterministes, jamais la fenetre.
+"""F-6 tests: **local** repair - deterministic targets, never the window.
 
-Seuls les controles deterministes en echec peuvent cibler une reparation
-(D-J30) : les issues du juge sont consultatives. Un echec deterministe sans
-`segment_ids` s'attribue aux **locus probables** deterministes (segments a
-risque de l'analyse de scene) ou degrade en `warning` (aucune reparation,
-publication `flagged`).
+Only failing deterministic checks can target a repair
+(D-J30): the judge issues are advisory. A deterministic failure without
+`segment_ids` is attributed to the deterministic **likely loci** (risk
+segments of the scene analysis) or degrades to `warning` (no repair,
+`flagged` publication).
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ def test_localized_defects_name_their_segments() -> None:
 
 
 def test_judge_issues_never_target_repair() -> None:
-    """D-J30 : meme localisee, une issue du juge ne cible jamais une reparation."""
+    """D-J30: even localized, a judge issue never targets a repair."""
     assert routing.repair_targets(WINDOW, [_issue(segment_id=WINDOW[1])], []) == []
     assert (
         routing.repair_targets(
@@ -54,7 +54,7 @@ def test_judge_issues_never_target_repair() -> None:
 
 
 def test_unattributed_defect_attributes_to_risk_locus() -> None:
-    """F-6 : attribution deterministe aux locus probables (segments a risque)."""
+    """F-6: deterministic attribution to the likely loci (risk segments)."""
     targets = routing.repair_targets(
         WINDOW, [], [_check()], risk_segments=[WINDOW[1]]
     )
@@ -72,7 +72,7 @@ def test_risk_locus_follows_window_order_and_ignores_foreign_ids() -> None:
 
 
 def test_unattributed_defect_without_locus_is_a_warning() -> None:
-    """Sans locus : aucun segment - la fenetre se publie `flagged`, sans reparation."""
+    """Without a locus: no segment - the window is published `flagged`, without repair."""
     assert routing.repair_targets(WINDOW, [], [_check()]) == []
 
 
@@ -81,7 +81,7 @@ def test_no_defects_target_nothing() -> None:
 
 
 def test_named_signal_wins_over_risk_locus() -> None:
-    """Un signal deterministe localise suffit : pas d'elargissement aux locus probables."""
+    """A localized deterministic signal suffices: no widening to the likely loci."""
     targets = routing.repair_targets(
         WINDOW,
         [],
@@ -92,7 +92,7 @@ def test_named_signal_wins_over_risk_locus() -> None:
 
 
 def test_minor_unattributed_issue_alone_targets_nothing() -> None:
-    """Un `minor` du juge ne repare jamais seul (juge consultatif, D-J30)."""
+    """A judge `minor` never repairs alone (advisory judge, D-J30)."""
     assert routing.repair_targets(WINDOW, [_issue(severity=QaSeverity.MINOR)], []) == []
     assert (
         routing.repair_targets(

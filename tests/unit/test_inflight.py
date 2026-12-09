@@ -1,4 +1,4 @@
-"""Registre process-local des requetes LLM en vol : equilibre et instantane."""
+"""Process-local registry of in-flight LLM requests: balance and snapshot."""
 
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def test_begin_end_balanced_and_snapshot_content() -> None:
 def test_end_is_idempotent_and_unknown_token_is_noop() -> None:
     token = inflight.begin("judge", "m/two")
     inflight.end(token)
-    # Deuxieme retrait et jeton inconnu : jamais d'exception, jamais de negatif.
+    # Second removal and unknown token: never an exception, never a negative.
     inflight.end(token)
     inflight.end("unknown-token")
     assert inflight.snapshot() == []
@@ -77,20 +77,20 @@ def test_set_phase_transitions_and_snapshot_status() -> None:
     assert inflight.snapshot()[0]["status"] == "running"
 
     inflight.end(token)
-    # `end` sans statut terminal explicite : la phase en vol retombe sur `ok`.
+    # `end` without an explicit terminal status: the in-flight phase falls back to `ok`.
     entry = inflight.get(token)
     assert entry is not None
     assert entry["status"] == "ok"
 
 
 def test_set_phase_is_defensive_and_never_overwrites_terminal() -> None:
-    # Jeton inconnu et phase inconnue : aucune exception, aucun effet.
+    # Unknown token and unknown phase: no exception, no effect.
     inflight.set_phase("unknown-token", "running")
     token = inflight.begin("translator", "m/phase")
     inflight.set_phase(token, "not-a-phase")
     assert inflight.snapshot()[0]["status"] == "queued"
 
-    # Un statut terminal pose par `set_call` n'est jamais ecrase par une phase.
+    # A terminal status set by `set_call` is never overwritten by a phase.
     inflight.set_call(token, 7, "error")
     inflight.set_phase(token, "running")
     entry = inflight.get(token)
@@ -103,7 +103,7 @@ def test_set_phase_is_defensive_and_never_overwrites_terminal() -> None:
 
 
 def test_set_phase_after_end_does_not_resurrect_or_mutate() -> None:
-    """`end` retire l'entree : une phase tardive ne la ranime pas."""
+    """`end` removes the entry: a late phase does not revive it."""
     token = inflight.begin("translator", "m/after-end")
     inflight.set_call(token, 1, "ok")
     inflight.end(token)
@@ -161,7 +161,7 @@ async def _complete(gateway, session: AsyncSession, key: str):
 async def test_complete_releases_after_success_and_error(
     session: AsyncSession, tmp_path
 ) -> None:
-    """Le hook de la passerelle libere la place sur succes comme sur erreur."""
+    """The gateway hook releases the slot on success as well as on error."""
     gateway = build_stub_gateway(
         session, make_transport(lambda _model, _body: '{"a": 1}'), tmp_path, run_id="run-ok"
     )
@@ -179,7 +179,7 @@ async def test_complete_releases_after_success_and_error(
 
 
 async def test_complete_releases_after_cancel(session: AsyncSession, tmp_path) -> None:
-    """Une annulation cooperative ne fuit jamais de place dans le registre."""
+    """A cooperative cancellation never leaks a slot in the registry."""
 
     def cancel(_model: str, _body: dict) -> str:
         raise asyncio.CancelledError
@@ -249,14 +249,14 @@ def test_completed_cache_keeps_detail_after_end() -> None:
 
 
 def test_completed_cache_is_bounded_to_twenty_entries() -> None:
-    """Un clic ne peut pas faire croitre le cache des appels termines sans fin."""
+    """A click cannot make the cache of completed calls grow without bound."""
     tokens = []
     for index in range(25):
         token = inflight.begin("translator", f"m/{index}")
         tokens.append(token)
         inflight.end(token)
 
-    # Les plus anciens sont evinces ; les plus recents restent consultables.
+    # The oldest are evicted; the most recent stay queryable.
     assert inflight.get(tokens[0]) is None
     assert inflight.get(tokens[4]) is None
     for token in tokens[5:]:
@@ -273,7 +273,7 @@ class _ChatResponse:
 
 
 class _JsonSchemaBoom(Exception):
-    """Refus structurel de `response_format` (declenche le repli tool_call)."""
+    """Structural refusal of `response_format` (triggers the tool_call fallback)."""
 
     status_code = 400
 
@@ -284,11 +284,11 @@ class _JsonSchemaBoom(Exception):
 async def test_complete_phases_rate_limited_then_running(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Le HUD voit `rate_limited` pendant l'attente du creneau puis `running`.
+    """The HUD sees `rate_limited` while waiting for the slot, then `running`.
 
-    Registre de debit injecte dont `acquire` est remplace par un stub (aucune
-    attente reelle) : on capture la phase du registre au moment ou la porte est
-    franchie et au moment ou la requete part reellement (SDK simule).
+    Injected rate registry whose `acquire` is replaced by a stub (no real
+    wait): we capture the registry phase when the gate is crossed and when
+    the request is actually sent (simulated SDK).
     """
     registry = RateLimitRegistry()
     phases_at_acquire: list[list[str]] = []
@@ -326,8 +326,8 @@ async def test_complete_phases_rate_limited_then_running(
         rate_limiters=registry,
         rate_limit_per_second=1.0,
     )
-    # Chemin reel du SDK (le stub n'est pas branche) : la porte de debit est
-    # franchie, et le `token` doit traverser la branche `_limiter is None`.
+    # Real SDK path (the stub is not wired): the rate gate is crossed, and
+    # the `token` must go through the `_limiter is None` branch.
     gateway._transport = None
 
     parsed, call = await _complete(gateway, session, "inflight-phases")
@@ -341,7 +341,7 @@ async def test_complete_phases_rate_limited_then_running(
 async def test_no_limiter_branch_captures_debug_payload(
     session: AsyncSession, tmp_path: Any
 ) -> None:
-    """La branche `_limiter is None` transmet le jeton : le corps est capture."""
+    """The `_limiter is None` branch passes the token: the body is captured."""
     captured: list[dict[str, Any]] = []
 
     def handler(_model: str, _body: dict[str, Any]) -> str:
@@ -368,8 +368,8 @@ async def test_no_limiter_branch_captures_debug_payload(
     assert entry["debug_payloads"] is True
     assert entry["request_payload"] is not None
     assert entry["request_payload"]["model"] == "anthropic/claude-sonnet-4-5"
-    # Transport injecte (desormais gate, D-M25 revise) : la phase est `running`
-    # au moment de l'emission ; ce test porte sur la capture du corps.
+    # Injected transport (now gated, D-M25 revised): the phase is `running`
+    # at send time; this test focuses on body capture.
     assert entry["status"] == "running"
     assert inflight.snapshot() == []
 
@@ -377,7 +377,7 @@ async def test_no_limiter_branch_captures_debug_payload(
 async def test_complete_sdk_error_is_running_then_error(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Une erreur du SDK survient apres `running`, jamais pendant `rate_limited`."""
+    """An SDK error occurs after `running`, never during `rate_limited`."""
     registry = RateLimitRegistry()
     captured: list[dict[str, Any]] = []
 
@@ -416,7 +416,7 @@ async def test_complete_sdk_error_is_running_then_error(
 async def test_complete_cancel_is_running_then_canceled(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Une annulation pendant l'emission termine l'entree en `canceled`."""
+    """A cancellation during the send ends the entry as `canceled`."""
     registry = RateLimitRegistry()
     captured: list[dict[str, Any]] = []
 
@@ -455,10 +455,10 @@ async def test_complete_cancel_is_running_then_canceled(
 async def test_fallback_attempts_are_running_when_sent(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Chaque tentative reelle du repli `json_schema` -> `tool_call` part en `running`.
+    """Each real attempt of the `json_schema` -> `tool_call` fallback is sent as `running`.
 
-    Le repli re-emet une requete : chaque emission doit avoir franchi la porte de
-    debit (`running`), jamais rester sur `rate_limited`.
+    The fallback re-emits a request: each emission must have crossed the rate
+    gate (`running`), never stay on `rate_limited`.
     """
     registry = RateLimitRegistry()
     phases_at_acquire: list[list[str]] = []

@@ -1,8 +1,8 @@
-"""Persistance du paratexte retiré (E-5/E-5b) : `chapter_author_notes`, trace.
+"""Persistence of removed paratext (E-5/E-5b): `chapter_author_notes`, trace.
 
-Rien n'est supprimé sans trace : notes d'auteur et crédits de traducteur/éditeur
-retirés à l'ingestion vont dans `chapter_author_notes` avec leur cause
-(`rule` | `repeated-header`) et revivent via `load_work`.
+Nothing is deleted without a trace: author notes and translator/editor credits
+removed at ingestion go into `chapter_author_notes` with their cause
+(`rule` | `repeated-header`) and live again through `load_work`.
 """
 
 from __future__ import annotations

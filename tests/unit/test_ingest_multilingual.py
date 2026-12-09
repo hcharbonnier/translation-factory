@@ -1,8 +1,8 @@
-"""Ingestion multilingue : encodages, BOM, fins de ligne et titres par script.
+"""Multilingual ingestion: encodings, BOM, line endings and titles per script.
 
-Fixtures **synthétiques** uniquement (quelques lignes non narratives) : aucun
-texte de roman réel n'est committé. Chaque cas vérifie soit un décodage exact,
-soit un découpage en chapitres déterministe — jamais un succès à zéro chapitre.
+**Synthetic** fixtures only (a few non-narrative lines): no real novel text
+is committed. Each case verifies either an exact decoding, or a
+deterministic chapter split - never a zero-chapter success.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from factory.ingestion.parser import parse_text
 from factory.ingestion.report import IngestionError
 
 # ---------------------------------------------------------------------------
-# Fixtures synthétiques (courtes, non narratives).
+# Synthetic fixtures (short, non-narrative).
 # ---------------------------------------------------------------------------
 
 EN = "Chapter 1 Alpha\nSynthetic body one.\nChapter 2 Beta\nSynthetic body two."
@@ -101,10 +101,10 @@ def test_decode_is_deterministic(encoding_case: EncodingCase) -> None:
 
 
 def test_euc_kr_is_not_misread_as_gb18030() -> None:
-    """EUC-KR : les octets doubles sont aussi valides en gb18030.
+    """EUC-KR: double bytes are also valid in gb18030.
 
-    Sans signal hangul, le bonus CJK et la préférence fixe faisaient gagner
-    gb18030 (mojibake hanzi) ; le texte coréen doit rester du hangul exact.
+    Without a hangul signal, the CJK bonus and the fixed preference made
+    gb18030 win (hanzi mojibake); Korean text must stay exact hangul.
     """
     result = decode_text(KO.encode("euc_kr"))
     assert result.text == KO
@@ -113,22 +113,22 @@ def test_euc_kr_is_not_misread_as_gb18030() -> None:
 
 @pytest.mark.parametrize("codec", ["shift_jis", "euc_jp"])
 def test_short_japanese_with_single_kana_stays_japanese(codec: str) -> None:
-    # Un seul kana dans tout le texte : le vote kana borné (codecs japonais,
-    # ≥ 2 kana) ne doit pas faire régresser ce cas japonais minimal.
+    # A single kana in the whole text: the bounded kana vote (Japanese codecs,
+    # >= 2 kana) must not regress this minimal Japanese case.
     text = "第1話 序\n本文だ。\n第2話 終\n本文。"
     result = decode_text(text.encode(codec))
     assert result.text == text
 
 
 def test_bom_with_incoherent_content_raises() -> None:
-    # Un BOM déclaratif ne blanchit pas des octets incohérents (D-T4).
+    # A declarative BOM does not whitewash incoherent bytes (D-T4).
     raw = codecs.BOM_UTF16_LE + bytes(range(256)) * 2
     with pytest.raises(IngestionError):
         decode_text(raw)
 
 
 # ---------------------------------------------------------------------------
-# Fins de ligne : LF, CRLF, CR et mélange.
+# Line endings: LF, CRLF, CR and mixed.
 # ---------------------------------------------------------------------------
 
 LINE_ENDINGS = {
@@ -159,8 +159,8 @@ def test_line_endings_split_the_same_chapters(kind: str) -> None:
 
 
 def test_cr_only_russian_profile_splits() -> None:
-    # CR seul : la normalisation des fins de ligne précède le découpage, et le
-    # profil russe explicite (détecté par script) porte les règles « Глава N ».
+    # CR only: line-ending normalization precedes splitting, and the explicit
+    # Russian profile (detected by script) carries the "Глава N" rules.
     raw = RU.replace("\n", "\r")
     parsed = parse_text(raw)
     assert parsed.language == "ru"
@@ -171,8 +171,8 @@ def test_cr_only_russian_profile_splits() -> None:
 
 
 def test_chapter_rule_validation_normalizes_cr_only() -> None:
-    # L'aperçu E8 lit aussi les lignes : un fichier CR seul doit produire les
-    # mêmes matchs que le même fichier en LF (pas un faux TOO_FEW_MATCHES).
+    # The E8 preview also reads the lines: a CR-only file must produce the
+    # same matches as the same file in LF (not a false TOO_FEW_MATCHES).
     text = "Chapter 1 Alpha\rBody one.\rChapter 2 Beta\rBody two."
     result = validate_chapter_rule(r"^Chapter ([0-9]+) (.*)$", text)
     assert result.ok
@@ -180,8 +180,8 @@ def test_chapter_rule_validation_normalizes_cr_only() -> None:
 
 
 def test_digits_in_prose_are_not_headings() -> None:
-    # Les chiffres d'une phrase de corps ne créent pas de chapitre : la garde
-    # « ligne isolée » et la ponctuation de fin restent prioritaires.
+    # Digits in a body sentence do not create a chapter: the "isolated line"
+    # guard and end punctuation keep priority.
     raw = (
         "Глава 1 Начало\n"
         "В 2024 году он вернулся в город.\n\n"
@@ -198,7 +198,7 @@ def test_digits_in_prose_are_not_headings() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Détection de titres par script (CJK, latin, cyrillique, arabe).
+# Title detection by script (CJK, latin, cyrillic, arabic).
 # ---------------------------------------------------------------------------
 
 
@@ -238,10 +238,10 @@ def test_chapter_rules_per_script(chapter_case: ChapterCase) -> None:
 
 
 def test_korean_auto_detection_uses_numbered_headings() -> None:
-    """Coréen auto-détecté ``ko`` : « 제1장 » est un titre numéroté du profil.
+    """Auto-detected Korean ``ko``: "제1장" is a numbered heading of the profile.
 
-    Le chiffre est collé à des lettres non-ASCII : le profil coréen explicite
-    (détecté par script) reconnaît « 제N장 » sans passer par l'heuristique.
+    The digit is glued to non-ASCII letters: the explicit Korean profile
+    (detected by script) recognizes "제N장" without going through the heuristic.
     """
     raw = "제1장 시작\n그는 눈을 떴다.\n\n제2장 끝\n그는 떠났다."
     parsed = parse_text(raw)
@@ -253,8 +253,8 @@ def test_korean_auto_detection_uses_numbered_headings() -> None:
 
 
 def test_heading_number_allows_non_ascii_adjacency_only() -> None:
-    # Le chiffre est reconnu collé à du hangul/kanji (« 제1장 », « 第1章 ») mais
-    # pas à une lettre ASCII (« COVID19 »), pour ne pas créer de faux titres.
+    # The digit is recognized glued to hangul/kanji ("제1장", "第1章") but not
+    # to an ASCII letter ("COVID19"), so as not to create false titles.
     assert heading_number("제1장 시작") == 1
     assert heading_number("第1章 开始") == 1
     assert heading_number("COVID19") is None

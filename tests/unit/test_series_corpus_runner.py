@@ -1,4 +1,4 @@
-"""Helpers du runner de corpus de serie (isolation, ids, empreintes)."""
+"""Helpers of the series corpus runner (isolation, ids, fingerprints)."""
 
 from __future__ import annotations
 

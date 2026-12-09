@@ -1,9 +1,9 @@
-"""Plan de modeles guide par slots (API backend, sans UI).
+"""Slot-guided model plan (backend API, no UI).
 
-Couvre : plan vide, sauvegarde inerte, application vers l'ensemble exact des
-roles, surcharges respectees, parametres des roles conserves, avertissements
-famille/seconde chance/`toggle`, garde de raisonnement surfacée et bloquante a
-l'application, validation des selections et rayon d'invalidation.
+Covers: empty plan, inert save, application to the exact set of
+roles, respected overrides, preserved role parameters, family/second chance/`toggle`
+warnings, reasoning guard surfaced and blocking on
+application, selection validation and invalidation radius.
 """
 
 from __future__ import annotations
@@ -155,7 +155,7 @@ async def test_save_is_inert_then_apply_maps_the_exact_role_set(
     assert saved.status_code == 200, saved.text
     assert saved.json()["slots"][0]["selected"]["model"] == "qwen/qwen3-max"
 
-    # La sauvegarde du plan ne touche a aucun role et ne bumpe pas la version.
+    # Saving the plan touches no role and does not bump the version.
     roles_after_save = await _roles(client, headers)
     assert not any(role["assigned"] for role in roles_after_save.values())
     after_version = (await client.get("/api/llm/versions", headers=headers)).json()[
@@ -228,7 +228,7 @@ async def test_apply_respects_overrides_and_preserves_other_parameters(
     assert roles["judge"]["model"] == "m/judge-old"
     assert roles["translator"]["model"] == "m/translator"
 
-    # Sans surcharge, le juge change de modele : les autres reglages restent.
+    # Without override, the judge changes model: the other settings stay.
     saved = await _save_plan(
         client,
         headers,
@@ -284,10 +284,10 @@ async def test_family_second_chance_and_toggle_warnings(client: httpx.AsyncClien
 async def test_main_slot_does_not_warn_about_shared_naming_and_review_independence(
     client: httpx.AsyncClient,
 ) -> None:
-    """Le mode equilibre ne remonte plus d'avertissement d'independance.
+    """The balanced mode no longer reports an independence warning.
 
-    `main` sert aussi `namer`/`reviewer`/`council` : c'est un compromis assume,
-    documente sans avertissement. L'application reste possible.
+    `main` also serves `namer`/`reviewer`/`council`: it is an accepted compromise,
+    documented without a warning. The application remains possible.
     """
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
@@ -304,7 +304,7 @@ async def test_main_slot_does_not_warn_about_shared_naming_and_review_independen
         if warning["code"] == "main_shared_naming_review_independence"
     ]
 
-    # Aucun blocage : l'application passe.
+    # No blocking: the application passes.
     applied = await client.post("/api/llm/model-plan/apply", headers=headers)
     assert applied.status_code == 200, applied.text
 
@@ -312,10 +312,10 @@ async def test_main_slot_does_not_warn_about_shared_naming_and_review_independen
 async def test_preview_returns_live_warnings_without_persisting(
     client: httpx.AsyncClient, app: Any
 ) -> None:
-    """L'apercu projette la vue complete sans ecrire plan, role ni version.
+    """The preview projects the complete view without writing plan, role or version.
 
-    Il porte aussi le vocabulaire de borne : un modele `toggle` est `on_off`,
-    jamais « borne » (`can_bound_reasoning` faux).
+    It also carries the bound vocabulary: a `toggle` model is `on_off`,
+    never "bounded" (`can_bound_reasoning` false).
     """
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
@@ -350,7 +350,7 @@ async def test_preview_returns_live_warnings_without_persisting(
     assert compat["can_bound_reasoning"] is False
     assert slots["main"]["selected"]["can_bound_reasoning"] is False
 
-    # Aucune ecriture : plan toujours vide, aucun role assigne, version stable.
+    # No write: plan still empty, no role assigned, stable version.
     assert (await _plan(client, headers))["slots"][0]["selected"] is None
     roles = await _roles(client, headers)
     assert not any(role["assigned"] for role in roles.values())
@@ -367,7 +367,7 @@ async def test_preview_returns_live_warnings_without_persisting(
 async def test_preview_surfaces_projected_role_conflicts_before_save(
     client: httpx.AsyncClient, app: Any
 ) -> None:
-    """Un conflit projete (toggle + effort stocke) est visible des l'apercu."""
+    """A projected conflict (toggle + stored effort) is visible from the preview."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -407,7 +407,7 @@ async def test_preview_surfaces_projected_role_conflicts_before_save(
     assert reviewer["severity"] == "error"
     assert reviewer["slot_id"] == "main"
 
-    # L'apercu n'a rien persiste ni applique.
+    # The preview persisted and applied nothing.
     assert (await _plan(client, headers))["slots"][0]["selected"] is None
     assert (await _roles(client, headers))["reviewer"]["model"] == "m/effort"
     async with app.state.session_factory() as session:
@@ -417,7 +417,7 @@ async def test_preview_surfaces_projected_role_conflicts_before_save(
 async def test_preview_reports_unavailable_selection_without_persisting(
     client: httpx.AsyncClient, app: Any
 ) -> None:
-    """Une selection supprimee est signalee en erreur par l'apercu, sans ecriture."""
+    """A deleted selection is reported as an error by the preview, without writing."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -508,7 +508,7 @@ async def test_reasoning_guardrail_is_surfaced_and_blocks_apply(
     assert judge["model"] == "m/budget"
     assert judge["reasoning_budget"] == 4096
 
-    # La surcharge du role est la porte de sortie : aucune ecriture le concernant.
+    # The role override is the escape hatch: no write concerning it.
     saved = await _save_plan(
         client,
         headers,
@@ -525,10 +525,10 @@ async def test_reasoning_guardrail_is_surfaced_and_blocks_apply(
 async def test_toggle_plan_conflicting_with_a_stored_effort_is_surfaced_and_blocks_apply(
     client: httpx.AsyncClient,
 ) -> None:
-    """Un role du slot principal garde `reasoning_effort` : un modele `toggle` le refuse.
+    """A role of the main slot keeps `reasoning_effort`: a `toggle` model refuses it.
 
-    La vue du plan doit remonter l'erreur (role + slot) exactement comme
-    `role_impact`, et l'application doit refuser sans ecrire aucun role.
+    The plan view must report the error (role + slot) exactly like
+    `role_impact`, and the application must refuse without writing any role.
     """
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
@@ -542,7 +542,7 @@ async def test_toggle_plan_conflicting_with_a_stored_effort_is_surfaced_and_bloc
     )
     await _add_model(client, headers, backend_id, "m/toggle", {"type": "toggle"})
 
-    # Le reviewer (slot principal) porte un effort stocke, valide sur un modele effort.
+    # The reviewer (main slot) carries a stored effort, valid on an effort model.
     assigned = await client.put(
         "/api/llm/roles/reviewer",
         headers=headers,
@@ -579,7 +579,7 @@ async def test_toggle_plan_conflicting_with_a_stored_effort_is_surfaced_and_bloc
     assert "plan de modeles refuse" in blocked.json()["detail"]
     assert "reviewer" in blocked.json()["detail"]
 
-    # Aucune ecriture : le reviewer conserve son modele et son effort.
+    # No write: the reviewer keeps its model and its effort.
     roles = await _roles(client, headers)
     assert roles["reviewer"]["model"] == "m/effort"
     assert roles["reviewer"]["reasoning_effort"] == "low"
@@ -723,8 +723,8 @@ async def test_partial_plan_only_touches_selected_slots(
     }
     roles = await _roles(client, headers)
     assigned = {role for role, row in roles.items() if row["assigned"]}
-    # Les slots non selectionnes (juge) ne touchent aucun role. La seconde
-    # chance non renseignee retombe sur le modele du slot principal.
+    # Unselected slots (judge) touch no role. The unset second
+    # chance falls back to the model of the main slot.
     assert assigned == {
         "translator",
         "extractor",
@@ -744,7 +744,7 @@ async def test_partial_plan_only_touches_selected_slots(
 async def test_apply_refuses_invalid_effort_ladder_before_any_write(
     client: httpx.AsyncClient,
 ) -> None:
-    """Atomicite : une echelle incompatible sur le juge annule tout l'apply."""
+    """Atomicity: an incompatible ladder on the judge cancels the whole apply."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -785,7 +785,7 @@ async def test_apply_refuses_invalid_effort_ladder_before_any_write(
         },
     )
     assert saved.status_code == 200, saved.text
-    # La vue du plan remonte aussi l'echelle refusee (meme helper que l'apply).
+    # The plan view also reports the refused ladder (same helper as apply).
     ladder_errors = [
         warning
         for warning in saved.json()["warnings"]
@@ -803,7 +803,7 @@ async def test_apply_refuses_invalid_effort_ladder_before_any_write(
     detail = refused.json()["detail"]
     assert "plan de modeles refuse" in detail
     assert "judge" in detail
-    # Aucune ecriture partielle : le traducteur (valide) n'a pas bouge non plus.
+    # No partial write: the translator (valid) did not move either.
     roles = await _roles(client, headers)
     assert roles["translator"]["model"] == "m/old"
     assert roles["judge"]["model"] == "m/effort"
@@ -816,10 +816,10 @@ async def test_apply_refuses_invalid_effort_ladder_before_any_write(
 async def test_overridden_role_with_unavailable_selection_is_skipped(
     client: httpx.AsyncClient,
 ) -> None:
-    """Les roles surcharges d'un slot invalide sont ignores, pas ecrits.
+    """The overridden roles of an invalid slot are ignored, not written.
 
-    Les surcharges sont **par role** (pas par slot) : pour ignorer un modele de
-    slot devenu indisponible, tous les roles du slot doivent etre surcharges.
+    Overrides are **per role** (not per slot): to ignore a model of a
+    slot that became unavailable, all the roles of the slot must be overridden.
     """
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
@@ -879,7 +879,7 @@ async def test_unknown_family_is_reported_but_never_guessed(
     slots = {slot["id"]: slot for slot in body["slots"]}
     assert slots["main"]["selected"]["family"] is None
     assert slots["judge"]["selected"]["family"] is None
-    # Famille inconnue : aucune comparaison possible, donc aucun faux positif.
+    # Unknown family: no comparison possible, so no false positive.
     assert all(
         warning["code"] != "judge_family_matches_main"
         for warning in body["warnings"]
@@ -905,7 +905,7 @@ async def test_plan_persistence_is_a_single_app_setting(
         assert row.value["slots"]["main"]["model"] == "qwen/qwen3-max"
     roles = await _roles(client, headers)
     assert roles["translator"]["assigned"] is False
-    # Le registre des reglages reste inchange : `model_plan` n'y figure pas.
+    # The settings registry stays unchanged: `model_plan` is not part of it.
     settings = (await client.get("/api/llm/settings", headers=headers)).json()
     assert mp.MODEL_PLAN_SETTING_KEY not in {
         entry["key"] for entry in settings["settings"]
@@ -986,7 +986,7 @@ async def test_model_plan_permissions_csrf_and_audit(
     assert ("llm.model_plan.applied", mp.MODEL_PLAN_SETTING_KEY) in actions
 
 
-# ------------------------------------------------------- thinking par slot
+# ------------------------------------------------------- thinking per slot
 
 
 async def _version(client: httpx.AsyncClient, headers: dict[str, str]) -> int:
@@ -998,7 +998,7 @@ async def _version(client: httpx.AsyncClient, headers: dict[str, str]) -> int:
 async def test_apply_slot_thinking_off_clears_reasoning_levers(
     client: httpx.AsyncClient,
 ) -> None:
-    """Slot `false` : le role est coupe et ses leviers effaces dans la meme ecriture."""
+    """Slot `false`: the role is turned off and its levers erased in the same write."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -1040,17 +1040,17 @@ async def test_apply_slot_thinking_off_clears_reasoning_levers(
     assert applied.status_code == 200, applied.text
     impacts = {impact["role"]: impact for impact in applied.json()["impacts"]}
     assert impacts["translator"]["changed"] is True
-    # Une seule version bumpee pour toute l'application.
+    # A single version bumped for the whole application.
     assert await _version(client, headers) == before_apply + 1
 
     role = (await _roles(client, headers))["translator"]
     assert role["thinking"] is False
     assert role["reasoning_budget"] is None
-    # La seconde chance vide herite la selection entiere du slot principal.
+    # The empty second chance inherits the entire selection of the main slot.
     second = (await _roles(client, headers))["second_chance_translator"]
     assert second["thinking"] is False
 
-    # Idempotent : re-appliquer ne change rien et ne bumpe plus.
+    # Idempotent: re-applying changes nothing and no longer bumps.
     version_after = await _version(client, headers)
     again = await client.post("/api/llm/model-plan/apply", headers=headers)
     assert again.status_code == 200, again.text
@@ -1061,7 +1061,7 @@ async def test_apply_slot_thinking_off_clears_reasoning_levers(
 async def test_apply_slot_thinking_inherit_leaves_stored_thinking_unchanged(
     client: httpx.AsyncClient,
 ) -> None:
-    """Slot `null` : le thinking stocke du role n'est pas touche."""
+    """Slot `null`: the stored thinking of the role is not touched."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -1100,7 +1100,7 @@ async def test_apply_slot_thinking_inherit_leaves_stored_thinking_unchanged(
 
 
 async def test_apply_slot_thinking_on_sets_explicit_true(client: httpx.AsyncClient) -> None:
-    """`True` active la pensee sans toucher au budget stocke du role."""
+    """`True` enables thinking without touching the stored budget of the role."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -1117,7 +1117,7 @@ async def test_apply_slot_thinking_on_sets_explicit_true(client: httpx.AsyncClie
         json={
             "backend_id": backend_id,
             "model": "m/reasoning",
-            # Aucun thinking explicite (herite du provider) mais un budget pose.
+            # No explicit thinking (inherited from the provider) but a budget set.
             "reasoning_budget": 4096,
         },
     )
@@ -1133,7 +1133,7 @@ async def test_apply_slot_thinking_on_sets_explicit_true(client: httpx.AsyncClie
     assert applied.status_code == 200, applied.text
     role = (await _roles(client, headers))["translator"]
     assert role["thinking"] is True
-    # Un thinking `True` ne doit pas effacer les leviers deja poses.
+    # A `True` thinking must not erase the levers already set.
     assert role["reasoning_budget"] == 4096
 
 
@@ -1156,21 +1156,21 @@ async def test_matches_plan_accounts_for_the_slot_thinking(
             "matches_plan"
         ]
 
-    # Thinking herite : backend/modele suffisent.
+    # Inherited thinking: backend/model are enough.
     inherited = await _save_plan(
         client, headers, {"judge": _selection(backend_id, "m/t")}
     )
     assert inherited.status_code == 200, inherited.text
     assert match(inherited.json()) is True
 
-    # Thinking explicite different du stocke : pas d'egalite.
+    # Explicit thinking different from the stored one: no equality.
     differs = await _save_plan(
         client, headers, {"judge": _selection(backend_id, "m/t", thinking=True)}
     )
     assert differs.status_code == 200, differs.text
     assert match(differs.json()) is False
 
-    # Thinking explicite egal au stocke : egalite.
+    # Explicit thinking equal to the stored one: equality.
     same = await _save_plan(
         client, headers, {"judge": _selection(backend_id, "m/t", thinking=False)}
     )
@@ -1197,7 +1197,7 @@ async def test_preview_accepts_and_exposes_slot_thinking(
     assert slots["main"]["selected"]["thinking"] is False
     roles = {row["role"]: row for row in body["roles"]}
     assert roles["second_chance_translator"]["planned_thinking"] is False
-    # L'apercu ne persiste rien.
+    # The preview persists nothing.
     async with app.state.session_factory() as session:
         assert await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY) is None
 
@@ -1269,15 +1269,15 @@ async def test_plan_refuses_thinking_on_an_unknown_reasoning_profile(
 async def test_second_chance_empty_inherits_the_main_model_and_thinking(
     client: httpx.AsyncClient,
 ) -> None:
-    """Decision : un second-chance vide herite modele **et** tri-etat du slot principal."""
+    """Decision: an empty second chance inherits model **and** tri-state of the main slot."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
     for model in ("m/toggle-a", "m/toggle-b"):
         await _add_model(client, headers, backend_id, model, {"type": "toggle"})
 
-    # Une affectation existante, avec un autre modele et un autre thinking, est
-    # bien remplacee par la selection heritee du slot traducteur.
+    # An existing assignment, with another model and another thinking, is
+    # indeed replaced by the selection inherited from the translator slot.
     assigned = await client.put(
         "/api/llm/roles/second_chance_translator",
         headers=headers,
@@ -1306,8 +1306,8 @@ async def test_second_chance_empty_inherits_the_main_model_and_thinking(
     assert second["model"] == "m/toggle-a"
     assert second["thinking"] is False
 
-    # Un slot second_chance explicite garde son propre tri-etat : `None` laisse
-    # le thinking stocke (True), il n'herite pas du traducteur (False).
+    # An explicit second_chance slot keeps its own tri-state: `None` leaves
+    # the stored thinking (True), it does not inherit from the translator (False).
     assigned = await client.put(
         "/api/llm/roles/second_chance_translator",
         headers=headers,
@@ -1336,7 +1336,7 @@ async def test_second_chance_empty_inherits_the_main_model_and_thinking(
     assert second["model"] == "m/toggle-b"
     assert second["thinking"] is True
 
-    # `True` explicite force la pensee, meme si le stocke est coupe.
+    # Explicit `True` forces thinking, even if the stored one is off.
     assigned = await client.put(
         "/api/llm/roles/second_chance_translator",
         headers=headers,
@@ -1364,7 +1364,7 @@ async def test_second_chance_empty_inherits_the_main_model_and_thinking(
 async def test_second_chance_inherit_none_leaves_each_role_stored_thinking(
     client: httpx.AsyncClient,
 ) -> None:
-    """Translator `thinking: null` : le repli herite `None` (conserve le stocke)."""
+    """Translator `thinking: null`: the fallback inherits `None` (keeps the stored one)."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -1393,14 +1393,14 @@ async def test_second_chance_inherit_none_leaves_each_role_stored_thinking(
     assert applied.status_code == 200, applied.text
     second = (await _roles(client, headers))["second_chance_translator"]
     assert second["model"] == "m/toggle-a"
-    # Le tri-etat herite est `None` : le thinking stocke du role est conserve.
+    # The inherited tri-state is `None`: the stored thinking of the role is kept.
     assert second["thinking"] is False
 
 
 async def test_v1_plan_loads_with_inherited_thinking_and_is_not_rewritten(
     client: httpx.AsyncClient, app: Any
 ) -> None:
-    """Tolerance v1 : un plan sans `thinking` se lit tel quel, sans reecriture."""
+    """v1 tolerance: a plan without `thinking` is read as is, without rewriting."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -1409,7 +1409,7 @@ async def test_v1_plan_loads_with_inherited_thinking_and_is_not_rewritten(
         "version": 1,
         "slots": {
             "translator": {"backend_id": backend_id, "model": "m/t"},
-            # Valeur non booleenne : tolerance -> `None` (heriter), pas d'echec.
+            # Non-boolean value: tolerance -> `None` (inherit), no failure.
             "judge": {
                 "backend_id": backend_id,
                 "model": "m/t",
@@ -1427,14 +1427,14 @@ async def test_v1_plan_loads_with_inherited_thinking_and_is_not_rewritten(
     assert slots["main"]["selected"]["thinking"] is None
     assert slots["judge"]["selected"]["thinking"] is None
 
-    # Le chargement ne migre ni ne reecrit le plan : la valeur v1 reste intacte.
+    # Loading neither migrates nor rewrites the plan: the v1 value stays intact.
     async with app.state.session_factory() as session:
         row = await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY)
         assert row is not None
         assert row.value == legacy
         assert "thinking" not in row.value["slots"]["translator"]
 
-    # Le prochain PUT reecrit en v3, avec le champ `thinking` explicite.
+    # The next PUT rewrites in v3, with the explicit `thinking` field.
     saved = await _save_plan(
         client, headers, {"main": _selection(backend_id, "m/t")}
     )
@@ -1449,11 +1449,11 @@ async def test_v1_plan_loads_with_inherited_thinking_and_is_not_rewritten(
 async def test_legacy_v2_plan_maps_translator_to_main_and_ignores_naming_utility(
     client: httpx.AsyncClient, app: Any
 ) -> None:
-    """Tolerance v2 : `main` vient de `translator`, `naming`/`utility` sont ignores.
+    """v2 tolerance: `main` comes from `translator`, `naming`/`utility` are ignored.
 
-    Aucune reecriture ni surcharge silencieuse au chargement : les roles des
-    anciens slots gardent leur modele courant ; ils ne changent qu'a la
-    prochaine application (qui ecrit `main` sur tous ses roles).
+    No rewriting or silent override on load: the roles of the
+    old slots keep their current model; they change only on the
+    next application (which writes `main` to all its roles).
     """
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
@@ -1486,15 +1486,15 @@ async def test_legacy_v2_plan_maps_translator_to_main_and_ignores_naming_utility
     assert slots["main"]["selected"]["thinking"] is False
     assert slots["judge"]["selected"]["model"] == "m/judge"
     assert slots["second_chance"]["selected"]["model"] == "m/second"
-    # Les anciens slots `naming`/`utility` n'apparaissent pas comme slots.
+    # The former `naming`/`utility` slots do not appear as slots.
     assert body["overrides"] == {"namer": True}
 
-    # Lecture seule : la valeur v2 stockee n'est pas reecrite.
+    # Read-only: the stored v2 value is not rewritten.
     async with app.state.session_factory() as session:
         row = await session.get(AppSetting, mp.MODEL_PLAN_SETTING_KEY)
         assert row is not None
         assert row.value == legacy
-    # Aucun role n'a ete ecrit par la lecture.
+    # No role was written by the read.
     roles = await _roles(client, headers)
     assert not any(role["assigned"] for role in roles.values())
 
@@ -1502,7 +1502,7 @@ async def test_legacy_v2_plan_maps_translator_to_main_and_ignores_naming_utility
 async def test_thinking_only_change_bumps_config_version_once_and_is_idempotent(
     client: httpx.AsyncClient,
 ) -> None:
-    """Un changement de thinking seul change le spec : un bump, puis idempotence."""
+    """A thinking-only change changes the spec: one bump, then idempotence."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -1530,7 +1530,7 @@ async def test_thinking_only_change_bumps_config_version_once_and_is_idempotent(
     assert applied.status_code == 200, applied.text
     impacts = {impact["role"]: impact for impact in applied.json()["impacts"]}
     assert impacts["translator"]["changed"] is True
-    # Le spec ne differe que par le thinking : un seul bump pour l'application.
+    # The spec differs only by thinking: a single bump for the application.
     assert await _version(client, headers) == before_apply + 1
     assert (await _roles(client, headers))["translator"]["thinking"] is False
 
@@ -1544,7 +1544,7 @@ async def test_thinking_only_change_bumps_config_version_once_and_is_idempotent(
 async def test_thinking_off_keeps_an_inert_effort_ladder_on_an_effort_model(
     client: httpx.AsyncClient,
 ) -> None:
-    """Une echelle sur modele `effort` reste stockee mais inerte sous thinking off."""
+    """A ladder on an `effort` model stays stored but inert under thinking off."""
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)
     backend_id = backend["id"]
@@ -1585,8 +1585,8 @@ async def test_thinking_off_keeps_an_inert_effort_ladder_on_an_effort_model(
     judge = (await _roles(client, headers))["judge"]
     assert judge["thinking"] is False
     assert judge["reasoning_effort"] is None
-    # L'echelle n'est pas effacee : elle reste stockee (inerte) pour un
-    # rallumage ulterieur de la pensee.
+    # The ladder is not erased: it stays stored (inert) for a later
+    # re-enabling of thinking.
     assert judge["effort_ladder"] == ["low", "high"]
 
 
@@ -1602,11 +1602,11 @@ async def test_invalid_ladder_with_thinking_off_and_model_change_is_surfaced(
     target_model: str,
     target_profile: dict[str, Any],
 ) -> None:
-    """Thinking off n'efface pas une echelle invalide pour le nouveau modele.
+    """Thinking off does not erase a ladder invalid for the new model.
 
-    Comportement choisi : la vue signale l'erreur et l'application refuse sans
-    ecriture partielle (jamais un effacement silencieux de l'echelle). Couvre
-    les deux profils qui refusent l'escalade (`toggle` et `budget_tokens`).
+    Chosen behavior: the view reports the error and the application refuses without
+    partial writing (never a silent erasure of the ladder). Covers
+    the two profiles that refuse escalation (`toggle` and `budget_tokens`).
     """
     headers = await login(client, "admin", "admin")
     backend = await _new_backend(client, headers)

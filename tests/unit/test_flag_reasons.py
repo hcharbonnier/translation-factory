@@ -1,4 +1,4 @@
-"""Tests purs des raisons de flag (relecture)."""
+"""Pure tests of the flag reasons (review)."""
 
 from __future__ import annotations
 
@@ -92,9 +92,9 @@ def test_target_language_id_flag_severity_is_read_from_payload() -> None:
 
 
 def test_flag_severity_distinguishes_warning_from_blocking() -> None:
-    """`blocking` seulement pour un contrôle déterministe bloquant en échec.
+    """`blocking` only for a failing blocking deterministic check.
 
-    Le juge est consultatif : ses issues `critical`/`major` restent `warning`.
+    The judge is advisory: its `critical`/`major` issues stay `warning`.
     """
     judge_major = _qa(
         "judge", {"issues": [_issue("major")], "confidence": 0.9}, verdict="flagged"
@@ -115,7 +115,7 @@ def test_flag_severity_distinguishes_warning_from_blocking() -> None:
 
 
 def test_explicit_non_defect_issues_are_ignored() -> None:
-    """`is_defect=false` n'est jamais une raison, même dans une charge historique."""
+    """`is_defect=false` is never a reason, even in a historical payload."""
     no_defect = {**_issue("major"), "is_defect": False}
     reasons = build_flag_reasons(
         "flagged",
@@ -126,7 +126,7 @@ def test_explicit_non_defect_issues_are_ignored() -> None:
 
 
 def test_empty_judge_pass_reads_as_unavailable() -> None:
-    """Confiance 0.0 + aucune issue = échec de passe, jamais un verdict propre."""
+    """Confidence 0.0 + no issue = pass failure, never a clean verdict."""
     reasons = build_flag_reasons(
         "flagged",
         [_qa("judge", {"issues": [], "confidence": 0.0}, verdict="flagged")],
@@ -219,7 +219,7 @@ def test_status_unknown_reason_when_no_qa() -> None:
 
 
 def test_judge_unavailable_is_distinct_from_clean() -> None:
-    """Un juge indisponible signale `judge_unavailable`, jamais un verdict propre."""
+    """An unavailable judge flags `judge_unavailable`, never a clean verdict."""
     unavailable = build_flag_reasons(
         "flagged",
         [_qa("judge", {"issues": [], "confidence": None, "unavailable": "truncated"}, verdict="flagged")],
@@ -299,7 +299,7 @@ def test_dedupe_order_and_cap() -> None:
 
 
 def test_evidence_is_localized_per_segment() -> None:
-    """Une ligne n'expose que les preuves de son segment, jamais la raison generique."""
+    """A line only exposes the evidence of its segment, never the generic reason."""
     check = _det_evidence(
         [
             _evidence("s1", "missing", "Lin Daiyu"),
@@ -326,7 +326,7 @@ def test_evidence_is_localized_per_segment() -> None:
 
 
 def test_historical_check_without_evidence_keeps_generic_reason() -> None:
-    """Charge historique sans preuve : localisation inconnue, raison generique."""
+    """Historical payload without evidence: unknown localization, generic reason."""
     qa = [_qa("deterministic", [_det_failed("names", "warning")])]
     reasons = build_flag_reasons("flagged", qa, segment_id="s1")
     assert _codes(reasons) == ["status_flagged", "deterministic_check_failed"]
@@ -335,7 +335,7 @@ def test_historical_check_without_evidence_keeps_generic_reason() -> None:
 
 
 def test_evidence_for_another_segment_suppresses_generic_reason() -> None:
-    """Une preuve existe pour le controle mais pas pour ce segment : aucune raison generique."""
+    """Evidence exists for the check but not for this segment: no generic reason."""
     check = _det_evidence([_evidence("s2", "missing", "Bao Yu")])
     reasons = build_flag_reasons(
         "flagged", [_qa("deterministic", [check])], segment_id="s1"
@@ -345,7 +345,7 @@ def test_evidence_for_another_segment_suppresses_generic_reason() -> None:
 
 
 def test_judge_quote_empty_or_absent_is_not_carried() -> None:
-    """Une citation vide, blanche ou non textuelle n'est jamais reprise."""
+    """An empty, blank or non-textual quote is never carried over."""
     values: list[Any] = [None, "", "  \n\x00\t ", 42]
     issues = [
         {**_issue("major", segment_id=f"s{index}"), "quote": value}
@@ -422,7 +422,7 @@ def test_evidence_text_is_capped() -> None:
 
 
 def test_evidence_dedupe_keeps_distinct_forms() -> None:
-    """Deux preuves identiques sont repliees, deux formes distinctes non."""
+    """Two identical evidence items are folded, two distinct forms are not."""
     check = _det_evidence(
         [
             _evidence("s1", "stray", "Lin Daiyu", "daiyu"),
@@ -438,7 +438,7 @@ def test_evidence_dedupe_keeps_distinct_forms() -> None:
 
 
 def test_derive_severity_uses_segment_evidence() -> None:
-    """Le niveau derive suit les preuves du segment affiche."""
+    """The derived level follows the evidence of the displayed segment."""
     check = _det_evidence([_evidence("s1", "missing", "Lin Daiyu")], severity="blocking")
     qa = [_qa("deterministic", [check])]
     assert derive_flag_severity("flagged", qa, segment_id="s2") == "warning"
@@ -446,7 +446,7 @@ def test_derive_severity_uses_segment_evidence() -> None:
 
 
 def test_evidence_ignores_unknown_structure() -> None:
-    """Une preuve malformee ou de type inconnu n'echoue jamais."""
+    """A malformed or unknown-type evidence never fails."""
     check = _det_evidence(
         [
             {"segment_id": "s1", "kind": "unknown"},

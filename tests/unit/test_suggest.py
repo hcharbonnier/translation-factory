@@ -1,4 +1,4 @@
-"""Tests de l'assistant E8 v1.1 : payload de candidats, provenance, codes typés."""
+"""E8 v1.1 assistant tests: candidate payload, provenance, typed codes."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def make_text() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Payload E8.1 : clusters, candidats contextualisés, négatifs.
+# E8.1 payload: clusters, contextualized candidates, negatives.
 # ---------------------------------------------------------------------------
 
 
@@ -64,7 +64,7 @@ def test_candidate_payload_structure() -> None:
 
 
 # ---------------------------------------------------------------------------
-# suggest_chapter_rule : le LLM propose, la validation décide.
+# suggest_chapter_rule: the LLM proposes, validation decides.
 # ---------------------------------------------------------------------------
 
 
@@ -102,7 +102,7 @@ async def test_suggest_rejects_bad_rule_typed(session: AsyncSession, tmp_path: A
     )
     assert outcome.valid is False
     assert outcome.reason_code == "PATTERN_INVALID"
-    assert outcome.pattern == "abc"  # la règle rejetée reste consultable
+    assert outcome.pattern == "abc"  # the rejected rule remains viewable
 
 
 async def test_suggest_survives_unusable_response(session: AsyncSession, tmp_path: Any) -> None:
@@ -121,8 +121,8 @@ async def test_suggest_survives_unusable_response(session: AsyncSession, tmp_pat
 
 
 async def test_suggest_cached_on_repeat(session: AsyncSession, tmp_path: Any) -> None:
-    # Convention des assistants webui : même contexte → même clé → pas de
-    # second appel modèle (le transport ne doit être appelé qu'une fois).
+    # Webui assistant convention: same context -> same key -> no
+    # second model call (the transport must be called only once).
     calls = {"n": 0}
 
     def handler(model: str, body: dict[str, Any]) -> str:
@@ -143,8 +143,8 @@ async def test_suggest_cached_on_repeat(session: AsyncSession, tmp_path: Any) ->
 
 
 async def test_ruleset_file_for_reingestion(session: AsyncSession, tmp_path: Any) -> None:
-    # Le ruleset (--output ruleset.json) porte la règle + sa provenance : la
-    # ré-ingestion ne dépend que de lui (invariant 6), jamais d'un nouvel appel.
+    # The ruleset (--output ruleset.json) carries the rule + its provenance: the
+    # re-ingestion depends only on it (invariant 6), never on a new call.
     transport = make_transport(lambda model, body: GOOD_JSON)
     gateway = build_stub_gateway(session, transport, tmp_path)
     outcome = await suggest_chapter_rule(
@@ -161,8 +161,8 @@ async def test_ruleset_file_for_reingestion(session: AsyncSession, tmp_path: Any
 
 
 def test_cache_key_covers_prompt_content() -> None:
-    # Le digest du prompt entre dans la clé : une édition du prompt en place sous
-    # la même étiquette de version ne rejoue jamais une réponse périmée.
+    # The prompt digest enters the key: an in-place edit of the prompt under
+    # the same version label never replays a stale response.
     a = chapter_rule_idempotency_key("payload", "v3", "prompt A")
     assert a == chapter_rule_idempotency_key("payload", "v3", "prompt A")  # stable
     assert a != chapter_rule_idempotency_key("payload", "v3", "prompt B")
@@ -170,8 +170,8 @@ def test_cache_key_covers_prompt_content() -> None:
 
 
 def test_candidate_sampling_spread_over_file() -> None:
-    # Au-delà de MAX_CANDIDATES, l'échantillon couvre toute l'œuvre (formes de
-    # fin de fichier comprises), pas seulement ses premières lignes.
+    # Beyond MAX_CANDIDATES, the sample covers the whole work (end-of-file
+    # forms included), not only its first lines.
     lines: list[str] = []
     for i in range(1, 61):
         lines.append(f"Chapitre {i} - Titre {i}")
@@ -185,7 +185,7 @@ def test_candidate_sampling_spread_over_file() -> None:
 
 
 async def test_outcome_carries_preview_cuts(session: AsyncSession, tmp_path: Any) -> None:
-    # L'aperçu (coupures) est porté jusqu'au consommateur CLI/web, même rejeté.
+    # The preview (cuts) is carried to the CLI/web consumer, even when rejected.
     transport = make_transport(lambda model, body: GOOD_JSON)
     gateway = build_stub_gateway(session, transport, tmp_path)
     outcome = await suggest_chapter_rule(
@@ -202,7 +202,7 @@ async def test_outcome_carries_preview_cuts(session: AsyncSession, tmp_path: Any
 
 
 async def test_rejects_unsupported_schema_version(session: AsyncSession, tmp_path: Any) -> None:
-    # Une sortie hors schéma v1 est une réponse non exploitable, jamais appliquée.
+    # An output outside schema v1 is an unusable response, never applied.
     transport = make_transport(
         lambda model, body: json.dumps({"schema_version": 2, "pattern": GOOD_PATTERN, "examples": []})
     )

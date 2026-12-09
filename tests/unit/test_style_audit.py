@@ -1,4 +1,4 @@
-"""Audit de dérive stylistique (G-2) — métriques, z-score, échantillonnage, clés."""
+"""Stylistic drift audit (G-2) - metrics, z-score, sampling, keys."""
 
 from __future__ import annotations
 

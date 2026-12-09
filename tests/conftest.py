@@ -1,14 +1,14 @@
-"""Fixtures partagées : base SQLite fichier (async) pour les tests.
+"""Shared fixtures: file-based SQLite database (async) for the tests.
 
-Un **fichier** (et non la mémoire) avec une connexion par session : les tests
-web/orchestration exécutent des écritures concurrentes (tâche de job + requête
-HTTP) — avec `StaticPool` toutes les sessions partageaient la même connexion, et
-un rollback implicite d'une session effaçait les écritures non commitées des
-autres. `timeout` absorbe la contention d'écriture SQLite.
+A **file** (not memory) with one connection per session: the web/orchestration
+tests perform concurrent writes (job task + HTTP request) - with `StaticPool`
+all sessions shared the same connection, and an implicit rollback of one
+session erased the uncommitted writes of the others. `timeout` absorbs
+SQLite write contention.
 
-Les contraintes de clé étrangère sont **appliquées** (`PRAGMA foreign_keys=ON`) :
-SQLite les ignore par défaut, ce qui masquait les violations que PostgreSQL
-refuse (ex. suppression d'une œuvre référencée par `jobs`).
+Foreign key constraints are **enforced** (`PRAGMA foreign_keys=ON`):
+SQLite ignores them by default, which masked the violations that PostgreSQL
+rejects (e.g. deleting a work referenced by `jobs`).
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ async def engine(tmp_path):
 
 @pytest_asyncio.fixture
 async def session_factory(engine):
-    """Fabrique de sessions du même engine que `session` (unités LLM parallèles)."""
+    """Session factory on the same engine as `session` (parallel LLM units)."""
     return async_sessionmaker(engine, expire_on_commit=False)
 
 

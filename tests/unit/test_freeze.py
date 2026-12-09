@@ -1,4 +1,4 @@
-"""Tests du gel de bible (F.2) : journal append-only des manifests de run."""
+"""Tests for bible freezing (F.2): append-only journal of run manifests."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _settings() -> Settings:
 
 
 async def _seed_work(session: AsyncSession) -> None:
-    """Ligne `works` (FK d'`entities`) — comme après ingestion en prod."""
+    """`works` row (`entities` FK) - as after ingestion in prod."""
     session.add(WorkRow(id="w1", title="T", source_language="zh-s", target_language="fr"))
     await session.flush()
 
@@ -44,7 +44,7 @@ async def test_freeze_writes_single_entry(session: AsyncSession) -> None:
 
 
 async def test_freeze_idempotent_same_manifest(session: AsyncSession) -> None:
-    """Même manifeste → la même entrée est réutilisée (aucun doublon)."""
+    """Same manifest -> the same entry is reused (no duplicate)."""
     work = Work(id="w1", title="T")
     _v1, e1 = await _freeze(
         session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
@@ -61,7 +61,7 @@ async def test_freeze_idempotent_same_manifest(session: AsyncSession) -> None:
 async def test_freeze_legacy_manifest_without_window_limits_is_idempotent(
     session: AsyncSession,
 ) -> None:
-    """L'ajout de métadonnées au schéma ne crée pas de doublon au déploiement."""
+    """Adding metadata to the schema does not create a duplicate at deployment."""
     work = Work(id="w1", title="T")
     _v1, entry_id = await _freeze(
         session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
@@ -88,7 +88,7 @@ async def test_freeze_legacy_manifest_without_window_limits_is_idempotent(
 
 
 async def test_freeze_appends_on_manifest_change(session: AsyncSession) -> None:
-    """Manifeste différent → entrée ajoutée, jamais d'écrasement (invariant 9)."""
+    """Different manifest -> entry appended, never overwritten (invariant 9)."""
     work = Work(id="w1", title="T")
     _v1, e1 = await _freeze(
         session, work, _settings(), default_models(), "prepass-w1", _settings().prompts_version
@@ -101,13 +101,13 @@ async def test_freeze_appends_on_manifest_change(session: AsyncSession) -> None:
     assert e2 == "prepass-w1#2"
     runs = (await session.execute(select(Run).order_by(Run.id))).scalars().all()
     assert [r.id for r in runs] == ["prepass-w1#1", "prepass-w1#2"]
-    # L'historique est conservé : le premier manifeste n'est pas écrasé.
+    # History is preserved: the first manifest is not overwritten.
     assert runs[0].models["translator"]["model"] == "anthropic/claude-opus-4-1"
     assert runs[1].models["translator"]["model"] == "anthropic/claude-opus-4-2"
 
 
 async def test_freeze_manifest_is_not_upserted(session: AsyncSession) -> None:
-    """Trois configs → trois entrées ; aucune mise à jour d'une entrée existante."""
+    """Three configs -> three entries; no update of an existing entry."""
     work = Work(id="w1", title="T")
     for label in ("a", "b", "c"):
         models = default_models()
@@ -120,7 +120,7 @@ async def test_freeze_manifest_is_not_upserted(session: AsyncSession) -> None:
 
 
 async def test_bible_version_computed_from_data(session: AsyncSession) -> None:
-    """La version du manifeste est calculée, pas codée en dur (invariant 6)."""
+    """The manifest version is computed, not hard-coded (invariant 6)."""
     await _seed_work(session)
     session.add(Entity(id="w1.e1", work_id="w1", type="character", canonical_form="甲"))
     session.add(
@@ -152,7 +152,7 @@ async def test_freeze_uses_computed_bible_version(session: AsyncSession) -> None
 
 
 async def test_freeze_entry_id_never_reuses_suffix(session: AsyncSession) -> None:
-    """La numérotation reprend au suffixe max + 1 (jamais de collision PK après un trou)."""
+    """Numbering resumes at max suffix + 1 (never a PK collision after a gap)."""
     session.add(Run(id="prepass-w1#1"))
     session.add(Run(id="prepass-w1#4"))
     await session.flush()
@@ -165,7 +165,7 @@ async def test_freeze_entry_id_never_reuses_suffix(session: AsyncSession) -> Non
 
 
 async def test_bible_version_includes_fact_versions(session: AsyncSession) -> None:
-    """Un fait enrichi fait bouger la version de bible (invalidation, invariant 6)."""
+    """An enriched fact moves the bible version (invalidation, invariant 6)."""
     from factory.db.orm import CharacterFact
 
     await _seed_work(session)

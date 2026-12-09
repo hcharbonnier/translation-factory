@@ -1,5 +1,5 @@
-"""Dégradations visibles (A-8, D-Q9) : plafond de variantes, formes introuvables,
-repli de profil de langue, couture sautée — fonctions pures du bilan du job.
+"""Visible degradations (A-8, D-Q9): variant cap, unfound forms,
+language profile fallback, skipped seam - pure functions of the job report.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _char(form: str) -> ExtractedEntity:
 
 
 def test_unfound_forms_reports_hallucinations_only() -> None:
-    """Une forme hallucinée est rapportée ; une forme réelle ne l'est jamais."""
+    """A hallucinated form is reported; a real form never is."""
     work = _work_with_chapter(["林黛玉 arrives at 洛阳城.", "She waits."])
     extractions = {
         1: _ext([_char("林黛玉"), _char("神秘人")]),
@@ -51,25 +51,25 @@ def test_unfound_forms_reports_hallucinations_only() -> None:
 
 
 def test_unfound_forms_strips_segment_id_prefix() -> None:
-    """Une forme rendue avec le préfixe d'ID de segment reste une forme réelle."""
+    """A form rendered with the segment ID prefix stays a real form."""
     work = _work_with_chapter(["Lin Daiyu bows."])
     extractions = {1: _ext([_char("[w1.c0001.p00001]Lin Daiyu")])}
     assert reduce_mod.unfound_forms(work, extractions) == []
 
 
 def test_unfound_forms_deterministic_order() -> None:
-    """Formes distinctes, triées : le bilan est déterministe."""
+    """Distinct forms, sorted: the report is deterministic."""
     work = _work_with_chapter(["Alpha walks."])
     extractions = {1: _ext([_char("Zeta"), _char("Beta"), _char("Alpha")])}
     assert reduce_mod.unfound_forms(work, extractions) == ["Beta", "Zeta"]
 
 
 def test_variant_batch_plan_covers_all_candidates() -> None:
-    """D-3 : le plan de lots couvre **toutes** les paires — reliquat structurel nul.
+    """D-3: the batch plan covers **all** pairs - structural remainder zero.
 
-    Le plafond silencieux de 100 est remplacé par un traitement par lots :
-    105 candidats → 11 lots, aucune paire hors traitement (seuil pré-enregistré
-    « reliquat = 0 » : si un plafond revient, cette couverture casse).
+    The silent cap of 100 is replaced by batch processing:
+    105 candidates -> 11 batches, no pair left unprocessed (pre-registered threshold
+    "remainder = 0": if a cap returns, this coverage breaks).
     """
     entities = [_char(f"名{i:03d}") for i in range(105)]
     entities += [_char(f"名{i:03d}号") for i in range(105)]
@@ -85,7 +85,7 @@ def test_variant_batch_plan_covers_all_candidates() -> None:
 
 
 def test_variant_min_len_by_script() -> None:
-    """D-3 : seuil de longueur par script (profil source), pas une constante globale."""
+    """D-3: length threshold per script (source profile), not a global constant."""
     from factory.languages import get_profile
 
     assert get_profile("zh-s").term_rules.variant_min_len == 2
@@ -93,18 +93,18 @@ def test_variant_min_len_by_script() -> None:
 
 
 def test_fallback_language_codes_reports_unregistered_only() -> None:
-    """Seules les langues hors registre sont rapportées (repli `other`)."""
+    """Only languages outside the registry are reported (`other` fallback)."""
     assert fallback_language_codes(source="sv", target="fr") == {"source": "sv"}
     assert fallback_language_codes(source="zh-s", target="fr") == {}
-    # E-6 : ko/ru/de/es/it/pt sont des profils déclarés — plus de repli.
+    # E-6: ko/ru/de/es/it/pt are declared profiles - no more fallback.
     assert fallback_language_codes(source="ko", target="pt") == {}
-    # Normalisation appliquée avant confrontation au registre.
+    # Normalization applied before comparison with the registry.
     assert fallback_language_codes(source="en_US", target="fr-CA") == {}
     assert fallback_language_codes(source="eng", target="fra") == {}
-    # Chinois sans variante résolue : clé `zh` absente du registre = repli réel.
+    # Chinese without a resolved variant: `zh` key absent from the registry = real fallback.
     assert fallback_language_codes(source="zh") == {"source": "zh"}
 
 
 def test_fallback_language_codes_ignores_missing_values() -> None:
-    """Un code absent n'est pas un repli : c'est une donnée manquante (import)."""
+    """An absent code is not a fallback: it is missing data (import)."""
     assert fallback_language_codes(source=None, target="") == {}
