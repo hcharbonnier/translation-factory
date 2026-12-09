@@ -26,6 +26,8 @@ pair.
 ## Installation
 
 ```bash
+git clone https://github.com/hcharbonnier/translation-factory.git
+cd translation-factory
 uv sync --all-groups          # install the environment (see uv.lock)
 cp .env.example .env          # then edit the values
 ```
