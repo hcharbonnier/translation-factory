@@ -1036,55 +1036,55 @@ class TranslateRules:
     """
 
     fidelity: str = (
-        "# - Arbitrage fidélité/naturalité : la fidélité au sens prime ; viser\n"
-        "#   une lecture naturelle dans la langue cible, sans trahir le sens,\n"
-        "#   les connotations ni le registre."
+        "# - Fidelity/naturalness arbitration: fidelity to meaning prevails; aim\n"
+        "#   for a natural reading in the target language, without betraying the\n"
+        "#   meaning, connotations or register."
     )
     narrative_tense: str = (
-        "# - Voix et temps : conserver la voix (active/passive) et le temps du\n"
-        "#   récit ; ne pas moderniser ni déplacer le temps sans raison\n"
-        "#   textuelle ; si le style guide fixe voix et temps, ils priment."
+        "# - Voice and tense: preserve the voice (active/passive) and the tense of\n"
+        "#   the narrative; do not modernize or shift the tense without textual\n"
+        "#   reason; if the style guide sets voice and tense, they prevail."
     )
     idioms: str = (
-        "# - Idiomes et expressions figées : traiter selon l'intention `intent`\n"
-        "#   de l'analyse de scène (définition unique dans la consigne « Analyse\n"
-        "#   de scène » du prompt). Sans intention marquée : adapter si un\n"
-        "#   équivalent existe, gloser sinon. Les expressions figées imposées\n"
-        "#   par le style guide priment."
+        "# - Idioms and fixed expressions: handle according to the `intent` of\n"
+        "#   the scene analysis (single definition in the \"Scene analysis\"\n"
+        "#   instruction of the prompt). Without a marked intent: adapt if an\n"
+        "#   equivalent exists, gloss otherwise. Fixed expressions imposed\n"
+        "#   by the style guide prevail."
     )
     onomatopoeia: str = (
-        "# - Onomatopées : les rendre par une onomatopée naturelle de la cible\n"
-        "#   quand elle existe, sinon les transcrire ; ne jamais les laisser\n"
-        "#   dans la langue source."
+        "# - Onomatopoeia: render them with a natural onomatopoeia of the target\n"
+        "#   when one exists, otherwise transcribe them; never leave them\n"
+        "#   in the source language."
     )
     humor: str = (
-        "# - Humour : préserver l'effet comique (jeu de mots, ironie, décalage)\n"
-        "#   plutôt que la lettre ; adapter plutôt que commenter ou gloser."
+        "# - Humor: preserve the comic effect (wordplay, irony, mismatch)\n"
+        "#   rather than the letter; adapt rather than comment or gloss."
     )
     poetry: str = (
-        "# - Poésie et vers : conserver la structure (vers, strophes,\n"
-        "#   répétitions) et la densité ; privilégier l'effet poétique sur la\n"
-        "#   littéralité."
+        "# - Poetry and verse: preserve the structure (lines, stanzas,\n"
+        "#   repetitions) and the density; favor the poetic effect over\n"
+        "#   literalness."
     )
     system_messages: str = (
-        "# - Messages système : registre neutre et technique (interfaces,\n"
-        "#   notifications, mentions de système) ; concision, aucune\n"
-        "#   coloration littéraire."
+        "# - System messages: neutral and technical register (interfaces,\n"
+        "#   notifications, system mentions); concision, no\n"
+        "#   literary coloring."
     )
     thoughts: str = (
-        "# - Pensées et monologue intérieur : conserver la fluidité et la voix\n"
-        "#   intérieure ; ne pas ajouter de guillemets de citation là où le\n"
-        "#   source n'en porte pas."
+        "# - Thoughts and interior monologue: preserve the fluidity and the inner\n"
+        "#   voice; do not add quotation marks where the\n"
+        "#   source does not carry them."
     )
     titles: str = (
-        "# - Titres et segments courts : rester concis et idiomatiques ; ne pas\n"
-        "#   développer un titre en phrase, ne pas remplir un segment court de\n"
-        "#   remplissage."
+        "# - Titles and short segments: stay concise and idiomatic; do not\n"
+        "#   expand a title into a sentence, do not fill a short segment with\n"
+        "#   padding."
     )
     repetitions: str = (
-        "# - Répétitions voulues : conserver les répétitions du source\n"
-        "#   (anaphores, insistance, effets de style) ; ne pas les lisser par\n"
-        "#   souci de variété."
+        "# - Deliberate repetitions: preserve the repetitions of the source\n"
+        "#   (anaphora, insistence, stylistic effects); do not smooth them for\n"
+        "#   the sake of variety."
     )
 
 
@@ -1464,24 +1464,24 @@ def dialogue_rules_block(target: LanguageProfile) -> str:
     typo = TYPOGRAPHY_REGISTRY.get(target.typography)
     if typo is None or typo.identity:
         return (
-            "# - Dialogues : conserver la structure de réplique du source\n"
-            "#   (guillemets ou tirets) sans jamais garder la ponctuation du\n"
-            "#   script source ; les guillemets sortent en guillemets droits\n"
-            "#   neutres — aucune typographie de cible déclarée, aucun post-traitement."
+            "# - Dialogues: preserve the dialogue structure of the source\n"
+            "#   (quotes or dashes) without ever keeping the punctuation of the\n"
+            "#   source script; quotes are output as neutral straight quotes\n"
+            "#   - no declared target typography, no post-processing."
         )
     if typo.dialogue_style == "dash":
         return (
-            f"# - Dialogues ({target.name}) : chaque réplique est introduite par\n"
-            "#   un tiret de dialogue cadratin (—), sans guillemets de réplique ;\n"
-            "#   toute citation enchâssée sort en guillemets droits neutres, la\n"
-            "#   typographie est appliquée en post-traitement."
+            f"# - Dialogues ({target.name}): each reply is introduced by\n"
+            "#   an em dash, without reply quotes;\n"
+            "#   any embedded quotation is output as neutral straight quotes, the\n"
+            "#   typography is applied in post-processing."
         )
-    quotes = f"{typo.quote_open}…{typo.quote_close}" if typo.quote_open else "« … »"
+    quotes = f"{typo.quote_open}...{typo.quote_close}" if typo.quote_open else "« ... »"
     return (
-        f"# - Dialogues ({target.name}) : les répliques sont encadrées de\n"
-        f"#   guillemets (convention {quotes} en sortie normalisée) ; sortir en\n"
-        "#   guillemets droits neutres, la typographie est appliquée en\n"
-        "#   post-traitement."
+        f"# - Dialogues ({target.name}): replies are enclosed in\n"
+        f"#   quotes (convention {quotes} in normalized output); output in\n"
+        "#   neutral straight quotes, the typography is applied in\n"
+        "#   post-processing."
     )
 
 
@@ -1494,15 +1494,15 @@ def gender_rules_block(target: LanguageProfile) -> str:
     """
     if target.has_grammatical_gender:
         return (
-            "# - Respecter le genre fourni (si présent) : quand une entité porte\n"
-            "#   `genre :` et `pronoms attendus`, accorder pronoms, déterminants et\n"
-            "#   participes en conséquence ; ne jamais imposer d'accord de genre\n"
-            "#   là où aucun n'est fourni."
+            "# - Respect the provided gender (if present): when an entity carries\n"
+            "#   `genre :` and `pronoms attendus`, agree pronouns, determiners and\n"
+            "#   participles accordingly; never impose gender agreement\n"
+            "#   where none is provided."
         )
     return (
-        "# - Respecter les pronoms fournis (si présent) : employer les pronoms\n"
-        "#   indiqués (`pronoms attendus`) ; ne pas introduire de distinction de\n"
-        "#   genre là où la cible n'en porte pas."
+        "# - Respect the provided pronouns (if present): use the indicated\n"
+        "#   pronouns (`pronoms attendus`); do not introduce a gender distinction\n"
+        "#   where the target does not carry one."
     )
 
 
@@ -1698,11 +1698,11 @@ REGISTRY: dict[str, LanguageProfile] = {
         # does not mark tense: the target fixes the narrative tense).
         translate_rules=TranslateRules(
             narrative_tense=(
-                "# - Voix et temps : narration aux temps du passé — imparfait\n"
-                "#   pour la description, passé simple ou passé composé pour\n"
-                "#   l'action selon le registre ; conserver la voix (active/\n"
-                "#   passive) du récit ; si le style guide fixe voix et temps,\n"
-                "#   ils priment."
+                "# - Voice and tense: narration in past tenses - imperfect\n"
+                "#   for description, simple past or compound past for\n"
+                "#   action depending on the register; preserve the voice (active/\n"
+                "#   passive) of the narrative; if the style guide sets voice and tense,\n"
+                "#   they prevail."
             ),
         ),
     ),
