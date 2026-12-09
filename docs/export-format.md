@@ -1,127 +1,125 @@
-# Format d'export EPUB + JSONL
+# EPUB + JSONL export format
 
-Document de référence du format produit par `translate-factory export` (M5, E-7,
-registre V11). L'export est **déterministe et hors LLM** : il reconstruit depuis
-l'IR persistée, applique la typographie du profil de langue cible et ne dépend
-d'aucun appel modèle.
+Reference document for the format produced by `translate-factory export` (M5, E-7,
+V11 registry). The export is **deterministic and offline**: it rebuilds from the
+persisted IR, applies the typography of the target language profile and depends
+on no model call.
 
-## Fichiers produits
+## Files produced
 
-Pour une œuvre `work_id` et un répertoire de sortie `out` :
+For a work `work_id` and an output directory `out`:
 
-- `out/<work_id>.epub` : EPUB 3 reconstruit.
-- `out/<work_id>.jsonl` : alignement bilingue, une ligne JSON par segment publié.
+- `out/<work_id>.epub`: rebuilt EPUB 3.
+- `out/<work_id>.jsonl`: bilingual alignment, one JSON line per published segment.
 
-`translate-factory export <work_id> --jsonl-only` écrit uniquement le JSONL.
-Sans cette option, les deux fichiers sont produits.
+`translate-factory export <work_id> --jsonl-only` writes only the JSONL. Without
+this option, both files are produced.
 
-## Structure de l'EPUB
+## EPUB structure
 
-- Un fichier XHTML par chapitre **rendu**, nommé `chapter_<index:04d>.xhtml`
-  (index de chapitre sur 4 chiffres). Un chapitre est rendu s'il possède au
-  moins un segment de corps publié (`accepted` ou `flagged`) hors titre. Un
-  chapitre dont seul le titre est traduit est exclu de l'EPUB et du JSONL.
-- Ancres stables :
-  - section du chapitre : `id="chapter-<index:04d>"` (par exemple
-    `chapter-0001`) ;
-  - titre de chapitre : `id="<segment_id>"` du segment `title` quand il est
-    publié, sinon l'ancre de section ;
-  - chaque paragraphe de corps : `id="<segment_id>"` (par exemple
+- One XHTML file per **rendered** chapter, named `chapter_<index:04d>.xhtml`
+  (chapter index on 4 digits). A chapter is rendered if it has at least one
+  published body segment (`accepted` or `flagged`) outside title. A chapter
+  whose title alone is translated is excluded from the EPUB and from the JSONL.
+- Stable anchors:
+  - chapter section: `id="chapter-<index:04d>"` (for example
+    `chapter-0001`);
+  - chapter title: `id="<segment_id>"` of the `title` segment when it is
+    published, otherwise the section anchor;
+  - each body paragraph: `id="<segment_id>"` (for example
     `w1.c0001.p00002`).
-- Les identifiants de segments sont ceux de l'IR, générés à l'ingestion et
-  jamais dérivés du texte.
-- La table des matières (`nav.xhtml` et `toc.ncx`) est hiérarchique :
-  - niveau 1 : chaque arc nommé, qui correspond à un volume ou une partie
-    lorsqu'un en-tête de volume a ouvert l'arc (`Volume 1`, `Partie 2`, etc.).
-    Un arc sans nom utilise le repli `#<index>` ;
-  - niveau 2 : les chapitres de l'arc, dans l'ordre de lecture ;
-  - annexes : glossaire et notes restent au niveau 1, hors sections d'arc ;
-  - chapitres hors de toute tranche d'arc : niveau 1.
-- Chaque entrée de chapitre pointe vers l'ancre de section stable
-  (`chapter_0001.xhtml#chapter-0001`). Les annexes pointent vers
-  `glossaire.xhtml#glossary` et `notes.xhtml#notes`.
-- Les libellés de chapitre, glossaire et notes viennent du profil de langue
-  cible (`chapter_label`, `glossary_label`, `notes_label`), avec les replis
-  documentés dans `factory/languages.py`.
+- The segment identifiers are those of the IR, generated at ingestion and
+  never derived from the text.
+- The table of contents (`nav.xhtml` and `toc.ncx`) is hierarchical:
+  - level 1: each named arc, which corresponds to a volume or a part when a
+    volume header opened the arc (`Volume 1`, `Partie 2`, etc.). An unnamed arc
+    uses the fallback `#<index>`;
+  - level 2: the chapters of the arc, in reading order;
+  - appendices: glossary and notes stay at level 1, outside arc sections;
+  - chapters outside any arc slice: level 1.
+- Each chapter entry points to the stable section anchor
+  (`chapter_0001.xhtml#chapter-0001`). The appendices point to
+  `glossaire.xhtml#glossary` and `notes.xhtml#notes`.
+- The chapter, glossary and notes labels come from the target language profile
+  (`chapter_label`, `glossary_label`, `notes_label`), with the fallbacks
+  documented in `factory/languages.py`.
 
 ## JSONL
 
-### Encodage et ordre
+### Encoding and order
 
-- UTF-8, fins de ligne LF, un objet JSON par ligne, `ensure_ascii=False`.
-- Ordre canonique : `chapter` croissant, puis `segment` croissant, puis `id`
-  croissant (tie-break final). L'ordre est appliqué à l'écriture ; il ne dépend
-  pas de l'ordre des lignes SQL.
-- Seuls les chapitres rendus dans l'EPUB sont exportés : chaque `anchor` pointe
-  vers un fichier et un id réellement présents.
-- Une ré-exportation à partir de la même IR produit un fichier identique octet
-  pour octet.
+- UTF-8, LF line endings, one JSON object per line, `ensure_ascii=False`.
+- Canonical order: increasing `chapter`, then increasing `segment`, then
+  increasing `id` (final tie-break). The order is applied on write; it does not
+  depend on the SQL line order.
+- Only the chapters rendered in the EPUB are exported: each `anchor` points to
+  a file and an id actually present.
+- A re-export from the same IR produces a byte-for-byte identical file.
 
-### Compatibilité
+### Compatibility
 
-Le schéma est additif : les champs historiques (`id`, `chapter`, `segment`,
-`type`, `source`, `target`, `context_hash`, `model`, `status`, `author`) gardent
-leur nom et leur sens. `schema`, `arc`, `arc_name` et `anchor` sont de nouveaux
-champs ; un lecteur qui ignore les champs inconnus reste compatible. Un lecteur
-strict doit vérifier `schema` avant de supposer la présence des champs
-additionnels.
+The schema is additive: the historical fields (`id`, `chapter`, `segment`,
+`type`, `source`, `target`, `context_hash`, `model`, `status`, `author`) keep
+their name and meaning. `schema`, `arc`, `arc_name` and `anchor` are new
+fields; a reader that ignores unknown fields remains compatible. A strict
+reader must check `schema` before assuming the presence of the additional
+fields.
 
-### Schéma versionné
+### Versioned schema
 
-Version courante : `translation-factory/export-jsonl/v1`, portée par le champ
-`schema` de chaque ligne. Les champs sont sérialisés dans cet ordre :
+Current version: `translation-factory/export-jsonl/v1`, carried by the `schema`
+field of each line. The fields are serialized in this order:
 
-| Champ | Type | Description |
+| Field | Type | Description |
 |---|---|---|
-| `schema` | string | Version du schéma (`translation-factory/export-jsonl/v1`). |
-| `id` | string | ID stable du segment (`w<oeuvre>.c<chapitre>.p<index>`). |
-| `chapter` | int | Index du chapitre dans l'œuvre. |
-| `segment` | int | Index du segment dans le chapitre. |
-| `type` | string | `dialogue`, `narration`, `poem`, `system`, `author_note` ou `title`. |
-| `arc` | int \| null | Index de l'arc/volume contenant le chapitre, sinon `null`. |
-| `arc_name` | string \| null | Nom de l'arc/volume, sinon `null`. |
-| `anchor` | string | Lien stable `chapter_<index>.xhtml#<segment_id>`. |
-| `source` | string | Texte source net (balisage inline retiré, espaces normalisés). |
-| `target` | string | Texte cible typographié, net. |
-| `context_hash` | string \| null | Empreinte du contexte de traduction publié. |
-| `model` | string \| null | Modèle de la tentative publiée. |
-| `status` | string | `accepted` ou `flagged`. |
-| `author` | string | `human` pour une édition humaine, sinon `machine`. |
+| `schema` | string | Schema version (`translation-factory/export-jsonl/v1`). |
+| `id` | string | Stable segment ID (`w<oeuvre>.c<chapitre>.p<index>`). |
+| `chapter` | int | Chapter index in the work. |
+| `segment` | int | Segment index in the chapter. |
+| `type` | string | `dialogue`, `narration`, `poem`, `system`, `author_note` or `title`. |
+| `arc` | int \| null | Index of the arc/volume containing the chapter, otherwise `null`. |
+| `arc_name` | string \| null | Name of the arc/volume, otherwise `null`. |
+| `anchor` | string | Stable link `chapter_<index>.xhtml#<segment_id>`. |
+| `source` | string | Clean source text (inline markup removed, spaces normalized). |
+| `target` | string | Typographed clean target text. |
+| `context_hash` | string \| null | Fingerprint of the published translation context. |
+| `model` | string \| null | Model of the published attempt. |
+| `status` | string | `accepted` or `flagged`. |
+| `author` | string | `human` for a human edition, otherwise `machine`. |
 
-Le texte source et cible est nettoyé avant sérialisation : les balises inline
-`<i>`, `<b>`, `</i>`, `</b>` et `<br/>` sont remplacées par une espace, puis les
-suites d'espaces sont réduites. La typographie (guillemets, espaces insécables)
-est appliquée à `target` par le profil de langue cible.
+The source and target text is cleaned before serialization: the inline tags
+`<i>`, `<b>`, `</i>`, `</b>` and `<br/>` are replaced by a space, then the runs
+of spaces are collapsed. Typography (quotation marks, non-breaking spaces) is
+applied to `target` by the target language profile.
 
-### Échappement
+### Escaping
 
-`json.dumps` échappe les guillemets, les barres obliques inverses, les sauts de
-ligne et les caractères de contrôle. Une ligne JSONL ne contient donc jamais de
-saut de ligne brut. Les caractères non ASCII restent lisibles (`ensure_ascii`
-désactivé).
+`json.dumps` escapes quotation marks, backslashes, line breaks and control
+characters. A JSONL line therefore never contains a raw line break. The
+non-ASCII characters remain readable (`ensure_ascii` disabled).
 
-Exemple de ligne (champs repliés pour la lisibilité) :
+Example line (fields folded for readability):
 
 ```json
 {"schema": "translation-factory/export-jsonl/v1", "id": "w1.c0001.p00002", "chapter": 1, "segment": 2, "type": "dialogue", "arc": 1, "arc_name": "Volume 1", "anchor": "chapter_0001.xhtml#w1.c0001.p00002", "source": "...", "target": "...", "context_hash": "...", "model": "...", "status": "accepted", "author": "machine"}
 ```
 
-## Idempotence et déterminisme
+## Idempotency and determinism
 
-- Aucun appel LLM n'est effectué par l'export.
-- La sélection de la traduction finale est la tentative la plus haute parmi
-  `accepted` / `flagged`, avec tie-break `(attempt, id)`.
-- Les noms de fichiers, IDs d'items EPUB et ancres sont dérivés des index et IDs
-  stables, jamais du texte.
-- L'archive EPUB est réécrite avec un horodatage fixe, `mimetype` en premier et
-  non compressé, membres triés par nom : deux exports de la même IR sont
-  identiques octet pour octet.
-- Les compteurs retournés par `build_epub` (`chapter_count`, `segment_count`)
-  reflètent exactement le contenu rendu.
+- No LLM call is made by the export.
+- The selection of the final translation is the highest attempt among
+  `accepted` / `flagged`, with `(attempt, id)` tie-break.
+- The file names, EPUB item IDs and anchors are derived from the indexes and
+  stable IDs, never from the text.
+- The EPUB archive is rewritten with a fixed timestamp, `mimetype` first and
+  uncompressed, members sorted by name: two exports of the same IR are
+  byte-for-byte identical.
+- The counters returned by `build_epub` (`chapter_count`, `segment_count`)
+  reflect exactly the rendered content.
 
 ## Tests
 
-- `tests/integration/test_m5.py` : validité EPUB, TOC hiérarchique, ancres,
-  schéma JSONL, ordre, idempotence, export JSONL seul.
-- `tests/unit/test_export_jsonl.py` : schéma, ordre stable, ancres, nettoyage,
-  échappement, chapitres titre-seul exclus.
+- `tests/integration/test_m5.py`: EPUB validity, hierarchical TOC, anchors,
+  JSONL schema, order, idempotency, JSONL-only export.
+- `tests/unit/test_export_jsonl.py`: schema, stable order, anchors, cleaning,
+  escaping, title-only chapters excluded.
