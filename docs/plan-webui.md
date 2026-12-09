@@ -108,10 +108,10 @@ global status `degraded` as soon as a service is not `ok`.
 > summary of a step, kept beyond the ephemeral SSE events (invariant 9).
 
 ```
-users        id · username UNIQUE · password_hash · role · is_active · created_at · last_login_at
-sessions     id · user_id · token_hash · csrf_hash · expires_at · created_at · ip · user_agent
-jobs         id · work_id · stage · status · params JSON · triggered_by · workflow_id · error · started_at · finished_at
-audit_log    id · user_id · action · entity_type · entity_id · detail JSON · created_at
+users        id | username UNIQUE | password_hash | role | is_active | created_at | last_login_at
+sessions     id | user_id | token_hash | csrf_hash | expires_at | created_at | ip | user_agent
+jobs         id | work_id | stage | status | params JSON | triggered_by | workflow_id | error | started_at | finished_at
+audit_log    id | user_id | action | entity_type | entity_id | detail JSON | created_at
 ```
 
 Minimal adaptations without breaking the existing:
@@ -167,43 +167,43 @@ The values exchanged by the API are the ASCII slugs `admin` / `editor` / `reader
 ## 6. API (excerpt from the contract)
 
 ```
-POST /api/auth/login · /logout · GET /api/auth/me · POST /api/auth/password
+POST /api/auth/login | /logout | GET /api/auth/me | POST /api/auth/password
 GET/POST/PATCH /api/users                          [admin]
-GET  /api/auth/sessions · DELETE /api/auth/sessions/{id}   (sessions personnelles)
-GET  /api/works · GET /api/works/{id}              (état agrégé par étape)
-POST /api/works/ingest                             upload multipart (TXT/EPUB) → job `ingest` (202 + progression) [éditeur]
-GET  /api/works/{id}/ingestion-report              rapport d'ingestion reconstruit
-DELETE /api/works/{id}                             archivage (marquage + copie source) [éditeur]
-DELETE /api/works/{id}/purge                       suppression définitive (œuvre archivée, purge complète en base) [éditeur]
-POST /api/works/{id}/jobs                          {stage, params} → lance une étape
+GET  /api/auth/sessions | DELETE /api/auth/sessions/{id}   (personal sessions)
+GET  /api/works | GET /api/works/{id}              (aggregated state per step)
+POST /api/works/ingest                             multipart upload (TXT/EPUB) -> `ingest` job (202 + progress) [editor]
+GET  /api/works/{id}/ingestion-report              rebuilt ingestion report
+DELETE /api/works/{id}                             archiving (marking + source copy) [editor]
+DELETE /api/works/{id}/purge                       permanent deletion (archived work, complete purge in the database) [editor]
+POST /api/works/{id}/jobs                          {stage, params} -> launches a step
 POST /api/jobs/{id}/pause | /resume | /stop | /rerun
-GET  /api/works/{id}/events                        SSE : progression jobs/chapitres
-GET  /api/works/{id}/bible                         (entités, familles, style, versions)
+GET  /api/works/{id}/events                        SSE: jobs/chapters progress
+GET  /api/works/{id}/bible                         (entities, families, style, versions)
 GET  /api/works/{id}/bible/entities/{eid}
-PATCH /api/works/{id}/bible/entities/{eid}         nouvelle version + invalidation optionnelle
-POST /api/works/{id}/bible/entities/{eid}/synonyms {contexte} → candidats LLM tracés
-POST /api/works/{id}/bible/entities/{eid}/synonyms/multi {contexte, model_ids?} → propositions multi-modèles
-GET  /api/works/{id}/bible/entities/{eid}/occurrences  occurrences source paginées (bornées)
-POST /api/works/{id}/bible/entities/{eid}/review       aperçu de relecture (aucune écriture de décision)
-GET  /api/works/{id}/bible/quality                     audit de qualité lecture seule, borné
-POST/PATCH /api/works/{id}/bible/aliases[/{ref}]   famille alias (versionné, human) [éditeur]
-POST/PATCH /api/works/{id}/bible/facts[/{ref}]     famille faits (supersede) [éditeur]
-POST/PATCH /api/works/{id}/bible/address-rules[/{ref}]  matrice d'appel [éditeur]
-POST/PATCH /api/works/{id}/bible/relations[/{ref}] famille relations [éditeur]
-PATCH /api/works/{id}/bible/style                  guide de style (nouvelle version) [éditeur]
-GET  /api/works/{id}/chapters/{n}/segments         (bilingue + QA)
-PATCH /api/segments/{id}                           édition humaine (nouvelle attempt)
-POST /api/segments/{id}/retranslate · /api/chapters/{n}/retranslate
-GET  /api/works/{id}/audit · POST /api/works/{id}/invalidate
-POST /api/works/{id}/export · GET /api/artifacts/{id}
-POST /api/works/{id}/bench · GET /api/works/{id}/bench     banc d'essai (job + résultat)
-POST /api/calibrate                                jeu annoté JSONL → accord + seuil [éditeur]
-GET  /api/llm-calls                                coûts, par étape
-GET  /api/llm-calls/detail                         journal paginé (filtres rôle/run/statut)
-GET  /api/llm-calls/{id}/payload                   brouillon intermédiaire (artefact décodé)
-GET  /api/works/{id}/runs                          manifestes de run (modèles, prompts, commit)
-GET  /api/budget · POST /api/budget/{pause|resume|stop}   plafond/consommé + commandes [éditeur]
-GET  /api/system/health                            DB (SELECT 1) · Temporal (RPC borné) · backends LLM (une sonde HTTP chacun)
+PATCH /api/works/{id}/bible/entities/{eid}         new version + optional invalidation
+POST /api/works/{id}/bible/entities/{eid}/synonyms {context} -> traced LLM candidates
+POST /api/works/{id}/bible/entities/{eid}/synonyms/multi {context, model_ids?} -> multi-model proposals
+GET  /api/works/{id}/bible/entities/{eid}/occurrences  paginated source occurrences (bounded)
+POST /api/works/{id}/bible/entities/{eid}/review       review preview (no decision write)
+GET  /api/works/{id}/bible/quality                     read-only quality audit, bounded
+POST/PATCH /api/works/{id}/bible/aliases[/{ref}]   alias family (versioned, human) [editor]
+POST/PATCH /api/works/{id}/bible/facts[/{ref}]     facts family (supersede) [editor]
+POST/PATCH /api/works/{id}/bible/address-rules[/{ref}]  address matrix [editor]
+POST/PATCH /api/works/{id}/bible/relations[/{ref}] relations family [editor]
+PATCH /api/works/{id}/bible/style                  style guide (new version) [editor]
+GET  /api/works/{id}/chapters/{n}/segments         (bilingual + QA)
+PATCH /api/segments/{id}                           human edition (new attempt)
+POST /api/segments/{id}/retranslate | /api/chapters/{n}/retranslate
+GET  /api/works/{id}/audit | POST /api/works/{id}/invalidate
+POST /api/works/{id}/export | GET /api/artifacts/{id}
+POST /api/works/{id}/bench | GET /api/works/{id}/bench     benchmark (job + result)
+POST /api/calibrate                                annotated JSONL set -> agreement + threshold [editor]
+GET  /api/llm-calls                                costs, per step
+GET  /api/llm-calls/detail                         paginated log (role/run/status filters)
+GET  /api/llm-calls/{id}/payload                   intermediate draft (decoded artifact)
+GET  /api/works/{id}/runs                          run manifests (models, prompts, commit)
+GET  /api/budget | POST /api/budget/{pause|resume|stop}   cap/consumed + commands [editor]
+GET  /api/system/health                            DB (SELECT 1) | Temporal (bounded RPC) | LLM backends (one HTTP probe each)
 ```
 
 Pause/stop/resume/rerun semantics:
@@ -268,7 +268,7 @@ Front deliverable (no API contract change):
   - `content.ts` - single source of truth: ~90 topics (plain language + technical complement
     + steps + warning + related topics) and ~60 interface labels;
   - `index.tsx` - components: `HelpTip` ("?" button on hover/click, floating panel
-    positioned in `fixed`, keyboard navigation, `Échap` to close), `HelpField` (label +
+    positioned in `fixed`, keyboard navigation, `Escape` to close), `HelpField` (label +
     tooltip + explanation sentence), `HelpNote` (explanation box), `Term` (clickable
     technical word), `ErrorNote` (error + action advice), `useConfirm` / `usePrompt`
     (explanatory dialogs that replace `window.confirm` / `window.prompt`);

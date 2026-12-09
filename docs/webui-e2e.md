@@ -43,7 +43,7 @@ The Playwright Chromium browser must be installed once:
 ```bash
 cd webui
 npm run e2e:install
-# équivalent : npx playwright install chromium
+# equivalent: npx playwright install chromium
 ```
 
 The browser download happens in `~/.cache/ms-playwright`. If the browser
