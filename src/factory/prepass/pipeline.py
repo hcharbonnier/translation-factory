@@ -1,7 +1,7 @@
-"""Pré-passe, orchestration : map → reduce → candidats mécaniques → style → nommage → revue → gel.
+"""Pre-pass, orchestration: map -> reduce -> mechanical candidates -> style -> naming -> review -> freeze.
 
-Gel de la bible v0 : version + manifeste de run (modèles, prompts, config, commit Git)
-pour la reproductibilité et les ablations (invariant 9).
+Bible v0 freeze: version + run manifest (models, prompts, config, Git commit)
+for reproducibility and ablations (invariant 9).
 """
 
 from __future__ import annotations
@@ -40,20 +40,19 @@ class PrepassResult:
     entity_count: int
     decision_count: int
     collision_count: int
-    #: Incohérences d'entités composées laissées en l'état après le conseil
-    #: (N4) : visibles dans le bilan, re-soumises au run suivant.
+    #: Composite entity inconsistencies left as-is after the council (N4):
+    #: visible in the summary, resubmitted on the next run.
     composite_issue_count: int
     run_id: str
-    #: Résumés de synthèse bornés mécaniquement (sortie hors budget) : la
-    #: dégradation est visible dans le bilan du job (invariant 9).
+    #: Synthesis summaries mechanically bounded (output over budget): the
+    #: degradation is visible in the job summary (invariant 9).
     degraded_folds: int = 0
-    #: Caractères amputés par la borne de repli des pliages (D-7/A-8) : le
-    #: repli mécanique est mesuré, pas seulement signalé.
+    #: Characters removed by the fallback bound of the folds (D-7/A-8): the
+    #: mechanical fallback is measured, not only signaled.
     summary_chars_dropped: int = 0
-    #: Dégradations visibles (D-Q9, A-8) : paires de variantes **sans verdict**
-    #: (reliquat du traitement par lots, D-3 — jamais fusionnées), formes
-    #: extraites introuvables dans le texte, et langues servies par le profil de
-    #: repli `other`.
+    #: Visible degradations (D-Q9, A-8): variant pairs **without verdict**
+    #: (leftover of batch processing, D-3 -- never merged), extracted forms not
+    #: found in the text, and languages served by the fallback profile `other`.
     variant_pairs_dropped: int = 0
     unfound_forms: list[str] = field(default_factory=list)
     profile_fallbacks: dict[str, str] = field(default_factory=dict)
@@ -69,17 +68,17 @@ async def _persist_reduction(
     entities: list[reduce_mod.ResolvedEntity],
     extractions: dict[int, ChapterExtraction],
 ) -> None:
-    """Persiste la reduction, **une transaction par famille**.
+    """Persist the reduction, **one transaction per family**.
 
-    Les familles sont idempotentes (reconstruction de la projection ou
-    append-only) et ne dependent pas d'un ordre transactionnel strict : chaque
-    famille est commitee avant la suivante. Une panne laisse les familles deja
-    terminees acquises (progression partielle assumee) et la famille fautive est
-    annulee par le rollback de session : jamais de famille a moitie ecrite. La
-    reprise rejoue sans doublon depuis les donnees persistees.
+    The families are idempotent (projection rebuild or append-only) and do not
+    depend on a strict transactional order: each family is committed before the
+    next. A crash leaves the already finished families acquired (partial progress
+    assumed) and the faulty family is cancelled by the session rollback: never a
+    half-written family. The resume replays without duplicate from the persisted
+    data.
 
-    Ce decoupage borne aussi la duree du verrou d'ecriture SQLite : une seule
-    famille en cours a la fois, jamais l'ensemble des ecritures de la reduction.
+    This split also bounds the duration of the SQLite write lock: a single family
+    in progress at a time, never all the reduction writes.
     """
     await reduce_mod.persist_entities(session, work, entities)
     await session.commit()
@@ -108,18 +107,18 @@ async def run_prepass(
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     inherit: bool = True,
 ) -> PrepassResult:
-    """Pré-passe complète. `checkpoint` (D-W3) : pause coopérative entre unités
-    (chaque chapitre du map, puis chaque phase) — jamais en plein milieu d'une unité.
-    `progress` (W6) : progression `{phase, current, total, message}` **par phase** :
-    chaque type de requête repart à zéro, palier par chapitre sur le map, par
-    appel de pliage sur les résumés, par appel de validation sur la réduction,
-    une unité par phase simple. Chaque unité terminée est persistée au fil de
-    l'eau (commit) : un arrêt puis une reprise rejoue depuis le cache `llm_calls`
-    sans re-générer (invariant 6).
-    `concurrency` : parallélisme de phase (unités indépendantes en parallèle :
-    chapitres du map, pliages d'arcs, validations, lots de relecture, désaccords)
-    — défaut `settings.llm_phase_concurrency`, 0 = illimité ; le plafond global
-    de requêtes en vol reste `FACTORY_LLM_MAX_CONCURRENCY` et le débit
+    """Full pre-pass. `checkpoint` (D-W3): cooperative pause between units (each
+    chapter of the map, then each phase) -- never in the middle of a unit.
+    `progress` (W6): progress `{phase, current, total, message}` **per phase**:
+    each request type restarts from zero, one step per chapter on the map, per
+    fold call on the summaries, per validation call on the reduction, one unit
+    per simple phase. Each finished unit is persisted along the way (commit): a
+    stop then a resume replays from the `llm_calls` cache without regenerating
+    (invariant 6).
+    `concurrency`: phase parallelism (independent units in parallel: chapters of
+    the map, arc folds, validations, review batches, disagreements) -- default
+    `settings.llm_phase_concurrency`, 0 = unlimited; the global cap of in-flight
+    requests remains `FACTORY_LLM_MAX_CONCURRENCY` and the rate
     `llm_rate_limit_per_second`.
     """
     if concurrency is None:
@@ -129,10 +128,10 @@ async def run_prepass(
         if checkpoint is not None:
             await checkpoint()
 
-    # Progression par phase : `current`/`total` restent a l'echelle de la phase
-    # courante (compatibilite des clients historiques). Les compteurs structures
-    # ajoutent une jauge globale (chapitres extraits / total) et une jauge de
-    # tache (sous-phase courante).
+    # Per-phase progress: `current`/`total` remain at the scale of the current
+    # phase (compatibility of historical clients). The structured counters add a
+    # global gauge (extracted chapters / total) and a task gauge (current
+    # sub-phase).
     chapters_total = len(work.chapters)
     chapters_done = 0
 
@@ -156,7 +155,7 @@ async def run_prepass(
 
     async def _map_progress(event: dict[str, Any]) -> None:
         nonlocal chapters_done
-        # Evenements du map deja a l'echelle de la phase (chapitres traites).
+        # Map events already at the phase scale (processed chapters).
         chapters_done = max(chapters_done, int(event.get("current") or 0))
         if progress is not None:
             await progress(
@@ -177,44 +176,44 @@ async def run_prepass(
             await progress(enrich(event, overall=_overall()))
 
     prompt_version = settings.prompts_version
-    # Identifiants effectifs (modèle + raisonnement) : entrent dans les clés
-    # d'idempotence — changer `thinking`/`reasoning_effort` re-traite le rôle
-    # (invariant 6).
+    # Effective identifiers (model + reasoning): enter the idempotency keys --
+    # changing `thinking`/`reasoning_effort` re-processes the role (invariant 6).
     extractor_model = models.get("extractor").spec
     analyst_model = models.get("analyst").spec
-    # Variante **sans trace de raisonnement** du rôle `analyst` : repli d'un
-    # appel tronqué (la trace peut boucler en répétition : w009, 21/10). C'est
-    # un appel différent, il porte donc sa propre clé d'idempotence (invariant 6).
+    # **Without reasoning trace** variant of the `analyst` role: fallback for a
+    # truncated call (the trace can loop in repetition: w009, 21/10). It is a
+    # different call, so it carries its own idempotency key (invariant 6).
     analyst_model_plain = without_thinking(models.get("analyst")).spec
     council_model = models.get("council").spec
-    # Relecture de la nomenclature : rôle distinct du `judge` (petit modèle dédié
-    # à la traduction, volume élevé). La relecture de la bible porte sur des
-    # décisions de terminologie et revient au modèle le plus capable ; sans ce
-    # rôle, elle retomberait sur le `judge` — un 4B sur l'étape qui « mérite le
-    # plus gros investissement de QA » (AGENTS.md). Repli `judge` pour les
-    # configurations antérieures, qui ne définissent pas ce rôle.
+    # Nomenclature review: distinct role from `judge` (small model dedicated to
+    # translation, high volume). The bible review concerns terminology decisions
+    # and belongs to the most capable model; without this role, it would fall
+    # back to `judge` -- a 4B on the step that "deserves the largest QA
+    # investment" (AGENTS.md). `judge` fallback for earlier configurations, which
+    # do not define this role.
     reviewer_role = "reviewer" if "reviewer" in models.roles else "judge"
     reviewer_model = models.get(reviewer_role).spec
-    # Rôle de **pliage** (résumés hiérarchiques) : la synthèse n'a pas besoin
-    # d'une trace de raisonnement longue, et cette trace est le vecteur mesuré
-    # des boucles de génération (w009, 21/10 : 80 840 caractères de trace en
-    # répétition, sortie tronquée à 16 384 tokens, pré-passe en échec). Rôle
-    # distinct de l'`analyst`, qui garde la pensée pour l'analyse de scène.
-    # Repli `analyst` pour les configurations antérieures.
+    # **Folding** role (hierarchical summaries): the synthesis does not need a
+    # long reasoning trace, and this trace is the measured vector of generation
+    # loops (w009, 21/10: 80,840 characters of trace in repetition, output
+    # truncated at 16,384 tokens, pre-pass failed). Distinct role from `analyst`,
+    # which keeps thinking for the scene analysis. `analyst` fallback for earlier
+    # configurations.
     summarizer_role = "summarizer" if "summarizer" in models.roles else "analyst"
     summarizer_model = models.get(summarizer_role).spec
-    # Rôle de **nommage éditorial** (plan nommage N2/D-N2) : tranche les entités
-    # sans règle mécanique. Optionnel — il n'entre pas dans les rôles requis
-    # (« prête ») : sans affectation, le nommage retombe sur l'`analyst`.
+    # **Editorial naming** role (naming plan N2/D-N2): settles the entities
+    # without a mechanical rule. Optional -- it is not part of the required roles
+    # ("ready"): without assignment, naming falls back to `analyst`.
     namer_role = "namer" if "namer" in models.roles else "analyst"
     namer_model = models.get(namer_role).spec
     run_id = _run_id(work)
 
-    # 0. Héritage inter-œuvres (série littéraire) : copie idempotente du lexique
-    # de l'œuvre de référence (alias, décisions, faits, matrice, guide) avant
-    # extraction — `reduce` préserve les entités héritées de l'élagage et
-    # `persist_decisions` ne re-tranche pas une décision déjà héritée : la
-    # continuité du lexique entre tomes est garantie (D2/D3, invariant 2).
+    # 0. Cross-work inheritance (literary series): idempotent copy of the
+    # reference work lexicon (aliases, decisions, facts, matrix, guide) before
+    # extraction -- `reduce` preserves the inherited entities from pruning and
+    # `persist_decisions` does not re-settle an already inherited decision: the
+    # continuity of the lexicon between volumes is guaranteed (D2/D3,
+    # invariant 2).
     if inherit:
         from factory.bible.inherit import refresh_inheritance
 
@@ -233,18 +232,18 @@ async def run_prepass(
                 task_label="heritage",
                 task_unit="steps",
             )
-        # La politique de noms peut avoir ete heritee dans la meme transaction :
-        # le `work` en memoire (charge avant l'heritage) doit la voir pour le
-        # nommage de ce run, sans quoi le premier tome heritier nommerait sous
+        # The name policy may have been inherited in the same transaction: the
+        # in-memory `work` (loaded before the inheritance) must see it for the
+        # naming of this run, otherwise the first heir volume would name under
         # `auto`.
         work_row = await session.get(WorkRow, work.id)
         if work_row is not None:
             work.translation_policy = work_row.translation_policy
 
-    # 0bis. Dégradation visible (A-8, D-Q9) : langues servies par le profil de
-    # repli `other` — typographie identité, aucune règle T-V, aucune frontière
-    # de mots. Annoncée avec le lancement du map : elle conditionne tous les
-    # prompts, puis portée par le bilan du job.
+    # 0bis. Visible degradation (A-8, D-Q9): languages served by the fallback
+    # profile `other` -- identity typography, no T-V rule, no word boundaries.
+    # Announced at map launch: it conditions all the prompts, then carried by the
+    # job summary.
     profile_fallbacks = fallback_language_codes(
         source=work.source_language, target=work.target_language
     )
@@ -255,11 +254,12 @@ async def run_prepass(
         )
         map_message += f" · repli de profil other actif : {detail}"
 
-    # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
-    # Contexte de série (S12.1) : le résumé de l'œuvre de référence est **lu à
-    # travers** (jamais copié) et entre dans l'entrée d'extraction — prompt
-    # dédié `prompts/v6/extract.md` et clé d'idempotence. Hors série, la version
-    # globale et le prompt restent inchangés (invalidation ciblée, invariant 6).
+    # 1. Map: structured extraction per chapter (parallelized, or per batch if batch).
+    # Series context (S12.1): the summary of the reference work is **read
+    # through** (never copied) and enters the extraction input -- dedicated prompt
+    # `prompts/v6/extract.md` and idempotency key. Outside a series, the global
+    # version and the prompt remain unchanged (targeted invalidation,
+    # invariant 6).
     series_state = await map_mod.load_series_context(session, work.id)
     series = series_state.context
     if series_state.missing_related_work_id is not None:
@@ -273,8 +273,8 @@ async def run_prepass(
     extract_prompt_version = (
         map_mod.EXTRACT_PROMPT_VERSION if series is not None else prompt_version
     )
-    # Prompt système versionné (`prompts/{version}/extract.md`) : un changement de
-    # texte porte une version de prompt différente (clés d'idempotence).
+    # Versioned system prompt (`prompts/{version}/extract.md`): a text change
+    # carries a different prompt version (idempotency keys).
     system_prompt = map_mod.system_prompt_for(
         settings.prompts_dir,
         extract_prompt_version,
@@ -286,7 +286,7 @@ async def run_prepass(
     await _report(
         "map", 0, len(work.chapters), map_message, task_label="map", task_unit="chapters"
     )
-    # Chemin unitaire uniquement : le client batch maison est supprimé (annexe 1e).
+    # Unit path only: the in-house batch client is removed (appendix 1e).
     extractions = await map_mod.map_work(
         gateway,
         session_factory,
@@ -299,15 +299,15 @@ async def run_prepass(
         checkpoint=checkpoint,
         progress=_map_progress if progress is not None else None,
     )
-    # Le map a couvert tous les chapitres (y compris servis par le cache) :
-    # la jauge globale ne reste jamais bloquee sous le total.
+    # The map covered all chapters (including those served from cache): the
+    # global gauge never remains stuck below the total.
     chapters_done = max(chapters_done, chapters_total)
-    # A-8 (D-Q9) : dégradations de la réduction visibles au bilan — formes
-    # extraites introuvables dans le texte (hallucinations d'extraction) ; le
-    # reliquat de variantes (D-3) est mesuré après la réduction elle-même.
+    # A-8 (D-Q9): reduction degradations visible in the summary -- extracted forms
+    # not found in the text (extraction hallucinations); the variant leftover
+    # (D-3) is measured after the reduction itself.
     unfound = reduce_mod.unfound_forms(work, extractions)
 
-    # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
+    # 2. Hierarchical summaries: reduction chapter -> arc -> work (invariant 3).
     await _tick()
     total_folds = await summaries_mod.summary_fold_plan(session, work)
     await _report(
@@ -368,10 +368,10 @@ async def run_prepass(
             task_unit="calls",
         )
 
-    # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
-    # Segments « validation des variantes » / « validation des types » émis par
-    # `resolve_entities` : un palier par appel LLM, remise à zéro par type de
-    # requête (comme le map et les résumés).
+    # 3. Reduce: entity resolution, frequencies, first appearance.
+    # "Variant validation" / "type validation" segments emitted by
+    # `resolve_entities`: one step per LLM call, reset per request type (like the
+    # map and the summaries).
     await _tick()
     entities = await reduce_mod.resolve_entities(
         gateway,
@@ -406,15 +406,15 @@ async def run_prepass(
         if unfound:
             parts.append(f"{len(unfound)} forme(s) extraite(s) introuvable(s) dans le texte")
         reduce_message += " · dégradations : " + " ; ".join(parts)
-    # Commit **avant** tout report de progression : `jobs.progress` s'écrit sur
-    # une autre connexion — pendant la transaction, SQLite la bloquerait
-    # (verrou partagé = deadlock sur timeout).
+    # Commit **before** any progress report: `jobs.progress` is written on
+    # another connection -- during the transaction, SQLite would block it
+    # (shared lock = deadlock on timeout).
     await session.commit()
     await _report(
         "réduction", 1, 1, reduce_message, task_label="reduction", task_unit="steps"
     )
 
-    # 3b. Fold des fiches de faits (D-5) : plafond K, contradictions supersedées.
+    # 3b. Fact sheet fold (D-5): cap K, superseded contradictions.
     folded_facts = await reduce_mod.fold_facts(
         gateway,
         session,
@@ -438,11 +438,11 @@ async def run_prepass(
             task_unit="steps",
         )
 
-    # 4. Nomenclature : candidats mécaniques par ordre de fréquence. Depuis
-    # D-N2, la forme mécanique est un **candidat** (forme indicative et variantes)
-    # et le chemin normal ne la persiste pas comme décision : le `namer` tranche
-    # à l'étape 5bis. Si le prompt du namer est absent, le repli dégradé persiste
-    # explicitement les propositions mécaniques (charge visible, étape 5bis).
+    # 4. Nomenclature: mechanical candidates by decreasing frequency. Since D-N2,
+    # the mechanical form is a **candidate** (indicative form and variants) and the
+    # normal path does not persist it as a decision: the `namer` settles at step
+    # 5bis. If the namer prompt is absent, the degraded fallback explicitly
+    # persists the mechanical proposals (visible load, step 5bis).
     await _tick()
     await _report(
         "nomenclature",
@@ -461,13 +461,13 @@ async def run_prepass(
         await nomenclature.persist_decisions(session, work, proposals)
         decisions = nomenclature.decided_decisions(proposals)
     else:
-        # Aucune décision mécanique n'est écrite : une entité non tranchée par le
-        # namer reste non décidée, jamais un « keep » implicite (D-N1).
+        # No mechanical decision is written: an entity not settled by the namer
+        # remains undecided, never an implicit "keep" (D-N1).
         decisions = []
-    # Une décision déjà **héritée** d'une œuvre de série ou **humaine** n'est
-    # jamais re-lue : la relecture (review → council) ne révise que le local —
-    # le lexique du tome précédent décide (invariant 2), l'édition humaine
-    # gagne toujours (D-N6/D-N8) ; la divergence locale reste un acte humain.
+    # A decision already **inherited** from a series work or **human** is never
+    # re-read: the review (review -> council) only revises the local part -- the
+    # lexicon of the previous volume decides (invariant 2), the human edition
+    # always wins (D-N6/D-N8); the local divergence remains a human act.
     final_eids = set(
         (
             await session.execute(
@@ -489,10 +489,10 @@ async def run_prepass(
     await session.commit()
     await _report("nomenclature", 1, 1, task_label="nomenclature", task_unit="steps")
 
-    # 5. Guide de style (rôle analyst).
+    # 5. Style guide (role analyst).
     await _tick()
     await _report(
-        "guide de style", 0, 1, "rédaction du guide", task_label="style", task_unit="steps"
+        "style guide", 0, 1, "rédaction du guide", task_label="style", task_unit="steps"
     )
     await style_mod.build_style_guide(
         gateway,
@@ -504,20 +504,21 @@ async def run_prepass(
         model_plain=analyst_model_plain,
     )
     await session.commit()
-    await _report("guide de style", 1, 1, task_label="style", task_unit="steps")
+    await _report("style guide", 1, 1, task_label="style", task_unit="steps")
 
-    # 5bis. Nommage éditorial (rôle `namer`, plan nommage N2/D-N2) : toutes les
-    # entités encore non décidées sont tranchées par le namer, pas seulement
-    # celles qu'aucune règle mécanique n'a tranchées (la forme mécanique n'est
-    # qu'un candidat, D-N2). Les décisions humaines/héritées restent hors
-    # périmètre (D-N8). Le nommage vient **après** le guide de style (l'en-tête
-    # du lot l'embarque) et **avant** la revue : la revue, à couverture complète
-    # depuis N3, relit les décisions du namer et route par risque.
+    # 5bis. Editorial naming (role `namer`, naming plan N2/D-N2): all the still
+    # undecided entities are settled by the namer, not only those that no
+    # mechanical rule settled (the mechanical form is only a candidate, D-N2).
+    # Human/inherited decisions remain out of scope (D-N8). Naming comes **after**
+    # the style guide (the batch header embeds it) and **before** the review: the
+    # review, at full coverage since N3, re-reads the namer decisions and routes
+    # by risk.
     await _tick()
     if namer_prompt is None:
-        # Dégradation visible (D-Q9) : la version de prompts n'embarque pas
-        # `namer.md`. Le repli persiste les candidats mécaniques de l'étape 4 et
-        # les soumet à la revue ; l'état dégradé est annoncé sans ambiguïté.
+        # Visible degradation (D-Q9): the prompts version does not embed
+        # `namer.md`. The fallback persists the mechanical candidates of step 4
+        # and submits them to the review; the degraded state is announced without
+        # ambiguity.
         await _report(
             "nommage",
             0,
@@ -543,15 +544,15 @@ async def run_prepass(
             concurrency=concurrency,
         )
         await session.commit()
-        # La revue reçoit les décisions du namer ; une entité qu'il omet reste
-        # explicitement non décidée (D-N1), jamais un repli mécanique silencieux.
+        # The review receives the namer decisions; an entity it omits remains
+        # explicitly undecided (D-N1), never a silent mechanical fallback.
         decisions = decisions + naming_decisions
 
-    # 6. Revue croisée (2e famille) à couverture complète + conseil : routage
-    # par risque (N3/D-N6) — désaccords, conservations non confirmées, confiance
-    # basse, collisions. Segments « relecture » (par lot de décisions) /
-    # « arbitrage » / « persistance » émis par `review_decisions` (chaque unité
-    # commitée au fil de l'eau).
+    # 6. Cross review (2nd family) at full coverage + council: risk-based routing
+    # (N3/D-N6) -- disagreements, unconfirmed keepings, low confidence,
+    # collisions. "Review" segments (per decision batch) / "arbitration" /
+    # "persistence" emitted by `review_decisions` (each unit committed along the
+    # way).
     await _tick()
     outcome = await review_mod.review_decisions(
         gateway,
@@ -570,7 +571,7 @@ async def run_prepass(
     )
     await session.commit()
 
-    # 7. Gel de la bible v0 + manifeste.
+    # 7. Bible v0 freeze + manifest.
     await _tick()
     await _report("gel", 0, 1, "gel de la bible v0", task_label="freeze", task_unit="steps")
     bible_version, run_entry_id = await _freeze(
@@ -625,17 +626,16 @@ async def _freeze(
     series_state: map_mod.SeriesContextState | None = None,
     extract_prompt_fingerprint: str | None = None,
 ) -> tuple[int, str]:
-    """Gèle la bible : journal **append-only** des manifests de run (invariant 9).
+    """Freeze the bible: **append-only** journal of run manifests (invariant 9).
 
-    Une ligne par manifeste distinct (modèles, prompts, config, commit, version de
-    bible) : un re-jeu à manifeste identique est idempotent (aucun doublon), un
-    manifeste différent est **ajouté** — jamais d'écrasement. L'historique des runs
-    est conservé pour les ablations. La `bible_version` du manifeste est celle qui
-    alimente réellement le `context_hash` (max des versions de décisions et du
-    guide de style, même notion que `persist.load_bible`) — plus de valeur codée
-    en dur.
+    One row per distinct manifest (models, prompts, config, commit, bible
+    version): a replay with an identical manifest is idempotent (no duplicate), a
+    different manifest is **appended** -- never overwritten. The run history is
+    kept for ablations. The manifest `bible_version` is the one that actually
+    feeds the `context_hash` (max of the decision and style guide versions, same
+    notion as `persist.load_bible`) -- no more hard-coded value.
 
-    Retourne `(bible_version, id de l'entrée du journal)`.
+    Returns `(bible_version, journal entry id)`.
     """
     bible_version = await _bible_version(session, work.id)
     fields = _manifest_fields(
@@ -653,13 +653,13 @@ async def _freeze(
         .scalars()
         .all()
     )
-    # Lignée du run : `run_id`, puis `run_id#n` pour les manifests suivants.
+    # Run lineage: `run_id`, then `run_id#n` for the following manifests.
     journal = [r for r in rows if r.id == run_id or r.id.startswith(prefix)]
     for row in journal:
         if _same_manifest(row, fields):
             return bible_version, row.id
-    # Suffixe max + 1 : jamais de réutilisation d'un numéro (PK), même après un
-    # trou dans la numérotation.
+    # Max suffix + 1: never reuse a number (PK), even after a gap in the
+    # numbering.
     next_n = 1
     for row in journal:
         suffix = row.id[len(prefix) :] if row.id.startswith(prefix) else None
@@ -672,11 +672,11 @@ async def _freeze(
 
 
 async def _bible_version(session: AsyncSession, work_id: str) -> int:
-    """Version effective de bible : max des versions de décisions, guide et faits.
+    """Effective bible version: max of the decision, guide and fact versions.
 
-    Même notion que `persist.load_bible` — la version du manifeste est celle qui
-    entre dans le `context_hash` (invariant 6) : un fait ajouté ou révisé doit
-    la faire bouger.
+    Same notion as `persist.load_bible` -- the manifest version is the one that
+    enters the `context_hash` (invariant 6): an added or revised fact must make it
+    move.
     """
     max_decision = (
         await session.execute(
@@ -710,44 +710,44 @@ def _manifest_fields(
     series_state: map_mod.SeriesContextState | None = None,
     extract_prompt_fingerprint: str | None = None,
 ) -> dict[str, object]:
-    # Manifeste enrichi (§3.2) : `backend_id` (id stable, D-M8) et réglages de
-    # requête complets ; **sans** `fallback` (annexe 1a — le modèle de repli est
-    # supprimé). Les anciens manifestes (avec `fallback`) restent lisibles.
-    # Résolution du namer **identique** au run (`run_prepass`) : le manifeste
-    # porte le spec effectif, y compris pour le repli `analyst`.
+    # Enriched manifest (section 3.2): `backend_id` (stable id, D-M8) and complete
+    # request settings; **without** `fallback` (appendix 1a -- the fallback model
+    # is removed). Old manifests (with `fallback`) remain readable.
+    # Namer resolution **identical** to the run (`run_prepass`): the manifest
+    # carries the effective spec, including for the `analyst` fallback.
     namer_role = "namer" if "namer" in models.roles else "analyst"
     namer_model = models.get(namer_role).spec
     config: dict[str, object] = {
         "budget_usd": settings.budget_usd,
         "arc_concurrency": settings.arc_concurrency,
-        # Version du SDK épinglée : la dérive d'une montée de version devient
-        # visible en provenance (§5.5, garde-fou 3).
+        # Pinned SDK version: the drift of a version bump becomes visible in
+        # provenance (section 5.5, safeguard 3).
         "litellm": litellm_version(),
-        # Nommage éditorial (N5/D-N2) : le spec effectif du namer — le rôle
-        # `namer` configuré ou le repli `analyst` — et sa version de prompt
-        # (déjà portée par `prompts_version`) engagent les décisions.
-        # `mode="namer_all"` : toutes les entités non décidées passent au
-        # namer, les candidats mécaniques ne sont jamais persistés seuls.
+        # Editorial naming (N5/D-N2): the effective spec of the namer -- the
+        # configured `namer` role or the `analyst` fallback -- and its prompt
+        # version (already carried by `prompts_version`) bind the decisions.
+        # `mode="namer_all"`: all undecided entities go to the namer, the
+        # mechanical candidates are never persisted alone.
         "naming": {
             "role": namer_role,
             "model": namer_model,
             "input_version": naming_mod.NAMING_INPUT_VERSION,
             "mode": "namer_all",
             "candidate_version": nomenclature.MECHANICAL_CANDIDATE_VERSION,
-            # Politique de traduction des noms : une empreinte dans le
-            # manifeste force une nouvelle pre-passe quand elle change. Les
-            # entites deja decidees restent hors du perimetre du namer
-            # (invariant 2) : seules les decisions non prises sont rejouees.
+            # Name translation policy: a fingerprint in the manifest forces a new
+            # pre-pass when it changes. Already decided entities remain outside
+            # the namer scope (invariant 2): only the decisions not taken are
+            # replayed.
             "policy": name_policy_fingerprint(work.translation_policy),
         },
     }
-    # Contexte de série (S12.1) : la version de prompt d'extraction, la référence
-    # et la version du résumé lu à travers, ainsi que l'empreinte du prompt
-    # effectif sont portées au manifeste (provenance, invariant 9). Une nouvelle
-    # version de résumé ou une édition du prompt force ainsi une nouvelle entrée
-    # de journal. Une relation de série sans contexte exploitable (résumé absent
-    # ou vide) est aussi tracée : la dégradation devient durable, pas seulement
-    # un message de progression. Hors série, le manifeste reste identique.
+    # Series context (S12.1): the extraction prompt version, the reference and
+    # the version of the read-through summary, as well as the fingerprint of the
+    # effective prompt are carried in the manifest (provenance, invariant 9). A
+    # new summary version or a prompt edit thus forces a new journal entry. A
+    # series relation without usable context (missing or empty summary) is also
+    # traced: the degradation becomes durable, not only a progress message.
+    # Outside a series, the manifest remains identical.
     if series_state is not None and series_state.context is not None:
         series = series_state.context
         config["extract_prompt_version"] = extract_prompt_version
@@ -783,21 +783,21 @@ def _manifest_fields(
         "config_version": models.version,
         "git_commit": _git_commit(),
         "status": "frozen",
-        # Couverture réelle du gel (BF-03) : index des chapitres échantillonnés
-        # par cette pré-passe. Un manifeste **sans** couverture (antérieur à ce
-        # champ) n'est jamais pris pour une pré-passe complète — son étendue est
-        # inconnue. Le critère « déjà fait » compare cette couverture au run
-        # demandé (`_prepass_frozen_after`).
+        # Real coverage of the freeze (BF-03): index of the chapters sampled by
+        # this pre-pass. A manifest **without** coverage (earlier than this field)
+        # is never taken for a complete pre-pass -- its extent is unknown. The
+        # "already done" criterion compares this coverage to the requested run
+        # (`_prepass_frozen_after`).
         "coverage": sorted(c.index for c in work.chapters),
     }
 
 
 def _same_models_manifest(stored: object, current: object) -> bool:
-    """Tolère l'ajout de `window_limits` aux manifestes antérieurs au 26/10.
+    """Tolerate the addition of `window_limits` to manifests earlier than 26/10.
 
-    La métadonnée est additive : son absence dans une ligne historique ne doit
-    pas créer un doublon lors d'un re-jeu à configuration inchangée. Dès qu'une
-    ligne porte le champ, celui-ci est comparé normalement.
+    The metadata is additive: its absence in a historical row must not create a
+    duplicate during a replay with unchanged configuration. As soon as a row
+    carries the field, it is compared normally.
     """
     if not isinstance(stored, dict) or not isinstance(current, dict):
         return stored == current
@@ -819,9 +819,9 @@ def _same_models_manifest(stored: object, current: object) -> bool:
 def _same_manifest(row: Run, fields: dict[str, object]) -> bool:
     stored_config = row.config
     current_config = fields["config"]
-    # Tolerance additive : les manifestes anterieurs a la politique de noms
-    # n'ont pas `naming.policy`. Les oeuvres existantes (NULL = auto) ne doivent
-    # pas rejouer leur pre-passe uniquement a cause de ce champ.
+    # Additive tolerance: manifests earlier than the name policy do not have
+    # `naming.policy`. Existing works (NULL = auto) must not replay their pre-pass
+    # only because of this field.
     if (
         isinstance(stored_config, dict)
         and isinstance(current_config, dict)

@@ -1,21 +1,20 @@
-"""Invalidation par hash (M4, invariant 6).
+"""Invalidation by hash (M4, invariant 6).
 
-À chaque changement de bible (nouvelle décision, nouvelle version), les segments
-dépendants sont invalidés : recalcul du `context_hash`, marquage `stale`, file de
-re-traduction priorisée. L'invalidation est déterministe et idempotente : la
-cascade (chapitre N → N+1 via `last_translated`) est gérée naturellement car les
-traductions `stale` ne sont plus considérées comme finales.
+On every bible change (new decision, new version), the dependent segments are
+invalidated: recomputation of the `context_hash`, `stale` marking, prioritized
+re-translation queue. Invalidation is deterministic and idempotent: the cascade
+(chapter N -> N+1 via `last_translated`) is handled naturally because `stale`
+translations are no longer considered final.
 
-F-7 : la vérification rejoue les **fenêtres de traduction** telles qu'elles
-sont arrivées en base — les groupes de `context_hash` (sous-fenêtres, divisions,
-re-traductions ciblées) — en reconstruisant pour chacune le même contexte qu'à
-la production (continuité uniforme `window_tail`, difficulté du chapitre
-entier). Un hash est donc reproductible depuis son contenu, quelle que soit la
-partition ; deux formes de fenêtre sont acceptées : le groupe de segments
-lui-même (fenêtres F-7) et le chapitre entier (anciennes lignes et
-re-traductions ciblées de `retranslate_segments`). Les segments sans
-provenance (aucune ligne finale, ou hash vide) n'ont rien à rejouer : ils
-n'invalident jamais le chapitre.
+F-7: the check replays the **translation windows** as they arrived in the
+database -- the `context_hash` groups (sub-windows, divisions, targeted
+re-translations) -- rebuilding for each the same context as at production
+(uniform continuity `window_tail`, difficulty of the whole chapter). A hash is
+therefore reproducible from its content, whatever the partition; two window
+forms are accepted: the segment group itself (F-7 windows) and the whole
+chapter (old rows and targeted re-translations of `retranslate_segments`).
+Segments without provenance (no final row, or empty hash) have nothing to
+replay: they never invalidate the chapter.
 """
 
 from __future__ import annotations
@@ -52,7 +51,7 @@ from factory.models.ir import Segment as IrSegment
 
 FINAL_STATUSES = ("accepted", "flagged")
 LAST_LINES_LIMIT = 3
-# Borne les clauses `IN` de l'invalidation non batchee (tres grandes oeuvres).
+# Bounds the `IN` clauses of the non-batched invalidation (very large works).
 STALE_CHAPTER_CHUNK = 500
 
 
@@ -69,18 +68,18 @@ async def rebuild_window_context(
     effort_window: Window | None = None,
     prev_summary: tuple[str | None, int | None, str | None] | None = None,
 ) -> tuple[AssembledContext, RoleConfig, str | None]:
-    """Assemble le contexte d'une fenêtre de traduction (F-7, replay exact).
+    """Assemble the context of a translation window (F-7, exact replay).
 
-    **Implémentation unique** de l'assemblage : la production (`_build_window_context`)
-    et le replay d'invalidation passent par ici — toute divergence rendrait les
-    hash stockés irreproductibles (invariant 6). Continuité par règle uniforme
-    (`window_tail`), difficulté du chapitre entier (C2.2 : spec effectif,
-    escaladé par `effective_translator` si la fenêtre est difficile — sinon les
-    chapitres durs paraîtraient stale en permanence), arc et résumés à jour.
-    `effort_window` porte le calcul de difficulté quand il diffère de la fenêtre
-    traduite ; `prev_summary` pré-calcule le résumé du chapitre précédent
-    (scopé au chapitre, rejoué par chaque groupe d'un même chapitre).
-    Retourne `(contexte, spec effectif, effort)`.
+    **Single implementation** of the assembly: production
+    (`_build_window_context`) and the invalidation replay go through here -- any
+    divergence would make the stored hashes irreproducible (invariant 6).
+    Continuity by uniform rule (`window_tail`), difficulty of the whole chapter
+    (C2.2: effective spec, escalated by `effective_translator` if the window is
+    difficult -- otherwise hard chapters would appear stale permanently), arc
+    and summaries up to date. `effort_window` carries the difficulty computation
+    when it differs from the translated window; `prev_summary` precomputes the
+    previous chapter summary (scoped to the chapter, replayed by each group of
+    the same chapter). Returns `(context, effective spec, effort)`.
     """
     if not segments:
         raise ValueError("fenêtre vide : rien à rejouer")
@@ -88,8 +87,8 @@ async def rebuild_window_context(
     arc = next(
         (a for a in work.arcs if a.chapter_start <= chapter.index <= a.chapter_end), None
     )
-    # D-7 : l'arc précédent amorce l'arc par son état de fin (invariant 8) —
-    # dérivé de la bible, jamais des traductions de l'arc précédent.
+    # D-7: the previous arc seeds the arc by its end state (invariant 8) --
+    # derived from the bible, never from the translations of the previous arc.
     prev_arc = None
     if arc is not None:
         prev_arc = max(
@@ -144,15 +143,15 @@ async def find_stale_chapters(
     *,
     chapter_indices: Sequence[int] | None = None,
 ) -> list[int]:
-    """Retourne les indices de chapitres dont le `context_hash` a changé.
+    """Return the chapter indices whose `context_hash` changed.
 
-    `chapter_indices` restreint la vérification à un périmètre connu (delta
-    D-9 : seules les fenêtres contenant une nouvelle forme peuvent changer) —
-    sans lui, tous les chapitres traduits sont rejoués.
+    `chapter_indices` restricts the check to a known scope (delta D-9: only the
+    windows containing a new form can change) -- without it, all translated
+    chapters are replayed.
 
-    La file des chapitres traduits est sondée **avant** tout chargement : sans
-    traduction finale, rien à comparer, et le roman entier ne paie jamais le
-    voyage en mémoire (R7) — seuls les chapitres recomputés sont chargés.
+    The queue of translated chapters is probed **before** any loading: without a
+    final translation, nothing to compare, and the whole novel never pays the
+    trip into memory (R7) -- only the recomputed chapters are loaded.
     """
     if chapter_indices is not None:
         scope = sorted({int(index) for index in chapter_indices})
@@ -186,23 +185,22 @@ async def find_stale_chapters(
         chapter = next((c for c in work.chapters if c.index == chapter_index), None)
         if chapter is None:
             continue
-        # Fenêtres réellement produites (F-7) : les groupes de `context_hash`
-        # des lignes finales **courantes** (BF-11 : une re-traduction ciblée
-        # peut publier un segment sous un hash nouveau tout en laissant ses
-        # frères à l'ancien — un seul hash masquerait les segments obsolètes).
-        # Chaque groupe est rejoué comme fenêtre de traduction : le chapitre
-        # n'est à jour que si **chaque** fenêtre reproduit son hash, depuis ses
-        # propres segments ou depuis le chapitre entier (anciennes lignes d'un
-        # seul bloc, re-traductions ciblées de `retranslate_segments`). Le
-        # groupe `None` (sans provenance : ligne finale absente ou hash vide —
-        # édition humaine sans tentative antérieure) n'a rien à rejouer : il
-        # n'invalide jamais le chapitre.
+        # Windows actually produced (F-7): the `context_hash` groups of the
+        # **current** final rows (BF-11: a targeted re-translation may publish a
+        # segment under a new hash while leaving its siblings under the old one
+        # -- a single hash would hide obsolete segments). Each group is replayed
+        # as a translation window: the chapter is up to date only if **each**
+        # window reproduces its hash, from its own segments or from the whole
+        # chapter (old rows of a single block, targeted re-translations of
+        # `retranslate_segments`). The `None` group (without provenance: missing
+        # final row or empty hash -- human edit without a prior attempt) has
+        # nothing to replay: it never invalidates the chapter.
         current = await current_final_rows(session, chapter.segments)
         if not current:
             continue
         groups = window_groups(chapter.segments, current)
-        # Le résumé du chapitre précédent est scopé au chapitre : calculé une
-        # fois, rejoué par chaque groupe.
+        # The previous chapter summary is scoped to the chapter: computed once,
+        # replayed by each group.
         prev = await previous_summary(session, bible, work, chapter.index)
         fresh = True
         for context_hash, segments in groups.items():
@@ -234,7 +232,7 @@ async def find_stale_chapters(
 
 
 async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index: int) -> int:
-    """Marque les traductions finales d'un chapitre comme `stale` (sans commit)."""
+    """Mark the final translations of a chapter as `stale` (without commit)."""
     chapter_id = f"{work_id}.c{chapter_index:04d}"
     target_segments = select(Segment.id).where(Segment.chapter_id == chapter_id)
     stale_ids = (
@@ -251,8 +249,8 @@ async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index
     )
     n = len(stale_ids)
     if n:
-        # UPDATE par sous-requete (pas de clause `IN` geante) : la purge QA
-        # ci-dessous borne deja ses lots de variables.
+        # UPDATE by subquery (no giant `IN` clause): the QA purge below already
+        # bounds its variable batches.
         await session.execute(
             update(Translation)
             .where(
@@ -261,10 +259,10 @@ async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index
             )
             .values(status="stale")
         )
-        # Un verdict ne reste jamais rattaché à une ligne invalidée : le texte
-        # qu'il décrivait n'est plus courant (règle unique, constat w007).
+        # A verdict never remains attached to an invalidated row: the text it
+        # described is no longer current (single rule, finding w007).
         await persist.delete_qa_for_translations(session, stale_ids)
-        # W6 : le compteur de chapitres reflete la file de re-traduction.
+        # W6: the chapter counter reflects the re-translation queue.
         await session.execute(
             update(ChapterRow).where(ChapterRow.id == chapter_id).values(status="stale")
         )
@@ -274,10 +272,10 @@ async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index
 async def _mark_chapters_stale_chunk(
     session: AsyncSession, work_id: str, chapter_indices: list[int]
 ) -> int:
-    """Marque un lot de chapitres en une transaction (sans commit).
+    """Mark a batch of chapters in one transaction (without commit).
 
-    Le lot est borne par `STALE_CHAPTER_CHUNK` pour eviter une clause `IN`
-    geante (limite de variables SQLite/PostgreSQL sur les tres grandes oeuvres).
+    The batch is bounded by `STALE_CHAPTER_CHUNK` to avoid a giant `IN` clause
+    (SQLite/PostgreSQL variable limit on very large works).
     """
     chapter_ids = [f"{work_id}.c{int(ci):04d}" for ci in chapter_indices]
     target_segments = select(Segment.id).where(Segment.chapter_id.in_(chapter_ids))
@@ -295,8 +293,8 @@ async def _mark_chapters_stale_chunk(
     )
     n = len(stale_ids)
     if n:
-        # Chapitres a marquer : calcules **avant** l'UPDATE des traductions
-        # (apres, plus aucune ligne n'est finale).
+        # Chapters to mark: computed **before** the translation UPDATE
+        # (afterwards, no row is final anymore).
         chapters_with_final = (
             (
                 await session.execute(
@@ -320,10 +318,10 @@ async def _mark_chapters_stale_chunk(
             )
             .values(status="stale")
         )
-        # Les verdicts des lignes invalidées ne décrivent plus le texte courant.
+        # The verdicts of the invalidated rows no longer describe the current text.
         await persist.delete_qa_for_translations(session, stale_ids)
-        # Seuls les chapitres qui avaient des lignes finales passent `stale`
-        # (meme semantique que la boucle historique, sans faux marquage).
+        # Only chapters that had final rows switch to `stale` (same semantics
+        # as the historical loop, without false marking).
         await session.execute(
             update(ChapterRow)
             .where(ChapterRow.id.in_(chapters_with_final))
@@ -340,17 +338,16 @@ async def mark_stale(
     batch_commit: bool = True,
     lock_work: bool = False,
 ) -> int:
-    """Marque les traductions finales des chapitres comme `stale`.
+    """Mark the final translations of the chapters as `stale`.
 
-    Par defaut (`batch_commit=True`), chaque chapitre est commite separement :
-    le verrou d'ecriture SQLite est relache entre deux chapitres et une panne
-    laisse un prefixe `stale` (reprise idempotente : les lignes deja `stale` ne
-    sont plus finales et les autres restent a marquer). Passer
-    `batch_commit=False` fait une seule transaction atomique avec l'appelant
-    (utile quand des ecritures de bible doivent rester dans la meme
-    transaction) ; les chapitres sont alors traites par lots bornes pour
-    eviter une clause `IN` geante. `lock_work` re-acquiert le verrou de ligne
-    `works` a chaque lot pour serialiser les ecritures avec la creation de jobs.
+    By default (`batch_commit=True`), each chapter is committed separately: the
+    SQLite write lock is released between two chapters and a crash leaves a
+    `stale` prefix (idempotent resume: rows already `stale` are no longer final
+    and the others remain to be marked). Passing `batch_commit=False` makes a
+    single atomic transaction with the caller (useful when bible writes must
+    stay in the same transaction); the chapters are then processed in bounded
+    batches to avoid a giant `IN` clause. `lock_work` re-acquires the `works`
+    row lock at each batch to serialize writes with job creation.
     """
     if not chapter_indices:
         return 0
@@ -383,20 +380,20 @@ async def mark_segments_stale(
     chapter_index: int,
     segment_ids: Sequence[str],
 ) -> int:
-    """Invalidation **ciblée** de segments (G-1) : seules leurs lignes finales
-    passent `stale`, jamais le chapitre entier.
+    """**Targeted** invalidation of segments (G-1): only their final rows
+    switch to `stale`, never the whole chapter.
 
-    Utilisée par la boucle d'audit avant la re-traduction ciblée : les autres
-    segments du chapitre gardent leur ligne finale et leurs fenêtres (`F-7`) —
-    une invalidation de chapitre ferait tomber toutes les fenêtres du chapitre
-    et re-traduirait bien plus que les écarts constatés. Le chapitre passe en
-    `stale` pour refléter la file, `sync_chapter_status` le refixe après
+    Used by the audit loop before the targeted re-translation: the other
+    segments of the chapter keep their final row and their windows (`F-7`) --
+    a chapter invalidation would drop all the windows of the chapter and
+    re-translate much more than the observed discrepancies. The chapter switches
+    to `stale` to reflect the queue; `sync_chapter_status` resets it after
     publication.
 
-    Les `qa_results` des lignes invalidées sont supprimés : un verdict ne doit
-    jamais rester rattaché à une traduction `stale` (constat w002 : 42 lignes).
-    La re-traduction republie une paire QA sur la nouvelle ligne finale ; les
-    autres segments de la fenêtre la résolvent par `context_hash`
+    The `qa_results` of the invalidated rows are deleted: a verdict must never
+    remain attached to a `stale` translation (finding w002: 42 rows). The
+    re-translation republishes a QA pair on the new final row; the other
+    segments of the window resolve it by `context_hash`
     (`persist.qa_rows_for_translation`).
     """
     targets = sorted({str(segment_id) for segment_id in segment_ids})
@@ -423,8 +420,8 @@ async def mark_segments_stale(
         .where(Translation.id.in_(stale_ids))
         .values(status="stale")
     )
-    # Le verdict attaché à une ligne remplacée n'a plus de texte courant :
-    # le supprimer évite une QA orpheline sur une traduction `stale`.
+    # The verdict attached to a replaced row has no current text anymore:
+    # deleting it avoids an orphan QA on a `stale` translation.
     await persist.delete_qa_for_translations(session, stale_ids)
     await session.execute(
         update(ChapterRow).where(ChapterRow.id == chapter_id).values(status="stale")
@@ -445,10 +442,10 @@ async def invalidate_stale(
     batch_commit: bool = False,
     lock_work: bool = False,
 ) -> list[int]:
-    """Trouve et marque les chapitres stale. Retourne la file priorisee de re-traduction.
+    """Find and mark stale chapters. Return the prioritized re-translation queue.
 
-    `batch_commit` / `lock_work` sont transmis a `mark_stale` (voir sa
-    docstring) ; par defaut le marquage reste atomique avec l'appelant.
+    `batch_commit` / `lock_work` are passed to `mark_stale` (see its
+    docstring); by default the marking remains atomic with the caller.
     """
     stale = await find_stale_chapters(
         session,

@@ -1,21 +1,21 @@
-"""Audit de dérive stylistique (G-2).
+"""Stylistic drift audit (G-2).
 
-Deux étages, complémentaires :
+Two complementary stages:
 
-1. **Déterministe** (`chapter_style_metrics` / `detect_style_drift`) : métriques
-   par chapitre puis par arc — longueur moyenne de phrase, part de dialogue,
-   ratio cible/source, richesse lexicale, densité de ponctuation — comparées
-   arc à arc par un z-score **borné** (|z| ≤ 3). Aucun LLM, aucun texte brut
-   dans les clés ; les seuils sont pré-enregistrés (plan §6.3).
-2. **LLM échantillonné** (`audit_style_llm`, rôle `analyst`) : aux frontières
-   d'arcs (fin de l'arc N-1, début de l'arc N) et avec le guide de style, un
-   verdict de ton/registre. Les frontières sont échantillonnées et bornées
-   (`style_audit_max_pairs`) ; la clé d'idempotence porte l'empreinte du prompt,
-   le guide de style et les IDs/hashes des extraits (invariant 6).
+1. **Deterministic** (`chapter_style_metrics` / `detect_style_drift`): metrics
+   per chapter then per arc -- mean sentence length, dialogue share, target/
+   source ratio, lexical richness, punctuation density -- compared arc to arc by
+   a **bounded** z-score (|z| <= 3). No LLM, no raw text in the keys; the
+   thresholds are pre-registered (plan section 6.3).
+2. **Sampled LLM** (`audit_style_llm`, role `analyst`): at arc boundaries (end
+   of arc N-1, start of arc N) and with the style guide, a tone/register
+   verdict. Boundaries are sampled and bounded (`style_audit_max_pairs`); the
+   idempotency key carries the prompt fingerprint, the style guide and the
+   IDs/hashes of the excerpts (invariant 6).
 
-Les signalements sont des `AuditFinding(kind="style_drift")` **`warning`**
-(G-4) : une dérive est un signal d'arc à instruire (guide de style, décision
-éditoriale), pas un défaut de segment à re-traduire automatiquement.
+The findings are `AuditFinding(kind="style_drift")` **`warning`** (G-4): a drift
+is an arc signal to investigate (style guide, editorial decision), not a
+segment defect to re-translate automatically.
 """
 
 from __future__ import annotations
@@ -44,16 +44,16 @@ ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 STYLE_AUDIT_PROMPT_FILE = "style_audit.md"
 
-# --- Seuils pré-enregistrés (plan §6.3, G-2, 06/11) -------------------------
-#: z-score borné au-delà duquel un arc dérive (≈ 1 % sous normalité).
+# --- Pre-registered thresholds (plan section 6.3, G-2, 06/11) -----------------
+#: Bounded z-score beyond which an arc drifts (about 1% under normality).
 STYLE_DRIFT_Z = 2.5
-#: Nombre minimal d'arcs mesurés pour qu'une dispersion soit interprétable.
+#: Minimum number of measured arcs for a spread to be interpretable.
 STYLE_DRIFT_MIN_ARCS = 3
-#: Frontières d'arcs auditées par le LLM (échantillonnage déterministe).
+#: Arc boundaries audited by the LLM (deterministic sampling).
 STYLE_AUDIT_MAX_PAIRS = 8
-#: Segments de chaque côté d'une frontière (fin N-1 / début N).
+#: Segments on each side of a boundary (end N-1 / start N).
 STYLE_AUDIT_SEGMENTS = 3
-#: Longueur minimale (caractères cibles) de chaque extrait pour être jugé.
+#: Minimum length (target characters) of each excerpt to be judged.
 STYLE_AUDIT_MIN_CHARS = 200
 
 METRIC_LABELS: dict[str, str] = {
@@ -65,23 +65,23 @@ METRIC_LABELS: dict[str, str] = {
 }
 METRICS: tuple[str, ...] = tuple(METRIC_LABELS)
 
-#: Types de segments traduits (miroir de `arc_audit.TRANSLATED_TYPES` ; défini
-#: ici pour que `style.py` ne dépende pas de l'audit qui l'importe).
+#: Translated segment types (mirror of `arc_audit.TRANSLATED_TYPES`; defined
+#: here so that `style.py` does not depend on the audit that imports it).
 STYLE_SEGMENT_TYPES = frozenset({"dialogue", "narration", "poem", "system", "title"})
 
 _WORD_RE = re.compile(r"[^\W_]+(?:['’\-][^\W_]+)*", re.UNICODE)
 _CHAR_RE = re.compile(r"[^\W_]", re.UNICODE)
 _SPACED_SENTENCE_RE = re.compile(r"(?<=[.!?…])\s+|\n+")
 _CJK_SENTENCE_RE = re.compile(r"[。！？…]+|\n+")
-#: Ponctuation de rythme (l'apostrophe d'élision n'en est pas une).
+#: Rhythm punctuation (the elision apostrophe is not one).
 _PUNCT_RE = re.compile(r"[.,;:!?…。，；：！？·—–]")
 
 
 def tokenize(text: str, profile: LanguageProfile) -> list[str]:
-    """Unités lexicales : mots pour une langue espacée, caractères sinon.
+    """Lexical units: words for a spaced language, characters otherwise.
 
-    L'unité est **propre à la cible** et stable à l'intérieur d'une œuvre : un
-    z-score ne compare jamais des mots latins à des caractères CJK.
+    The unit is **specific to the target** and stable within a work: a z-score
+    never compares Latin words with CJK characters.
     """
     if profile.space_aware:
         return _WORD_RE.findall(text)
@@ -89,14 +89,14 @@ def tokenize(text: str, profile: LanguageProfile) -> list[str]:
 
 
 def split_sentences(text: str, profile: LanguageProfile) -> list[str]:
-    """Découpage de phrase **grossier** (métrique de rythme, pas de linguistique)."""
+    """**Rough** sentence splitting (rhythm metric, not linguistics)."""
     pattern = _SPACED_SENTENCE_RE if profile.space_aware else _CJK_SENTENCE_RE
     return [part.strip() for part in pattern.split(text) if part.strip()]
 
 
 @dataclass(frozen=True)
 class StyleMetrics:
-    """Compteurs bruts d'un chapitre ou d'un arc (fusionnables)."""
+    """Raw counters of a chapter or an arc (mergeable)."""
 
     sentences: int = 0
     tokens: int = 0
@@ -120,7 +120,7 @@ class StyleMetrics:
 
     @property
     def lexical_richness(self) -> float:
-        """Richesse de Herdan (`types / √tokens`) : peu sensible à la longueur."""
+        """Herdan richness (`types / sqrt(tokens)`): little sensitive to length."""
         return len(self.types) / math.sqrt(self.tokens) if self.tokens else 0.0
 
     @property
@@ -154,10 +154,10 @@ def chapter_style_metrics(
     translations: Mapping[str, str],
     profile: LanguageProfile,
 ) -> StyleMetrics:
-    """Métriques d'un chapitre, sur les seuls segments **traduits** et traduisibles.
+    """Metrics of a chapter, on the **translated** and translatable segments only.
 
-    `segments` accepte les lignes ORM (`Segment`) comme les objets de l'IR :
-    seuls `id`, `index`, `type` et `source_text` sont lus.
+    `segments` accepts ORM rows (`Segment`) as well as IR objects: only `id`,
+    `index`, `type` and `source_text` are read.
     """
     metrics = EMPTY_METRICS
     types: set[str] = set()
@@ -192,7 +192,7 @@ def chapter_style_metrics(
 
 @dataclass(frozen=True)
 class ArcStyle:
-    """Métriques agrégées d'un arc (index éditorial de l'arc)."""
+    """Aggregated metrics of an arc (editorial index of the arc)."""
 
     index: int
     name: str | None
@@ -205,11 +205,11 @@ def detect_style_drift(
     z_threshold: float = STYLE_DRIFT_Z,
     min_arcs: int = STYLE_DRIFT_MIN_ARCS,
 ) -> dict[int, dict[str, float]]:
-    """z-scores **bornés** (|z| ≤ 3) par arc et par métrique.
+    """**Bounded** z-scores (|z| <= 3) per arc and per metric.
 
-    Renvoie `{index_arc: {métrique: z}}` pour les seules métriques dont
-    |z| dépasse `z_threshold`. Moins de `min_arcs` arcs mesurés, ou dispersion
-    nulle (σ = 0) : aucun verdict — on ne compare pas du bruit.
+    Returns `{arc_index: {metric: z}}` for the metrics whose |z| exceeds
+    `z_threshold` only. Fewer than `min_arcs` measured arcs, or zero spread
+    (sigma = 0): no verdict -- noise is not compared.
     """
     measured = [arc for arc in arcs if arc.metrics.measured]
     if len(measured) < min_arcs:
@@ -229,7 +229,7 @@ def detect_style_drift(
 
 
 def style_drift_findings(drifts: Mapping[int, Mapping[str, float]]) -> list[AuditFinding]:
-    """Un signalement `style_drift` par arc, métriques triées (déterministe)."""
+    """One `style_drift` finding per arc, sorted metrics (deterministic)."""
     findings: list[AuditFinding] = []
     for arc_index in sorted(drifts):
         parts = [
@@ -247,23 +247,23 @@ def style_drift_findings(drifts: Mapping[int, Mapping[str, float]]) -> list[Audi
     return findings
 
 
-# --- Audit LLM échantillonné -------------------------------------------------
+# --- Sampled LLM audit -------------------------------------------------------
 
 DEFAULT_STYLE_AUDIT_PROMPT = (
-    "Tu es un analyste stylistique de traduction littéraire. On te donne le "
-    "guide de style d'une œuvre, puis la fin d'un arc et le début du suivant "
-    "(traductions finales, IDs stables). Compare le ton, le registre, la voix, "
-    "le rythme et le niveau de langue. Ne juge pas la fidélité au source. "
-    "Signale une dérive seulement si elle est perceptible. Réponds en JSON "
-    "strict : drift (booléen), severity (none|minor|major), observations "
-    "(au plus 5, courtes, en français), confidence (0 à 1)."
+    "You are a stylistic analyst of literary translation. You are given the "
+    "style guide of a work, then the end of one arc and the start of the next "
+    "(final translations, stable IDs). Compare the tone, the register, the voice, "
+    "the rhythm and the language level. Do not judge fidelity to the source. "
+    "Report a drift only if it is perceptible. Answer in strict JSON: "
+    "drift (boolean), severity (none|minor|major), observations "
+    "(at most 5, short, in French), confidence (0 to 1)."
 )
 
 
 class StyleAuditVerdict(BaseModel):
-    """Verdict structuré de l'analyste (sortie LLM)."""
+    """Structured verdict of the analyst (LLM output)."""
 
-    drift: bool = Field(description="Une dérive de ton/registre est-elle perceptible ?")
+    drift: bool = Field(description="Is a perceptible tone/register drift present?")
     severity: Literal["none", "minor", "major"] = "none"
     observations: list[str] = Field(default_factory=list, max_length=5)
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -279,7 +279,7 @@ class StyleExcerpt:
 
 @dataclass(frozen=True)
 class StyleSample:
-    """Extraits d'une frontière d'arc (fin N-1 / début N)."""
+    """Excerpts of an arc boundary (end N-1 / start N)."""
 
     prev_index: int
     next_index: int
@@ -332,11 +332,11 @@ def sample_style_boundaries(
     min_chars: int = STYLE_AUDIT_MIN_CHARS,
     max_pairs: int = STYLE_AUDIT_MAX_PAIRS,
 ) -> list[StyleSample]:
-    """Frontières d'arcs échantillonnées de façon déterministe.
+    """Arc boundaries sampled deterministically.
 
-    Seules les frontières dont **les deux** extraits sont traduits et assez
-    longs sont retenues ; au-delà de `max_pairs`, les frontières sont réparties
-    uniformément (pas de biais « début d'œuvre »).
+    Only boundaries whose **both** excerpts are translated and long enough are
+    kept; beyond `max_pairs`, boundaries are spread uniformly (no
+    "start-of-work" bias).
     """
     if max_pairs <= 0 or segments <= 0:
         return []
@@ -392,11 +392,11 @@ def _has_translation(chapter: Chapter, translations: Mapping[str, tuple[int, str
 
 
 def load_style_audit_prompt(prompts_dir: str | Path, version: str) -> str:
-    """Prompt d'audit stylistique depuis `prompts/{version}/style_audit.md`.
+    """Stylistic audit prompt from `prompts/{version}/style_audit.md`.
 
-    Repli sur `DEFAULT_STYLE_AUDIT_PROMPT` pour les versions antérieures à
-    l'introduction du fichier ; l'empreinte de contenu entre dans la clé
-    (éditer `style_audit.md` en place rejoue l'audit — invariant 6).
+    Fallback to `DEFAULT_STYLE_AUDIT_PROMPT` for versions earlier than the
+    introduction of the file; the content fingerprint enters the key (editing
+    `style_audit.md` in place replays the audit -- invariant 6).
     """
     path = Path(prompts_dir) / version / STYLE_AUDIT_PROMPT_FILE
     if path.is_file():
@@ -407,7 +407,7 @@ def load_style_audit_prompt(prompts_dir: str | Path, version: str) -> str:
 def _style_guide_block(bible: Bible) -> str:
     guide = bible.style_guide
     if guide is None:
-        return "(aucun guide de style enregistré)"
+        return "(no style guide recorded)"
     return json.dumps(guide.content, ensure_ascii=False, sort_keys=True, indent=2)
 
 
@@ -418,18 +418,18 @@ def _excerpt_block(excerpts: Sequence[StyleExcerpt]) -> str:
 def build_style_messages(
     sample: StyleSample, bible: Bible, prompt: str, target_language: str = "fr"
 ) -> list[dict[str, str]]:
-    """Messages de l'audit LLM d'une frontière (texte source jamais inclus)."""
+    """Messages of the LLM audit of a boundary (source text never included)."""
     profile = get_profile(target_language)
     user = "\n".join(
         [
-            "# - GUIDE DE STYLE",
+            "# - STYLE GUIDE",
             _style_guide_block(bible),
             "",
-            f"# - FIN DE L'ARC {sample.prev_index}"
+            f"# - END OF ARC {sample.prev_index}"
             + (f" ({sample.prev_name})" if sample.prev_name else ""),
             _excerpt_block(sample.prev),
             "",
-            f"# - DÉBUT DE L'ARC {sample.next_index}"
+            f"# - START OF ARC {sample.next_index}"
             + (f" ({sample.next_name})" if sample.next_name else ""),
             _excerpt_block(sample.next),
             "",
@@ -452,14 +452,14 @@ def style_sample_key(
     style_guide_version: int,
     style_guide: str,
 ) -> str:
-    """Clé d'idempotence : IDs, hashes sources, lignes de traduction et empreintes.
+    """Idempotency key: IDs, source hashes, translation rows and fingerprints.
 
-    `role_spec` est l'identifiant effectif du rôle (`RoleConfig.spec` : modèle,
-    backend, raisonnement, température réglée) — changer un réglage du rôle
-    rejoue l'audit (invariant 6), pas seulement changer le nom du modèle. Le
-    guide de style et les textes des extraits n'entrent que par leur **digest**
-    (`prompt_fingerprint`), jamais en clair (invariant 1) : éditer un extrait
-    ou le guide en place rejoue l'audit.
+    `role_spec` is the effective identifier of the role (`RoleConfig.spec`:
+    model, backend, reasoning, temperature setting) -- changing a role setting
+    replays the audit (invariant 6), not only changing the model name. The style
+    guide and the excerpt texts enter only by their **digest**
+    (`prompt_fingerprint`), never in clear (invariant 1): editing an excerpt or
+    the guide in place replays the audit.
     """
     digest = prompt_fingerprint(
         json.dumps(
@@ -496,12 +496,12 @@ async def audit_style_llm(
     prompt: str,
     progress: ProgressFn | None = None,
 ) -> list[AuditFinding]:
-    """Audit LLM des frontières d'arcs (rôle `analyst`), échantillonné et borné.
+    """LLM audit of arc boundaries (role `analyst`), sampled and bounded.
 
-    `translations` : `segment_id → (id de la ligne finale, texte)` (fourni par
-    l'appelant, qui applique la même règle de « meilleure ligne » que l'audit).
-    Chaque appel est journalisé (rôle, modèle, prompt, bible, coût) sous le run
-    `audit-{work_id}` ; la clé inclut les IDs/hashes des extraits.
+    `translations`: `segment_id -> (final row id, text)` (provided by the
+    caller, which applies the same "best row" rule as the audit). Each call is
+    logged (role, model, prompt, bible, cost) under the `audit-{work_id}` run;
+    the key includes the IDs/hashes of the excerpts.
     """
     samples = sample_style_boundaries(
         work,

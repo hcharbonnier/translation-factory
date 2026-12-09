@@ -1,29 +1,29 @@
-"""Signalements d'audit — types partagés par les contrôles et la boucle fermée.
+"""Audit findings -- types shared by the checks and the closed loop.
 
-Module neutre (aucune dépendance au LLM ni aux requêtes) pour que les contrôles
-déterministes (`arc_audit`), l'audit stylistique (`style`) et la boucle fermée
-(`closed_loop`) partagent la **même** définition de gravité (G-4).
+Neutral module (no LLM or query dependency) so that the deterministic checks
+(`arc_audit`), the stylistic audit (`style`) and the closed loop
+(`closed_loop`) share the **same** severity definition (G-4).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-#: Gravité d'un signalement (G-4) : seuls les `blocking` rouvrent une
-#: traduction ciblée (`audit/closed_loop.py`) ; les `warning` sont rapportés
-#: sans réécriture. **Point unique de décision** : ajouter un type d'audit
-#: `blocking` exige une entrée ici *et* un test de sélection ; un type inconnu
-#: retombe sur `warning` (jamais de réécriture par défaut).
-#: Une entité sans décision ne peut pas être corrigée par une re-traduction (il
-#: manque une décision de bible) : elle reste `warning`. Une dérive stylistique
-#: est un signal d'arc (guide de style, décision éditoriale), pas un défaut de
-#: segment : `warning` également.
+#: Severity of a finding (G-4): only `blocking` findings reopen a targeted
+#: translation (`audit/closed_loop.py`); `warning` findings are reported
+#: without rewriting. **Single decision point**: adding a `blocking` audit type
+#: requires an entry here *and* a selection test; an unknown type falls back to
+#: `warning` (never a rewrite by default).
+#: An entity without a decision cannot be fixed by re-translation (a bible
+#: decision is missing): it remains `warning`. A stylistic drift is an arc
+#: signal (style guide, editorial decision), not a segment defect: `warning`
+#: as well.
 FINDING_SEVERITY: dict[str, str] = {
     "term_variant": "blocking",
     "tu_vous": "blocking",
-    # Un nombre du source absent de la cible est une erreur factuelle localisée
-    # (le profil `fr` active `QaProfile.numbers.blocking`) : l'audit le route vers
-    # la réparation ciblée comme les autres défauts déterministes `blocking`.
+    # A source number missing from the target is a localized factual error
+    # (the `fr` profile enables `QaProfile.numbers.blocking`): the audit routes it
+    # to targeted repair like the other deterministic `blocking` defects.
     "numbers": "blocking",
     "new_entity": "warning",
     "style_drift": "warning",
@@ -38,15 +38,15 @@ class AuditFinding:
     entity_id: str | None = None
     segment_id: str | None = None
     details: str = ""
-    # Décision exacte portée par un `term_variant` : la réparation ciblée la
-    # transmet telle quelle (forme source -> forme cible) et vérifie ensuite sa
-    # présence. Jamais déduite du texte de traduction (invariant 1).
+    # Exact decision carried by a `term_variant`: the targeted repair passes it
+    # through as-is (source form -> target form) and then verifies its presence.
+    # Never inferred from the translation text (invariant 1).
     source_form: str | None = None
     target_form: str | None = None
 
     @property
     def severity(self) -> str:
-        """`blocking` (rouvre une traduction) ou `warning` (rapporté, G-4)."""
+        """`blocking` (reopens a translation) or `warning` (reported, G-4)."""
         return FINDING_SEVERITY.get(self.kind, WARNING)
 
     @property
@@ -80,9 +80,9 @@ class AuditResult:
         return [f for f in self.findings if f.blocking]
 
     def blocking_targets(self) -> list[str]:
-        """Segments à rouvrir : IDs stables triés, jamais de texte brut (inv. 1).
+        """Segments to reopen: sorted stable IDs, never raw text (inv. 1).
 
-        Un signalement `blocking` sans segment (agrégat, ex. tu/vous d'arc) ne
-        cible rien : il est rapporté, la correction ciblée attend G-3.
+        A `blocking` finding without a segment (aggregate, e.g. arc tu/vous)
+        targets nothing: it is reported, the targeted correction waits for G-3.
         """
         return sorted({f.segment_id for f in self.findings if f.blocking and f.segment_id})

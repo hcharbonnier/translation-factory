@@ -1,7 +1,7 @@
-"""Pré-passe, guide de style (rôle `analyst`) : voix, temps, registre, conventions.
+"""Pre-pass, style guide (role `analyst`): voice, tense, register, conventions.
 
-Un seul appel LLM sur l'œuvre (distribution des registres + extraits). Append-only :
-une nouvelle version si le contenu change. Le schéma JSON est dérivé du modèle Pydantic.
+A single LLM call over the work (register distribution + excerpts). Append-only:
+a new version if the content changes. The JSON schema is derived from the Pydantic model.
 """
 
 from __future__ import annotations
@@ -21,22 +21,22 @@ from factory.models.prepass import ChapterExtraction, StyleGuideContent
 
 
 def build_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
-    """Prompt du guide de style — rendu **neutre** (D-6).
+    """Style guide prompt -- **neutral** rendering (D-6).
 
-    Les conventions sont celles du schéma (`idioms_fixed_expressions`,
-    `address_and_names`…), jamais une règle linguistique en dur par langue
-    (invariant : toute règle linguistique vit dans `factory/languages.py`).
+    The conventions are those of the schema (`idioms_fixed_expressions`,
+    `address_and_names`...), never a hard-coded linguistic rule per language
+    (invariant: every linguistic rule lives in `factory/languages.py`).
     """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     return (
-        f"Tu rédiges le guide de style d'un pipeline de traduction d'une œuvre en {src} vers "
+        f"Tu rédiges le style guide d'un pipeline de traduction d'une œuvre en {src} vers "
         f"{tgt}. À partir des registres, des résumés et des extraits source fournis, définis : "
         "la voix narrative, le temps de narration, le registre par type de scène (dialogue, "
         "narration, poème, message système), les expressions idiomatiques et figées "
         "(`idioms_fixed_expressions`), la poésie, les onomatopées, les messages système, "
         "et les noms et formes d'appel (`address_and_names` : tutoiement, honorifiques, "
-        "auto-désignations). Langue de sortie : les libellés du guide (voix, registres, "
+        "auto-désignations). Output language: les libellés du guide (voix, registres, "
         f"conventions) sont rédigés en {tgt}. "
         "Réponds UNIQUEMENT en JSON conforme au schéma."
     )
@@ -49,35 +49,35 @@ def _register_distribution(extractions: dict[int, ChapterExtraction]) -> dict[st
     return dict(counter.most_common())
 
 
-#: Version du format d'entrée du rédacteur du guide de style (clés d'idempotence).
+#: Version of the style guide writer input format (idempotency keys).
 #:
-#: Comme `MAP_INPUT_VERSION` : le prompt et son échantillon sont construits en
-#: code, sans fichier versionné — sans cette version, changer l'échantillonnage
-#: ne changerait pas les clés et le cache servirait un guide produit par un autre
-#: format d'entrée (invariant 6).
+#: Like `MAP_INPUT_VERSION`: the prompt and its sample are built in code,
+#: without a versioned file -- without this version, changing the sampling would
+#: not change the keys and the cache would serve a guide produced by another
+#: input format (invariant 6).
 #:
-#: - `1` = 3 extraits, les 3 premiers chapitres (biais de début d'œuvre) ;
-#: - `2` = échantillon stratifié par registre dominant, réparti sur l'œuvre (R15) ;
-#: - `3` = + guide hérité d'une œuvre de série en entrée (enrichissement plutôt
-#:   que réécriture — la base stylistique est celle de la série, invariant 2).
-#: - `4` = + extraits **source** stratifiés (`segment_id`, D-6) en plus des
-#:   résumés ; libellés de schéma neutres (`idioms_fixed_expressions`,
+#: - `1` = 3 excerpts, the first 3 chapters (start-of-work bias);
+#: - `2` = sample stratified by dominant register, spread over the work (R15);
+#: - `3` = + inherited guide from a series work as input (enrichment rather
+#:   than rewriting -- the stylistic base is that of the series, invariant 2).
+#: - `4` = + stratified **source** excerpts (`segment_id`, D-6) in addition to
+#:   the summaries; neutral schema labels (`idioms_fixed_expressions`,
 #:   `address_and_names`).
 STYLE_INPUT_VERSION = 4
 
-#: Nombre maximal d'extraits (résumés de chapitre) fournis au rédacteur du guide.
-#: R15 : 3 extraits (les 3 premiers chapitres) ne couvrent ni la distribution des
-#: registres ni la longueur de l'œuvre — le guide était rédigé sur un échantillon
-#: biaisé.
+#: Maximum number of excerpts (chapter summaries) provided to the guide writer.
+#: R15: 3 excerpts (the first 3 chapters) cover neither the register
+#: distribution nor the length of the work -- the guide was written on a biased
+#: sample.
 STYLE_SAMPLE_LIMIT = 12
 
-#: Extraits **source** stratifiés (D-6) : 3 à 6, avec leur `segment_id`.
+#: Stratified **source** excerpts (D-6): 3 to 6, with their `segment_id`.
 STYLE_EXCERPT_LIMIT = 6
 STYLE_EXCERPT_CHARS = 200
 
 
 def _spread(values: list[int], take: int) -> list[int]:
-    """`take` valeurs réparties régulièrement sur `values` (début et fin inclus)."""
+    """`take` values spread evenly over `values` (start and end included)."""
     if take >= len(values):
         return list(values)
     if take <= 1:
@@ -89,12 +89,12 @@ def _spread(values: list[int], take: int) -> list[int]:
 def sample_chapters(
     extractions: dict[int, ChapterExtraction], limit: int = STYLE_SAMPLE_LIMIT
 ) -> list[int]:
-    """Échantillon de chapitres pour le guide de style (R15) : stratifié, réparti, déterministe.
+    """Chapter sample for the style guide (R15): stratified, spread, deterministic.
 
-    Stratifié par registre dominant (le guide doit couvrir tous les registres de
-    l'œuvre), réparti dans chaque strate (début, milieu, fin — pas seulement les
-    premiers chapitres), complété au besoin par une répartition régulière sur
-    l'ensemble. Toujours trié croissant, jamais plus de `limit` chapitres.
+    Stratified by dominant register (the guide must cover every register of the
+    work), spread within each stratum (start, middle, end -- not only the first
+    chapters), completed if needed by an even spread over the whole. Always
+    sorted ascending, never more than `limit` chapters.
     """
     by_register: dict[str, list[int]] = {}
     for idx in sorted(extractions):
@@ -117,11 +117,11 @@ def sample_chapters(
 def source_excerpts(
     work: Work, extractions: dict[int, ChapterExtraction], limit: int = STYLE_EXCERPT_LIMIT
 ) -> list[str]:
-    """Extraits source stratifiés avec `segment_id` (D-6, déterministe).
+    """Stratified source excerpts with `segment_id` (D-6, deterministic).
 
-    Un extrait par chapitre de l'échantillon stratifié (registres répartis sur
-    l'œuvre), tiré du segment le plus long du chapitre — le plus représentatif ;
-    3 à 6 extraits, jamais plus.
+    One excerpt per chapter of the stratified sample (registers spread over the
+    work), taken from the longest segment of the chapter -- the most
+    representative; 3 to 6 excerpts, never more.
     """
     chapters_by_index = {c.index: c for c in work.chapters}
     picked = _spread(sample_chapters(extractions), max(3, limit))
@@ -149,7 +149,7 @@ def build_style_messages(
 ) -> list[dict[str, str]]:
     dist = _register_distribution(extractions)
     samples = [
-        f"Chapitre {idx} (registre {extractions[idx].register_info.dominant}) : {extractions[idx].summary}"
+        f"Chapter {idx} (registre {extractions[idx].register_info.dominant}): {extractions[idx].summary}"
         for idx in sample_chapters(extractions)
     ]
     excerpts = source_excerpts(work, extractions)
@@ -161,8 +161,8 @@ def build_style_messages(
     if excerpts:
         user += "\nExtraits source (segment_id) :\n" + "\n".join(excerpts)
     if inherited_content:
-        # Série littéraire : le guide de l'œuvre de référence est la **base** —
-        # on l'enrichit et on l'adapte à ce tome, on ne le réécrit pas.
+        # Literary series: the reference work's guide is the **base** --
+        # it is enriched and adapted to this volume, not rewritten.
         user = (
             "Guide de style hérité de l'œuvre précédente de la série "
             "(à conserver tel quel sauf adaptation à ce tome) :\n"
@@ -180,7 +180,7 @@ def build_style_messages(
 
 
 async def inherited_style_content(session: AsyncSession, work_id: str) -> dict[str, Any] | None:
-    """Dernier guide **hérité** de l'œuvre (copie d'une œuvre de série), si présent."""
+    """Latest **inherited** guide of the work (copy from a series work), if present."""
     row = (
         (
             await session.execute(
@@ -205,11 +205,11 @@ async def build_style_guide(
     model: str,
     model_plain: str | None = None,
 ) -> StyleGuideContent:
-    """Guide de style (rôle `analyst`).
+    """Style guide (role `analyst`).
 
-    `model_plain` : spec du rôle **sans trace de raisonnement** — le repli d'une
-    troncature (la trace peut boucler : w009, 21/10). C'est un *appel
-    différent*, il porte donc sa propre clé d'idempotence (invariant 6).
+    `model_plain`: spec of the role **without reasoning trace** -- the fallback
+    for a truncation (the trace can loop: w009, 21/10). It is a *different
+    call*, so it carries its own idempotency key (invariant 6).
     """
     key = idempotency_key("style", work.id, f"in{STYLE_INPUT_VERSION}", prompt_version, model)
     messages = build_style_messages(

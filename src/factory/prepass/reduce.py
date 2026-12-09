@@ -1,23 +1,23 @@
-"""Pré-passe, phase reduce : résolution d'entités, variantes, fréquences, 1re apparition.
+"""Pre-pass, reduce phase: entity resolution, variants, frequencies, first appearance.
 
-Regroupement en deux étages (toutes langues, aucune règle par paire) :
+Two-stage grouping (all languages, no per-pair rule):
 
-1. **Variante orthographique** (règle) : casse non significative partout ; espaces
-   et apostrophes non significatifs **seulement en script sans espaces** (D-2) —
-   « 林 黛 玉 » ≡ « 林黛玉 », mais « Ma Ry » ≢ « Mary ».
-2. **Variante par contenance** (validée par LLM, rôle `analyst`) : une forme
-   courte contenue dans une forme longue (`黛玉` ⊂ `林黛玉`) peut être un surnom
-   de la même entité — ou une entité distincte (`Han` ⊂ `Hannah`). Chaque fusion
-   est décidée par le LLM, jamais par la règle (invariant 2 : la bible décide) ;
-   les validations sont traitées **par lots** (D-3) avec contexte (extraits,
-   relations, faits) et bilan du reliquat — aucun plafond silencieux.
+1. **Spelling variant** (rule): case insignificant everywhere; spaces and
+   apostrophes insignificant **only in a script without spaces** (D-2) --
+   "林 黛 玉" is equivalent to "林黛玉", but "Ma Ry" is not equivalent to "Mary".
+2. **Containment variant** (validated by LLM, role `analyst`): a short form
+   contained in a long form (`黛玉` is a subset of `林黛玉`) may be a nickname of
+   the same entity -- or a distinct entity (`Han` is a subset of `Hannah`). Each
+   merge is decided by the LLM, never by the rule (invariant 2: the bible
+   decides); the validations are processed **in batches** (D-3) with context
+   (excerpts, relations, facts) and a leftover summary -- no silent cap.
 
-Puis : séparation des homonymes (D-4, validation LLM `split` sur
-désambiguïsants divergents), liens d'alias **datés** (`alias_of` : la date de la
-fusion est le chapitre de révélation de l'identité), genre réduit (C-2 : vote
-majoritaire pondéré par les preuves, une transition explicite l'emporte à date),
-fréquences et 1re apparition. La forme canonique est la surface la plus fréquente
-du groupe (déterministe) ; toutes les surfaces du groupe deviennent des alias.
+Then: homonym separation (D-4, LLM `split` validation on divergent
+disambiguators), **dated** alias links (`alias_of`: the merge date is the chapter
+of identity revelation), reduced gender (C-2: majority vote weighted by evidence,
+an explicit transition prevails to date), frequencies and first appearance. The
+canonical form is the most frequent surface of the group (deterministic); all the
+surfaces of the group become aliases.
 """
 
 from __future__ import annotations
@@ -63,24 +63,24 @@ from factory.models.prepass import (
 )
 from factory.orchestration.progress import counter, progress_event
 
-#: Forme courte minimale d'une paire de fusion, repli hors profil (D-3).
+#: Minimum short form of a merge pair, fallback outside the profile (D-3).
 _MIN_VARIANT_LEN = 2
-#: Taille d'un lot de validation de variantes (D-3 : traitement par lots —
-#: un appel couvre plusieurs paires, la traîne n'est plus coupée par un plafond).
+#: Size of a variant validation batch (D-3: batch processing -- one call covers
+#: several pairs, the tail is no longer cut by a cap).
 _VARIANT_BATCH_SIZE = 10
-#: Extrait de contexte par forme dans les messages de fusion (D-3).
+#: Context excerpt per form in the merge messages (D-3).
 _FORM_EXCERPT_LIMIT = 3
-#: Longueur maximale d'un extrait de contexte (autour de la première occurrence).
+#: Maximum length of a context excerpt (around the first occurrence).
 _EXCERPT_RADIUS = 60
 
-# Palier de progression de la réduction : événement `{phase, current, total, message}`.
+# Reduction progress step: `{phase, current, total, message}` event.
 ReduceProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 async def _reduce_report(
     progress: ReduceProgressFn | None, current: int, total: int, message: str
 ) -> None:
-    """Segment de progression de la réduction : repart à zéro par type de requête."""
+    """Reduction progress segment: restarts from zero per request type."""
     if progress is not None:
         await progress(
             progress_event(
@@ -101,15 +101,15 @@ class ResolvedEntity:
     revealed_at_chapter: int
     frequency: int
     chapters: list[int] = field(default_factory=list)
-    # Toutes les surfaces du groupe (canonique incluse) → chapitres d'apparition.
+    # All surfaces of the group (canonical included) -> appearance chapters.
     aliases: dict[str, list[int]] = field(default_factory=dict)
-    # C-2 : genre réduit (régime courant) + chapitre d'entrée du régime.
+    # C-2: reduced gender (current regime) + entry chapter of the regime.
     gender: str | None = None
     gender_from_chapter: int | None = None
-    # D-8 : rôle narratif réduit (heuristique de priorité du noyau de bible).
+    # D-8: reduced narrative role (priority heuristic of the bible core).
     role: str | None = None
-    # D-4 : discriminant d'homonyme et lien d'alias daté (forme cible, chapitre
-    # de révélation — la cible est résolue en ID à la persistance).
+    # D-4: homonym disambiguator and dated alias link (target form, revelation
+    # chapter -- the target is resolved to an ID at persistence).
     disambiguator: str | None = None
     alias_of_form: str | None = None
     alias_of_chapter: int | None = None
@@ -121,7 +121,7 @@ class _Mention:
     type: EntityType
     chapter: int
     role: str
-    # C-1/D-4 : genre observé (avec preuve) et désambiguïsant de la surface.
+    # C-1/D-4: observed gender (with evidence) and surface disambiguator.
     gender: str = "unknown"
     gender_evidence: str = ""
     disambiguator: str = ""
@@ -129,7 +129,7 @@ class _Mention:
 
 @dataclass
 class _AliasLinkObs:
-    """Observation d'un lien `alias_of` (D-4) : (forme cible, chapitres de révélation)."""
+    """Observation of an `alias_of` link (D-4): (target form, revelation chapters)."""
 
     target_form: str
     chapters: list[int] = field(default_factory=list)
@@ -137,32 +137,31 @@ class _AliasLinkObs:
 
 @dataclass
 class _RelObs:
-    """Observations d'une relation (couple + libellé) : chapitres et preuves datées."""
+    """Observations of a relation (pair + label): chapters and dated evidence."""
 
     chapters: list[int] = field(default_factory=list)
-    evidence: list[tuple[int, str]] = field(default_factory=list)  # (chapitre, citation)
+    evidence: list[tuple[int, str]] = field(default_factory=list)  # (chapter, quote)
 
 
 @dataclass
 class VariantVerdicts:
-    """Verdicts de fusion par contenance : confirmées, rejetées, sans verdict.
+    """Containment merge verdicts: confirmed, rejected, without verdict.
 
-    `undecided` = le **reliquat** (D-3, A-8) : paires jamais tranchées (lot
-    échoué, verdict manquant) — jamais fusionnées, comptées au bilan.
+    `undecided` = the **leftover** (D-3, A-8): pairs never settled (failed batch,
+    missing verdict) -- never merged, counted in the summary.
     """
 
-    merges: dict[str, str] = field(default_factory=dict)  # courte -> longue
+    merges: dict[str, str] = field(default_factory=dict)  # short -> long
     rejected: set[tuple[str, str]] = field(default_factory=set)
     undecided: list[tuple[str, str]] = field(default_factory=list)
 
 
 class ResolvedEntities(list[ResolvedEntity]):
-    """Entités résolues + bilan du reliquat de variantes (D-3).
+    """Resolved entities + variant leftover summary (D-3).
 
-    Liste simple (les appels historiques la consomment telle quelle) portant
-    `reliquat` = paires de variantes sans verdict, jamais fusionnées (A-8), et
-    `filtered_generic` = mentions de personnages écartées comme labels
-    descriptifs génériques (w002, point 5).
+    Simple list (historical calls consume it as-is) carrying `reliquat` = variant
+    pairs without verdict, never merged (A-8), and `filtered_generic` = character
+    mentions discarded as generic descriptive labels (w002, point 5).
     """
 
     reliquat: int = 0
@@ -170,34 +169,35 @@ class ResolvedEntities(list[ResolvedEntity]):
 
 
 def entity_id(work_id: str, canonical_form: str) -> str:
-    """ID d'entité stable et borné, dérivé de la forme canonique (pas de texte brut).
+    """Stable and bounded entity ID, derived from the canonical form (no raw text).
 
-    Dérivé de la **clé compacte** : deux graphies d'une même surface
-    (« Lin Daiyu » / « LIN DAIYU ») partagent le même ID — l'orthographe affichée
-    peut évoluer sans cascade d'invalidation (invariant 6).
+    Derived from the **compact key**: two spellings of the same surface
+    ("Lin Daiyu" / "LIN DAIYU") share the same ID -- the displayed spelling can
+    evolve without an invalidation cascade (invariant 6).
     """
     digest = hashlib.sha256(_compact(canonical_form).encode("utf-8")).hexdigest()[:16]
     return f"{work_id}.e{digest}"
 
 
 def _compact(form: str) -> str:
-    """Clé de variante orthographique (D-2, `languages.compact_form_key`).
+    """Spelling variant key (D-2, `languages.compact_form_key`).
 
-    Casse non significative partout ; apostrophes et espaces internes non
-    significatifs **seulement en script sans espaces** : « Lin Daiyu » ≢
-    « LinDaiyu », « Ma Ry » ≢ « Mary », mais « 林 黛 玉 » ≡ « 林黛玉 ». La clé
-    dérive les IDs d'entité : sa stabilité est celle de l'invariant 6.
+    Case insignificant everywhere; apostrophes and internal spaces insignificant
+    **only in a script without spaces**: "Lin Daiyu" is not equivalent to
+    "LinDaiyu", "Ma Ry" is not equivalent to "Mary", but "林 黛 玉" is equivalent
+    to "林黛玉". The key derives the entity IDs: its stability is that of
+    invariant 6.
     """
     return compact_form_key(form)
 
 
-#: Préfixe d'identifiant de segment dans l'entrée du map : `[w001.c0002.p00012]`.
+#: Segment identifier prefix in the map input: `[w001.c0002.p00012]`.
 _SEGMENT_ID_PREFIX = re.compile(r"^\[[^\[\]\n]{1,120}\]\s*")
 
-#: Délimiteurs décoratifs appariés retirés d'une **forme d'entité** (w002) :
-#: les titres d'œuvre (`《X》`) et les citations (`“X”`, `「X」`…) ne changent pas
-#: l'identité de la surface. `《X》` et `X` sont la même entité ; le retrait est
-#: déterministe et n'a lieu que si les deux bornes sont présentes.
+#: Paired decorative delimiters removed from an **entity form** (w002): work
+#: titles (`《X》`) and quotations (`“X”`, `「X」`...) do not change the identity of
+#: the surface. `《X》` and `X` are the same entity; the removal is deterministic
+#: and only happens if both bounds are present.
 _DECORATIVE_WRAPPERS: tuple[tuple[str, str], ...] = (
     ("《", "》"),
     ("〈", "〉"),
@@ -207,19 +207,19 @@ _DECORATIVE_WRAPPERS: tuple[tuple[str, str], ...] = (
     ("‘", "’"),
 )
 
-#: Guillemets symétriques ASCII retirés quand ils entourent toute la forme.
+#: Symmetric ASCII quotes removed when they surround the whole form.
 _SYMMETRIC_WRAPPERS: tuple[str, ...] = ('"', "'")
 
-#: Préfixe quantifié d'un label descriptif générique (`一名阔少`, `两名阔少`,
-#: `几个修士`…) : un quantificateur ou un démonstratif suivi d'un classificateur.
+#: Quantified prefix of a generic descriptive label (`一名阔少`, `两名阔少`,
+#: `几个修士`...): a quantifier or demonstrative followed by a classifier.
 _GENERIC_QUANTIFIER_RE = re.compile(
     r"^(?:[一二两俩三四五六七八九十几数十百千万半]|这|那|哪|每|各|某|几|数)\s*"
     r"(?:名|位|个|群|伙|帮|批|拨|干|员|众)"
 )
 
-#: Suffixes de noms communs de personne (`体操男`, `中年修真者`…) : un label qui
-#: se termine par l'un d'eux et dont le préfixe est un descripteur générique est
-#: retiré des personnages (jalon w002, point 5).
+#: Suffixes of common person nouns (`体操男`, `中年修真者`...): a label ending with
+#: one of them and whose prefix is a generic descriptor is removed from the
+#: characters (milestone w002, point 5).
 _GENERIC_PERSON_SUFFIXES: tuple[str, ...] = (
     "修真者",
     "修炼者",
@@ -243,8 +243,8 @@ _GENERIC_PERSON_SUFFIXES: tuple[str, ...] = (
     "者",
 )
 
-#: Descripteurs qui, accolés à un suffixe générique, forment un label (âge,
-#: apparence, rôle) — jamais un nom propre.
+#: Descriptors that, attached to a generic suffix, form a label (age,
+#: appearance, role) -- never a proper name.
 _GENERIC_DESCRIPTIVE_PREFIXES: frozenset[str] = frozenset(
     {
         "中年",
@@ -287,7 +287,7 @@ _GENERIC_DESCRIPTIVE_PREFIXES: frozenset[str] = frozenset(
     }
 )
 
-#: Labels génériques autonomes (sans préfixe) retirés des personnages.
+#: Standalone generic labels (without prefix) removed from the characters.
 _GENERIC_STANDALONE: frozenset[str] = frozenset(
     {
         "阔少",
@@ -307,28 +307,28 @@ _GENERIC_STANDALONE: frozenset[str] = frozenset(
 
 
 def strip_segment_id_prefix(form: str) -> str:
-    """Retire le préfixe d'identifiant de segment d'une forme extraite.
+    """Remove the segment identifier prefix from an extracted form.
 
-    L'entrée du map préfixe chaque segment par son identifiant (pour que le
-    modèle puisse désigner un segment à risque) ; le modèle peut rendre ce
-    préfixe dans une forme d'entité. Or la forme doit être une **sous-chaîne
-    exacte du texte source** : conservée telle quelle, elle ne serait jamais
-    trouvée par l'index Aho-Corasick et l'entité disparaîtrait du contexte.
+    The map input prefixes each segment with its identifier (so that the model
+    can designate a risky segment); the model may return this prefix in an entity
+    form. However, the form must be an **exact substring of the source text**:
+    kept as-is, it would never be found by the Aho-Corasick index and the entity
+    would disappear from the context.
 
-    Le retrait est déterministe et borné : un seul préfixe en tête, `[` … `]`
-    sans crochet ni saut de ligne à l'intérieur.
+    The removal is deterministic and bounded: a single prefix at the head, `[`
+    ... `]` without bracket or newline inside.
     """
     return _SEGMENT_ID_PREFIX.sub("", form).strip()
 
 
 def normalize_entity_form(form: str) -> str:
-    """Forme d'entité normalisée : préfixe de segment et délimiteurs décoratifs.
+    """Normalized entity form: segment prefix and decorative delimiters.
 
-    w002 (point 1) : `《X》` et `X` sont la **même** surface. Les bornes
-    décoratives appariées (titres d'œuvre, citations) sont retirées tant qu'il en
-    reste, puis les guillemets symétriques ASCII. Le retrait n'est appliqué que
-    si les deux bornes sont présentes (jamais une forme tronquée), et la forme
-    résultante reste une sous-chaîne du texte source (invariant 3).
+    w002 (point 1): `《X》` and `X` are the **same** surface. The paired decorative
+    bounds (work titles, quotations) are removed as long as some remain, then the
+    symmetric ASCII quotes. The removal is only applied if both bounds are
+    present (never a truncated form), and the resulting form remains a substring
+    of the source text (invariant 3).
     """
     text = strip_segment_id_prefix(form)
     changed = True
@@ -344,14 +344,14 @@ def normalize_entity_form(form: str) -> str:
 
 
 def is_generic_descriptive_label(form: str, entity_type: EntityType) -> bool:
-    """Vrai si `form` est un label descriptif générique, jamais un personnage.
+    """True if `form` is a generic descriptive label, never a character.
 
-    w002 (point 5) : la sur-extraction produit des **descriptions** (`一名阔少`,
-    `两名阔少`, `体操男`, `中年修真者`) qui ne sont pas des noms propres. Le
-    filtre est déterministe et borné aux personnages : quantificateur + classi-
-    ficateur, suffixe de nom commun précédé d'un descripteur connu, ou label
-    autonome (`阔少`). Aucun nom propre plausible n'est filtré (la règle ne
-    s'applique qu'aux personnages et exige un marqueur structurel).
+    w002 (point 5): over-extraction produces **descriptions** (`一名阔少`,
+    `两名阔少`, `体操男`, `中年修真者`) that are not proper names. The filter is
+    deterministic and bounded to characters: quantifier + classifier, common noun
+    suffix preceded by a known descriptor, or standalone label (`阔少`). No
+    plausible proper name is filtered (the rule only applies to characters and
+    requires a structural marker).
     """
     if entity_type != EntityType.CHARACTER:
         return False
@@ -371,24 +371,24 @@ def is_generic_descriptive_label(form: str, entity_type: EntityType) -> bool:
 
 
 def _canonical_of(canonical_by_key: dict[str, str], form: str) -> str | None:
-    """Forme canonique d'une forme extraite (préfixe d'ID et bornes retirés).
+    """Canonical form of an extracted form (ID prefix and bounds removed).
 
-    L'entrée du map préfixe chaque segment par son identifiant ; le modèle peut
-    rendre ce préfixe dans une forme d'entité, de fait, de relation ou de
-    forme d'appel. Sans retrait, la forme ne serait plus une sous-chaîne du
-    texte source et l'index Aho-Corasick ne la trouverait jamais. Les bornes
-    décoratives (`《X》`) sont retirées par la même normalisation que le
-    regroupement (w002) : un fait sur `《X》` rejoint l'entité `X`.
+    The map input prefixes each segment with its identifier; the model may return
+    this prefix in an entity, fact, relation or address form. Without removal, the
+    form would no longer be a substring of the source text and the Aho-Corasick
+    index would never find it. The decorative bounds (`《X》`) are removed by the
+    same normalization as the grouping (w002): a fact about `《X》` joins the
+    entity `X`.
     """
     return canonical_by_key.get(_compact(normalize_entity_form(form)))
 
 
 def _canonical_index(entities: list[ResolvedEntity]) -> dict[str, str]:
-    """Variante compacte → forme canonique ; homonymes scindés → majoritaire (D-4).
+    """Compact variant -> canonical form; split homonyms -> majority (D-4).
 
-    Les deux partitions d'un split couvrent les mêmes surfaces ; une forme nue
-    (fait, relation, marqueur) rejoint le sous-groupe majoritaire, comme les
-    mentions nues — déterministe (fréquence décroissante, puis forme canonique).
+    The two partitions of a split cover the same surfaces; a bare form (fact,
+    relation, marker) joins the majority subgroup, like the bare mentions --
+    deterministic (decreasing frequency, then canonical form).
     """
     index: dict[str, str] = {}
     for ent in sorted(entities, key=lambda e: (-e.frequency, e.canonical_form)):
@@ -427,7 +427,7 @@ def _collect_mentions(
 
 
 def group_by_form(mentions: list[_Mention]) -> dict[str, list[_Mention]]:
-    """Regroupement par variante orthographique (clé compacte)."""
+    """Grouping by spelling variant (compact key)."""
     groups: dict[str, list[_Mention]] = {}
     for m in mentions:
         groups.setdefault(_compact(m.form), []).append(m)
@@ -435,10 +435,10 @@ def group_by_form(mentions: list[_Mention]) -> dict[str, list[_Mention]]:
 
 
 def mention_groups(extractions: dict[int, ChapterExtraction]) -> dict[str, list[_Mention]]:
-    """Regroupement des mentions extraites par variante (pur, sans LLM).
+    """Grouping of the extracted mentions by variant (pure, without LLM).
 
-    Même construction que la réduction : le plafond de variantes mesuré ici
-    (`variant_pairs_dropped`) est exactement celui appliqué par
+    Same construction as the reduction: the variant cap measured here
+    (`variant_pairs_dropped`) is exactly the one applied by
     `_validate_variants` (A-8, D-Q9).
     """
     return group_by_form(_collect_mentions(extractions))
@@ -447,15 +447,14 @@ def mention_groups(extractions: dict[int, ChapterExtraction]) -> dict[str, list[
 def variant_candidates(
     groups: dict[str, list[_Mention]], *, min_len: int = _MIN_VARIANT_LEN
 ) -> list[tuple[str, str]]:
-    """Paires (courte, longue) en contenance stricte — candidats de fusion.
+    """Pairs (short, long) in strict containment -- merge candidates.
 
-    Unicité de la paire, tri déterministe par fréquence décroissante puis formes.
-    Seuil de longueur par script (D-3, `TermRules.variant_min_len`) : les formes
-    trop courtes sont exclues (bruit dans toutes les langues). Frontières de mot
-    (D-2) : une forme n'est candidate que si elle apparaît comme **mot entier**
-    dans la longue (« Han » ⊂ « Hannah » n'est même pas un candidat — « Daiyu »
-    ⊂ « Lin Daiyu » le reste) ; les scripts sans espaces gardent la contenance
-    brute.
+    Uniqueness of the pair, deterministic sort by decreasing frequency then forms.
+    Length threshold per script (D-3, `TermRules.variant_min_len`): too short
+    forms are excluded (noise in all languages). Word boundaries (D-2): a form is
+    a candidate only if it appears as a **whole word** in the long one ("Han" is
+    a subset of "Hannah" is not even a candidate -- "Daiyu" is a subset of
+    "Lin Daiyu" remains one); scripts without spaces keep raw containment.
     """
     keys = sorted(groups)
     pairs: set[tuple[str, str]] = set()
@@ -465,9 +464,9 @@ def variant_candidates(
         for long in keys:
             if short == long or short not in long:
                 continue
-            # D-2 : frontières de mot pour les formes de script à espaces
-            # (« Han » ⊂ « Hannah » n'est pas candidat) ; sous-chaîne brute pour
-            # les scripts sans espaces (« 黛玉 » ⊂ « 林黛玉 »).
+            # D-2: word boundaries for the forms of a spaced script ("Han" is a
+            # subset of "Hannah" is not a candidate); raw substring for the
+            # scripts without spaces ("黛玉" is a subset of "林黛玉").
             if alias_match_word_bounded(short) and not alias_form_word_bounded_anywhere(
                 long, short
             ):
@@ -485,22 +484,22 @@ def variant_candidates(
 def variant_batch_plan(
     candidates: list[tuple[str, str]], *, batch_size: int = _VARIANT_BATCH_SIZE
 ) -> list[list[tuple[str, str]]]:
-    """Partition déterministe des candidats en lots de validation (D-3).
+    """Deterministic partition of the candidates into validation batches (D-3).
 
-    Couverture **totale** : aucune paire n'est écartée par le plan de lots (le
-    reliquat ne peut venir que d'un lot sans verdict, jamais d'un plafond).
+    **Total** coverage: no pair is discarded by the batch plan (the leftover can
+    only come from a batch without verdict, never from a cap).
     """
     return [candidates[i : i + batch_size] for i in range(0, len(candidates), batch_size)]
 
 
 def unfound_forms(work: Work, extractions: dict[int, ChapterExtraction]) -> list[str]:
-    """Formes d'entité extraites introuvables dans le texte de leur chapitre (A-8).
+    """Extracted entity forms not found in the text of their chapter (A-8).
 
-    Le prompt d'extraction exige des sous-chaînes exactes du texte ; une forme
-    hallucinée n'est jamais retrouvée par l'index d'alias : l'entité existe en
-    bible mais reste invisible du contexte et de la QA. Le préfixe d'ID de
-    segment est retiré (même nettoyage que `_collect_mentions`). Retourne les
-    formes distinctes, triées (déterministe).
+    The extraction prompt requires exact substrings of the text; a hallucinated
+    form is never found by the alias index: the entity exists in the bible but
+    remains invisible to the context and the QA. The segment ID prefix is removed
+    (same cleanup as `_collect_mentions`). Returns the distinct forms, sorted
+    (deterministic).
     """
     text_by_chapter = {
         chapter.index: "\n".join(seg.source_text for seg in chapter.segments)
@@ -517,7 +516,7 @@ def unfound_forms(work: Work, extractions: dict[int, ChapterExtraction]) -> list
 
 
 def is_ambiguous(group: list[_Mention]) -> bool:
-    """Ambiguïté : même forme, mais types en conflit entre chapitres."""
+    """Ambiguity: same form, but conflicting types between chapters."""
     return len({m.type for m in group}) > 1
 
 
@@ -526,13 +525,13 @@ def merge_groups(
     merge_map: dict[str, str],
     rejected: set[tuple[str, str]] | None = None,
 ) -> dict[str, list[_Mention]]:
-    """Applique les fusions validées (union par forme canonique la plus longue).
+    """Apply the validated merges (union by longest canonical form).
 
-    Une paire **rejetée** par le LLM ne peut jamais se retrouver dans le même
-    groupe, même transitivement : si `Han` ⊂ `Hannah` est rejetée, accepter
-    `(Han, Ha)` et `(Ha, Hannah)` ne fusionne pas `Han` avec `Hannah` — l'union
-    qui franchirait la paire rejetée est ignorée (ordre déterministe : tri des
-    paires acceptées).
+    A pair **rejected** by the LLM can never end up in the same group, even
+    transitively: if `Han` is a subset of `Hannah` is rejected, accepting
+    `(Han, Ha)` and `(Ha, Hannah)` does not merge `Han` with `Hannah` -- the
+    union that would cross the rejected pair is ignored (deterministic order:
+    sort of the accepted pairs).
     """
     rejected = rejected or set()
     root: dict[str, str] = {k: k for k in groups}
@@ -567,11 +566,11 @@ def merge_groups(
 
 
 def _canonical_surface(group: list[_Mention]) -> str:
-    """Surface canonique du groupe : la plus complète (nom entier), puis la plus
-    fréquente — déterministe, indépendant de l'ordre d'ingestion.
+    """Canonical surface of the group: the most complete (full name), then the most
+    frequent -- deterministic, independent of the ingestion order.
 
-    Ex. fusion `黛玉`/`林黛玉` : la forme longue (`林黛玉`) est canonique, la
-    forme courte devient alias — la nomenclature romanise le nom complet.
+    E.g. merge `黛玉`/`林黛玉`: the long form (`林黛玉`) is canonical, the short
+    form becomes an alias -- the nomenclature romanizes the full name.
     """
     counts: dict[str, int] = {}
     for m in group:
@@ -594,22 +593,21 @@ async def resolve_variants(
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
     excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> VariantVerdicts:
-    """Fusion par contenance validée par LLM (rôle `analyst`), **par lots** (D-3).
+    """LLM-validated containment merge (role `analyst`), **in batches** (D-3).
 
-    Tous les candidats sont couverts par le plan de lots — aucun plafond
-    silencieux ; le reliquat (paires sans verdict) est compté, jamais fusionné.
-    Chaque lot porte, par paire, 2–3 extraits (`segment_id` + court texte) et
-    les relations/faits déjà extraits pour ces formes. Retourne les verdicts :
-    `{forme courte: forme longue}` pour chaque fusion confirmée (la
-    **première** candidate confirmée l'emporte — ordre de fréquence
-    déterministe) et les paires explicitement rejetées (qui bloquent toute
-    fusion transitive dans `merge_groups`). Chaque lot est une décision unique
-    et idempotente (`(work, lot, prompt_version, model)`) — jamais de fusion
-    automatique (`Han` ⊂ `Hannah` n'est pas une variante).
+    All candidates are covered by the batch plan -- no silent cap; the leftover
+    (pairs without verdict) is counted, never merged. Each batch carries, per
+    pair, 2-3 excerpts (`segment_id` + short text) and the relations/facts
+    already extracted for these forms. Returns the verdicts:
+    `{short form: long form}` for each confirmed merge (the **first** confirmed
+    candidate wins -- deterministic frequency order) and the explicitly rejected
+    pairs (which block any transitive merge in `merge_groups`). Each batch is a
+    single and idempotent decision (`(work, batch, prompt_version, model)`) --
+    never an automatic merge (`Han` is a subset of `Hannah` is not a variant).
 
-    `model_plain` : spec du rôle **sans trace de raisonnement** — le repli d'une
-    troncature (la trace peut boucler : w009, 21/10). C'est un *appel
-    différent*, il porte donc sa propre clé d'idempotence (invariant 6).
+    `model_plain`: spec of the role **without reasoning trace** -- the fallback
+    for a truncation (the trace can loop: w009, 21/10). It is a *different call*,
+    so it carries its own idempotency key (invariant 6).
     """
     verdicts = VariantVerdicts()
     min_len = get_profile(work.source_language).term_rules.variant_min_len
@@ -647,7 +645,7 @@ async def resolve_variants(
                 prompt_version=prompt_version,
                 replays=replays,
             )
-            # Au fil de l'eau : la validation (et son cache) survit à un arrêt.
+            # Along the way: the validation (and its cache) survives a stop.
             await s.commit()
         done += 1
         await _reduce_report(progress, done, len(batches), f"lot de {len(batch)} paire(s)")
@@ -658,9 +656,9 @@ async def resolve_variants(
             answered.setdefault((pair[1], pair[0]), verdict.same_entity)
         return [(short, long, answered.get((short, long))) for short, long in batch]
 
-    # Lots indépendants (clé par lot) : validation en parallèle, verdicts
-    # collectés dans l'ordre de fréquence — la **première** candidate confirmée
-    # l'emporte, jamais la première revenue du réseau.
+    # Independent batches (key per batch): parallel validation, verdicts collected
+    # in frequency order -- the **first** confirmed candidate wins, never the
+    # first one returned by the network.
     resolved_batches = await fan_out(
         batches, _one, limit=unit_limit(session_factory, concurrency)
     )
@@ -673,8 +671,8 @@ async def resolve_variants(
                     verdicts.merges[short] = long
             else:
                 verdicts.rejected.add((short, long))
-    # Paires jamais planifiées (traînées d'un plafond ressuscité, lot omis) :
-    # sans verdict, jamais fusionnées — comptées au reliquat (D-3, A-8).
+    # Pairs never planned (leftovers of a resurrected cap, omitted batch): without
+    # verdict, never merged -- counted in the leftover (D-3, A-8).
     scheduled = {pair for batch in batches for pair in batch}
     verdicts.undecided.extend(pair for pair in candidates if pair not in scheduled)
     return verdicts
@@ -686,13 +684,13 @@ def _form_excerpts(
     limit: int = _FORM_EXCERPT_LIMIT,
     cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> list[str]:
-    """Extraits `[segment_id] …texte…` contenant la forme (D-3, déterministe).
+    """`[segment_id] ...text...` excerpts containing the form (D-3, deterministic).
 
-    2–3 extraits courts autour de la première occurrence de chaque segment, dans
-    l'ordre des segments : le LLM décide sur du contexte daté, pas sur des
-    surfaces nues. `cache` (clé `(forme, limite)`) évite de re-parcourir tout le
-    corpus à chaque appel : une même surface est demandée par paire, par lot et
-    par phase (lecture seule — le résultat n'est jamais muté par les appelants).
+    2-3 short excerpts around the first occurrence of each segment, in segment
+    order: the LLM decides on dated context, not on bare surfaces. `cache` (key
+    `(form, limit)`) avoids re-scanning the whole corpus at each call: the same
+    surface is requested per pair, per batch and per phase (read-only -- the
+    result is never mutated by the callers).
     """
     if not form:
         return []
@@ -721,7 +719,7 @@ def _form_excerpts(
 def _form_extracted_context(
     extractions: dict[int, ChapterExtraction], surfaces: set[str], limit: int = 6
 ) -> list[str]:
-    """Relations/faits déjà extraits mentionnant les formes (D-3, borné)."""
+    """Relations/facts already extracted mentioning the forms (D-3, bounded)."""
     lines: list[str] = []
     for chapter_index in sorted(extractions):
         extraction = extractions[chapter_index]
@@ -752,10 +750,10 @@ def _alias_messages(
     *,
     excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> list[dict[str, str]]:
-    """Messages de validation d'un lot de paires (D-3).
+    """Validation messages of a batch of pairs (D-3).
 
-    Par paire : description des deux groupes, 2–3 extraits source datés
-    (`segment_id`) et les relations/faits déjà extraits pour ces formes.
+    Per pair: description of the two groups, 2-3 dated source excerpts
+    (`segment_id`) and the relations/facts already extracted for these forms.
     """
 
     def describe(key: str) -> str:
@@ -828,8 +826,8 @@ async def resolve_entities(
     stats: dict[str, int] = {}
     mentions = _collect_mentions(extractions, stats=stats)
     groups = group_by_form(mentions)
-    # Un seul cache d'extraits pour toute la réduction : chaque surface est
-    # scannée une fois dans le corpus, partagée entre variantes, splits et types.
+    # A single excerpt cache for the whole reduction: each surface is scanned
+    # once in the corpus, shared between variants, splits and types.
     excerpt_cache: dict[tuple[str, int], list[str]] = {}
     verdicts = await resolve_variants(
         gateway,
@@ -869,9 +867,9 @@ async def resolve_entities(
     async def _one(item: tuple[str, list[_Mention]]) -> tuple[str, bool, EntityType]:
         nonlocal type_done
         _key, group = item
-        # Conflit de type dans un groupe compact : la fusion orthographique n'est
-        # validée par règle QUE sans conflit ; sinon le LLM tranche (même entité ?
-        # et lequel des types) — jamais d'écrasement silencieux (invariant 2).
+        # Type conflict in a compact group: the spelling merge is validated by
+        # rule ONLY without conflict; otherwise the LLM settles (same entity? and
+        # which of the types) -- never a silent overwrite (invariant 2).
         canonical = _canonical_surface(group)
         async with unit_session(session_factory, session) as s:
             same_entity, etype = await _validate_type(
@@ -891,8 +889,8 @@ async def resolve_entities(
         await _reduce_report(progress, type_done, len(ambiguous_groups), f"type : {canonical}")
         return _key, same_entity, etype
 
-    # Groupes indépendants : validations en parallèle, puis résolution dans
-    # l'ordre des groupes (jamais à l'arrivée).
+    # Independent groups: parallel validations, then resolution in group order
+    # (never in arrival order).
     verdicts_by_key = {
         key: (same_entity, etype)
         for key, same_entity, etype in await fan_out(
@@ -901,8 +899,8 @@ async def resolve_entities(
     }
     resolved: list[ResolvedEntity] = []
     for _key, group in groups.items():
-        # Une clé composée (`\0` séparateur, D-4) marque une partition de split
-        # d'homonymes : le désambiguïsant doit distinguer les identités.
+        # A compound key (`\0` separator, D-4) marks a homonym split partition:
+        # the disambiguator must distinguish the identities.
         split = "\0" in _key
         types = {m.type for m in group}
         if len(types) == 1:
@@ -918,7 +916,7 @@ async def resolve_entities(
                 )
     resolved = deduplicate_resolved(resolved)
     _apply_alias_links(resolved, extractions)
-    # Ordre décroissant de fréquence (stabilité : puis forme canonique).
+    # Decreasing frequency order (stability: then canonical form).
     resolved.sort(key=lambda e: (-e.frequency, e.canonical_form))
     outcome = ResolvedEntities(resolved)
     outcome.reliquat = len(verdicts.undecided)
@@ -947,10 +945,10 @@ def _resolved_from_group(
         distinct = sorted(set(disambiguators))
         disambiguator = max(distinct, key=lambda d: (disambiguators.count(d), d))
     canonical = _canonical_surface(group)
-    # D-4 : les partitions d'un split d'homonymes partagent la même surface — le
-    # désambiguïsant entre dans la forme canonique (donc dans la dérivation de
-    # `entity_id`) pour que les deux entités restent **distinctes** à la
-    # persistance, chacune avec ses alias et ses faits à date.
+    # D-4: the partitions of a homonym split share the same surface -- the
+    # disambiguator enters the canonical form (and therefore the derivation of
+    # `entity_id`) so that the two entities remain **distinct** at persistence,
+    # each with its aliases and its facts to date.
     if split and disambiguator:
         canonical = f"{canonical} {disambiguator}"
     return ResolvedEntity(
@@ -972,20 +970,19 @@ _ROLE_RANK = {"protagonist": 3, "antagonist": 2, "secondary": 1, "mention": 0}
 
 
 def deduplicate_resolved(entities: list[ResolvedEntity]) -> list[ResolvedEntity]:
-    """Dédoublonne les entités résolues et fusionne leurs alias (w002, point 2).
+    """Deduplicate the resolved entities and merge their aliases (w002, point 2).
 
-    Deux entités de **même clé compacte et même type** sont la même entité :
-    elles fusionnent (alias, chapitres, fréquence, genre, rôle) au lieu de
-    dériver le même `entity_id` et de s'écraser à la persistance. Les entités de
-    même surface mais de **types distincts** restent séparées : la forme
-    canonique n'est jamais annotée d'un marqueur interne, car elle est rendue
-    dans le prompt de traduction et l'export. La fusion des homonymes de même
-    type est refusée en amont par le split (`disambiguator` versé dans la forme
-    canonique) : deux identités réellement distinctes gardent des formes
-    canoniques différentes.
+    Two entities of **same compact key and same type** are the same entity: they
+    merge (aliases, chapters, frequency, gender, role) instead of deriving the
+    same `entity_id` and overwriting each other at persistence. Entities of the
+    same surface but of **distinct types** remain separate: the canonical form is
+    never annotated with an internal marker, because it is rendered in the
+    translation prompt and the export. The merging of homonyms of the same type
+    is refused upstream by the split (`disambiguator` poured into the canonical
+    form): two really distinct identities keep different canonical forms.
 
-    La fusion est déterministe (ordre `-fréquence, forme, type`) : le survivant
-    ne dépend pas de l'ordre d'ingestion.
+    The merge is deterministic (order `-frequency, form, type`): the survivor
+    does not depend on the ingestion order.
     """
     ordered = sorted(
         entities, key=lambda e: (-e.frequency, e.canonical_form, e.type.value)
@@ -1025,10 +1022,10 @@ def deduplicate_resolved(entities: list[ResolvedEntity]) -> list[ResolvedEntity]
 
 
 def _reduce_role(group: list[_Mention]) -> str | None:
-    """Rôle narratif réduit (D-8) : majorité simple, ex æquo → rang le plus haut.
+    """Reduced narrative role (D-8): simple majority, tie -> highest rank.
 
-    Heuristique de priorisation du noyau de bible (« priorité
-    `role == protagonist` ») — jamais une décision de terminologie.
+    Prioritization heuristic of the bible core ("priority `role == protagonist`")
+    -- never a terminology decision.
     """
     counts: dict[str, int] = {}
     for mention in group:
@@ -1053,14 +1050,14 @@ async def _split_homonyms(
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
     excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> dict[str, list[_Mention]]:
-    """Séparation d'homonymes (D-4) : même forme, désambiguïsants divergents.
+    """Homonym separation (D-4): same form, divergent disambiguators.
 
-    Un groupe compact portant plusieurs désambiguïsants non vides est un
-    candidat d'homonymie (« Han le mendiant » ≠ « Han l'empereur ») : le LLM
-    valide la **séparation** (`EntitySplit`, avec extraits et contexte) — jamais
-    de scission automatique, jamais de fusion silencieuse (invariant 2). Si
-    `split`, le groupe est partitionné par désambiguïsant ; les mentions nues
-    (sans discriminant) rejoignent le sous-groupe majoritaire (déterministe).
+    A compact group carrying several non-empty disambiguators is a homonymy
+    candidate ("Han the beggar" != "Han the emperor"): the LLM validates the
+    **separation** (`EntitySplit`, with excerpts and context) -- never an
+    automatic split, never a silent merge (invariant 2). If `split`, the group is
+    partitioned by disambiguator; the bare mentions (without discriminant) join
+    the majority subgroup (deterministic).
     """
     candidates: list[tuple[str, list[str]]] = []
     for key, group in groups.items():
@@ -1121,14 +1118,14 @@ async def _validate_split(
     model_plain: str | None = None,
     excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> bool:
-    """Validation LLM de séparation d'homonymes (D-4) : `split` = deux entités."""
+    """LLM validation of a homonym split (D-4): `split` = two entities."""
     surfaces = sorted({m.form for m in group})
     excerpts: list[str] = []
     for surface in surfaces[:2]:
         excerpts.extend(_form_excerpts(work, surface, cache=excerpt_cache))
     context = _form_extracted_context(extractions, set(surfaces))
     content = (
-        f"Forme : {surfaces}. Désambiguïsants observés : {disambiguators}.\n"
+        f"Form: {surfaces}. Observed disambiguators: {disambiguators}.\n"
         f"Extraits : {' | '.join(excerpts) if excerpts else '(aucun)'}\n"
         f"Contexte extrait : {' ; '.join(context) if context else '(aucun)'}\n"
         "Ces désambiguïsants désignent-ils deux entités distinctes (homonymes) ? "
@@ -1176,16 +1173,16 @@ async def _validate_split(
 def _apply_alias_links(
     resolved: list[ResolvedEntity], extractions: dict[int, ChapterExtraction]
 ) -> None:
-    """Liens d'alias datés (D-4) : `alias_of` = révélation d'identité, datée.
+    """Dated alias links (D-4): `alias_of` = identity revelation, dated.
 
-    Une extraction « cette forme est un alias de la forme X » (chapitre c) crée
-    un lien **daté** entre les deux entités résolues : la date du lien est le
-    chapitre de révélation `c` (jamais la première occurrence de la surface).
-    Le lien n'est pas une fusion : les deux entités restent distinctes (chacune
-    garde ses alias et ses faits à date) — c'est le consommateur du lien (rendu
-    à date) qui décide de les présenter comme une identité à partir de `c`.
-    Un lien dont les deux formes aboutissent à la **même** entité est ignoré
-    (déjà fusionnées) ; une forme non résolue est ignorée (invariant 3).
+    An extraction "this form is an alias of form X" (chapter c) creates a **dated**
+    link between the two resolved entities: the date of the link is the revelation
+    chapter `c` (never the first occurrence of the surface). The link is not a
+    merge: the two entities remain distinct (each keeps its aliases and its facts
+    to date) -- the consumer of the link (dated rendering) decides to present them
+    as one identity from `c` on. A link whose two forms end up on the **same**
+    entity is ignored (already merged); an unresolved form is ignored
+    (invariant 3).
     """
     canonical_by_key = _canonical_index(resolved)
     by_canonical = {ent.canonical_form: ent for ent in resolved}
@@ -1221,13 +1218,13 @@ async def _validate_type(
     model_plain: str | None = None,
     excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> tuple[bool, EntityType]:
-    """Conflit de type sur un groupe compact : même entité ? et lequel des types ?
+    """Type conflict on a compact group: same entity? and which of the types?
 
-    Retourne `(same_entity, type)` ; si `same_entity` est faux, le groupe est
-    scindé par type en amont (chaque sous-groupe garde son type observé).
-    D-3 : le message porte les extraits (`segment_id` + court texte) et les
-    relations/faits déjà extraits pour ces formes.
-    `model_plain` : repli sans trace de raisonnement (troncature, invariant 6).
+    Returns `(same_entity, type)`; if `same_entity` is false, the group is split
+    by type upstream (each subgroup keeps its observed type). D-3: the message
+    carries the excerpts (`segment_id` + short text) and the relations/facts
+    already extracted for these forms. `model_plain`: fallback without reasoning
+    trace (truncation, invariant 6).
     """
     types = sorted({m.type.value for m in group})
     surfaces = sorted({m.form for m in group})
@@ -1282,30 +1279,30 @@ async def _validate_type(
 async def persist_entities(
     session: AsyncSession, work: Work, entities: list[ResolvedEntity]
 ) -> None:
-    """Persiste les entités et tous leurs alias (idempotent, reconstruit).
+    """Persist the entities and all their aliases (idempotent, rebuilt).
 
-    Chaque surface du groupe devient une ligne `aliases` (l'index Aho-Corasick
-    matche alors les variantes). Les alias sont re-dérivés à chaque exécution ;
-    les **faits** sont append-only (`persist_facts`) et les décisions de
-    terminologie (append-only) sont préservées.
+    Each surface of the group becomes an `aliases` row (the Aho-Corasick index
+    then matches the variants). The aliases are re-derived at each execution; the
+    **facts** are append-only (`persist_facts`) and the terminology decisions
+    (append-only) are preserved.
 
-    Les entités absentes du dérivé sont **élaguées** (avec leurs alias, faits,
-    décisions, règles d'appel, relations et occurrences de segments) : sans cet
-    élagage, un changement de dérivation d'ID ou une décision de fusion modifiée
-    laisse des doublons fantômes dans `load_bible`. Le journal de gel (`runs`)
-    reste lui append-only (invariant 9).
+    The entities absent from the derivative are **pruned** (with their aliases,
+    facts, decisions, address rules, relations and segment occurrences): without
+    this pruning, a change of ID derivation or a modified merge decision leaves
+    ghost duplicates in `load_bible`. The freeze journal (`runs`) remains
+    append-only (invariant 9).
 
-    **Héritage de série** : les entités copiées depuis une œuvre de référence
-    (`origin_work_id`) sont hors périmètre de l'élagage et ne sont jamais
-    re-écrites — la re-dérivation d'un tome ne supprime ni ne mutile le lexique
-    hérité (append-only, invariant 9) ; au pire elle cesse de le re-dériver, il
-    reste servi tel quel. Leurs alias `human`/`inherited` survivent à la
-    reconstruction de la projection `prepass`, comme les éditions webui.
+    **Series inheritance**: the entities copied from a reference work
+    (`origin_work_id`) are outside the pruning scope and are never re-written --
+    the re-derivation of a volume neither deletes nor mangles the inherited
+    lexicon (append-only, invariant 9); at worst it stops re-deriving it, it
+    remains served as-is. Their `human`/`inherited` aliases survive the rebuild of
+    the `prepass` projection, like the webui editions.
 
-    **Découverte delta (D-9)** : même régime que l'héritage — les entités
-    découvertes entre lots d'arcs (`auteur="delta"`) sont hors périmètre de
-    l'élagage et leurs alias survivent à toute reconstruction : la
-    re-dérivation ne détruit jamais une découverte (append-only, invariant 9).
+    **Delta discovery (D-9)**: same regime as inheritance -- the entities
+    discovered between arc batches (`auteur="delta"`) are outside the pruning
+    scope and their aliases survive any rebuild: the re-derivation never destroys
+    a discovery (append-only, invariant 9).
     """
     derived_ids = {entity_id(work.id, ent.canonical_form) for ent in entities}
     existing_rows = (
@@ -1355,20 +1352,20 @@ async def persist_entities(
     if existing_ids:
         keep_ids = [eid for eid in existing_ids if eid in derived_ids]
         if keep_ids:
-            # Les alias édités depuis la webui (`auteur="human"`), les alias
-            # hérités d'une série (`auteur="inherited"`) et les alias découverts
-            # par le delta (`auteur="delta"`, D-9) sont conservés : seule la
-            # projection dérivée du pré-passe est re-construite (même régime que
-            # les lignes `human` de la matrice d'appel).
+            # Aliases edited from the webui (`auteur="human"`), aliases inherited
+            # from a series (`auteur="inherited"`) and aliases discovered by the
+            # delta (`auteur="delta"`, D-9) are kept: only the projection derived
+            # by the pre-pass is rebuilt (same regime as the `human` rows of the
+            # address matrix).
             await session.execute(
                 delete(Alias).where(Alias.entity_id.in_(keep_ids), Alias.auteur == "prepass")
             )
         await session.flush()
 
     eid_list = [entity_id(work.id, ent.canonical_form) for ent in entities]
-    # Une édition humaine du genre (C-5, marqueur `auteur="human"`) est une
-    # **décision** (invariant 2) : jamais re-tranchée par une re-dérivation du
-    # pré-passe — le régime humain est conservé tel quel.
+    # A human edition of the gender (C-5, marker `auteur="human"`) is a
+    # **decision** (invariant 2): never re-settled by a re-derivation of the
+    # pre-pass -- the human regime is kept as-is.
     human_gender_ids = set(
         (
             await session.execute(
@@ -1453,14 +1450,14 @@ async def persist_facts(
     extractions: dict[int, ChapterExtraction],
     entities: list[ResolvedEntity],
 ) -> None:
-    """Persiste les faits de personnages (append-only, versions 1..n par entité).
+    """Persist the character facts (append-only, versions 1..n per entity).
 
-    La forme du fait est rattachée à l'entité par sa variante (canonique) — un fait
-    portant un surnom rejoint l'entité fusionnée. Une forme **non résolue** est
-    ignorée (pas d'ID orphelin fabriqué, invariant 3), comme les relations et les
-    risques. Idempotent : un fait déjà présent n'est pas réécrit ; un fait
-    nouveau ou révisé est ajouté en `max(version) + 1` — la version alimente la
-    `bible_version` et les refs du `context_hash` (invariant 6).
+    The form of the fact is attached to the entity by its (canonical) variant --
+    a fact carrying a nickname joins the merged entity. An **unresolved** form is
+    ignored (no fabricated orphan ID, invariant 3), like the relations and the
+    risks. Idempotent: an already present fact is not rewritten; a new or revised
+    fact is added in `max(version) + 1` -- the version feeds the `bible_version`
+    and the refs of `context_hash` (invariant 6).
     """
     canonical_by_key = _canonical_index(entities)
     eid_by_canonical = {
@@ -1510,16 +1507,16 @@ async def persist_person_markers(
     extractions: dict[int, ChapterExtraction],
     entities: list[ResolvedEntity],
 ) -> int:
-    """Persiste les marqueurs de personne (C-2, append-only, `auteur="prepass"`).
+    """Persist the person markers (C-2, append-only, `auteur="prepass"`).
 
-    Une ligne par observation datée : genre (`kind="gender"`, `gender`,
-    `evidence` = preuve source), auto-désignation (`kind="self_ref"`,
-    `register`) et honorifique (`kind="honorific"`, `peer_entity_id` = locuteur,
-    entité = interlocuteur). Les formes sont rattachées aux entités par leur
-    variante (canonique) ; une forme non résolue est ignorée (invariant 3).
-    Idempotent : une observation déjà présente n'est pas réécrite (identité =
-    entité, nature, forme, chapitre) ; les versions 1..n par observation
-    rendent la ref de `context_hash` (marqueur, version) unique.
+    One row per dated observation: gender (`kind="gender"`, `gender`, `evidence` =
+    source proof), self-designation (`kind="self_ref"`, `register`) and honorific
+    (`kind="honorific"`, `peer_entity_id` = speaker, entity = addressee). The
+    forms are attached to the entities by their (canonical) variant; an
+    unresolved form is ignored (invariant 3). Idempotent: an already present
+    observation is not rewritten (identity = entity, nature, form, chapter); the
+    versions 1..n per observation make the ref of `context_hash` (marker,
+    version) unique.
     """
     canonical_by_key = _canonical_index(entities)
     eid_by_canonical = {
@@ -1643,16 +1640,16 @@ async def fold_facts(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> int:
-    """Fold périodique des fiches (D-5) : plafond `fact_limit`, contradictions.
+    """Periodic fact sheet fold (D-5): `fact_limit` cap, contradictions.
 
-    Pour chaque entité dont les faits **courants** dépassent le plafond, un appel
-    `analyst` (idempotent par (œuvre, entité, contenu, prompt, modèle)) retourne
-    un condensé borné et les contradictions : le fait `replacement` survit tel
-    quel (daté comme au départ), le fait `superseded` sort de la vue. Les
-    condensés remplacent le reste du lot (`supersedes_ids` = le lot replié,
-    append-only) et sont datés du **plus grand** chapitre de leurs sources —
-    jamais antérieur (invariant 3). Un condensé vide est un no-op (jamais de
-    perte sèche). Retourne le nombre d'écritures.
+    For each entity whose **current** facts exceed the cap, an `analyst` call
+    (idempotent per (work, entity, content, prompt, model)) returns a bounded
+    digest and the contradictions: the `replacement` fact survives as-is (dated
+    as at the start), the `superseded` fact leaves the view. The digests replace
+    the rest of the batch (`supersedes_ids` = the folded batch, append-only) and
+    are dated from the **highest** chapter of their sources -- never earlier
+    (invariant 3). An empty digest is a no-op (never a pure loss). Returns the
+    number of writes.
     """
     eid_list = tuple(entity_id(work.id, ent.canonical_form) for ent in entities)
     if not eid_list:
@@ -1732,7 +1729,7 @@ def _fact_fold_messages(
             "content": (
                 "Tu entretiens une fiche de personnage d'une œuvre narrative : une "
                 "liste de faits datés. Tu condenses les faits anciens en un nombre "
-                "borné de faits fidèles (même langue que les faits), et tu repères "
+                "borné de faits fidèles (same language as the facts), et tu repères "
                 "les contradictions : quand deux faits se contredisent, seul le vrai "
                 "survit (`replacement`), l'autre est remplacé (`superseded`)."
             ),
@@ -1758,15 +1755,14 @@ def _apply_fact_fold(
     fold: FactFold,
     all_rows: list[CharacterFact],
 ) -> int:
-    """Application d'un fold de faits (D-5) : survivants, condensés, contradictions.
+    """Application of a fact fold (D-5): survivors, digests, contradictions.
 
-    Les faits cités comme `replacement` survivent tels quels (datés comme au
-    départ) ; le reste du lot est replié par les condensés, datés du **plus
-    grand** chapitre replié — jamais antérieur (invariant 3). Une contradiction
-    hors condensé insère une copie du survivant qui remplace le contraduit.
-    Un condensé vide est un no-op (jamais de perte sèche). Idempotent : une
-    écriture déjà présente (même texte, mêmes lignes remplacées) n'est pas
-    réécrite.
+    The facts cited as `replacement` survive as-is (dated as at the start); the
+    rest of the batch is folded by the digests, dated from the **highest** folded
+    chapter -- never earlier (invariant 3). A contradiction outside the digest
+    inserts a copy of the survivor that replaces the contradicted fact. An empty
+    digest is a no-op (never a pure loss). Idempotent: an already present write
+    (same text, same replaced rows) is not rewritten.
     """
     existing_identity = {
         (f.fact, tuple(sorted(f.supersedes_ids or ()))) for f in all_rows if f.supersedes_ids
@@ -1776,7 +1772,7 @@ def _apply_fact_fold(
     survivor_rows = {f.fact: f for f in facts if f.fact in survivors_text}
     written = 0
 
-    # Contradictions : le survivant est ré-écrit pour remplacer le contraduit.
+    # Contradictions: the survivor is re-written to replace the contradicted fact.
     replaced_by_text: dict[str, list[int]] = {}
     for link in fold.superseded:
         for f in facts:
@@ -1824,8 +1820,8 @@ def _apply_fact_fold(
             CharacterFact(
                 entity_id=eid,
                 fact=condensed.fact,
-                # Invariant 3 : jamais antérieur au plus grand chapitre replié —
-                # la borne est appliquée ici, jamais confiée au seul prompt.
+                # Invariant 3: never earlier than the highest folded chapter --
+                # the bound is applied here, never entrusted to the prompt alone.
                 revealed_at_chapter=max(condensed.revealed_at_chapter or 0, max_chapter),
                 version=next_version,
                 statut=condensed.statut or None,
@@ -1845,26 +1841,25 @@ async def persist_address_rules(
     extractions: dict[int, ChapterExtraction],
     entities: list[ResolvedEntity],
 ) -> int:
-    """Persiste la matrice d'appel extraite (versions 1..n, `auteur="prepass"`).
+    """Persist the extracted address matrix (versions 1..n, `auteur="prepass"`).
 
-    Les formes extraites (`subject`/`object`) sont rattachées aux entités par leur
-    variante (canonique), comme les faits. Distinction T-V : `form` porte
-    l'étiquette canonique (`tu` = informel, `vous` = formel) ; les marqueurs de
-    surface appartiennent au profil de langue cible.
+    The extracted forms (`subject`/`object`) are attached to the entities by their
+    (canonical) variant, like the facts. T-V distinction: `form` carries the
+    canonical label (`tu` = informal, `vous` = formal); the surface markers belong
+    to the target language profile.
 
-    Les plages sont calculées **par chapitre** (forme en vigueur = dernière
-    observée au ou avant le chapitre, égalité → dernière entrée de l'extraction)
-    puis compressées : une alternance tu/vous/tu produit trois plages correctes,
-    pas une attribution fausse à `vous` pour toujours. Idempotent : une matrice
-    inchangée n'est pas réécrite ; une matrice **changée** remplace les lignes
-    `prepass` du couple (projection dérivée, comme les alias) — les lignes
-    `human` (webui) sont conservées.
+    The ranges are computed **per chapter** (form in force = last observed at or
+    before the chapter, tie -> last entry of the extraction) then compressed: a
+    tu/vous/tu alternation produces three correct ranges, not a false assignment
+    to `vous` forever. Idempotent: an unchanged matrix is not rewritten; a
+    **changed** matrix replaces the `prepass` rows of the pair (derived
+    projection, like the aliases) -- the `human` rows (webui) are kept.
     """
     canonical_by_key = _canonical_index(entities)
     eid_by_canonical = {
         ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
     }
-    # (couple) -> {chapitre -> (forme, niveau) en vigueur ce chapitre-là}.
+    # (pair) -> {chapter -> (form, level) in force at that chapter}.
     per_chapter: dict[tuple[str, str], dict[int, tuple[str, str]]] = {}
     for chapter_index in sorted(extractions):
         for addr in extractions[chapter_index].address_forms:
@@ -1889,9 +1884,9 @@ async def persist_address_rules(
             .scalars()
             .all()
         )
-        # Seule la projection `prepass` est re-dérivée ; les lignes `human` et
-        # `inherited` survivent — et leurs numéros de version restent réservés
-        # (contrainte unique (entity_a, entity_b, version)).
+        # Only the `prepass` projection is re-derived; the `human` and
+        # `inherited` rows survive -- and their version numbers remain reserved
+        # (unique constraint (entity_a, entity_b, version)).
         existing = [r for r in pair_rows if r.auteur == "prepass"]
         current = [(r.form, r.niveau, r.from_chapter, r.to_chapter) for r in existing]
         if current == ranges:
@@ -1928,13 +1923,13 @@ async def persist_address_rules(
 def _form_ranges(
     by_chapter: dict[int, tuple[str, str]],
 ) -> list[tuple[str, str, int | None, int | None]]:
-    """Compresse {chapitre: (forme, niveau)} en plages contiguës `(forme, niveau, de, à)`.
+    """Compress {chapter: (form, level)} into contiguous ranges `(form, level, from, to)`.
 
-    La forme en vigueur d'un chapitre sans observation est celle du chapitre
-    observé le plus proche en amont (report avant) ; la dernière plage reste
-    ouverte (`à = None`). Ordre déterministe : croissant par chapitre. P9 : le
-    niveau de registre participe de l'identité de la plage — une alternance de
-    niveau découpe la plage comme une alternance de forme.
+    The form in force at a chapter without observation is that of the closest
+    observed chapter upstream (forward carry); the last range remains open
+    (`to = None`). Deterministic order: ascending by chapter. P9: the register
+    level is part of the range identity -- a level alternation cuts the range like
+    a form alternation.
     """
     if not by_chapter:
         return []
@@ -1959,19 +1954,19 @@ async def persist_relations(
     extractions: dict[int, ChapterExtraction],
     entities: list[ResolvedEntity],
 ) -> int:
-    """Persiste les relations entre entités (append-only, `auteur="prepass"`).
+    """Persist the relations between entities (append-only, `auteur="prepass"`).
 
-    Comme les faits et la matrice d'appel, les formes extraites (`subject`/
-    `object`) sont rattachées aux entités par leur variante (canonique) — pas
-    d'ID orphelin. Chaque couple porte ses relations en versions 1..n (ordre
-    déterministe : première apparition, puis libellé), ce qui rend la ref de
-    `context_hash` (subject, object, version) unique.
+    Like the facts and the address matrix, the extracted forms (`subject`/
+    `object`) are attached to the entities by their (canonical) variant -- no
+    orphan ID. Each pair carries its relations in versions 1..n (deterministic
+    order: first appearance, then label), which makes the ref of `context_hash`
+    (subject, object, version) unique.
 
-    Les preuves sont stockées **datées** (JSON `[{"c": chapitre, "q": citation"}]`)
-    — l'assemblage les filtre à date (invariant 3 : pas de spoiler futur).
-    Idempotent : un contenu identique n'est pas réécrit ; un contenu différent
-    (nouveau libellé, nouvelles citations, apparition plus précoce) est ajouté en
-    `max(version) + 1` — jamais de perte sur re-exécution incrémentale.
+    The evidence is stored **dated** (JSON `[{"c": chapter, "q": quote"}]`) --
+    the assembly filters it by date (invariant 3: no future spoiler). Idempotent:
+    an identical content is not rewritten; a different content (new label, new
+    quotes, earlier appearance) is added in `max(version) + 1` -- never a loss on
+    incremental re-execution.
     """
     canonical_by_key = _canonical_index(entities)
     eid_by_canonical = {
@@ -2052,16 +2047,16 @@ async def persist_relations(
 async def persist_risks(
     session: AsyncSession, work: Work, extractions: dict[int, ChapterExtraction]
 ) -> int:
-    """Persiste les notes de risque du pré-passe (append-only, `auteur="prepass"`).
+    """Persist the pre-pass risk notes (append-only, `auteur="prepass"`).
 
-    Le `segment_id` est déjà un ID stable (invariant 1) : les IDs inconnus sont
-    ignorés (extraction hallucinée), comme les formes non résolues ailleurs.
-    `chapter_index` est celui du **segment** (pas celui de l'extraction qui a
-    produit la note) ; la recherche d'existant est bornée aux segments de
-    l'œuvre. Idempotent : un contenu (segment, note) identique n'est pas
-    réécrit ; une note nouvelle est ajoutée en `max(version) + 1` — les versions
-    1..n par segment rendent la ref de `context_hash` (segment_id, version)
-    unique et évolutives.
+    The `segment_id` is already a stable ID (invariant 1): unknown IDs are ignored
+    (hallucinated extraction), like the unresolved forms elsewhere.
+    `chapter_index` is that of the **segment** (not that of the extraction that
+    produced the note); the search for existing rows is bounded to the segments
+    of the work. Idempotent: an identical content (segment, note) is not
+    rewritten; a new note is added in `max(version) + 1` -- the versions 1..n per
+    segment make the ref of `context_hash` (segment_id, version) unique and
+    evolutive.
     """
     chapter_of: dict[str, int] = {}
     for chapter in work.chapters:

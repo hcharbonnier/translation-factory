@@ -1,1 +1,1 @@
-"""Audit de cohérence et invalidation (M4)."""
+"""Consistency audit and invalidation (M4)."""

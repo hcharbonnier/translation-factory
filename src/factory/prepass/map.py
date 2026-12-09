@@ -1,10 +1,10 @@
-"""Pré-passe, phase map : extraction structurée par chapitre (rôle `extractor`).
+"""Pre-pass, map phase: structured extraction per chapter (role `extractor`).
 
-Indépendant par chapitre → parallélisé (concurrency bornée, une session par
-chapitre). Le mode batch est supprimé (annexe 1e) : batch natif du SDK là où le
-provider le supporte, sinon appels unitaires.
-Idempotent : clé d'idempotence par (œuvre, chapitre, hash du chapitre, version de
-prompt, modèle) — jamais de texte brut (invariant 1).
+Independent per chapter -> parallelized (bounded concurrency, one session per
+chapter). Batch mode is removed (appendix 1e): native SDK batch where the
+provider supports it, otherwise unit calls.
+Idempotent: idempotency key per (work, chapter, chapter hash, prompt version,
+model) -- never raw text (invariant 1).
 """
 
 from __future__ import annotations
@@ -28,39 +28,39 @@ from factory.models.relations import RelationKind
 from factory.orchestration.errors import JobCanceled
 
 Checkpoint = Callable[[], Awaitable[None]]
-# Progression standard (W6) : `{phase, current, total, message}`.
+# Standard progress (W6): `{phase, current, total, message}`.
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 EXTRACT_PROMPT_FILE = "extract.md"
 
-#: Version du format d'entrée du map.
+#: Version of the map input format.
 #:
-#: `2` = chaque segment est préfixé par son identifiant (`[segment_id] texte`).
-#: La version entre dans la clé d'idempotence : changer la **forme** de l'entrée
-#: rejoue l'extraction (invariant 1 — les clés portent des IDs et des versions,
-#: jamais du texte brut ; ici, la version du format).
+#: `2` = each segment is prefixed by its identifier (`[segment_id] text`).
+#: The version enters the idempotency key: changing the **form** of the input
+#: replays the extraction (invariant 1 -- keys carry IDs and versions, never
+#: raw text; here, the format version).
 MAP_INPUT_VERSION = 2
 
-#: Version du prompt d'extraction **avec contexte de série** (lecture seule).
+#: Version of the extraction prompt **with series context** (read-only).
 #:
-#: Version dediee a l'extraction : `prompts/v6/extract.md`. Elle n'est utilisee
-#: que lorsqu'une oeuvre declare une relation de serie dont le resume d'oeuvre
-#: est disponible (read-through, jamais copie). Les oeuvres hors serie gardent
-#: la version globale (`settings.prompts_version`, v5) : leur prompt et leur cle
-#: d'idempotence restent identiques, aucune re-extraction gratuite (invariant 6).
-#: Le prompt de **traduction** n'est pas concerne : `settings.prompts_version`
-#: reste la version des autres roles.
+#: Version dedicated to extraction: `prompts/v6/extract.md`. It is only used
+#: when a work declares a series relation whose work summary is available
+#: (read-through, never copied). Works outside a series keep the global version
+#: (`settings.prompts_version`, v5): their prompt and their idempotency key
+#: remain identical, no free re-extraction (invariant 6).
+#: The **translation** prompt is not affected: `settings.prompts_version`
+#: remains the version of the other roles.
 EXTRACT_PROMPT_VERSION = "v6"
 
-#: Budget du resume de serie injecte dans le prompt d'extraction (caracteres).
-#: Parite avec `context.assembler.PRIOR_SUMMARY_CHARS` : meme troncature par la
-#: tete (D-7), la fin du resume (point d'entree du tome) est conservee.
+#: Budget of the series summary injected into the extraction prompt (characters).
+#: Parity with `context.assembler.PRIOR_SUMMARY_CHARS`: same truncation from the
+#: head (D-7), the end of the summary (entry point of the volume) is kept.
 PRIOR_SUMMARY_CHARS = 2000
 
 
 @dataclass(frozen=True)
 class SeriesContext:
-    """Resume de l'oeuvre de reference, lu a travers (jamais copie)."""
+    """Summary of the reference work, read through (never copied)."""
 
     ref_id: str
     version: int
@@ -70,13 +70,13 @@ class SeriesContext:
 
 @dataclass(frozen=True)
 class SeriesContextState:
-    """Etat du contexte de serie d'une oeuvre au moment du map.
+    """State of a work's series context at map time.
 
-    `context` est renseigne quand une relation `sequel`/`same_universe` porte un
-    resume d'oeuvre **non vide**. `missing_related_work_id` et `degradation`
-    signalent une relation de serie sans contexte exploitable : `absent` (aucun
-    resume d'oeuvre) ou `empty` (resume present mais vide/blanc). L'extraction
-    continue sans contexte (degradation **visible**, jamais un echec du run).
+    `context` is set when a `sequel`/`same_universe` relation carries a
+    **non-empty** work summary. `missing_related_work_id` and `degradation`
+    signal a series relation without usable context: `absent` (no work summary)
+    or `empty` (summary present but empty/blank). Extraction continues without
+    context (degradation **visible**, never a run failure).
     """
 
     context: SeriesContext | None = None
@@ -85,36 +85,36 @@ class SeriesContextState:
 
 
 def load_extract_prompt(prompts_dir: str | Path, version: str) -> str | None:
-    """Prompt système d'extraction depuis `prompts/{version}/extract.md` (None si absent).
+    """System extraction prompt from `prompts/{version}/extract.md` (None if absent).
 
-    Le prompt est **versionné** avec le schéma : un changement de texte porte une
-    nouvelle version de prompt (les clés d'idempotence portent le label de
-    version, qui doit dénoter un contenu figé — même convention que pour v2).
+    The prompt is **versioned** with the schema: a text change carries a new
+    prompt version (idempotency keys carry the version label, which must denote
+    frozen content -- same convention as for v2).
     """
     path = Path(prompts_dir) / version / EXTRACT_PROMPT_FILE
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
 def _series_context_block(series: SeriesContext | None) -> str:
-    """Bloc « contexte de serie » du prompt d'extraction (lecture seule).
+    """Series context block of the extraction prompt (read-only).
 
-    Le resume est **lu a travers** depuis l'oeuvre de reference, jamais copie ;
-    il est tronque par la tete (D-7) et toujours presente comme une aide a la
-    reconnaissance des entites, jamais comme une source d'extraction : aucun
-    fait non revele dans le chapitre ne doit fuiter (invariant 3).
+    The summary is **read through** from the reference work, never copied; it is
+    truncated from the head (D-7) and always presented as an aid to entity
+    recognition, never as an extraction source: no fact not revealed in the
+    chapter must leak (invariant 3).
     """
     if series is None or not series.text.strip():
         return ""
     text = truncate_head(series.text.strip(), PRIOR_SUMMARY_CHARS)[0]
     if series.kind is RelationKind.SEQUEL:
-        title = "RESUME DE L'OEUVRE PRECEDENTE"
+        title = "PREVIOUS WORK SUMMARY"
         nature = "l'oeuvre precedente de la serie (suite directe)"
     else:
-        title = "CONTEXTE DU MEME UNIVERS"
+        title = "SAME-UNIVERSE CONTEXT"
         nature = "une autre oeuvre du meme univers (pas une suite)"
     return "\n".join(
         [
-            f"## Contexte de serie - {title}",
+            f"## Series context - {title}",
             "",
             f"Le resume ci-dessous decrit {nature}. Il est fourni en lecture seule "
             "pour reconnaitre les entites, les formes de noms et les relations deja "
@@ -129,14 +129,14 @@ def _series_context_block(series: SeriesContext | None) -> str:
 
 
 async def load_series_context(session: AsyncSession, work_id: str) -> SeriesContextState:
-    """Lit a travers le resume de l'oeuvre de reference (jamais copie).
+    """Read through the reference work's summary (never copied).
 
-    La selection est celle de `db.persist.load_bible` : derniere version de
-    resume (`version.desc()`), `sequel` prioritaire, puis `same_universe` ; une
-    prequelle ne sert aucun resume (anachronique, profil D3). Une relation de
-    serie sans resume d'oeuvre, ou avec un resume vide/blanc, n'est pas une
-    erreur : elle est signalee (`missing_related_work_id` + `degradation`) et
-    l'extraction continue sans contexte (degradation visible, invariant 9).
+    The selection is that of `db.persist.load_bible`: latest summary version
+    (`version.desc()`), `sequel` first, then `same_universe`; a prequel serves no
+    summary (anachronistic, D3 profile). A series relation without a work
+    summary, or with an empty/blank summary, is not an error: it is signaled
+    (`missing_related_work_id` + `degradation`) and extraction continues without
+    context (visible degradation, invariant 9).
     """
     from factory.db import persist
 
@@ -174,15 +174,15 @@ def format_extract_prompt(
     *,
     series_context: SeriesContext | None = None,
 ) -> str:
-    """Formate le prompt d'extraction : langues, libellés T-V et drapeaux de genre.
+    """Format the extraction prompt: languages, T-V labels and gender flags.
 
-    `__T_V_LABELS__` reçoit les étiquettes canoniques du profil (`tu`/`vous` pour
-    le français) ; sans distinction T-V côté cible, le prompt invite à n'extraire
-    des `address_forms` que si la **source** en porte une (schéma canonique).
-    C-1 (D-Q1) : `__GENDERED_SOURCE__` et `__HAS_GRAMMATICAL_GENDER__` sont
-    pilotés par les drapeaux du profil — jamais par la paire de langues.
-    `__PRIOR_SERIES_CONTEXT__` reçoit le bloc de lecture à travers du résumé de
-    l'œuvre de référence (vide sans série) ; il n'est jamais copié.
+    `__T_V_LABELS__` receives the canonical labels of the profile (`tu`/`vous`
+    for French); without a T-V distinction on the target side, the prompt asks
+    to extract `address_forms` only if the **source** carries one (canonical
+    schema). C-1 (D-Q1): `__GENDERED_SOURCE__` and `__HAS_GRAMMATICAL_GENDER__`
+    are driven by the profile flags -- never by the language pair.
+    `__PRIOR_SERIES_CONTEXT__` receives the read-through block of the reference
+    work's summary (empty without a series); it is never copied.
     """
     src_profile = get_profile(source_language)
     tgt_profile = get_profile(target_language)
@@ -237,8 +237,8 @@ def format_extract_prompt(
     )
     if "__PRIOR_SERIES_CONTEXT__" in prompt_text:
         return formatted.replace("__PRIOR_SERIES_CONTEXT__", block)
-    # Prompt anterieur sans placeholder : le bloc est ajoute en fin de prompt
-    # plutot que perdu (jamais une serie silencieusement ignoree).
+    # Earlier prompt without the placeholder: the block is appended at the end
+    # of the prompt rather than lost (never a silently ignored series).
     return f"{formatted}\n\n{block}" if block else formatted
 
 
@@ -250,7 +250,7 @@ def system_prompt_for(
     *,
     series_context: SeriesContext | None = None,
 ) -> str:
-    """Prompt système d'extraction : fichier versionné, repli sur le texte v1/v2."""
+    """System extraction prompt: versioned file, fallback to the v1/v2 text."""
     prompt_text = load_extract_prompt(prompts_dir, version)
     if prompt_text is None:
         fallback = build_system_prompt(source_language, target_language)
@@ -265,32 +265,32 @@ def system_prompt_for(
 
 
 def build_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
-    """Prompt système historique (v1/v2, sans fichier `extract.md`)."""
+    """Historical system prompt (v1/v2, without an `extract.md` file)."""
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     return (
-        f"Tu es un extracteur pour un pipeline de traduction d'une œuvre en {src} vers {tgt}. "
-        "Du chapitre fourni, extrais : les entités (personnages, lieux, factions, objets, "
-        "techniques, titres) avec leur rôle ; les relations entre entités ; les faits sur les "
-        "personnages ; les formes d'appel entre personnages (distinction T-V : qui s'adresse "
-        "à qui, tutoiement ou vouvoiement) ; le registre dominant ; un résumé de 5 à 10 "
-        "lignes ; et les segments à "
-        "risque (poésie, expressions idiomatiques, références culturelles). Réponds UNIQUEMENT "
-        "en JSON strictement conforme au schéma fourni. "
-        f"Langue de sortie : les libellés textuels (fact, evidence, summary, note) sont dans "
-        f"la langue source ({src}) ; les énumérations du schéma restent inchangées."
+        f"You are an extractor for a translation pipeline of a work from {src} to {tgt}. "
+        "From the provided chapter, extract: entities (characters, places, factions, objects, "
+        "techniques, titles) with their role; relations between entities; facts about "
+        "characters; address forms between characters (T-V distinction: who addresses "
+        "whom, familiar or formal) ; the dominant register; a summary of 5 to 10 "
+        "lines; and the segments at "
+        "risk (poetry, idioms, cultural references). Answer ONLY "
+        "in JSON strictly conforming to the provided schema. "
+        f"Output language: the textual labels (fact, evidence, summary, note) are in "
+        f"the source language ({src}); the schema enumerations remain unchanged."
     )
 
 
 def _chapter_text(chapter: Chapter) -> str:
-    """Texte du chapitre, chaque segment préfixé par son identifiant.
+    """Chapter text, each segment prefixed by its identifier.
 
-    Les identifiants sont **nécessaires** : le schéma de sortie demande
-    `risks[].segment_id`, et le prompt annonce depuis v3 « un chapitre (texte
-    normalisé, segments avec IDs) ». Sans eux, le modèle inventait des
-    identifiants (`seg-1`, `seg-001`) et `persist_risks` rejetait **toutes** les
-    notes de risque : le canal « risques » était mort, donc l'escalade d'effort
-    C2.2 et le juge renforcé ne se déclenchaient jamais.
+    The identifiers are **necessary**: the output schema requires
+    `risks[].segment_id`, and since v3 the prompt announces "a chapter
+    (normalized text, segments with IDs)". Without them, the model invented
+    identifiers (`seg-1`, `seg-001`) and `persist_risks` rejected **all** risk
+    notes: the "risks" channel was dead, so the C2.2 effort escalation and the
+    strengthened judge never triggered.
     """
     return "\n".join(f"[{seg.id}] {seg.source_text}" for seg in chapter.segments)
 
@@ -302,11 +302,11 @@ def build_map_messages(
     *,
     system_prompt: str | None = None,
 ) -> list[dict[str, str]]:
-    """Messages du map : le schéma de sortie est porté par le tool
-    `extractor_output` (function calling), jamais inliné dans le prompt.
-    Le doubler coûtait ~1k tokens de préfixe par chapitre et provoquait une
-    dérive JSON (écho du schéma dans les champs de la sortie)."""
-    user = f"Chapitre {chapter.index} :\n{_chapter_text(chapter)}"
+    """Map messages: the output schema is carried by the `extractor_output` tool
+    (function calling), never inlined in the prompt. Duplicating it cost ~1k
+    prefix tokens per chapter and caused JSON drift (schema echoed into the
+    output fields)."""
+    user = f"Chapter {chapter.index}:\n{_chapter_text(chapter)}"
     return [
         {
             "role": "system",
@@ -327,18 +327,18 @@ def _map_key(
     system_prompt: str,
     series: SeriesContext | None = None,
 ) -> str:
-    """Clé d'idempotence de l'extraction d'un chapitre, sur IDs/versions (invariant 1).
+    """Idempotency key of a chapter extraction, on IDs/versions (invariant 1).
 
-    Le format de l'entrée (`MAP_INPUT_VERSION`) y figure : un préfixe d'ID
-    ajouté aux segments change la demande adressée au modèle, donc son
-    extraction doit être rejouée, pas servie depuis le cache. L'empreinte de
-    **contenu** du prompt système effectif (`system_prompt`, fichier `extract.md`
-    formaté ou repli en code) y figure pareillement : une édition en place de
-    `prompts/{version}/extract.md` re-joue l'extraction (invariant 6, §6.1).
+    The input format (`MAP_INPUT_VERSION`) appears there: an ID prefix added to
+    the segments changes the request sent to the model, so its extraction must
+    be replayed, not served from cache. The **content** fingerprint of the
+    effective system prompt (`system_prompt`, formatted `extract.md` file or code
+    fallback) appears there as well: an in-place edit of
+    `prompts/{version}/extract.md` replays the extraction (invariant 6, section 6.1).
 
-    Le contexte de série entre par ses **IDs et versions** (`ref_id`, `version`,
-    nature de la relation) : un résumé de l'œuvre de référence révisé re-joue
-    l'extraction, jamais un texte brut en clair (invariant 1).
+    The series context enters by its **IDs and versions** (`ref_id`, `version`,
+    nature of the relation): a revised summary of the reference work replays the
+    extraction, never raw text in clear (invariant 1).
     """
     parts = [
         "map",
@@ -356,12 +356,12 @@ def _map_key(
 
 
 def _failure_details(failed: list[tuple[str, str]]) -> str:
-    """Détail d'une consolidation d'échecs : `étiquettes — cause(s) : …`.
+    """Detail of a failure consolidation: `labels -- cause(s): ...`.
 
-    L'étiquette seule (« 500 chapitre(s) en échec ») est indébuggable : la cause
-    racine (modèle absent du backend, budget, schéma…) doit figurer dans
-    l'erreur. Causes distinctes avec effectif et étiquette témoin, bornées à 3 ;
-    étiquettes bornées à 50.
+    The label alone ("500 chapter(s) failed") is undebuggable: the root cause
+    (model missing from the backend, budget, schema...) must appear in the
+    error. Distinct causes with count and witness label, bounded to 3; labels
+    bounded to 50.
     """
     labels = ", ".join(label for label, _ in failed[:50])
     if len(failed) > 50:
@@ -413,8 +413,8 @@ async def map_chapter(
         system_prompt=effective_prompt,
     )
     plan = CallPlan(role="extractor", messages=messages, key=key)
-    # Réparation d'une réponse structurée inexploitable (JSON absent ou mal
-    # formé — §6 : retry borné, 2 tentatives) : appel différent, clé propre.
+    # Repair of an unusable structured response (missing or malformed JSON --
+    # section 6: bounded retry, 2 attempts): different call, own key.
     repair_messages = [dict(message) for message in messages]
     repair_messages[-1]["content"] += (
         "\n\nTa réponse précédente était inutilisable (JSON absent ou mal formé). "
@@ -451,17 +451,17 @@ async def map_work(
     checkpoint: Checkpoint | None = None,
     progress: ProgressFn | None = None,
 ) -> dict[int, ChapterExtraction]:
-    """Extraction de tous les chapitres, parallélisée (concurrency bornée).
+    """Extraction of all chapters, parallelized (bounded concurrency).
 
-    `concurrency <= 0` = illimité : tous les chapitres démarrent, bornés par le
-    nombre de chapitres, `llm_max_concurrency` et le débit.
+    `concurrency <= 0` = unlimited: all chapters start, bounded by the number of
+    chapters, `llm_max_concurrency` and the rate.
 
-    `checkpoint` (pause coopérative, D-W3) est consulté avant chaque chapitre :
-    aucune unité n'est coupée en plein milieu, la reprise repart à la suivante et
-    l'idempotence par chapitre garantit zéro doublon. `progress` est appelé après
-    chaque chapitre (`phase="map"`, `current`/`total`). `series` (S12.1) porte le
-    résumé de l'oeuvre de référence lu à travers : il entre dans le prompt
-    effectif et dans la clé d'idempotence, jamais dans une copie persistée.
+    `checkpoint` (cooperative pause, D-W3) is consulted before each chapter: no
+    unit is cut mid-way, resume restarts at the next one and per-chapter
+    idempotency guarantees zero duplicates. `progress` is called after each
+    chapter (`phase="map"`, `current`/`total`). `series` (S12.1) carries the
+    read-through summary of the reference work: it enters the effective prompt
+    and the idempotency key, never a persisted copy.
     """
     sem = optional_semaphore(concurrency)
     total = len(work.chapters)
@@ -485,11 +485,10 @@ async def map_work(
                 )
                 await session.commit()
             except Exception:
-                # Les lignes `llm_calls` des tentatives échouées (invariant 9 :
-                # tout appel journalisé) doivent survivre au rollback du
-                # chapitre — la session est dédiée, on la committe avant de
-                # propager. Ces lignes `error` ne sont jamais un cache
-                # (`find_llm_call` ne reprend que les clés `ok`).
+                # The `llm_calls` rows of failed attempts (invariant 9: every
+                # call logged) must survive the chapter rollback -- the session
+                # is dedicated, commit it before propagating. These `error` rows
+                # are never a cache (`find_llm_call` only resumes `ok` keys).
                 try:
                     await session.commit()
                 except Exception:
@@ -508,11 +507,11 @@ async def map_work(
             return chapter.index, extraction
 
     results = await asyncio.gather(*(_one(c) for c in work.chapters), return_exceptions=True)
-    # Consolidation (parité avec le map Batch) : un chapitre en échec n'interrompt
-    # pas ses voisins, leurs extractions sont conservées (chaque `_one` commit) ;
-    # l'erreur finale liste les chapitres fautifs et la cause racine — le
-    # relancement du job ne reprend que ceux-ci (clés d'idempotence). Une
-    # annulation n'est jamais un échec de chapitre : elle est relancée telle quelle.
+    # Consolidation (parity with the map Batch): a failed chapter does not
+    # interrupt its neighbors, their extractions are kept (each `_one` commits);
+    # the final error lists the faulty chapters and the root cause -- relaunching
+    # the job only resumes those (idempotency keys). A cancellation is never a
+    # chapter failure: it is re-raised as-is.
     extractions: dict[int, ChapterExtraction] = {}
     failed: list[tuple[str, str]] = []
     for chapter, item in zip(work.chapters, results, strict=True):
@@ -534,7 +533,7 @@ async def map_work(
 async def _store_chapter_summary(
     session: AsyncSession, work_id: str, chapter: Chapter, extraction: ChapterExtraction
 ) -> None:
-    """Stocke le résumé du chapitre (append-only : nouvelle version si le texte change)."""
+    """Store the chapter summary (append-only: new version if the text changes)."""
     if not extraction.summary:
         return
     chapter_id = f"{work_id}.c{chapter.index:04d}"

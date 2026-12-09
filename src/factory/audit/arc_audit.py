@@ -1,11 +1,11 @@
-"""Audit de cohérence par œuvre (M4) : contrôles déterministes, sans LLM.
+"""Per-work consistency audit (M4): deterministic checks, without LLM.
 
-Vérifie la cohérence terminologique sur l'ensemble des traductions finales :
-variantes de terme (même entité traduite différemment), entités sans décision,
-incohérences tu/vous. Depuis G-2, y ajoute la **stylométrie déterministe**
-(par chapitre puis par arc, z-score borné). Résultats exploitables pour
-l'invalidation ciblée : la boucle fermée (`closed_loop.py`, G-1) rouvre les
-écarts `blocking` localisés.
+Checks terminology consistency over all final translations: term variants (same
+entity translated differently), entities without a decision, tu/vous
+inconsistencies. Since G-2, it also adds **deterministic stylometry** (per
+chapter then per arc, bounded z-score). Results are usable for targeted
+invalidation: the closed loop (`closed_loop.py`, G-1) reopens the localized
+`blocking` discrepancies.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ from factory.qa.deterministic import _drop_compound_embedded_matches, check_numb
 FINAL_STATUSES = ("accepted", "flagged")
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
 
-# Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
+# Step progress (W6 fine): payload `{phase, current, total, message}`.
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 
@@ -70,11 +70,11 @@ async def _report(
 async def load_final_translation_rows(
     session: AsyncSession, segment_ids: Sequence[str]
 ) -> dict[str, tuple[int, str]]:
-    """Meilleure ligne finale par segment : `(id de ligne, texte)`.
+    """Best final row per segment: `(row id, text)`.
 
-    Tie-break `(attempt, id)` : même règle que le pipeline et l'export — deux
-    tentatives de même numéro ne se départagent jamais par l'ordre de la
-    requête SQL (déterminisme de l'audit et de l'échantillonnage stylistique).
+    Tie-break `(attempt, id)`: same rule as the pipeline and the export -- two
+    attempts with the same number are never separated by the order of the SQL
+    query (determinism of the audit and of the stylistic sampling).
     """
     ids = list(segment_ids)
     if not ids:
@@ -109,19 +109,19 @@ def _present_generic_tokens(
     mode: term_check.MatchMode,
     rules: NameQaRules,
 ) -> list[str]:
-    """Jetons génériques présents, si le source a généricisé le terme.
+    """Generic tokens present, if the source made the term generic.
 
-    Même règle que le contrôle déterministe des noms (fix w002, `check_names`) :
-    lorsqu'une décision porte une forme longue (`星耀联邦` -> « Fédération de
-    Xingyao ») mais que le source n'emploie que des alias **strictement plus
-    courts / génériques** (`联邦`), un jeton distinctif de la forme décidée
-    présent dans la cible (« la Fédération ») est une trace admise — il ne faut
-    pas exiger la variante spécifique complète.
+    Same rule as the deterministic name check (fix w002, `check_names`): when a
+    decision carries a long form (`星耀联邦` -> "Federation of Xingyao") but the
+    source only uses **strictly shorter / generic** aliases (`联邦`), a
+    distinctive token of the decided form present in the target ("the
+    Federation") is an accepted trace -- the full specific variant must not be
+    required.
 
-    Le garde-fou est le même : **toutes** les formes source matchées doivent
-    être strictement plus courtes que la forme canonique. Une mention de la
-    forme canonique complète, ou d'un alias de longueur égale/supérieure, garde
-    le comportement strict (une forme spécifique différente reste signalée).
+    The safeguard is the same: **all** matched source forms must be strictly
+    shorter than the canonical form. A mention of the full canonical form, or of
+    an alias of equal or greater length, keeps the strict behavior (a different
+    specific form is still reported).
     """
     if entity is None or not source_forms:
         return []
@@ -147,37 +147,36 @@ def check_term_variants(
     visible_entities: set[str] | None = None,
     source_language: str = "zh-s",
 ) -> list[AuditFinding]:
-    """Même entité traduite différemment : le terme de bible est absent de la traduction.
+    """Same entity translated differently: the bible term is absent from the translation.
 
-    Correspondance par `qa.term_check` (frontières de mots + flexions selon le
-    profil de langue cible, jamais de sous-chaîne) ; les insertions parasites
-    (bon terme présent + noyau résiduel hors de la forme décidée) sont signalées
-    comme variantes.
+    Matching by `qa.term_check` (word boundaries + inflections according to the
+    target language profile, never a substring); stray insertions (correct term
+    present + residual core outside the decided form) are reported as variants.
 
-    G-3 : `decisions` est la **carte à date** (`_decision_by_entity`) et
-    `visible_entities` les entités révélées au chapitre (prompt et QA) — sans
-    quoi une décision future ou un alias non encore révélé produirait un faux
-    écart. Par défaut (appels historiques) : toutes les décisions, sans filtre.
+    G-3: `decisions` is the **dated map** (`_decision_by_entity`) and
+    `visible_entities` the entities revealed at the chapter (prompt and QA) --
+    otherwise a future decision or a not-yet-revealed alias would produce a
+    false discrepancy. By default (historical calls): all decisions, no filter.
 
-    **Tolérance alias court** (même règle que la QA des noms, FP mesuré sur
-    `w001`) : le matcher conserve la **forme** de chaque occurrence externe
-    (`outermost_match_forms`). Lorsque **toutes** les formes source matchées
-    sont des alias **strictement plus courts** que la forme canonique de
-    l'entité, un bord contigu de la forme cible portant au moins deux mots
-    pleins est admis (`Li Yao` pour `Li Yao le Vautour`, `Peng Hai` pour
-    `Peng Hai, la Lame démoniaque`). Une mention de la forme canonique complète,
-    ou d'un alias de longueur égale ou supérieure, garde le comportement strict :
-    l'inversion et l'omission restent `blocking`.
+    **Short alias tolerance** (same rule as the name QA, FP measured on `w001`):
+    the matcher keeps the **form** of each external occurrence
+    (`outermost_match_forms`). When **all** matched source forms are aliases
+    **strictly shorter** than the canonical form of the entity, a contiguous
+    edge of the target form carrying at least two full words is accepted
+    (`Li Yao` for `Li Yao the Vulture`, `Peng Hai` for
+    `Peng Hai, the demonic Blade`). A mention of the full canonical form, or of
+    an alias of equal or greater length, keeps the strict behavior: inversion
+    and omission remain `blocking`.
 
-    **Générique couvert** (aligné sur le contrôle déterministe des noms, fix
-    w002) : lorsqu'une décision porte une forme longue (`星耀联邦` ->
-    « Fédération de Xingyao ») et que le source n'emploie que des alias
-    **strictement plus courts / génériques** (`联邦`), un jeton distinctif de la
-    forme décidée présent dans la cible (« la Fédération ») est admis ; la
-    variante spécifique complète n'est pas exigée. Une forme source canonique
-    complète, un alias de longueur égale/supérieure, ou une cible sans aucun
-    jeton distinctif gardent le comportement strict (variante spécifique
-    différente et terme imposé absent restent `blocking`).
+    **Covered generic** (aligned with the deterministic name check, fix w002):
+    when a decision carries a long form (`星耀联邦` ->
+    "Federation of Xingyao") and the source only uses **strictly shorter /
+    generic** aliases (`联邦`), a distinctive token of the decided form present
+    in the target ("the Federation") is accepted; the full specific variant is
+    not required. A full canonical source form, an alias of equal or greater
+    length, or a target without any distinctive token keep the strict behavior
+    (a different specific variant and an absent mandatory term remain
+    `blocking`).
     """
     decision_by_entity = (
         dict(decisions)
@@ -199,8 +198,8 @@ def check_term_variants(
         if fr is None:
             continue
         forms_by_entity: dict[str, list[str]] = {}
-        # Même filtre des composés que la QA et le contrôle de genre (w004) :
-        # `小黑` dans `小黑点` n'est pas une mention de l'entité Xiao Hei.
+        # Same compound filter as the QA and the gender check (w004):
+        # `小黑` inside `小黑点` is not a mention of the entity Xiao Hei.
         for match in outermost_match_forms(
             _drop_compound_embedded_matches(
                 alias_index.detect(seg.source_text),
@@ -223,8 +222,8 @@ def check_term_variants(
             short_runs = present_short_runs(
                 decision, entity, fr, target_language, mode, name_rules, source_forms
             )
-            # Forme générique nue (`联邦` -> « la Fédération ») sur une décision
-            # longue : même tolérance que le contrôle déterministe des noms.
+            # Bare generic form (`联邦` -> "the Federation") on a long decision:
+            # same tolerance as the deterministic name check.
             generic_tokens = _present_generic_tokens(
                 decision,
                 entity,
@@ -289,13 +288,13 @@ def check_new_entities(
     decided: set[str] | None = None,
     visible_entities: set[str] | None = None,
 ) -> list[AuditFinding]:
-    """Entités présentes dans le source mais sans décision de terminologie **à date**.
+    """Entities present in the source but without a terminology decision **to date**.
 
-    `seen` (optionnel) partage la déduplication entre plusieurs lots de segments
-    — une entité ne donne qu'un signalement sur toute l'œuvre. G-3 : `decided`
-    est la carte des décisions valides au chapitre et `visible_entities` les
-    entités révélées (prompt et QA) ; une entité non encore révélée n'est pas
-    signalée, et le signalement porte le **segment** de première apparition.
+    `seen` (optional) shares deduplication across several segment batches -- an
+    entity yields only one finding over the whole work. G-3: `decided` is the map
+    of decisions valid at the chapter and `visible_entities` the revealed
+    entities (prompt and QA); an entity not yet revealed is not reported, and
+    the finding carries the **segment** of first appearance.
     """
     decided_set = decided if decided is not None else {d.entity_id for d in bible.decisions}
     entity_by_id = {e.id: e for e in bible.entities}
@@ -334,22 +333,22 @@ def check_tu_vous(
     present: set[str] | None = None,
     source_language: str = "zh-s",
 ) -> list[AuditFinding]:
-    """Incohérences T-V **par segment**, règles **à date** (G-3).
+    """T-V inconsistencies **per segment**, **dated** rules (G-3).
 
-    Même résolution que le prompt (`_address_rules_a_date`) et même résolution
-    de registre que la QA (`qa.address_matrix.resolve_segment_address`).
-    Contrairement à la QA, l'audit n'a pas d'analyse de scène : le registre
-    explicite du source tranche d'abord, sinon la direction est attribuée par la
-    structure du dialogue et **seule** la règle locuteur -> destinataire
-    s'applique ; direction indéterminable = segment non jugé. Appliquer les deux
-    sens à la fois rendait toute sortie fautive et faisait osciller les rondes
-    (constat w004). Une règle n'est appliquée qu'aux segments où **les deux
-    entités du couple** sont détectées ; chaque segment fautif devient un
-    signalement ciblé (`segment_id`), rouvrable par la boucle fermée.
+    Same resolution as the prompt (`_address_rules_a_date`) and same register
+    resolution as the QA (`qa.address_matrix.resolve_segment_address`).
+    Unlike the QA, the audit has no scene analysis: the explicit source register
+    decides first, otherwise the direction is assigned by the dialogue structure
+    and **only** the speaker -> addressee rule applies; undeterminable direction
+    = segment not judged. Applying both directions at once made every output
+    faulty and made the rounds oscillate (finding w004). A rule is applied only
+    to segments where **both entities of the pair** are detected; each faulty
+    segment becomes a targeted finding (`segment_id`), reopenable by the closed
+    loop.
 
-    `present` (G-3) : entités révélées au chapitre (`_present_entities_at_date`,
-    le même filtre que le prompt) ; à défaut, toutes les entités détectées dans
-    les segments fournis (appel historique).
+    `present` (G-3): entities revealed at the chapter
+    (`_present_entities_at_date`, the same filter as the prompt); failing that,
+    all entities detected in the provided segments (historical call).
     """
     profile = get_profile(target_language)
     if profile.politeness is None:
@@ -357,8 +356,8 @@ def check_tu_vous(
     markers = profile.politeness.markers
     entity_by_id = {e.id: e for e in bible.entities}
 
-    # Regroupement par chapitre : l'appelant peut fournir un chapitre précis,
-    # sinon on lit `chapter_index` (IR) — l'audit passe toujours par chapitre.
+    # Grouping by chapter: the caller may provide a specific chapter,
+    # otherwise `chapter_index` (IR) is read -- the audit always goes per chapter.
     groups: dict[int, list[Segment]] = {}
     for seg in segments:
         idx = chapter_index if chapter_index is not None else int(
@@ -447,15 +446,15 @@ async def audit_work(
     style_z: float | None = None,
     style_min_arcs: int | None = None,
 ) -> AuditResult:
-    """Audit de cohérence déterministe sur l'ensemble des traductions finales de l'œuvre.
+    """Deterministic consistency audit over all final translations of the work.
 
-    `progress` (W6 fine) : un palier par chapitre pour les contrôles
-    `variantes terminologiques` et `entités sans décision`, une phase simple
-    pour `tu/vous`, puis un palier par chapitre pour `stylométrie` et une phase
-    `dérive stylistique` — payload `{phase, current, total, message}`.
+    `progress` (W6 fine): one step per chapter for the
+    `terminology variants` and `entities without decision` checks, a single
+    phase for `tu/vous`, then one step per chapter for `stylometry` and a
+    `stylistic drift` phase -- payload `{phase, current, total, message}`.
 
-    `style_z` / `style_min_arcs` : seuils G-2 (défauts pré-enregistrés dans
-    `audit/style.py`, surchargeables par les `Settings` de l'appelant).
+    `style_z` / `style_min_arcs`: G-2 thresholds (defaults pre-registered in
+    `audit/style.py`, overridable by the caller's `Settings`).
     """
     target_language = "fr"
     source_language = "zh-s"
@@ -482,8 +481,8 @@ async def audit_work(
     translation_rows = await load_final_translation_rows(session, segment_ids)
     translations = {sid: value[1] for sid, value in translation_rows.items()}
 
-    # Regroupement par chapitre (ordre d'index) : paliers de progression et
-    # parcours déterministe, indépendant de l'ordre de la requête SQL.
+    # Chapter grouping (index order): progress steps and deterministic
+    # traversal, independent of the order of the SQL query.
     chapter_rows = (
         (
             await session.execute(
@@ -502,7 +501,7 @@ async def audit_work(
     ordered_ids = [cid for cid, _ in sorted(index_by_id.items(), key=lambda t: t[1])]
     total = len(ordered_ids)
 
-    # Jauge globale : chaque controle parcourt tous les segments de l'oeuvre.
+    # Global gauge: each check traverses all segments of the work.
     segment_count = {cid: len(rows_by_chapter.get(cid, [])) for cid in ordered_ids}
     checks_total = 5 * len(segment_ids)
     checks_done = 0
@@ -513,10 +512,10 @@ async def audit_work(
     def _task(current: int, task_total: int, label: str, unit: str = "chapters") -> dict[str, Any]:
         return counter(current, task_total, unit, label)
 
-    # G-3 : contexte **à date** par chapitre — mêmes filtres que le prompt
-    # (`_present_entities_at_date`) et mêmes décisions que l'assemblage
-    # (`_decision_by_entity`, plages `valid_from/to`). Les audits historiques
-    # (sans ces filtres) signalaient des décisions et des alias futurs.
+    # G-3: **dated** context per chapter -- same filters as the prompt
+    # (`_present_entities_at_date`) and same decisions as the assembly
+    # (`_decision_by_entity`, `valid_from/to` ranges). Historical audits
+    # (without these filters) reported future decisions and aliases.
     chapter_context: dict[str, tuple[int, set[str], dict[str, TermDecision]]] = {}
     for cid in ordered_ids:
         chapter_index = index_by_id[cid]
@@ -619,12 +618,12 @@ async def audit_work(
         progress, "tu/vous", 1, 1, overall=_overall(), task=_task(1, 1, "tu_vous", "steps")
     )
 
-    # Défauts déterministes `blocking` localisés (invariant 8, G-1) : la boucle
-    # fermée ne doit pas ignorer un contrôle de publication bloquant (constat
-    # w005 : `8000 absent` restait `flagged` après les rondes de réparation de la
-    # traduction). `numbers` est le seul contrôle déterministe bloquant localisé
-    # non déjà couvert par les contrôles d'audit (`term_variant`, `tu_vous`) ;
-    # `names` et `tu_vous` QA restent `warning` par conception.
+    # Localized `blocking` deterministic defects (invariant 8, G-1): the closed
+    # loop must not ignore a blocking publication check (finding w005:
+    # `8000 absent` remained `flagged` after the translation repair rounds).
+    # `numbers` is the only localized blocking deterministic check not already
+    # covered by the audit checks (`term_variant`, `tu_vous`); `names` and QA
+    # `tu_vous` remain `warning` by design.
     await _report(
         progress,
         "nombres",
@@ -649,9 +648,9 @@ async def audit_work(
                 segment = by_id.get(segment_id)
                 if segment is None:
                     continue
-                # Détail par segment : le contrôle rejoué sur un seul segment
-                # garde un `details` stable et strictement local (la clé de
-                # finding n'embarque pas les autres défauts du chapitre).
+                # Per-segment detail: the check replayed on a single segment
+                # keeps a stable and strictly local `details` (the finding key
+                # does not embed the other defects of the chapter).
                 single = Window(
                     work_id=work_id,
                     chapter_index=index_by_id[cid],
@@ -678,7 +677,7 @@ async def audit_work(
             task=_task(k, total, "audit_checks"),
         )
 
-    # G-2 : stylométrie déterministe par chapitre puis par arc, z-score borné.
+    # G-2: deterministic stylometry per chapter then per arc, bounded z-score.
     profile = get_profile(target_language)
     await _report(
         progress,

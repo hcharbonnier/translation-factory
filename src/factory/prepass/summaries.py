@@ -1,43 +1,41 @@
-﻿"""Résumés hiérarchiques : chapitre → arc → œuvre (map-reduce, invariant 3).
+"""Hierarchical summaries: chapter -> arc -> work (map-reduce, invariant 3).
 
-Les résumés de chapitre (produits par le map) sont réduits en résumés d'arc puis
-en résumé d'œuvre. Alimentent le bloc ARC du contexte (`scope="arc"`,
-`ref_id = {work_id}.a{index:02d}`), l'audit d'invalidation et la future webui.
+Chapter summaries (produced by the map) are reduced into arc summaries then into
+a work summary. They feed the ARC block of the context (`scope="arc"`,
+`ref_id = {work_id}.a{index:02d}`), the invalidation audit and the future webui.
 
-Idempotent : la clé d'idempotence dépend des **réfs + versions** des entrées
-(invariant 1) — changer un résumé de chapitre re-déclenche la réduction de son
-arc. Append-only : un texte inchangé ne crée pas de version.
+Idempotent: the idempotency key depends on the **refs + versions** of the inputs
+(invariant 1) -- changing a chapter summary re-triggers the reduction of its arc.
+Append-only: an unchanged text does not create a version.
 
-**Sortie bornée.** Un pliage *condense* : la sortie est plafonnée
-(`MAX_SUMMARY_CHARS`) et le plafond est demandé dans le prompt. Mesuré sur
-l'œuvre w009 (500 chapitres, 21/10) : sans plafond, le modèle reproduit au lieu
-de condenser (15 710 à 19 593 caractères pour un résumé d'arc de 80 chapitres)
-et le pliage final d'un arc part en boucle de génération jusqu'à la troncature
-(16 384 tokens, sortie perdue, pré-passe en échec). Un résumé hors budget est
-donc **repris par une réparation** (demande resserrée, clé d'idempotence
-propre) puis, en dernier recours, **borné mécaniquement** — jamais laissé tel
-quel, jamais fatal pour le run.
+**Bounded output.** A fold *condenses*: the output is capped
+(`MAX_SUMMARY_CHARS`) and the cap is requested in the prompt. Measured on the
+work w009 (500 chapters, 21/10): without a cap, the model reproduces instead of
+condensing (15,710 to 19,593 characters for an arc summary of 80 chapters) and
+the final fold of an arc enters a generation loop until truncation (16,384
+tokens, output lost, pre-pass failed). A summary over budget is therefore
+**retried by a repair** (tightened request, own idempotency key) then, as a last
+resort, **mechanically bounded** -- never left as-is, never fatal for the run.
 
-**Couverture et ancrage.** Deux défauts sont contrôlés :
+**Coverage and anchoring.** Two defects are checked:
 
-- *couverture* : le texte d'un chapitre est **tous ses segments, dernier
-  inclus** (`chapter_source_text`). Un résumé de chapitre qui ignore le dernier
-  segment (relance ou révélation finale) est signalé (`chapter_summary_issues`) ;
-- *ancrage* : un résumé ne doit pas forger de nom propre absent des textes dont
-  il dérive. Le pliage teste chaque label du résumé contre ses entrées
-  (`invented_labels`) et, sur violation, le **régénère** par une réparation
-  dédiée ; une violation persistante est signalée (`FoldOutcome.unanchored`)
-  sans jamais être fatale (invariant 9). Les résumés restent dans la langue
-  source (spec `prompts/{version}/extract.md`) : aucune traduction ici.
+- *coverage*: the text of a chapter is **all its segments, last included**
+  (`chapter_source_text`). A chapter summary that ignores the last segment
+  (relaunch or final revelation) is reported (`chapter_summary_issues`);
+- *anchoring*: a summary must not forge a proper name absent from the texts it
+  derives from. The fold tests each label of the summary against its inputs
+  (`invented_labels`) and, on violation, **regenerates** it with a dedicated
+  repair; a persistent violation is reported (`FoldOutcome.unanchored`) without
+  ever being fatal (invariant 9). The summaries remain in the source language
+  (spec `prompts/{version}/extract.md`): no translation here.
 
-**Réparation du résumé de chapitre.** Un résumé de chapitre stocké qui manque
-son dernier segment ou forge un nom propre est repris **une seule fois** avant
-la réduction d'arc (`regenerate_chapter_summaries`) : appel distinct, prompt
-plus strict (dernier segment cité explicitement, ancrage rappelé) et clé
-d'idempotence propre. Une reprise qui reste défectueuse, ou qui échoue, n'est
-jamais fatale : le résumé d'origine est conservé et la dégradation est comptée
-(`FoldOutcome.chapter_unrepaired`). Aucune boucle : une reprise par chapitre et
-par exécution.
+**Chapter summary repair.** A stored chapter summary that misses its last segment
+or forges a proper name is retried **once** before the arc reduction
+(`regenerate_chapter_summaries`): different call, stricter prompt (last segment
+explicitly cited, anchoring recalled) and own idempotency key. A retry that
+remains defective, or that fails, is never fatal: the original summary is kept
+and the degradation is counted (`FoldOutcome.chapter_unrepaired`). No loop: one
+retry per chapter and per run.
 """
 
 from __future__ import annotations
@@ -64,54 +62,53 @@ from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit,
 from factory.models.ir import Arc, Chapter, Segment, Work, chapter_hash
 from factory.models.prepass import SummaryFold
 
-# Taille d'un lot de réduction (map-reduce hiérarchique au-delà).
+# Size of a reduction batch (hierarchical map-reduce beyond).
 CHUNK = 20
 
-#: Plafond de sortie d'un pliage (caractères).
+#: Output cap of a fold (characters).
 #:
-#: Un résumé de synthèse condense 20 résumés de chapitre (≈ 600 caractères
-#: chacun) ou 4 résumés d'arc : il tient largement en dessous. Au-delà, le
-#: modèle n'a plus condensé — il a reproduit (invariant 4 : la sortie
-#: structurée doit être *fiable*, pas bavarde). La coupe de sécurité finale est
-#: faite sur une fin de phrase (jamais au milieu d'un mot).
+#: A synthesis summary condenses 20 chapter summaries (about 600 characters
+#: each) or 4 arc summaries: it fits well below. Beyond, the model has no longer
+#: condensed -- it reproduced (invariant 4: the structured output must be
+#: *reliable*, not verbose). The final safety cut is made on a sentence end
+#: (never in the middle of a word).
 MAX_SUMMARY_CHARS = 6000
 
-#: Version du prompt de pliage (dédiée).
+#: Version of the (dedicated) fold prompt.
 #:
-#: Le prompt de pliage est construit dans le code, pas dans `prompts/<version>/` :
-#: sans version propre, un changement de texte ne changerait pas la clé
-#: d'idempotence et le cache servirait un résumé produit par un autre prompt
-#: (invariant 6). La version globale (`prompts_version`) reste dans la clé : elle
-#: versionne le reste de la pré-passe.
+#: The fold prompt is built in the code, not in `prompts/<version>/`: without its
+#: own version, a text change would not change the idempotency key and the cache
+#: would serve a summary produced by another prompt (invariant 6). The global
+#: version (`prompts_version`) remains in the key: it versions the rest of the
+#: pre-pass.
 #:
-#: v3 : consigne de couverture (dernier événement fourni inclus) et d'ancrage
-#: (aucun nom propre absent des résumés fournis) — les sorties antérieures ne
-#: doivent pas être resservies.
+#: v3: coverage instruction (last provided event included) and anchoring (no
+#: proper name absent from the provided summaries) -- earlier outputs must not be
+#: served again.
 FOLD_PROMPT_VERSION = "v3"
 
-# Palier de progression d'un pliage : libellé de l'appel de pliage terminé.
+# Fold progress step: label of the finished fold call.
 FoldProgressFn = Callable[[str], Awaitable[None]]
 
 
 @dataclass(frozen=True)
 class FoldOutcome:
-    """Bilan d'une phase de pliage : unités produites et résumés bornés.
+    """Summary of a fold phase: produced units and bounded summaries.
 
-    `degraded` > 0 : des résumés ont dépassé le budget de sortie et ont été
-    bornés mécaniquement après une réparation restée insuffisante — le contenu
-    est utilisable mais amputé (invariant 9 : la dégradation est visible).
-    `dropped_chars` cumule les caractères amputés par cette borne (A-8) :
-    le repli mécanique est mesuré, pas seulement signalé.
-    `unanchored` > 0 : des résumés contenaient encore, après réparation, un
-    nom propre absent de leurs entrées — signalés, jamais fatals.
-    `chapter_issues` > 0 : des résumés de chapitre stockés restent signalés par
-    l'audit de couverture/ancrage **après** la reprise bornée (dernier segment
-    manquant ou label inventé).
-    `chapter_regenerated` > 0 : des résumés de chapitre ont été repris avec
-    succès (le résumé stocké a été remplacé).
-    `chapter_unrepaired` > 0 : des reprises de résumé de chapitre ont échoué ou
-    sont restées défectueuses ; le résumé d'origine est conservé (dégradation
-    visible, non fatale).
+    `degraded` > 0: summaries exceeded the output budget and were mechanically
+    bounded after an insufficient repair -- the content is usable but truncated
+    (invariant 9: the degradation is visible).
+    `dropped_chars` accumulates the characters removed by this bound (A-8): the
+    mechanical fallback is measured, not only signaled.
+    `unanchored` > 0: summaries still contained, after repair, a proper name
+    absent from their inputs -- reported, never fatal.
+    `chapter_issues` > 0: stored chapter summaries are still reported by the
+    coverage/anchoring audit **after** the bounded retry (missing last segment or
+    invented label).
+    `chapter_regenerated` > 0: chapter summaries were successfully retried (the
+    stored summary was replaced).
+    `chapter_unrepaired` > 0: chapter summary retries failed or remained
+    defective; the original summary is kept (visible degradation, not fatal).
     """
 
     units: int
@@ -124,18 +121,18 @@ class FoldOutcome:
     summary: str | None = None
 
 
-#: Label CJK : suite de deux idéogrammes ou plus (nom propre ou terme forgé).
+#: CJK label: a run of two or more ideograms (proper name or forged term).
 _CJK = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 _CJK_LABEL = re.compile(rf"[{_CJK}]{{2,}}")
 _CJK_CHAR = re.compile(rf"[{_CJK}]")
 
-#: Longueur maximale (en idéogrammes) d'un contenu guillemeté retenu comme
-#: label : au-delà, c'est une citation (proverbe, phrase), jamais un nom propre.
+#: Maximum length (in ideograms) of a quoted content kept as a label: beyond, it
+#: is a quotation (proverb, sentence), never a proper name.
 _MAX_QUOTED_CJK_CHARS = 6
 
-#: Ponctuation CJK pleine chasse repliée sur son équivalent ASCII, pour comparer
-#: une citation à sa source quelle que soit la largeur employée (w007 : `，`/`？`
-#: en source, `,`/`?` dans le résumé). Les guillemets sont repliés aussi.
+#: Full-width CJK punctuation folded onto its ASCII equivalent, to compare a
+#: quotation with its source whatever the width used (w007: `，`/`？` in source,
+#: `,`/`?` in the summary). Quotes are folded too.
 _CJK_PUNCTUATION = str.maketrans(
     {
         "，": ",",
@@ -162,55 +159,54 @@ _CJK_PUNCTUATION = str.maketrans(
 )
 _SPACES = re.compile(r"\s+")
 
-#: Label CJK délimité (non adjacent à d'autres idéogrammes) : forme courte
-#: exploitable comme nom propre. Les noms noyés dans une phrase continue ne
-#: peuvent pas être isolés sans lexique : ils sont couverts par le guillemetage.
+#: Delimited CJK label (not adjacent to other ideograms): short form usable as a
+#: proper name. Names drowned in a continuous sentence cannot be isolated without
+#: a lexicon: they are covered by quoting.
 _CJK_DELIMITED_LABEL = re.compile(rf"(?<![{_CJK}])[{_CJK}]{{2,4}}(?![{_CJK}])")
 
-#: Contenu entre guillemets (droit, typographique, CJK) : label cité.
+#: Content between quotes (straight, typographic, CJK): quoted label.
 _QUOTED_LABEL = re.compile(r"[「『“\"]([^」』”\"\n]{1,40})[」』”\"]")
 
-#: Label latin : mot capitalisé de deux lettres ou plus (nom propre probable).
+#: Latin label: capitalized word of two letters or more (probable proper name).
 _LATIN_LABEL = re.compile(r"(?<![A-Za-zÀ-ÖØ-Þà-öø-ÿ'’-])[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-Þà-öø-ÿ'’-]+")
 
-#: Séparateurs ignorés pour comparer un nom latin à ses variantes d'écriture
-#: (« Li-Yao » / « Li Yao » / « LiYao » ; « O'Brien » / « OBrien »).
+#: Separators ignored to compare a Latin name with its spelling variants
+#: ("Li-Yao" / "Li Yao" / "LiYao"; "O'Brien" / "OBrien").
 _LATIN_SEPARATORS = re.compile(r"[\s'’\-]")
 
-#: Fin de phrase : une majuscule en tête de phrase n'est pas un signal de nom.
+#: Sentence end: a capital at the start of a sentence is not a name signal.
 _SENTENCE_END = ".!?…。！？"
 
-#: Caractères grammaticaux/mots fonctionnels CJK fréquents.
+#: Frequent CJK grammatical characters / function words.
 #:
-#: Un run CJK qui en contient un n'est pas un nom propre : c'est une locution
-#: (« 修复后 », « 为了省钱 », « 跑步上学 », « 他使用 »). Le filtre est volontairement
-#: grossier (pas de segmentation lexicale) et peut manquer un nom rare contenant
-#: un de ces caractères : le compromis penche du côté « aucun faux positif ».
-#: Un label cité plus long (jusqu'à 6) reste examiné, mais doit lui aussi porter
-#: un marqueur de nom.
+#: A CJK run containing one is not a proper name: it is a phrase ("修复后",
+#: "为了省钱", "跑步上学", "他使用"). The filter is deliberately coarse (no lexical
+#: segmentation) and may miss a rare name containing one of these characters: the
+#: compromise leans toward "no false positive". A longer quoted label (up to 6)
+#: remains examined, but must also carry a name marker.
 _CJK_FUNCTION_CHARS = frozenset(
     "的了是在和与就都也很不没有你我他她它这那们为从到会要能可被把让给对向过"
     "用还又再只才更最已经正将等吗呢吧啊呀着得地"
 )
 
-#: Préfixes de patronymes chinois fréquents (forme de nom de personne).
+#: Prefixes of frequent Chinese surnames (person name form).
 _CJK_SURNAMES = frozenset(
     "李王张刘陈杨赵黄周吴徐孙胡朱高林何郭马罗梁宋郑谢韩唐冯于董萧程曹袁邓许"
     "傅沈曾彭吕苏卢蒋蔡贾丁魏薛叶阎余潘杜戴夏钟汪田任姜范方石姚谭廖邹熊金陆"
     "郝孔白崔康毛邱秦江史顾侯邵孟龙万段雷钱汤尹黎易常武乔贺赖龚文"
 )
 
-#: Préfixes de surnom (« 小丑男 », « 老王头 »).
+#: Nickname prefixes ("小丑男", "老王头").
 _CJK_NICKNAME_PREFIXES = frozenset("小老阿大")
 
-#: Suffixes de noms propres (lieux, factions, objets, techniques).
+#: Suffixes of proper names (places, factions, objects, techniques).
 _CJK_NAME_SUFFIXES = frozenset(
     "城派宗帮门族国教盟殿阁楼山河湖谷峰洞岛村镇区宫寺塔剑刀社军团会家庄"
 )
 
-#: Locutions génériques dont la forme imite un nom (préfixe 小/老/大 ou suffixe
-#: 家/会) : elles ne sont jamais des labels inventés. Liste volontairement
-#: courte — les mots courants qui passeraient le filtre de forme par accident.
+#: Generic phrases whose form mimics a name (prefix 小/老/大 or suffix 家/会):
+#: they are never invented labels. Deliberately short list -- common words that
+#: would accidentally pass the form filter.
 _CJK_GENERIC_LABELS = frozenset(
     {
         "大家",
@@ -248,11 +244,11 @@ _CJK_GENERIC_LABELS = frozenset(
 
 @dataclass(frozen=True)
 class SummaryIssues:
-    """Anomalies déterministes d'un résumé de chapitre (couverture + ancrage).
+    """Deterministic anomalies of a chapter summary (coverage + anchoring).
 
-    `invented` : labels du résumé absents verbatim du chapitre source.
-    `missing_last_segment` : le dernier segment du chapitre n'a laissé aucune
-    trace dans le résumé (relance ou révélation finale omise).
+    `invented`: labels of the summary absent verbatim from the chapter source.
+    `missing_last_segment`: the last segment of the chapter left no trace in the
+    summary (relaunch or final revelation omitted).
     """
 
     ref_id: str
@@ -269,26 +265,25 @@ def _is_cjk(label: str) -> bool:
 
 
 def _normalize_for_comparison(text: str) -> str:
-    """Replie la ponctuation CJK pleine chasse et retire les espaces.
+    """Fold the full-width CJK punctuation and remove the spaces.
 
-    Une citation reprise avec une autre largeur de ponctuation (`，`/`？` en
-    source, `,`/`?` dans le résumé — cas w007) doit être reconnue présente.
+    A quotation reproduced with another punctuation width (`，`/`？` in source,
+    `,`/`?` in the summary -- case w007) must be recognized as present.
     """
     return _SPACES.sub("", text.translate(_CJK_PUNCTUATION))
 
 
 def _looks_like_cjk_label(label: str, *, quoted: bool) -> bool:
-    """Vrai si un run CJK a la **forme** d'un nom propre, pas d'une locution.
+    """True if a CJK run has the **form** of a proper name, not of a phrase.
 
-    Le détecteur ne dispose d'aucun lexique : il approxime par la forme. Un run
-    de 2 à 4 idéogrammes (jusqu'à 6 s'il est cité, les guillemets signalant un
-    label plus long) est retenu s'il ne contient aucun caractère grammatical
-    fréquent et s'il porte un marqueur de nom (patronyme initial, préfixe de
-    surnom, suffixe de lieu/faction/objet). Les locutions génériques de w006
-    (`靠近落点`, `修复后`, `为了省钱`, `跑步上学`, `他使用`) ne passent pas ce
-    filtre ; un nom inventé (`小丑男`, `李耀`, `千幻宗`) le passe. Compromis
-    assumé : un label court sans marqueur reconnaissable (ex. un objet cité
-    « 天雷珠 ») n'est plus signalé — aucun faux positif générique ne subsiste.
+    The detector has no lexicon: it approximates by the form. A run of 2 to 4
+    ideograms (up to 6 if quoted, the quotes signaling a longer label) is kept if
+    it contains no frequent grammatical character and carries a name marker
+    (initial surname, nickname prefix, place/faction/object suffix). The generic
+    phrases of w006 (`靠近落点`, `修复后`, `为了省钱`, `跑步上学`, `他使用`) do not
+    pass this filter; an invented name (`小丑男`, `李耀`, `千幻宗`) does. Assumed
+    compromise: a short label without a recognizable marker (e.g. a quoted object
+    "天雷珠") is no longer reported -- no generic false positive remains.
     """
     limit = 6 if quoted else 4
     if not 2 <= len(label) <= limit:
@@ -305,18 +300,18 @@ def _looks_like_cjk_label(label: str, *, quoted: bool) -> bool:
 
 
 def _label_candidates(text: str) -> list[str]:
-    """Candidats « nom propre » d'un texte, sans dépendre de la langue cible.
+    """Candidate "proper names" of a text, without depending on the target language.
 
-    Trois familles, volontairement conservatrices (un faux label déclencherait
-    une réparation inutile) : contenu guillemeté, runs CJK courts délimités, et
-    mots latins capitalisés hors tête de phrase (la majuscule y est grammaticale).
-    Un run CJK non cité n'est retenu que s'il a la forme d'un nom propre
-    (`_looks_like_cjk_label`) : une locution générique ne doit pas être signalée
-    comme label inventé. Un contenu guillemeté portant plus de six idéogrammes
-    est une citation (proverbe, phrase) et n'est jamais un label ; en deçà, le
-    filtre de forme habituel s'applique aux contenus purement CJK. Un nom CJK
-    noyé dans une phrase continue reste indétectable sans lexique : la spec du
-    prompt d'extraction exige déjà qu'aucun label ne soit forgé.
+    Three families, deliberately conservative (a false label would trigger a
+    useless repair): quoted content, delimited short CJK runs, and capitalized
+    Latin words outside a sentence head (the capital is grammatical there). An
+    unquoted CJK run is kept only if it has the form of a proper name
+    (`_looks_like_cjk_label`): a generic phrase must not be reported as an
+    invented label. A quoted content carrying more than six ideograms is a
+    quotation (proverb, sentence) and is never a label; below, the usual form
+    filter applies to purely CJK contents. A CJK name drowned in a continuous
+    sentence remains undetectable without a lexicon: the extraction prompt spec
+    already requires that no label be forged.
     """
     candidates: list[str] = []
     for match in _QUOTED_LABEL.finditer(text):
@@ -344,15 +339,14 @@ def _label_candidates(text: str) -> list[str]:
 
 
 def invented_labels(text: str, reference: str) -> list[str]:
-    """Labels de `text` absents de `reference` (ancrage strict, verbatim).
+    """Labels of `text` absent from `reference` (strict anchoring, verbatim).
 
-    CJK : présence de la sous-chaîne après repli de la ponctuation pleine chasse
-    et des espaces (`_normalize_for_comparison`), pour qu'une citation reprise
-    avec `,`/`?` soit reconnue dans une source écrite `，`/`？` (w007). Latin :
-    comparaison insensible à la casse et aux séparateurs (`_LATIN_SEPARATORS`),
-    pour ne pas signaler une variante d'écriture d'un nom réellement présent.
-    Retour trié du plus long au plus court (un label composé prime sur ses
-    fragments), dédupliqué.
+    CJK: presence of the substring after folding the full-width punctuation and
+    spaces (`_normalize_for_comparison`), so that a quotation reproduced with
+    `,`/`?` is recognized in a source written `，`/`？` (w007). Latin: comparison
+    insensitive to case and separators (`_LATIN_SEPARATORS`), so as not to report
+    a spelling variant of a name really present. Sorted return from longest to
+    shortest (a compound label prevails over its fragments), deduplicated.
     """
     labels: dict[str, str] = {}
     normalized_reference = _normalize_for_comparison(reference)
@@ -370,11 +364,11 @@ def invented_labels(text: str, reference: str) -> list[str]:
 
 
 def _coverage_tokens(text: str) -> set[str]:
-    """Jetons distinctifs d'un segment pour juger sa couverture par un résumé.
+    """Distinctive tokens of a segment to judge its coverage by a summary.
 
-    Trigrammes CJK et mots latins de quatre lettres et plus : assez spécifiques
-    pour qu'une simple reprise d'un mot creux ne suffise pas, assez larges pour
-    qu'une reformulation légitime d'un segment couvert ne soit pas signalée.
+    CJK trigrams and Latin words of four letters or more: specific enough that a
+    simple reuse of a function word does not suffice, broad enough that a
+    legitimate reformulation of a covered segment is not reported.
     """
     tokens: set[str] = set()
     for run in _CJK_LABEL.findall(text):
@@ -384,26 +378,25 @@ def _coverage_tokens(text: str) -> set[str]:
 
 
 def chapter_segments(chapter: Chapter) -> list[Segment]:
-    """Segments du chapitre dans leur ordre d'index (titre inclus, dernier inclus)."""
+    """Segments of the chapter in their index order (title included, last included)."""
     return sorted(chapter.segments, key=lambda segment: segment.index)
 
 
 def chapter_source_text(chapter: Chapter) -> str:
-    """Texte complet d'un chapitre : **tous** ses segments, dernier inclus.
+    """Full text of a chapter: **all** its segments, last included.
 
-    Fenêtre d'entrée unique des contrôles de couverture. Toute sélection
-    partielle (`[:-1]`, borne de boucle exclusive) omettrait le dernier segment —
-    précisément le cas du chapitre 20 de w002, dont la relance finale avait
-    disparu du résumé.
+    Single input window of the coverage checks. Any partial selection (`[:-1]`,
+    exclusive loop bound) would omit the last segment -- precisely the case of
+    chapter 20 of w002, whose final relaunch had disappeared from the summary.
     """
     return "\n".join(segment.source_text for segment in chapter_segments(chapter))
 
 
 def _missing_last_segment(chapter: Chapter, summary: str) -> bool:
-    """Vrai si le dernier segment porte des jetons distinctifs tous absents.
+    """True if the last segment carries distinctive tokens all absent.
 
-    Un dernier segment sans jeton distinctif (ponctuation, onomatopée seule) ne
-    permet pas de conclure : il n'est pas signalé.
+    A last segment without a distinctive token (punctuation, onomatopoeia alone)
+    does not allow a conclusion: it is not reported.
     """
     segments = chapter_segments(chapter)
     if not segments:
@@ -417,9 +410,9 @@ def _missing_last_segment(chapter: Chapter, summary: str) -> bool:
 def chapter_summary_issues(
     work_id: str, chapter: Chapter, summary: str
 ) -> SummaryIssues | None:
-    """Anomalies d'un résumé de chapitre face à son texte source complet.
+    """Anomalies of a chapter summary against its full source text.
 
-    `None` si le résumé est ancré et couvre le dernier segment.
+    `None` if the summary is anchored and covers the last segment.
     """
     ref_id = f"{work_id}.c{chapter.index:04d}"
     invented = tuple(invented_labels(summary, chapter_source_text(chapter)))
@@ -432,12 +425,12 @@ def chapter_summary_issues(
 async def audit_chapter_summaries(
     session: AsyncSession, work: Work
 ) -> list[SummaryIssues]:
-    """Audit déterministe des résumés de chapitre stockés (aucun appel LLM).
+    """Deterministic audit of the stored chapter summaries (no LLM call).
 
-    Vérifie chaque résumé contre le texte **complet** de son chapitre : labels
-    inventés et couverture du dernier segment. Retourne les anomalies triées par
-    `ref_id` ; un chapitre sans résumé n'est pas signalé ici (absence déjà
-    visible dans les entrées de pliage).
+    Checks each summary against the **full** text of its chapter: invented labels
+    and coverage of the last segment. Returns the anomalies sorted by `ref_id`; a
+    chapter without a summary is not reported here (absence already visible in
+    the fold entries).
     """
     entries = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: text for ref, _version, text in entries}
@@ -452,21 +445,21 @@ async def audit_chapter_summaries(
     return issues
 
 
-#: Version du prompt de reprise d'un résumé de chapitre (dédiée).
+#: Version of the chapter summary retry prompt (dedicated).
 #:
-#: Comme le prompt de pliage, il est construit dans le code : sans version
-#: propre, une édition du texte ne changerait pas la clé d'idempotence et le
-#: cache resservirait un résumé produit par un autre prompt (invariant 6).
+#: Like the fold prompt, it is built in the code: without its own version, a text
+#: edit would not change the idempotency key and the cache would serve a summary
+#: produced by another prompt (invariant 6).
 CHAPTER_SUMMARY_REPAIR_VERSION = "v1"
 
 
 @dataclass(frozen=True)
 class ChapterRepairOutcome:
-    """Bilan de la reprise bornée des résumés de chapitre.
+    """Summary of the bounded retry of chapter summaries.
 
-    `regenerated` : reprises propres, stockées comme nouvelle version.
-    `unrepaired` : reprises échouées ou restées défectueuses ; le résumé
-    d'origine est conservé (dégradation visible, jamais fatale).
+    `regenerated`: clean retries, stored as a new version.
+    `unrepaired`: failed or still defective retries; the original summary is kept
+    (visible degradation, never fatal).
     """
 
     regenerated: int = 0
@@ -480,12 +473,12 @@ def build_chapter_summary_repair_messages(
     source_language: str = "zh-s",
     target_language: str = "fr",
 ) -> list[dict[str, str]]:
-    """Messages de reprise d'un résumé de chapitre (une seule tentative).
+    """Chapter summary retry messages (a single attempt).
 
-    Le prompt est plus strict que l'extraction : il **cite le dernier segment**
-    à couvrir, rappelle l'interdiction de forger un nom propre et exige la
-    langue source. Le texte complet du chapitre reste fourni pour que le modèle
-    puisse réécrire le résumé sans deviner.
+    The prompt is stricter than the extraction: it **cites the last segment** to
+    cover, recalls the prohibition to forge a proper name and requires the source
+    language. The full chapter text remains provided so that the model can
+    rewrite the summary without guessing.
     """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
@@ -519,7 +512,7 @@ def build_chapter_summary_repair_messages(
     )
     user = "\n".join(
         [
-            f"Chapitre {chapter.index} :",
+            f"Chapter {chapter.index}:",
             chapter_text,
             "",
             "Résumé précédent à corriger :",
@@ -544,12 +537,12 @@ def _chapter_summary_repair_key(
     prompt_version: str,
     model: str,
 ) -> str:
-    """Clé d'idempotence dédiée à la reprise d'un résumé de chapitre.
+    """Idempotency key dedicated to the retry of a chapter summary.
 
-    Distincte de la clé du map (`map`) et de celle du pliage (`prepass-fold`) :
-    la reprise est un **appel différent**, elle porte donc sa propre clé
-    (invariant 6). Elle dépend du contenu du chapitre, de la version du prompt,
-    du modèle et de l'empreinte du résumé précédent — jamais du texte brut.
+    Distinct from the map key (`map`) and the fold key (`prepass-fold`): the
+    retry is a **different call**, so it carries its own key (invariant 6). It
+    depends on the chapter content, the prompt version, the model and the
+    fingerprint of the previous summary -- never on raw text.
     """
     return idempotency_key(
         "prepass-chapter-summary-repair",
@@ -578,12 +571,12 @@ async def _regenerate_chapter_summary(
     role: str,
     thinking: bool | None,
 ) -> str | None:
-    """Une reprise bornée ; `None` si elle échoue ou reste défectueuse.
+    """A bounded retry; `None` if it fails or remains defective.
 
-    Non fatal : toute erreur LLM est absorbée (la dégradation est comptée par
-    l'appelant), une annulation n'est jamais absorbée. Le résumé n'est retourné
-    que s'il ne porte plus aucune anomalie déterministe ; sinon l'original reste
-    en place.
+    Not fatal: any LLM error is absorbed (the degradation is counted by the
+    caller), a cancellation is never absorbed. The summary is returned only if it
+    no longer carries any deterministic anomaly; otherwise the original remains
+    in place.
     """
     plan = CallPlan(
         role=role,
@@ -603,8 +596,8 @@ async def _regenerate_chapter_summary(
             prompt_version=prompt_version,
         )
     except LlmError:
-        # La ligne `llm_calls` de l'échec doit survivre : la session est dédiée
-        # à cette phase, on la committe avant de rendre la main.
+        # The `llm_calls` row of the failure must survive: the session is
+        # dedicated to this phase, commit it before returning.
         await session.commit()
         return None
     repaired = decision.summary.strip()
@@ -612,8 +605,8 @@ async def _regenerate_chapter_summary(
         chapter_summary_issues(work.id, chapter, repaired) if repaired else issues
     )
     if residual is not None:
-        # La réponse (même défectueuse) est un appel cacheable : la committer
-        # évite de la rejouer au prochain passage (invariant 6).
+        # The response (even defective) is a cacheable call: committing it
+        # avoids replaying it on the next pass (invariant 6).
         await session.commit()
         return None
     return repaired
@@ -629,14 +622,14 @@ async def regenerate_chapter_summaries(
     role: str = "analyst",
     thinking: bool | None = None,
 ) -> ChapterRepairOutcome:
-    """Reprise bornée des résumés de chapitre signalés (une par chapitre).
+    """Bounded retry of the reported chapter summaries (one per chapter).
 
-    Appelée avant la réduction d'arc. Pour chaque chapitre dont le résumé stocké
-    manque son dernier segment ou forge un nom propre, **une seule** reprise est
-    tentée (clé dédiée). Une reprise propre remplace le résumé (nouvelle
-    version) ; une reprise échouée ou encore défectueuse conserve l'original et
-    est comptée, sans jamais faire échouer le run. Aucune boucle : le nombre de
-    tentatives est borné par le nombre de chapitres signalés.
+    Called before the arc reduction. For each chapter whose stored summary misses
+    its last segment or forges a proper name, **a single** retry is attempted
+    (dedicated key). A clean retry replaces the summary (new version); a failed
+    or still defective retry keeps the original and is counted, without ever
+    failing the run. No loop: the number of attempts is bounded by the number of
+    reported chapters.
     """
     entries = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: text for ref, _version, text in entries}
@@ -672,10 +665,10 @@ async def regenerate_chapter_summaries(
 
 
 def fold_call_count(entry_count: int) -> int:
-    """Nombre d'appels LLM d'un pliage : lots de `CHUNK`, pliage final inclus.
+    """Number of LLM calls of a fold: batches of `CHUNK`, final fold included.
 
-    Déterministe depuis le compte d'entrées : sert à établir l'échelle de
-    progression (`summary_fold_plan`) sans lancer les appels.
+    Deterministic from the entry count: used to establish the progress scale
+    (`summary_fold_plan`) without launching the calls.
     """
     calls = 0
     remaining = entry_count
@@ -686,7 +679,7 @@ def fold_call_count(entry_count: int) -> int:
 
 
 def arc_ref_id(work_id: str, arc_index: int) -> str:
-    """Réf canonique d'un résumé d'arc (attendue par contexte et audit)."""
+    """Canonical ref of an arc summary (expected by the context and the audit)."""
     return f"{work_id}.a{arc_index:02d}"
 
 
@@ -703,19 +696,20 @@ def build_fold_messages(
     budget_chars: int = MAX_SUMMARY_CHARS,
     correction: str | None = None,
 ) -> list[dict[str, str]]:
-    """Messages de réduction : `{(ref_id, texte)}` → résumé condensé.
+    """Reduction messages: `{(ref_id, text)}` -> condensed summary.
 
-    Prompt neutre en langue : les noms de langues viennent des profils, la
-    réponse est demandée dans la langue des résumés fournis (toute paire).
+    Language-neutral prompt: the language names come from the profiles, the
+    answer is requested in the language of the provided summaries (any pair).
 
-    Le **budget de sortie** est annoncé : sans plafond, le modèle reproduit les
-    résumés au lieu de les condenser (mesuré : 15 710 à 19 593 caractères pour un
-    arc de 80 chapitres, w009). `correction` porte la reprise après un résumé
-    hors budget (« ton résumé faisait N caractères ») ou après un label inventé.
+    The **output budget** is announced: without a cap, the model reproduces the
+    summaries instead of condensing them (measured: 15,710 to 19,593 characters
+    for an arc of 80 chapters, w009). `correction` carries the retry after an
+    over-budget summary ("your summary was N characters") or after an invented
+    label.
 
-    Deux gardes sont demandées explicitement : la synthèse couvre **toute** la
-    portion fournie, dernier événement inclus ; elle n'emploie aucun nom propre
-    absent des résumés fournis (ancrage vérifié ensuite dans le code).
+    Two guards are explicitly requested: the synthesis covers **the whole**
+    provided portion, last event included; it uses no proper name absent from the
+    provided summaries (anchoring checked afterwards in the code).
     """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
@@ -729,8 +723,8 @@ def build_fold_messages(
         "fournis : reprends les formes exactes. Condense : ne réécris "
         "pas les événements un par un, ne reprends pas les détails secondaires. "
         f"Le résumé ne doit pas dépasser {budget_chars} caractères. "
-        "Réponds dans la même langue que les résumés fournis, UNIQUEMENT en JSON "
-        "conforme au schéma."
+        "Answer in the same language as the provided summaries, ONLY in JSON "
+        "conforming to the schema."
     )
     parts = [f"- [{ref}] {text}" for ref, text in entries]
     if correction:
@@ -743,22 +737,22 @@ def build_fold_messages(
 
 
 def bound_summary(text: str, limit: int = MAX_SUMMARY_CHARS) -> tuple[str, int]:
-    """Borne un résumé hors budget **par la tête** (D-7). `(texte, retiré)`.
+    """Bound an over-budget summary **from the head** (D-7). `(text, removed)`.
 
-    Garde-fou de **dernier recours** : la fin du résumé (qui mène au point
-    d'entrée de l'arc suivant) est conservée, le début cède — jamais la fin de
-    l'arc — la tête étant recalée sur une fin de phrase (jamais au milieu d'un
-    mot). Le nombre de caractères retirés est renvoyé et compté dans le bilan
-    de la phase (`FoldOutcome.dropped_chars`) : un résumé amputé est une
-    dégradation **visible** (A-8, invariant 9), pas un résumé comme par le
-    pipeline. Implémentation partagée avec la troncature du préfixe stable
+    **Last-resort** safeguard: the end of the summary (which leads to the entry
+    point of the next arc) is kept, the beginning yields -- never the end of the
+    arc -- the head being realigned on a sentence end (never in the middle of a
+    word). The number of removed characters is returned and counted in the phase
+    summary (`FoldOutcome.dropped_chars`): a truncated summary is a **visible**
+    degradation (A-8, invariant 9), not a summary like the pipeline produces.
+    Implementation shared with the stable prefix truncation
     (`languages.truncate_head`).
     """
     return truncate_head(text, limit)
 
 
 def _inputs_digest(entries: list[tuple[str, int, str]]) -> str:
-    """Empreinte des entrées sur réfs + versions (jamais de texte brut, invariant 1)."""
+    """Fingerprint of the entries on refs + versions (never raw text, invariant 1)."""
     joined = "|".join(f"{ref}@{version}" for ref, version, _text in sorted(entries))
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
 
@@ -766,7 +760,7 @@ def _inputs_digest(entries: list[tuple[str, int, str]]) -> str:
 async def _latest_summaries(
     session: AsyncSession, work_id: str, scope: str
 ) -> list[tuple[str, int, str]]:
-    """Dernière version de chaque résumé `(ref_id, version, texte)` d'un scope."""
+    """Latest version of each summary `(ref_id, version, text)` of a scope."""
     rows = (
         (
             await session.execute(
@@ -787,7 +781,7 @@ async def _latest_summaries(
 async def store_summary(
     session: AsyncSession, work_id: str, scope: str, ref_id: str, text: str
 ) -> None:
-    """Append-only : nouvelle version si le texte change (idempotent sinon)."""
+    """Append-only: new version if the text changes (idempotent otherwise)."""
     if not text:
         return
     rows = (
@@ -813,7 +807,7 @@ async def store_summary(
 
 
 def _anchor_correction(labels: list[str]) -> str:
-    """Correction de réparation : noms propres absents des résumés fournis."""
+    """Repair correction: proper names absent from the provided summaries."""
     shown = " », « ".join(labels[:10])
     more = "" if len(labels) <= 10 else f" (+{len(labels) - 10} autres)"
     return (
@@ -835,28 +829,29 @@ async def _fold_call(
     role: str,
     thinking: bool | None = None,
 ) -> tuple[str, bool, int, bool]:
-    """Un pliage : résumés → résumé condensé.
+    """One fold: summaries -> condensed summary.
 
-    Retourne `(texte, dégradé, caractères retirés, non ancré)`.
+    Returns `(text, degraded, removed characters, not anchored)`.
 
-    Le pliage est **borné**, **réparé** et **ancré** :
+    The fold is **bounded**, **repaired** and **anchored**:
 
-    1. appel nominal (budget et ancrage annoncés dans le prompt) ;
-    2. si la sortie est tronquée (`LlmTruncatedError`), hors budget, ou contient
-       un nom propre absent des entrées, **réparation** : c'est un *appel
-       différent*, il porte donc **sa propre clé d'idempotence** (invariant 6) ;
-    3. en dernier recours, le résumé est **borné mécaniquement** (`bound_summary`) :
-       le pliage reste complet, le résumé est amputé — la dégradation est
-       signalée (`degraded=True`) et comptée dans le bilan de la phase ;
-    4. un label inventé qui résiste à la réparation est **signalé**
-       (`unanchored=True`) sans être fatal : le résumé reste utilisable.
+    1. nominal call (budget and anchoring announced in the prompt);
+    2. if the output is truncated (`LlmTruncatedError`), over budget, or contains
+       a proper name absent from the inputs, **repair**: it is a *different
+       call*, so it carries **its own idempotency key** (invariant 6);
+    3. as a last resort, the summary is **mechanically bounded**
+       (`bound_summary`): the fold remains complete, the summary is truncated --
+       the degradation is reported (`degraded=True`) and counted in the phase
+       summary;
+    4. an invented label that resists the repair is **reported**
+       (`unanchored=True`) without being fatal: the summary remains usable.
 
-    Une troncature qui résiste à la réparation remonte : on ne fabrique pas de
-    résumé à partir d'une sortie incomplète (invariant 4).
+    A truncation that resists the repair propagates: a summary is not fabricated
+    from an incomplete output (invariant 4).
 
-    Contrat de session : `session` est dediee a ce pliage (aucune ecriture
-    etrangere en attente) ; le commit avant la reparation est volontaire et
-    preserve le cache d'idempotence (le nominal commite est reutilise).
+    Session contract: `session` is dedicated to this fold (no foreign pending
+    write); the commit before the repair is deliberate and preserves the
+    idempotency cache (the committed nominal is reused).
     """
     reference = "\n".join(text for _ref, text in entries)
     nominal = CallPlan(
@@ -867,8 +862,9 @@ async def _fold_call(
         key=key,
         thinking=thinking,
     )
-    # Réparation budget : budget resserré + mention de l'échec. Appelée en repli
-    # d'une troncature, puis explicitement si la sortie nominale dépasse le budget.
+    # Budget repair: tightened budget + mention of the failure. Called as a
+    # fallback of a truncation, then explicitly if the nominal output exceeds the
+    # budget.
     repair = CallPlan(
         role=role,
         messages=build_fold_messages(
@@ -899,14 +895,14 @@ async def _fold_call(
     if not over_budget and not invented:
         return summary, False, 0, False
 
-    # Réparation (budget ou ancrage) : appel distinct, clé distincte.
+    # Repair (budget or anchoring): distinct call, distinct key.
     #
-    # Commit **avant** l'appel de réparation : le résumé nominal a déjà journalisé
-    # sa ligne `llm_calls` (flush). Garder cette transaction ouverte pendant le
-    # second appel HTTP tiendrait le verrou d'écriture SQLite (les autres
-    # écrivains attendent puis échouent en `database is locked`). Le nominal est
-    # un appel valide et mis en cache : le committer ne perd rien, la reprise le
-    # réutilise et ne rejoue que la réparation (invariant 6).
+    # Commit **before** the repair call: the nominal summary has already logged
+    # its `llm_calls` row (flush). Keeping this transaction open during the
+    # second HTTP call would hold the SQLite write lock (other writers wait then
+    # fail with `database is locked`). The nominal is a valid and cached call:
+    # committing loses nothing, the resume reuses it and only replays the repair
+    # (invariant 6).
     await session.commit()
     if over_budget:
         plan = repair
@@ -937,9 +933,9 @@ async def _fold_call(
                 prompt_version=prompt_version,
             )
         except LlmTruncatedError:
-            # Le nominal est utilisable (dans le budget) : une réparation
-            # d'ancrage tronquée ne doit pas faire échouer le pliage. On garde
-            # le nominal et on signale le label non ancré (invariant 9).
+            # The nominal is usable (within budget): a truncated anchoring repair
+            # must not fail the fold. The nominal is kept and the non-anchored
+            # label is reported (invariant 9).
             return summary, False, 0, True
     summary = decision.summary
     over_budget = len(summary) > MAX_SUMMARY_CHARS
@@ -968,17 +964,17 @@ async def _fold(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = 1,
 ) -> tuple[str, int, int, int]:
-    """Réduction d'une liste de résumés (map-reduce par lots de `CHUNK`).
+    """Reduction of a list of summaries (map-reduce in batches of `CHUNK`).
 
-    La clé du pliage final est chaînée sur l'empreinte des **entrées réelles**
-    (`root_digest`) — les refs intermédiaires étant synthétiques (`s{i}@1`), un
-    pliage multi-niveaux dont la clé n'en dépendrait pas rejouerait un résumé
-    périmé après changement d'une entrée (trou invariant 6).
+    The key of the final fold is chained on the fingerprint of the **real
+    inputs** (`root_digest`) -- the intermediate refs being synthetic (`s{i}@1`),
+    a multi-level fold whose key would not depend on it would replay a stale
+    summary after a change of an input (invariant 6 gap).
 
-    Les lots d'un même niveau sont indépendants : ils tournent en parallèle
-    (`concurrency`, session DB par lot) ; les niveaux restent séquentiels (un
-    niveau pliage le précédent). Retourne `(résumé, résumés bornés, caractères
-    retirés, résumés non ancrés)`.
+    The batches of the same level are independent: they run in parallel
+    (`concurrency`, one DB session per batch); the levels remain sequential (one
+    level folds the previous one). Returns `(summary, bounded summaries, removed
+    characters, non-anchored summaries)`.
     """
     planned = fold_call_count(len(entries))
     done = 0
@@ -1021,8 +1017,8 @@ async def _fold(
                     role=role,
                     thinking=thinking,
                 )
-                # Au fil de l'eau : l'appel (et son cache idempotent) survit à un
-                # arrêt — la reprise rejoue sans re-générer (invariant 6).
+                # Along the way: the call (and its idempotent cache) survives a
+                # stop -- the resume replays without regenerating (invariant 6).
                 await s.commit()
             await _tick()
             return (
@@ -1070,7 +1066,7 @@ async def _fold(
 def _arc_entries(
     work: Work, arc: Arc, by_ref: dict[str, tuple[int, str]]
 ) -> list[tuple[str, int, str]]:
-    """Entrées de pliage d'un arc : résumés de chapitre disponibles, par chapitre."""
+    """Fold entries of an arc: available chapter summaries, by chapter."""
     entries: list[tuple[str, int, str]] = []
     for chapter in work.chapters:
         if not (arc.chapter_start <= chapter.index <= arc.chapter_end):
@@ -1083,13 +1079,12 @@ def _arc_entries(
 
 
 async def summary_fold_plan(session: AsyncSession, work: Work) -> int:
-    """Nombre d'appels de pliage prévus (arcs + œuvre) : échelle de progression.
+    """Number of planned fold calls (arcs + work): progress scale.
 
-    Reproduit la sélection de `build_arc_summaries`/`build_work_summary` pour
-    que les paliers annoncés (`progress`) soient exactement ceux émis. Les
-    reprises de résumés de chapitre sont hors de cette échelle : elles ont leur
-    propre bilan (`FoldOutcome.chapter_regenerated`/`chapter_unrepaired`) et ne
-    sont pas des pliages.
+    Reproduces the selection of `build_arc_summaries`/`build_work_summary` so
+    that the announced steps (`progress`) are exactly the ones emitted. The
+    chapter summary retries are outside this scale: they have their own summary
+    (`FoldOutcome.chapter_regenerated`/`chapter_unrepaired`) and are not folds.
     """
     chapters = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: (version, text) for ref, version, text in chapters}
@@ -1121,25 +1116,23 @@ async def build_arc_summaries(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> FoldOutcome:
-    """Résumé d'arc par arc (réduction des résumés de chapitre). Bilan de la phase.
+    """Arc summary per arc (reduction of chapter summaries). Phase summary.
 
-    Les arcs sont indépendants (chacun plie ses propres résumés de chapitre) :
-    ils tournent en parallèle, session DB par arc. Budget de sessions : au plus
-    ≈ `concurrency + arcs_actifs` pour une concurrence positive (lots de pliage
-    parallèles seulement si peu d'arcs — `concurrency` réparti entre les deux
-    niveaux) ; `concurrency = 0` (illimité) n'a pas de borne de phase et suit le
-    nombre d'items. Borne à connaître pour dimensionner le pool
-    (`db.engine.make_engine`).
+    The arcs are independent (each folds its own chapter summaries): they run in
+    parallel, one DB session per arc. Session budget: at most about `concurrency
+    + active_arcs` for a positive concurrency (parallel fold batches only if few
+    arcs -- `concurrency` split between the two levels); `concurrency = 0`
+    (unlimited) has no phase bound and follows the number of items. Bound to know
+    for sizing the pool (`db.engine.make_engine`).
 
-    Avant la réduction, les résumés de chapitre signalés sont repris une seule
-    fois (`regenerate_chapter_summaries`) : le bilan expose les reprises
-    réussies (`chapter_regenerated`) et les échecs non fatals
-    (`chapter_unrepaired`).
+    Before the reduction, the reported chapter summaries are retried once
+    (`regenerate_chapter_summaries`): the summary exposes the successful retries
+    (`chapter_regenerated`) and the non-fatal failures (`chapter_unrepaired`).
     """
-    # Reprise bornée des résumés de chapitre signalés (dernier segment omis ou
-    # nom propre inventé) : une seule tentative par chapitre, avant la réduction.
-    # Le prompt d'extraction est corrigé séparément ; cette reprise rend le run
-    # réparable sans boucle et sans échec fatal.
+    # Bounded retry of the reported chapter summaries (last segment omitted or
+    # invented proper name): a single attempt per chapter, before the reduction.
+    # The extraction prompt is fixed separately; this retry makes the run
+    # repairable without loop and without fatal failure.
     repair = await regenerate_chapter_summaries(
         gateway,
         session,
@@ -1151,8 +1144,8 @@ async def build_arc_summaries(
     )
     chapters = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: (version, text) for ref, version, text in chapters}
-    # Audit déterministe résiduel des résumés de chapitre (couverture du dernier
-    # segment et ancrage des labels) : signalé au bilan après la reprise.
+    # Residual deterministic audit of the chapter summaries (coverage of the last
+    # segment and label anchoring): reported in the summary after the retry.
     chapter_issues = len(await audit_chapter_summaries(session, work))
     active: list[tuple[Arc, list[tuple[str, int, str]]]] = []
     for arc in work.arcs:
@@ -1160,7 +1153,7 @@ async def build_arc_summaries(
         if entries:
             active.append((arc, entries))
     limit = unit_limit(session_factory, concurrency)
-    # 0 = illimité (avec fabrique de session) : les lots de pliage le restent.
+    # 0 = unlimited (with a session factory): the fold batches remain so.
     chunk_parallelism = (
         0 if limit <= 0 else max(1, limit // min(limit, max(1, len(active))))
     )
@@ -1213,7 +1206,7 @@ async def build_work_summary(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> FoldOutcome:
-    """Résumé d'œuvre : réduction des résumés d'arc (ou de chapitre sans arc)."""
+    """Work summary: reduction of the arc summaries (or chapter summaries without arc)."""
     entries = await _latest_summaries(session, work.id, "arc")
     label = "l'œuvre entière, par arcs"
     if not entries:

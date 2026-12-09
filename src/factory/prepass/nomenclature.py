@@ -1,19 +1,19 @@
-"""Pré-passe, nomenclature : candidats mécaniques de terminologie.
+"""Pre-pass, nomenclature: mechanical terminology candidates.
 
-Stratégie par langue source (profil ``nomenclature``) :
-- ``pinyin`` (zh) : romanisation pinyin, nom de famille d'abord, tables sémantiques ;
-- ``hepburn`` (ja) : romanisation Hepburn via pykakasi (import paresseux) ; les
-  lectures des noms propres sont arbitraires en japonais, la revue LLM (judge →
-  council), informée par son prompt, est la passe de confirmation ;
-- ``identity`` (autres) : aucune règle mécanique ne propose de forme, l'entité
-  reste explicitement non décidée jusqu'à une décision éditoriale (jamais une
-  conservation silencieuse transformée en terminologie obligatoire).
+Strategy per source language (`nomenclature` profile):
+- `pinyin` (zh): pinyin romanization, family name first, semantic tables;
+- `hepburn` (ja): Hepburn romanization via pykakasi (lazy import); the readings
+  of proper names are arbitrary in Japanese, the LLM review (judge -> council),
+  informed by its prompt, is the confirmation pass;
+- `identity` (others): no mechanical rule proposes a form, the entity remains
+  explicitly undecided until an editorial decision (never a silent keeping
+  turned into mandatory terminology).
 
-Depuis D-N2, la forme mécanique est un **candidat** (forme indicative + liste
-bornée de variantes) : le pré-passe normale ne la persiste jamais comme décision.
-Seul le repli dégradé, quand le prompt du rôle ``namer`` est absent, persiste les
-propositions mécaniques (charge explicite et visible). Une proposition persistée
-reste justifiée (stratégie + justification).
+Since D-N2, the mechanical form is a **candidate** (indicative form + bounded
+list of variants): the normal pre-pass never persists it as a decision. Only the
+degraded fallback, when the `namer` role prompt is absent, persists the
+mechanical proposals (explicit and visible load). A persisted proposal remains
+justified (strategy + justification).
 """
 
 from __future__ import annotations
@@ -83,19 +83,19 @@ TITLE_SEMANTIC: dict[str, str] = {
     "老祖": "Ancêtre",
 }
 
-#: Version du générateur de candidats mécaniques : entre dans la clé
-#: d'idempotence du nommage, au même titre que la version de format d'entrée.
-#: Une modification de l'ordre ou du contenu des candidats rejoue le nommage.
+#: Version of the mechanical candidate generator: enters the naming idempotency
+#: key, like the input format version. A change in the order or content of the
+#: candidates replays the naming.
 MECHANICAL_CANDIDATE_VERSION = 1
 
-#: Plafond dur de la liste de candidats (forme par défaut incluse) : borne le
-#: payload du namer et la clé d'idempotence. La liste reste déterministe.
+#: Hard cap of the candidate list (default form included): bounds the namer
+#: payload and the idempotency key. The list remains deterministic.
 MECHANICAL_CANDIDATES_MAX = 8
 
 
 @dataclass(frozen=True)
 class NomenclatureProposal:
-    """Proposition mécanique, éventuellement non décidée (D-N1)."""
+    """Mechanical proposal, possibly undecided (D-N1)."""
 
     entity: ResolvedEntity
     target_form: str | None
@@ -106,14 +106,13 @@ class NomenclatureProposal:
 
 @dataclass(frozen=True)
 class NomenclatureDecision(NomenclatureProposal):
-    """Décision complète, seule éligible à persistance et revue.
+    """Complete decision, the only one eligible for persistence and review.
 
-    `confidence` : confiance déclarée par le rôle `namer` (`None` pour les
-    décisions mécaniques — le routage par risque de la revue l'ignore alors).
-    `mechanical_form` : romanisation automatique **indicative** du profil source
-    (D-N2 niveau 1) — `None` quand aucune règle n'a produit de forme, i.e. une
-    décision purement éditoriale ; pour une décision mécanique, elle vaut la
-    forme tranchée.
+    `confidence`: confidence declared by the `namer` role (`None` for mechanical
+    decisions -- the risk routing of the review then ignores it).
+    `mechanical_form`: automatic **indicative** romanization of the source
+    profile (D-N2 level 1) -- `None` when no rule produced a form, i.e. a purely
+    editorial decision; for a mechanical decision, it equals the settled form.
     """
 
     target_form: str
@@ -125,8 +124,8 @@ class NomenclatureDecision(NomenclatureProposal):
 def _mechanical_decision(
     entity: ResolvedEntity, form: str, strategie: str, justification: str
 ) -> NomenclatureDecision:
-    """Décision mécanique : la forme produite par le profil est aussi la forme
-    indicative `mechanical_form` (D-N2 niveau 1)."""
+    """Mechanical decision: the form produced by the profile is also the
+    indicative `mechanical_form` (D-N2 level 1)."""
     return NomenclatureDecision(
         entity=entity,
         target_form=form,
@@ -136,14 +135,14 @@ def _mechanical_decision(
     )
 
 
-# Conservé uniquement pour reconnaître les anciennes bibles lors de la migration.
+# Kept only to recognize old bibles during the migration.
 IDENTITY_STRATEGY = "identité"
 
 
 def decided_decisions(
     proposals: list[NomenclatureProposal],
 ) -> list[NomenclatureDecision]:
-    """Filtre les propositions réellement tranchées, sans non-décision forcée."""
+    """Filter the actually settled proposals, without forced non-decision."""
     decisions: list[NomenclatureDecision] = []
     for proposal in proposals:
         if isinstance(proposal, NomenclatureDecision):
@@ -166,7 +165,7 @@ def decided_decisions(
 
 
 def _pinyin_spaced(zh: str) -> str:
-    """Nom de famille d'abord, prénoms romanisés sans espace (林黛玉 → Lin Daiyu)."""
+    """Family name first, given names romanized without space (林黛玉 -> Lin Daiyu)."""
     if len(zh) <= 1:
         return _pinyin_nospace(zh)
     return f"{_pinyin_nospace(zh[0])} {_pinyin_nospace(zh[1:])}"
@@ -180,11 +179,11 @@ def _pinyin_nospace(zh: str) -> str:
 
 
 def _hepburn_spaced(ja: str) -> str:
-    """Romanisation Hepburn mot à mot, chaque mot capitalisé (田中太郎 → Tanaka Tarou).
+    """Hepburn romanization word by word, each word capitalized (田中太郎 -> Tanaka Tarou).
 
-    Attention : les lectures des noms propres japonais sont arbitraires — la forme
-    produite est une proposition automatique, à confirmer par la revue LLM (judge →
-    council), qui en est informée par son prompt système.
+    Warning: the readings of Japanese proper names are arbitrary -- the produced
+    form is an automatic proposal, to be confirmed by the LLM review (judge ->
+    council), which is informed by its system prompt.
     """
     from pykakasi import kakasi
 
@@ -221,11 +220,11 @@ def _suffixed(zh: str, suffixes: dict[str, str]) -> tuple[str, str, str]:
 
 
 def _decide_hepburn(entity: ResolvedEntity) -> NomenclatureDecision:
-    """Stratégie japonaise : romanisation Hepburn (personnages espacés, autres jointifs).
+    """Japanese strategy: Hepburn romanization (characters spaced, others joined).
 
-    Aucune table sémantique japonaise au départ : factions/techniques/titres sont
-    romanisés ; la revue LLM (judge → council) est la passe de correction, informée
-    de vérifier les lectures des noms propres.
+    No Japanese semantic table at first: factions/techniques/titles are
+    romanized; the LLM review (judge -> council) is the correction pass, informed
+    to check the readings of proper names.
     """
     ja = entity.canonical_form
     justification = (
@@ -280,14 +279,14 @@ def decide(entity: ResolvedEntity, source_language: str = "zh-s") -> Nomenclatur
 
 
 def _pinyin_given_first(zh: str) -> str:
-    """Prénom d'abord (林黛玉 → Daiyu Lin) : variante d'ordre, jamais un défaut."""
+    """Given name first (林黛玉 -> Daiyu Lin): an order variant, never a default."""
     if len(zh) <= 1:
         return _pinyin_nospace(zh)
     return f"{_pinyin_nospace(zh[1:])} {_pinyin_nospace(zh[0])}"
 
 
 def _pinyin_syllables_spaced(zh: str) -> str:
-    """Syllabes séparées par des espaces (洛阳 → Luo Yang), variante d'espacement."""
+    """Syllables separated by spaces (洛阳 -> Luo Yang), a spacing variant."""
     from pypinyin import Style, lazy_pinyin
 
     return " ".join(
@@ -296,7 +295,7 @@ def _pinyin_syllables_spaced(zh: str) -> str:
 
 
 def _dedupe_capped(forms: list[str]) -> list[str]:
-    """Déduplique en préservant l'ordre, puis borne à `MECHANICAL_CANDIDATES_MAX`."""
+    """Deduplicate while preserving order, then cap to `MECHANICAL_CANDIDATES_MAX`."""
     out: list[str] = []
     seen: set[str] = set()
     for raw in forms:
@@ -313,16 +312,16 @@ def _dedupe_capped(forms: list[str]) -> list[str]:
 def mechanical_candidates(
     entity: ResolvedEntity, source_language: str = "zh-s"
 ) -> list[str]:
-    """Candidats mécaniques bornés pour une entité (D-N2, forme **indicative**).
+    """Bounded mechanical candidates for an entity (D-N2, **indicative** form).
 
-    La forme par défaut (celle de `decide`) vient en tête, suivie de variantes
-    déterministes d'ordre et d'espacement : nom de famille d'abord ou prénom
-    d'abord (personnages), avec ou sans espaces. Les profils sans translittération
-    (``identity``) rendent une liste vide : aucune décision mécanique n'existe.
+    The default form (that of `decide`) comes first, followed by deterministic
+    order and spacing variants: family name first or given name first
+    (characters), with or without spaces. Profiles without transliteration
+    (`identity`) return an empty list: no mechanical decision exists.
 
-    Le résultat est dédupliqué et plafonné à `MECHANICAL_CANDIDATES_MAX`. Il est
-    entièrement déterministe pour une entité, un type et un profil donnés ; c'est
-    un **candidat**, jamais une décision persistée dans le chemin normal.
+    The result is deduplicated and capped to `MECHANICAL_CANDIDATES_MAX`. It is
+    fully deterministic for a given entity, type and profile; it is a
+    **candidate**, never a decision persisted in the normal path.
     """
     profile = get_profile(source_language)
     if profile.nomenclature not in ("pinyin", "hepburn"):
@@ -357,11 +356,11 @@ def mechanical_candidates(
 
 
 def collision_rank_note(form: str, rank: int, total: int) -> str:
-    """Marquage interne d'une collision de forme cible (w002/w003).
+    """Internal marking of a target form collision (w002/w003).
 
-    Porté par la `justification` uniquement : la forme cible reste intacte (elle
-    entre dans le prompt de traduction et l'export), le rang est déterministe
-    (`-fréquence`, puis forme canonique côté appelant).
+    Carried by the `justification` only: the target form remains intact (it
+    enters the translation prompt and the export), the rank is deterministic
+    (`-frequency`, then canonical form on the caller side).
     """
     return (
         f"collision de forme cible « {form} » : {total} entité(s) la "
@@ -372,19 +371,19 @@ def collision_rank_note(form: str, rank: int, total: int) -> str:
 def disambiguate_collisions(
     proposals: list[NomenclatureProposal],
 ) -> list[NomenclatureProposal]:
-    """Marque **explicitement** les collisions de forme cible (w002, point 3).
+    """Mark **explicitly** the target form collisions (w002, point 3).
 
-    Deux entités distinctes peuvent produire la même forme mécanique (小明 et
-    肖明 → « Xiao Ming »). La forme cible reste **inchangée** : elle est rendue
-    telle quelle dans le prompt de traduction (`context.assembler`) et contrôlée
-    par la QA, donc aucun marquage ne doit y entrer. Le marquage est porté par la
-    `justification`, interne aux décisions et à l'affichage admin (elle n'entre
-    ni dans le prompt de traduction, ni dans le texte exporté).
+    Two distinct entities may produce the same mechanical form (小明 and
+    肖明 -> "Xiao Ming"). The target form remains **unchanged**: it is rendered
+    as-is in the translation prompt (`context.assembler`) and checked by the QA,
+    so no marking must enter it. The marking is carried by the `justification`,
+    internal to the decisions and to the admin display (it enters neither the
+    translation prompt nor the exported text).
 
-    Chaque membre du groupe reçoit son rang déterministe (`-fréquence`, puis
-    forme canonique) : l'identité de forme est signalée, jamais silencieuse. Les
-    propositions non tranchées et les formes uniques sont rendues inchangées ;
-    l'ordre d'entrée est préservé.
+    Each member of the group receives its deterministic rank (`-frequency`, then
+    canonical form): the form identity is signaled, never silent. Undecided
+    proposals and unique forms are returned unchanged; the input order is
+    preserved.
     """
     by_form: dict[str, list[int]] = {}
     for index, proposal in enumerate(proposals):
@@ -416,11 +415,11 @@ def disambiguate_collisions(
 def build_decisions(
     entities: list[ResolvedEntity], source_language: str = "zh-s"
 ) -> list[NomenclatureProposal]:
-    """Propositions dans l'ordre décroissant de fréquence (entités déjà triées).
+    """Proposals in decreasing frequency order (entities already sorted).
 
-    Les collisions de forme cible sont désambiguïsées par un marquage explicite
-    (`disambiguate_collisions`, w002 point 3) : jamais deux entités distinctes
-    avec la même forme nue.
+    Target form collisions are disambiguated by an explicit marking
+    (`disambiguate_collisions`, w002 point 3): never two distinct entities with
+    the same bare form.
     """
     return disambiguate_collisions([decide(e, source_language) for e in entities])
 
@@ -428,7 +427,7 @@ def build_decisions(
 async def persist_decisions(
     session: AsyncSession, work: Work, decisions: list[NomenclatureProposal]
 ) -> None:
-    """Persiste uniquement les décisions tranchées (append-only, idempotent)."""
+    """Persist only the settled decisions (append-only, idempotent)."""
     for d in decided_decisions(decisions):
         eid = entity_id(work.id, d.entity.canonical_form)
         existing = (
