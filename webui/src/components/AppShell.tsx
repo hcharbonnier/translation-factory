@@ -252,7 +252,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         Skip to main content
       </a>
-        {/* Navigation rail (desktop) */}
+      {/* Navigation rail (desktop) */}
       <aside
         id="app-sidebar"
         className={cn(
