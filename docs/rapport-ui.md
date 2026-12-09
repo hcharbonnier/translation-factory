@@ -1,78 +1,78 @@
-# Rapport — refonte UI/UX de la webui
+# Report - UI/UX redesign of the webui
 
-Date : 22 octobre 2026 · Statut : **livré** · Périmètre : 100 % de `webui/src`, sans
-perte de fonctionnalité · Références : `docs/plan-webui.md` (W1–W8), `AGENTS.md`
+Date: 22 October 2026 - Status: **delivered** - Scope: 100 % of `webui/src`, without
+loss of functionality - References: `docs/plan-webui.md` (W1-W8), `AGENTS.md`
 (invariants), `docs/CHECKLIST.md` (W9).
 
-## 1. Demande
+## 1. Request
 
-L'UI existante est jugée « trop brouillonne ». Exemple symptôme : sur la fiche
-d'une œuvre, **statut du pipeline, commandes et jobs sont mélangés** — il faut une
-**UI unifiée où l'avancement du pipeline est directement représenté avec le statut
-des jobs**. Repenser 100 % de l'UI, sans perdre une fonctionnalité, et en livrer un
-rapport.
+The existing UI was judged "too messy". Symptomatic example: on the work
+sheet, **pipeline status, commands and jobs are mixed together** - a
+**unified UI is needed where pipeline progress is directly represented with the status
+of the jobs**. Rethink 100 % of the UI, without losing a feature, and deliver a
+report.
 
-## 2. Diagnostic UX de l'UI précédente
+## 2. UX diagnosis of the previous UI
 
-Relevé fait à partir du code (`webui/src` à la date du 21/10) et de l'inventaire
-complet des fonctionnalités (chaque écran, contrôle, appel API, dialogue).
+Survey made from the code (`webui/src` at the date of 21/10) and from the complete
+inventory of features (each screen, control, API call, dialog).
 
-### 2.1 Problèmes structurels
+### 2.1 Structural problems
 
-| # | Problème | Conséquence |
+| # | Problem | Consequence |
 |---|---|---|
-| D1 | **Deux systèmes visuels parallèles** : chaque page déclarait ses propres constantes `BTN` / `INPUT` / `statusClass`, ses propres ombres et ses paires `dark:` copiées à la main | Densités, rayons, couleurs d'état incohérents d'une page à l'autre ; dette de style croissante |
-| D2 | **Fiche œuvre illisible** : une liste `<ol>` où chaque ligne mélange nom d'étape, badge de statut du job, barre de progression, erreur, résultat et 5 boutons contextuels, plus un tableau d'historique *en dehors* de toute étape, plus une grille d'options globale | L'utilisateur ne peut pas répondre à « où en est mon pipeline ? » d'un coup d'œil ; les commandes ne sont pas lisibles comme des conséquences de l'état |
-| D3 | **Navigation par boutons** : les 6 liens de la fiche œuvre (lexique, relecture, audit, évaluation, export, provenance) étaient des boutons empilés dans l'en-tête ; chaque sous-page renvoyait par un lien « retour » | Aucun repère de position, double chemin mental, en-tête qui change de forme à chaque page |
-| D4 | **En-tête global plat** : une barre supérieure unique (marque + 5 entrées + user + langue + 2 toggles + logout) sans regroupement | Hiérarchie plate, place gaspillée, contrôles de préférence mélangés à la navigation |
-| D5 | **Densité inégale** : tableaux nus sans cartes, encarts d'aide colorés partout, tuiles de stats artisanales, dates formatées en `fr-FR` en dur | Sensation de « brouillon » : chaque écran ajoute son propre vocabulaire visuel |
-| D6 | **Divulgation absente** : options avancées et historique complet affichés au même niveau que l'action principale | Bruit visuel permanent, même pour l'utilisateur qui n'en a pas besoin |
+| D1 | **Two parallel visual systems**: each page declared its own `BTN` / `INPUT` / `statusClass` constants, its own shadows and its `dark:` pairs copied by hand | Inconsistent densities, radii, state colors from one page to another; growing style debt |
+| D2 | **Unreadable work sheet**: an `<ol>` list where each row mixes stage name, job status badge, progress bar, error, result and 5 contextual buttons, plus a history table *outside* any stage, plus a global options grid | The user cannot answer "where is my pipeline?" at a glance; commands are not readable as consequences of the state |
+| D3 | **Button navigation**: the 6 links of the work sheet (lexicon, review, audit, evaluation, export, provenance) were buttons stacked in the header; each sub-page returned by a "back" link | No position marker, double mental path, header that changes shape on each page |
+| D4 | **Flat global header**: a single top bar (brand + 5 entries + user + language + 2 toggles + logout) without grouping | Flat hierarchy, wasted space, preference controls mixed with navigation |
+| D5 | **Uneven density**: bare tables without cards, colored help inserts everywhere, handmade stat tiles, dates formatted in hardcoded `fr-FR` | Feeling of "draft": each screen adds its own visual vocabulary |
+| D6 | **Missing disclosure**: advanced options and full history shown at the same level as the main action | Permanent visual noise, even for the user who does not need it |
 
-### 2.2 Ce qui était bon et a été conservé
+### 2.2 What was good and was kept
 
-- Le modèle d'aide contextuelle (infobulles épinglables, champs expliqués, dialogues
-  à conséquences, mode « mots simples ») — excellent et unique.
-- La couche de données : TanStack Query, SSE par œuvre, verrou de conflits calculé
-  côté serveur, invalidation explicite.
-- La couleur d'état sémantique (vert/bleu/ambre/rouge) — reprise, mais déclinée en
-  jetons.
+- The contextual help model (pinnable tooltips, explained fields, consequence
+  dialogs, "simple words" mode) - excellent and unique.
+- The data layer: TanStack Query, SSE per work, conflict lock computed
+  server-side, explicit invalidation.
+- The semantic state color (green/blue/amber/red) - reused, but declined in
+  tokens.
 
-## 3. Principes de conception (décisions D-U1 → D-U8)
+## 3. Design principles (decisions D-U1 -> D-U8)
 
-- **D-U1 — Un seul vocabulaire visuel.** Tout passe par des jetons CSS
-  (`--color-*`, `--radius-*`, `--shadow-*` dans `styles.css`) et un petit jeu de
-  composants (`webui/src/ui.tsx`). Plus aucune paire `dark:` dans les pages : le
-  thème sombre redéfinit uniquement les variables.
-- **D-U2 — Le pipeline est l'objet principal.** Sur la fiche œuvre, une **étape du
-  pipeline et le job qui l'exécute sont une seule entité visuelle** (carte). Le
-  statut, la progression, l'erreur, le résultat, les commandes et l'historique de
-  l'étape vivent sur la même carte. Le tableau de jobs global devient une disclosure
-  secondaire.
-- **D-U3 — Navigation persistante.** Rail latéral global (Works / Import / Guide /
-  System / Accounts) + **barre d'onglets par œuvre** (Pipeline · Vocabulary · Review ·
-  Audit · Evaluation · Export · Provenance) portée par un `WorkLayout` commun.
-  Les liens « retour » disparaissent : la navigation est toujours visible.
-- **D-U4 — Divulgation progressive.** L'essentiel à l'ouverture (état, action
-  suivante) ; les options avancées, l'historique détaillé, les payloads LLM, les
-  détails techniques dans des dépliants. Rien n'est supprimé, tout est à un clic.
-- **D-U5 — Une action = un endroit.** Les options par étape sont sur la carte de
-  l'étape (plus de grille d'options globale) ; l'enchaînement complet (« run
-  everything ») a un bandeau dédié qui consomme ces mêmes options ; le cycle de vie
-  (archiver / purger) est regroupé en bas de page.
-- **D-U6 — L'état avant la commande.** Chaque carte porte une pastille d'état
-  textuelle (jamais la couleur seule), un identifiant de job et ses horodatages ; les
-  commandes sont contextuelles et n'apparaissent que dans les états où elles sont
-  valides (identique au comportement précédent, mais lisible).
-- **D-U7 — Hiérarchie typographique et rythme constants.** Échelle courte
-  (11 → 20 px), page max 1180 px, cartes à rayon 12 px, contrôles à 8 px, pas
-  d'ombres lourdes. Les identifiants techniques sont en mono, les métadonnées en
+- **D-U1 - A single visual vocabulary.** Everything goes through CSS tokens
+  (`--color-*`, `--radius-*`, `--shadow-*` in `styles.css`) and a small set of
+  components (`webui/src/ui.tsx`). No more `dark:` pair in the pages: the
+  dark theme only redefines the variables.
+- **D-U2 - The pipeline is the main object.** On the work sheet, a **pipeline
+  stage and the job that executes it are a single visual entity** (card). The
+  status, progress, error, result, commands and history of the
+  stage live on the same card. The global job table becomes a secondary
+  disclosure.
+- **D-U3 - Persistent navigation.** Global side rail (Works / Import / Guide /
+  System / Accounts) + **tab bar per work** (Pipeline - Vocabulary - Review -
+  Audit - Evaluation - Export - Provenance) carried by a common `WorkLayout`.
+  The "back" links disappear: navigation is always visible.
+- **D-U4 - Progressive disclosure.** The essentials on opening (state, next
+  action); advanced options, detailed history, LLM payloads, technical
+  details in collapsibles. Nothing is deleted, everything is one click away.
+- **D-U5 - One action = one place.** The per-stage options are on the stage
+  card (no more global options grid); the full chaining ("run
+  everything") has a dedicated banner that consumes these same options; the lifecycle
+  (archive / purge) is grouped at the bottom of the page.
+- **D-U6 - State before command.** Each card carries a textual state pill
+  (never color alone), a job identifier and its timestamps; the
+  commands are contextual and only appear in the states where they are
+  valid (identical to the previous behavior, but readable).
+- **D-U7 - Constant typographic hierarchy and rhythm.** Short scale
+  (11 -> 20 px), page max 1180 px, cards with 12 px radius, controls at 8 px, no
+  heavy shadows. Technical identifiers are in mono, metadata in
   `ink-mute`.
-- **D-U8 — Accessibilité et i18n comme contraintes de design.** Libellés textuels
-  sur chaque pastille, `aria-*` conservés (dialogues, onglets, barres de
-  progression), focus visible en accent, dates formatées dans la **langue de
-  l'interface** (le `fr-FR` en dur de l'ancienne UI est corrigé).
+- **D-U8 - Accessibility and i18n as design constraints.** Textual labels
+  on each pill, `aria-*` kept (dialogs, tabs, progress
+  bars), visible focus in accent, dates formatted in the **language of
+  the interface** (the hardcoded `fr-FR` of the old UI is fixed).
 
-## 4. Architecture d'information
+## 4. Information architecture
 
 ```
 ┌──────────┬──────────────────────────────────────────────────────┐
@@ -91,29 +91,29 @@ complet des fonctionnalités (chaque écran, contrôle, appel API, dialogue).
 └──────────┴──────────────────────────────────────────────────────┘
 ```
 
-- **Shell** (`components/AppShell.tsx`) : rail de navigation groupé (libellés de
-  section i18n), compte utilisateur en pied de rail, préférences (langue, mode
-  guidé, thème) dans le bandeau — donc disponibles **partout**, y compris depuis
-  les pages d'œuvre. Le bandeau « mot de passe par défaut » reste.
-- **WorkLayout** (`components/WorkLayout.tsx`) : en-tête d'œuvre commun (titre,
-  badge archivé, badge « N tâches en cours », méta : id, langues, chapitres,
-  version de bible, coût) + la barre d'onglets. Il porte aussi l'abonnement SSE
-  (`events.ts`) : **toutes** les pages d'œuvre sont maintenant rafraîchies en direct
-  (auparavant : pipeline, évaluation, export seulement).
-- **Tableau de bord** : les œuvres deviennent des **cartes** (titre, badges série,
-  méta, barre de répartition des chapitres avec légende, tâches actives, encart
-  « Suite »). La table à 7 colonnes est remplacée par une lecture en deux zones
-  (œuvre / prochaine action).
+- **Shell** (`components/AppShell.tsx`): grouped navigation rail (i18n section
+  labels), user account at the foot of the rail, preferences (language, guided
+  mode, theme) in the banner - therefore available **everywhere**, including from
+  the work pages. The "default password" banner remains.
+- **WorkLayout** (`components/WorkLayout.tsx`): common work header (title,
+  archived badge, "N running jobs" badge, meta: id, languages, chapters,
+  bible version, cost) + the tab bar. It also carries the SSE subscription
+  (`events.ts`): **all** work pages are now refreshed live
+  (previously: pipeline, evaluation, export only).
+- **Dashboard**: works become **cards** (title, series badges,
+  meta, chapter distribution bar with legend, active jobs, "Next" insert).
+  The 7-column table is replaced by a two-zone reading
+  (work / next action).
 
-## 5. La vue pipeline unifiée (réponse à la demande)
+## 5. The unified pipeline view (answer to the request)
 
-Ancienne ligne « étape » (mélange) :
+Old "stage" row (mixed):
 
 ```
 | Ingestion   [terminé]  [barre…] [erreur…] [résultat…]    [Lancer][Redo][Pause]… |
 ```
 
-Nouvelle carte d'étape :
+New stage card:
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -125,137 +125,137 @@ Nouvelle carte d'étape :
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-Concrètement :
+Concretely:
 
-1. **Rail d'étapes** numéroté, dans l'ordre du pipeline (ingest → prepass →
-   translate → audit → bench → export) ; pastille de progression du rail (à faire /
-   en cours / terminé / en échec) + pastille d'état textuelle du job.
-2. **Une carte = une étape = son job courant** : statut, `#id`, début, déclencheur,
-   barre de progression (phase, `current/total`, message), erreur, puces de
-   résultat, et les **commandes contextuelles exactement conformes au comportement
-   antérieur** (Lancer / Redo… / Pause / Stop / Resume / Force stop, « Ouvrir » pour
-   le banc d'essai qui navigue vers l'évaluation, désactivation si archivé).
-3. **Dépliant par étape** : ses options avancées (concurrency/chapitres pour
-   prepass, mode durable/force/chapitres pour translate, glossaire/répertoire pour
-   export) + **ses exécutions précédentes** (mini-tableau avec statut, déclencheur,
-   horodatages, résultat).
-4. **Bandeau « enchaînement complet »** au-dessus du rail : explication
-   (`work.pipeline_help`), progression du job `pipeline` en cours (phase = étape
-   courante), Pause/Resume/Stop/Force stop, bouton principal « Run everything ».
-   Les confirmations (5 conséquences + avertissement mode durable) sont inchangées.
-5. **Synthèse des chapitres** (répartition ingested/translated/flagged/stale) en
-   StatGrid : l'état global du travail, visible sans quitter la fiche.
-6. **Historique global** (toutes étapes) dans un `Collapsible` en bas : le même
-   tableau qu'avant (#, étape, statut, par qui, début, fin, résultat), mais
-   secondaire.
-7. **Cycle de vie** (archiver / purger + conséquences) dans un panneau dédié,
-   sorti de la zone de travail.
+1. **Numbered stage rail**, in pipeline order (ingest -> prepass ->
+   translate -> audit -> bench -> export); rail progress pill (to do /
+   running / done / failed) + textual job state pill.
+2. **One card = one stage = its current job**: status, `#id`, start, trigger,
+   progress bar (phase, `current/total`, message), error, result chips,
+   and the **contextual commands exactly conforming to the previous behavior**
+   (Launch / Redo... / Pause / Stop / Resume / Force stop, "Open" for
+   the bench that navigates to evaluation, disabling if archived).
+3. **Per-stage collapsible**: its advanced options (concurrency/chapters for
+   prepass, durable/force/chapters mode for translate, glossary/directory for
+   export) + **its previous runs** (mini-table with status, trigger,
+   timestamps, result).
+4. **"Full chaining" banner** above the rail: explanation
+   (`work.pipeline_help`), progress of the running `pipeline` job (phase = current
+   stage), Pause/Resume/Stop/Force stop, main "Run everything" button.
+   The confirmations (5 consequences + durable mode warning) are unchanged.
+5. **Chapter synthesis** (ingested/translated/flagged/stale distribution) in
+   StatGrid: the global state of the work, visible without leaving the sheet.
+6. **Global history** (all stages) in a `Collapsible` at the bottom: the same
+   table as before (#, stage, status, by whom, start, end, result), but
+   secondary.
+7. **Lifecycle** (archive / purge + consequences) in a dedicated panel,
+   moved out of the work area.
 
-## 6. Système de design
+## 6. Design system
 
-**Jetons** (`webui/src/styles.css`) : surfaces `canvas / surface / surface-2 /
-surface-3`, traits `line / line-strong`, textes `ink / ink-soft / ink-mute`,
-accent `accent / accent-soft / on-accent`, états `ok / run / warn / danger / idle`
-(+ variantes `-soft`), rayons `card / control / pill`, ombres `card / pop`. Le
-bloc `.dark` redéfinit les variables → thème sombre sans duplication de classes.
+**Tokens** (`webui/src/styles.css`): surfaces `canvas / surface / surface-2 /
+surface-3`, lines `line / line-strong`, texts `ink / ink-soft / ink-mute`,
+accent `accent / accent-soft / on-accent`, states `ok / run / warn / danger / idle`
+(+ `-soft` variants), radii `card / control / pill`, shadows `card / pop`. The
+`.dark` block redefines the variables -> dark theme without class duplication.
 
-**Composants** (`webui/src/ui.tsx`) : `Button` (primary/secondary/ghost/danger/
-quiet, `busy`), `buttonClass` pour les liens habillés bouton, `Panel`, `PageHeader`,
-`StatusPill` (point + libellé), `Chip`, `Progress`, `Field`/`TextInput`/`TextArea`/
+**Components** (`webui/src/ui.tsx`): `Button` (primary/secondary/ghost/danger/
+quiet, `busy`), `buttonClass` for links dressed as buttons, `Panel`, `PageHeader`,
+`StatusPill` (dot + label), `Chip`, `Progress`, `Field`/`TextInput`/`TextArea`/
 `Select`/`Checkbox`, `Table`/`TH`/`TD`/`TR`/`TEmpty`, `Tabs`, `Stat`/`StatGrid`,
 `EmptyState`, `Collapsible`, `Disclosure`, `Toolbar`, `KeyValue`.
 
-**Couche d'aide** (`help/index.tsx`) : API inchangée (`HelpTip`, `Term`,
-`HelpField`, `HelpNote`, `ErrorNote`, `useConfirm`, `usePrompt`), habillage
-reporté sur les jetons (popovers, dialogues, encarts).
+**Help layer** (`help/index.tsx`): API unchanged (`HelpTip`, `Term`,
+`HelpField`, `HelpNote`, `ErrorNote`, `useConfirm`, `usePrompt`), dressing
+moved to the tokens (popovers, dialogs, inserts).
 
-**Préférences** : thème (localStorage + compte, script `theme-boot.js` conservé),
-mode guidé, langue — comportement identique, présentation unifiée.
+**Preferences**: theme (localStorage + account, `theme-boot.js` script kept),
+guided mode, language - identical behavior, unified presentation.
 
-## 7. Écran par écran
+## 7. Screen by screen
 
-| Écran | Changement |
+| Screen | Change |
 |---|---|
-| Connexion | Carte centrée avec marque, champs typés, erreur en encart tokenisé |
-| Tableau de bord | Cartes d'œuvre + barre de répartition des chapitres + encart « Suite » conservé ; amorçage « premiers pas » inchangé (rehabillé) |
-| Import | Formulaire structuré en 4 sections numérotées (fichier · langues/identité · règle de chapitrage + assistant · série), progression dans la ligne d'action, rapport en panneau avec tuiles + lien vers l'œuvre |
-| **Fiche œuvre** | **Vue pipeline unifiée (§5)** |
-| Lexique (bible) | Onglets internes (entités / matrice / relations / style) en `Tabs` soulignés ; table d'entités + éditeur en deux colonnes ; 5 familles conservées, relookées |
-| Relecture | Sélecteur de chapitre dans l'en-tête du panneau ; lignes segment avec puces de version/modèle/statut ; édition en ligne et 4 commandes conservées |
-| Audit | Campagne (lancement, résumé de boucle) + signalements en direct (gravité G-4) + rondes persistées (G-1) + coûts / config LLM avec test par rôle ; « corriger dans le lexique » en lien bouton |
-| Évaluation | Contrôles du banc (échantillon, sondes, témoin) dans le corps, lancement dans l'en-tête ; 8 tuiles de résultat, extrapolation, sous-carte contamination, calibration + rapport |
-| Export | Options + démarrage + zone de résultat (téléchargements EPUB/JSONL, compteurs, erreur) |
-| Provenance | Runs + journal d'appels avec filtres, pagination et dépliage de payload (inchangés fonctionnellement) |
-| Système | Santé, budget (jauge + pause/reprise/arrêt), langues d'interface (traduction LLM, ajout, suppression), sessions |
-| Comptes | Création, rôle, actif, révocation, reset mot de passe, suppression — tous dialogues de conséquences conservés ; journal d'audit admin en lecture seule |
-| Guide | Cartes de sujets relookées, recherche et ancres `#topic-…` conservées |
+| Login | Centered card with brand, typed fields, error in tokenized insert |
+| Dashboard | Work cards + chapter distribution bar + "Next" insert kept; "first steps" seeding unchanged (redressed) |
+| Import | Form structured in 4 numbered sections (file - languages/identity - chapter rule + assistant - series), progress in the action line, report in panel with tiles + link to the work |
+| **Work sheet** | **Unified pipeline view (section 5)** |
+| Vocabulary (bible) | Internal tabs (entities / matrix / relations / style) in underlined `Tabs`; entity table + editor in two columns; 5 families kept, restyled |
+| Review | Chapter selector in the panel header; segment rows with version/model/status chips; inline editing and 4 commands kept |
+| Audit | Campaign (launch, loop summary) + live reports (severity G-4) + persisted rounds (G-1) + costs / LLM config with per-role test; "fix in the lexicon" as a button link |
+| Evaluation | Bench controls (sample, probes, witness) in the body, launch in the header; 8 result tiles, extrapolation, contamination sub-card, calibration + report |
+| Export | Options + start + result zone (EPUB/JSONL downloads, counters, error) |
+| Provenance | Runs + call log with filters, pagination and payload unfolding (functionally unchanged) |
+| System | Health, budget (gauge + pause/resume/stop), interface languages (LLM translation, addition, deletion), sessions |
+| Accounts | Creation, role, active, revocation, password reset, deletion - all consequence dialogs kept; admin audit log in read-only |
+| Guide | Restyled topic cards, search and `#topic-...` anchors kept |
 
-## 8. Parité fonctionnelle
+## 8. Functional parity
 
-Aucune fonctionnalité supprimée. Inventaire exhaustif (pages de l'interface, ~250 points
-d'interaction) vérifié fichier par fichier. Seuls des **déplacements** et quelques
-**corrections assumées** :
+No feature deleted. Exhaustive inventory (interface pages, ~250 interaction
+points) verified file by file. Only **moves** and a few
+**accepted fixes**:
 
-| Élément | Avant | Après |
+| Element | Before | After |
 |---|---|---|
-| Options avancées des étapes | Grille globale repliée en haut de la fiche | Dépliant de **chaque** étape |
-| Historique des jobs | Tableau en bas, toujours visible | Dépliant « Historique » (le contenu est identique) |
-| Historique par étape | N'existait pas | Ajouté dans le dépliant de l'étape (pas de perte, un gain) |
-| Commandes pipeline complet | 1ʳᵉ ligne de la liste d'étapes | Bandeau dédié avec progression |
-| Archiver / purger | Boutons dans le bandeau « étapes » | Panneau « cycle de vie » en bas de page |
-| Liens vers les pages d'œuvre | 6 boutons + « retour » | Barre d'onglets persistante |
-| Budget | Badge sur 2 pages | Bandeau global (visible partout) |
-| SSE temps réel | 3 pages | Toutes les pages d'œuvre (`WorkLayout`) |
-| Dates (`toLocaleString("fr-FR")`) | Langue forcée | Langue de l'interface |
-| Confirmations (lancement, reprise, arrêt externe, force stop, archive, purge, invalidation, budget stop, sessions, comptes, suppression de langue) | 11 dialogues | Inchangés (contenu + conséquences) |
-| Verrouillage serveur des conflits (`/jobs/conflicts`, `stop_job_ids`) | — | Inchangé |
+| Advanced stage options | Global grid collapsed at the top of the sheet | Collapsible of **each** stage |
+| Job history | Table at the bottom, always visible | "History" collapsible (the content is identical) |
+| Per-stage history | Did not exist | Added in the stage collapsible (no loss, a gain) |
+| Full pipeline commands | 1st row of the stage list | Dedicated banner with progress |
+| Archive / purge | Buttons in the "stages" banner | "Lifecycle" panel at the bottom of the page |
+| Links to the work pages | 6 buttons + "back" | Persistent tab bar |
+| Budget | Badge on 2 pages | Global banner (visible everywhere) |
+| Real-time SSE | 3 pages | All work pages (`WorkLayout`) |
+| Dates (`toLocaleString("fr-FR")`) | Forced language | Interface language |
+| Confirmations (launch, resume, external stop, force stop, archive, purge, invalidation, budget stop, sessions, accounts, language deletion) | 11 dialogs | Unchanged (content + consequences) |
+| Server-side conflict locking (`/jobs/conflicts`, `stop_job_ids`) | - | Unchanged |
 
 ## 9. i18n
 
-- Nouvelles clés dans `locales/parts/70-redesign.en.json` : 8 chaînes
+- New keys in `locales/parts/70-redesign.en.json`: 8 strings
   (`nav.section.*`, `work.tab.nav_aria`, `work.summary.active_jobs`,
-  `work.details.*`, `work.lifecycle.*`, `dashboard.idle_jobs`) + 1 libellé
-  (`work.tab.pipeline` : « Étapes » / « Pipeline » selon le mode guidé).
-- Toutes les autres clés existantes sont réutilisées ; `npm run i18n:bundle`
-  régénère `locales/en.json` (652 chaînes, 60 libellés, 111 sujets,
-  liens d'aide vérifiés par `i18n:check`). Les autres langues sont générées
-  à la demande.
-- Audit automatique : chaque clé littérale `t()` / `label()` / `topic=` du front
-  existe dans le bundle source (0 manquant).
+  `work.details.*`, `work.lifecycle.*`, `dashboard.idle_jobs`) + 1 label
+  (`work.tab.pipeline`: "Steps" / "Pipeline" depending on guided mode).
+- All the other existing keys are reused; `npm run i18n:bundle`
+  regenerates `locales/en.json` (652 strings, 60 labels, 111 topics,
+  help links verified by `i18n:check`). The other languages are generated
+  on demand.
+- Automatic audit: each literal key `t()` / `label()` / `topic=` of the front
+  exists in the source bundle (0 missing).
 
 ## 10. Validation
 
-- `npm run build` (i18n:bundle + `tsc --noEmit` + `vite build`) : **vert**.
-- `pytest tests/web` : **128 tests verts** (contrats API et statique inchangés).
-- Audit de clés i18n : 0 manquant.
-- Synchronisation post-J8 (06/11) : audit G-1/G-4 (gravité, rondes persistées, lancement), réglages `audit_*`/`style_*` et journal d'audit admin ; `npm run build` et tests backend rejoués.
-- Santé système (05/12, D-W5) : la page System affiche des états réels — DB par `SELECT 1`, Temporal par RPC de santé borné, chaque backend LLM par une sonde HTTP (toute réponse = joignable, échec transport = `down`, `not_configured` distinct). Le mono-conteneur sans Temporal affiche `down` au lieu d'un faux `ok` ; aide `sys.health` et carte-guide du rôle `namer` mises à jour dans le bundle anglais.
-- Non-régression fonctionnelle : la logique applicative (mutations, payloads,
-  confirmations, invalidations, polling d'import, SSE) n'a pas été modifiée — seuls
-  le JSX et les classes ont bougé, hors déménagements listés §8.
+- `npm run build` (i18n:bundle + `tsc --noEmit` + `vite build`): **green**.
+- `pytest tests/web`: **128 green tests** (API and static contracts unchanged).
+- i18n key audit: 0 missing.
+- Post-J8 synchronization (06/11): G-1/G-4 audit (severity, persisted rounds, launch), `audit_*`/`style_*` settings and admin audit log; `npm run build` and backend tests replayed.
+- System health (05/12, D-W5): the System page displays real states - DB by `SELECT 1`, Temporal by bounded health RPC, each LLM backend by an HTTP probe (any response = reachable, transport failure = `down`, `not_configured` distinct). The single-container without Temporal displays `down` instead of a fake `ok`; `sys.health` help and guide card of the `namer` role updated in the English bundle.
+- Functional non-regression: the application logic (mutations, payloads,
+  confirmations, invalidations, import polling, SSE) was not modified - only
+  the JSX and classes moved, apart from the moves listed in section 8.
 
-## 11. Limites et suites possibles
+## 11. Limits and possible follow-ups
 
-- **Contraste/AA** : les jetons sont choisis pour un contraste lisible, mais un
-  audit formel (axe DevTools, lecteurs d'écran) reste à faire sur les deux thèmes.
-- **Responsive** : le rail passe en navigation horizontale sous `lg` ; les larges
-  tableaux (provenance, journal) restent en défilement horizontal — un mode « liste »
-  compacte serait un prochain pas.
-- **Command palette / recherche globale d'œuvres** : non fait (hors périmètre
-  « sans perdre de fonctionnalité »), mais le rail + les cartes y préparent le terrain.
-- **Tests UI automatisés** : inexistants aujourd'hui (le build + `tsc` font foi) ;
-  un smoke Playwright sur les 3 parcours clés (import → pipeline → export) est à
-  envisager.
-- **Chargement du bundle** : seul le bundle anglais est embarqué dans le chunk
-  principal (> 500 kB) ; les autres langues sont générées à la demande et
-  chargées depuis l'API.
+- **Contrast/AA**: the tokens are chosen for readable contrast, but a formal
+  audit (axe DevTools, screen readers) remains to be done on both themes.
+- **Responsive**: the rail switches to horizontal navigation below `lg`; the wide
+  tables (provenance, log) remain in horizontal scroll - a compact "list"
+  mode would be a next step.
+- **Command palette / global work search**: not done (outside the scope
+  "without losing functionality"), but the rail + cards prepare the ground for it.
+- **Automated UI tests**: nonexistent today (the build + `tsc` make reference);
+  a Playwright smoke on the 3 key journeys (import -> pipeline -> export) is to
+  be considered.
+- **Bundle loading**: only the English bundle is embedded in the main chunk
+  (> 500 kB); the other languages are generated on demand and
+  loaded from the API.
 
-## 12. Fichiers
+## 12. Files
 
-- Nouveaux : `webui/src/ui.tsx`, `webui/src/styles.css` (jetons),
+- New: `webui/src/ui.tsx`, `webui/src/styles.css` (tokens),
   `webui/src/components/WorkLayout.tsx`, `webui/src/components/BudgetBadge.tsx`,
   `webui/src/events.ts`, `locales/parts/70-redesign.en.json`.
-- Réécrits : `components/AppShell.tsx`, `components/{Theme,SimpleMode}Toggle.tsx`,
-  `help/index.tsx` (habillage), `pages/*` (composants de page), `App.tsx` (léger).
-- Inchangés : `api.ts`, `auth.tsx`, `theme.ts`, `i18n/*`, `help/content.ts`,
-  l'intégralité du backend.
+- Rewritten: `components/AppShell.tsx`, `components/{Theme,SimpleMode}Toggle.tsx`,
+  `help/index.tsx` (dressing), `pages/*` (page components), `App.tsx` (light).
+- Unchanged: `api.ts`, `auth.tsx`, `theme.ts`, `i18n/*`, `help/content.ts`,
+  the whole backend.

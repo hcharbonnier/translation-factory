@@ -1,2845 +1,2845 @@
-# Plan consolidé — pipeline de traduction SOTA, toute paire de langues
+# Consolidated plan - SOTA translation pipeline, any language pair
 
-**Date** : 27/10/2026 · **Statut** : **plan unique en vigueur** pour tout le travail restant
-sur la qualité, le nommage, la validation et l'évaluation. Suivi d'état : `docs/CHECKLIST.md`
-(seule checklist du projet).
+**Date**: 27/10/2026 - **Status**: **single plan in force** for all remaining work
+on quality, naming, validation and evaluation. Status tracking: `docs/CHECKLIST.md`
+(the project's only checklist).
 
-**Ce document remplace** `plan-qualite-pipeline.md`, `plan-validation-hypotheses.md` et
-`plan-nommage-entites.md` (supprimés le 27/10 après fusion ; le nommage est livré,
-seules ses décisions et son protocole d'évaluation subsistent ici), ainsi que la liste
-« SOTA avancé C3 » de `rapport.md`. Il intègre les résolutions de l'audit de cohérence du
-27/10 (§2). Les invariants d'`AGENTS.md` priment sur tout ce qui suit : en cas de conflit,
-l'invariant l'emporte et le conflit est signalé.
+**This document replaces** `plan-qualite-pipeline.md`, `plan-validation-hypotheses.md` and
+`plan-nommage-entites.md` (deleted on 27/10 after merge; naming is delivered,
+only its decisions and its evaluation protocol survive here), as well as the list
+"advanced SOTA C3" from `rapport.md`. It integrates the resolutions of the consistency audit of
+27/10 (section 2). The invariants of `AGENTS.md` take precedence over everything that follows: in case of conflict,
+the invariant prevails and the conflict is reported.
 
-**Rappel de portée** : le pipeline traduit de **toute langue vers toute langue**
-(`factory/languages.py` = point d'extension par profil). Aucune correction ne code une règle
-par paire de langues ; zh→fr reste le cas de référence et le test de non-régression.
+**Scope reminder**: the pipeline translates from **any language to any language**
+(`factory/languages.py` = per-profile extension point). No correction codes a rule
+per language pair; zh->fr remains the reference case and the non-regression test.
 
 ---
 
-## 0. Où en est-on (27/10/2026)
+## 0. Where we stand (27/10/2026)
 
-| Bloc | État | Détail |
+| Block | Status | Detail |
 |---|---|---|
-| Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
-| Nommage des entités (`N1`–`N11`) | **Livré** | décisions §4.2 ; jeu annote zh->fr livre 02/12 ; ablations (a)-(d) mesurees le 02/12/2026 (section 7) ; D-N11 (05/12) ferme le caveat de perimetre namer |
-| Lot A (corrections de correction) | **Livre** | `A-1`...`A-8` ; marge de seconde chance mesuree le 02/12/2026 (A/B 23 fenetres : 0,05 inatteignable, gain brut non significatif) |
-| Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
-| Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
-| Validation des hypotheses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-14`, `V-15` livres ; `V-13` : corpus latin ferme 02/12, mesure combinee 08/12 (`2cb05c8`, `7638ed4`) et promotion conditionnelle de `target_language_id` | `V-10a` (CLI `probe`) livre 01/12 ; `V-10b` (onglet « Sondes ») livre 02/12 ; `V-9` : instrument livre 02/12, mesure LLM reelle en campagne separee ; `V-12` tranche 02/12 (aligneur paragraphe adopte pour l'evaluation, cf. `docs/decisions/2026-12-02-v12-aligner-decision.md`) |
-| **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu ; témoin de
-           contamination disponible et sondé le 02/12 (`wwitness`, 5 sondes, reconstruction 0 %, chute +0,10) |
+| Foundation (ingestion, pre-pass, translation, QA, export, orchestration, web UI, series, LiteLLM layer) | **Delivered** | `CHECKLIST.md` sections 1-8 |
+| Entity naming (`N1`-`N11`) | **Delivered** | decisions section 4.2; annotated zh->fr set delivered 02/12; ablations (a)-(d) measured on 02/12/2026 (section 7); D-N11 (05/12) closes the namer scope caveat |
+| Batch A (corrections of corrections) | **Delivered** | `A-1`...`A-8`; second chance margin measured on 02/12/2026 (A/B 23 windows: 0,05 unreachable, gross gain not significant) |
+| Batch B (SOTA QA) | **Delivered** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 closed 30/10); routing constants migrated into `Settings` (01/12); remaining: writing the dated sets by `B-8` |
+| Batches C, D (D-9 included), E, F, G | **Delivered** | section 5: J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
+| Hypothesis validation | `V-1`...`V-8`, `V-8a`, `V-11`, `V-14`, `V-15` delivered; `V-13`: Latin corpus closed 02/12, combined measurement 08/12 (`2cb05c8`, `7638ed4`) and conditional promotion of `target_language_id` | `V-10a` (CLI `probe`) delivered 01/12; `V-10b` ("Probes" tab) delivered 02/12; `V-9`: instrument delivered 02/12, real LLM measurement in a separate campaign; `V-12` decided 02/12 (paragraph aligner adopted for evaluation, see `docs/decisions/2026-12-02-v12-aligner-decision.md`) |
+| **Measurement on real data** | **Pilot + annotated set done** | pilot 20 chapters (3 chains), annotated zh->fr set (39 dev / 61 test), Stage 1: done; remaining: human review of the set; contamination
+           witness available and probed on 02/12 (`wwitness`, 5 probes, reconstruction 0 %, drop +0,10) |
 
-**Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
-rend la qualité mesurable, à livrer avant d'ajuster les prompts » ; or la calibration (`B-8`)
-dépend d'un jeu annoté qui n'existe pas, et l'état « 0 » des ablations n'est récupérable que par
-git. La feuille de route (§5) remet donc **la mesure avant la suite**.
+**Guiding finding**: the delivered code has outpaced measurement. The quality plan stated "batch B
+makes quality measurable, to be delivered before adjusting prompts"; yet calibration (`B-8`)
+depends on an annotated set that does not exist, and the "0" state of the ablations is recoverable only through
+git. The roadmap (section 5) therefore puts **measurement before the rest**.
 
-### 0.1 Durcissements livrés (01/12/2026)
+### 0.1 Hardening delivered (01/12/2026)
 
-- `qa_results.checks` : encodage canonique unique (décodeur partagé `db/qa_payload.py`, écriture
-  JSON native) - plus de double encodage.
-- Constantes de routage QA dans `Settings` : poids MQM 25/5/1/0, échec 10,0, confiance 0,6,
-  mineur 3.
-- Garde de dérive de modèle aux frontières d'étape (`ModelDriftGuard`) : `warning` seul,
-  `jobs.result.model_drift`, dédoublonnage, fail-open.
-- CLI `probe` (dix sondes) et rapports JSON uniformes `artifacts/probes/<work>/<date>.json`
+- `qa_results.checks`: single canonical encoding (shared decoder `db/qa_payload.py`, native
+  JSON writing) - no more double encoding.
+- QA routing constants in `Settings`: MQM weights 25/5/1/0, failure 10,0, confidence 0,6,
+  minor 3.
+- Model drift guard at stage boundaries (`ModelDriftGuard`): `warning` only,
+  `jobs.result.model_drift`, deduplication, fail-open.
+- `probe` CLI (ten probes) and uniform JSON reports `artifacts/probes/<work>/<date>.json`
   (V-10a).
-- Goldens de typographie par profil (`fr`, `en`, `other`).
-- Inventaire des chemins de configuration aligné (`deployment.md`, `implementation-plan.md`,
+- Typography goldens per profile (`fr`, `en`, `other`).
+- Aligned configuration path inventory (`deployment.md`, `implementation-plan.md`,
   `plan-ingestion-txt.md`).
 
-### 0.2 Lots fusionnes a `537771a` (02/12/2026)
+### 0.2 Batches merged at `537771a` (02/12/2026)
 
-- **V-9 (instrument)** : sonde `judge_length_bias` (nom canonique a underscore), transport stub
-  deterministe `biased` / `neutral`, sous-commande `probe judge-length-bias` (`--stub`,
-  `--threshold`, `--max-items`). La mesure sur LLM reel reste une campagne separee (H8).
-- **V-13 (corpus latin)** : fixture `tests/fixtures/v13-latin-copy-corpus.jsonl` (copie
-  0/25/50/100 %), test que la copie de source detecte 100 % et passe 0 %, correctif du banc
-  (`target_script` faux negatif compte seulement si le script source sort des familles du script
-  cible) et detail additif `copy_similarity`. Decision de promotion en attente de mesure.
-- **Garde budget** : reglage opt-in `budget_token_cap` (`int | null`, desactive par defaut,
-  ordre 11), `BudgetExceeded` non retryable nommant le plafond, avertissement unique par run
-  quand `budget_usd` est arme mais qu'un role utilise un modele sans cout catalogue.
-- **Voisinage de reparation** : les cles de tentative repair / seconde chance / `scene_risk`
-  incluent une empreinte stable des traductions voisines rendues (hashes seulement, jamais le
-  texte brut) ; `scene_risk` utilise un instantane avant mutation. Re-key assume des tentatives
-  existantes, documente ci-dessous (invariant 6).
-- **PostgreSQL** : verification deja consignee par le lot docs precedent (suite PG 1815/0,
-  migrations 0001->0029, restauration) ; non dupliquee ici.
+- **V-9 (instrument)**: `judge_length_bias` probe (canonical name with underscore), deterministic stub
+  transport `biased` / `neutral`, subcommand `probe judge-length-bias` (`--stub`,
+  `--threshold`, `--max-items`). The real-LLM measurement remains a separate campaign (H8).
+- **V-13 (Latin corpus)**: fixture `tests/fixtures/v13-latin-copy-corpus.jsonl` (copy
+  0/25/50/100 %), test that source copy detects 100 % and passes 0 %, bench fix
+  (`target_script` false negative counted only if the source script is outside the families of the target
+  script) and additive detail `copy_similarity`. Promotion decision pending measurement.
+- **Budget guard**: opt-in setting `budget_token_cap` (`int | null`, disabled by default,
+  order 11), non-retryable `BudgetExceeded` naming the cap, single warning per run
+  when `budget_usd` is armed but a role uses a model without a catalog cost.
+- **Repair neighborhood**: the attempt keys for repair / second chance / `scene_risk`
+  include a stable fingerprint of the rendered neighboring translations (hashes only, never the
+  raw text); `scene_risk` uses a snapshot before mutation. Assumed re-key of existing
+  attempts, documented below (invariant 6).
+- **PostgreSQL**: verification already recorded by the previous docs batch (PG suite 1815/0,
+  migrations 0001->0029, restore); not duplicated here.
 
-### 0.3 Lots fusionnes a `16f5b11` (02/12/2026)
+### 0.3 Batches merged at `16f5b11` (02/12/2026)
 
-- **Sauvegarde systemd** : `deploy/factory-backup.service` + `deploy/factory-backup.timer`,
-  execution quotidienne a 03:17 UTC, `EnvironmentFile=/etc/factory/backup.env`,
-  `User=factory`, destination `0700`, installation documentee dans `deploy/README.md`.
-  Unites livrees, non installees sur un hote.
-- **Garde budget (borne)** : deduplication de l'avertissement des modeles sans cout catalogue
-  bornee a 1024 runs recents (FIFO) ; comportement fonctionnel inchange.
+- **systemd backup**: `deploy/factory-backup.service` + `deploy/factory-backup.timer`,
+  daily run at 03:17 UTC, `EnvironmentFile=/etc/factory/backup.env`,
+  `User=factory`, destination `0700`, installation documented in `deploy/README.md`.
+  Units delivered, not installed on a host.
+- **Budget guard (bound)**: deduplication of the warning for models without a catalog cost
+  bounded to 1024 recent runs (FIFO); functional behavior unchanged.
 
-### 0.4 Lots fusionnes a `669d7dc` (03/12/2026)
+### 0.4 Batches merged at `669d7dc` (03/12/2026)
 
-Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
-`litellm`), image deployee `translation-factory:litellm-669d7dc` (id `63bc2ba89de1`).
-Verification : suite complete **2055 passes, 2 skips** ; `ruff` et `mypy` propres
-(**181 fichiers**) ; webui `npm test` **12 fichiers / 54 tests** et `npm run build` OK.
-Aucun de ces lots ne modifie `RATIO_BOUNDS` (les bornes de paire restent
-inchangees), la grille du juge, les prompts ni les invariants ; J9/R1 restent ouverts.
+Reference state: HEAD `669d7dc` (merge of `eval/judge-second-rater-kimi` into
+`litellm`), deployed image `translation-factory:litellm-669d7dc` (id `63bc2ba89de1`).
+Verification: full suite **2055 passed, 2 skipped**; clean `ruff` and `mypy`
+(**181 files**); web UI `npm test` **12 files / 54 tests** and `npm run build` OK.
+None of these batches modifies `RATIO_BOUNDS` (the pair bounds remain
+unchanged), the judge grid, the prompts or the invariants; J9/R1 remain open.
 
-- **Corpus candidats** : XLSum et `laion/Project-Gutenberg` consignes comme points de
-  depart possibles (section 7, annexe A), sans adoption ni mesure.
-- **Ratio a trois niveaux** (`check_ratio`) : `RATIO_BOUNDS` **inchange** ; paires non
-  calibrees en defauts generiques de famille de scripts (`default`, `warning`), jamais
-  bloquantes ; bornes en ligne `median*0.4..median*3.0` a partir de
-  `RATIO_ONLINE_MIN_SAMPLES = 30` segments mesures, elargies aux bornes de famille ;
-  `ja->fr` sans cas special et non bloquant ; provenance `state`/`samples`/`median`/
-  `bounds`/`source_family` (aucun texte brut).
-- **Payloads LLM de debug** : `llm_debug_payloads` desactive par defaut, migration
-  **0031** (cinq colonnes `llm_calls`), capture au transport commun, assainissement,
-  cap 1 MiB.
-- **HUD live et request viewer** : `/api/live` (compteurs LLM et jobs, listes plafonnees
-  a 50), detail lecture seule `GET /api/live/llm/{call_id}`.
-- **Operations Analytics** : page et `GET /api/analytics` lecture seule (volumes tout
-  temps, fenetre `days`, `work_id` optionnel, agregats SQL, aucun LLM ni migration).
-- **ETA de job** et **detail de progression d'etape** (`overall`/`task`, audit monotone,
+- **Candidate corpora**: XLSum and `laion/Project-Gutenberg` recorded as possible
+  starting points (section 7, appendix A), without adoption or measurement.
+- **Three-level ratio** (`check_ratio`): `RATIO_BOUNDS` **unchanged**; pairs not
+  calibrated get generic script-family defaults (`default`, `warning`), never
+  blocking; online bounds `median*0.4..median*3.0` from
+  `RATIO_ONLINE_MIN_SAMPLES = 30` measured segments, widened to the family bounds;
+  `ja->fr` with no special case and non-blocking; provenance `state`/`samples`/`median`/
+  `bounds`/`source_family` (no raw text).
+- **LLM debug payloads**: `llm_debug_payloads` disabled by default, migration
+  **0031** (five `llm_calls` columns), capture at the common transport, sanitization,
+  1 MiB cap.
+- **Live HUD and request viewer**: `/api/live` (LLM and job counters, lists capped
+  at 50), read-only detail `GET /api/live/llm/{call_id}`.
+- **Operations Analytics**: page and read-only `GET /api/analytics` (all-time
+  volumes, `days` window, optional `work_id`, SQL aggregates, no LLM or migration).
+- **Job ETA** and **stage progress detail** (`overall`/`task`, monotonic audit,
   `qa`).
-- **Politique de traduction des noms par oeuvre (D-N10)** : migration **0032**,
-  categories et valeurs `auto`/`translate`/`keep`/`meaningful`, heritage de serie copie
-  seulement si l'enfant est `NULL`/`auto`.
-- **Garde dernier admin**, **avertissement de prerequis d'etape** (conseil seul,
-  `btn.rerun_current`), **UI vocabulaire/relations** (retour a la ligne ENTITY/TYPE/
-  DECISION, type de relation toujours visible), **concurrence F1/F2/F4** (coutures
-  sequencees, `window_limits` non mute, progression monotone) et **patches SQLite dev
-  0031/0032** idempotents.
-- **Restent ouverts** (aucun n'est clos par ces lots) : panel juge / J9 / relecture
-  humaine (adjudication obligatoire), second annotateur et kappa inter-annotateurs,
-  corpus `ja->fr` optionnel et non bloquant, installation des unites systemd,
+- **Per-work name translation policy (D-N10)**: migration **0032**,
+  categories and values `auto`/`translate`/`keep`/`meaningful`, series inheritance copied
+  only if the child is `NULL`/`auto`.
+- **Last admin guard**, **stage prerequisite warning** (council only,
+  `btn.rerun_current`), **vocabulary/relations UI** (line break in ENTITY/TYPE/
+  DECISION, relation type always visible), **F1/F2/F4 concurrency** (sequenced
+  seams, `window_limits` not mutated, monotonic progress) and **idempotent SQLite dev
+  patches 0031/0032**.
+- **Still open** (none is closed by these batches): judge panel / J9 / human
+  review (mandatory adjudication), second annotator and inter-annotator kappa,
+  optional non-blocking `ja->fr` corpus, installation of the systemd units,
   J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**
-  (attestation de coherence post-migration `0004`, voir section 5 ; voir la note de
-  reconciliation du libelle `J9/R1` dans `docs/CHECKLIST.md` section 10). Le nettoyage
-  des repertoires orphelins `.kilo/worktrees` a ete fait le 08/12, et le corpus serie est
-  complet (20 chapitres) a la meme date (`docs/CHECKLIST.md` §21).
+  (post-migration consistency attestation `0004`, see section 5; see the
+  `J9/R1` label reconciliation note in `docs/CHECKLIST.md` section 10). The cleanup
+  of orphan `.kilo/worktrees` directories was done on 08/12, and the series corpus is
+  complete (20 chapters) on the same date (`docs/CHECKLIST.md` section 21).
 
 ---
 
-## 1. Principes
+## 1. Principles
 
-1. **Une hypothèse n'est tranchée que par des données** (§6) ; « à mesurer » n'est jamais
-   remplacé par une intuition. Une sonde sans données rend `skipped`, jamais `ok`.
-2. **Les seuils suivent la doctrine §2.1** (pré-enregistrés, calibrés sur un jeu dev, évalués sur
-   un jeu test, versionnés).
-3. **Un contrôle ne fait réécrire du texte que s'il est objectif ou calibré** (§2.2).
-4. **Toute dégradation silencieuse devient visible** dans le bilan du job (D-Q9, invariant 9).
-5. **La re-traduction est une décision d'opérateur** : un changement de rendu ou de hash marque
-   `stale` avec `impact_preview` exact, ne re-traduit jamais automatiquement (§2.3).
-6. **Pas de lot optimisé à l'aveugle** : chaque lot est suivi d'une ablation (§7) ou, à défaut,
-   déclaré « non mesuré » dans la CHECKLIST.
+1. **A hypothesis is settled only by data** (section 6); "to be measured" is never
+   replaced by intuition. A probe without data returns `skipped`, never `ok`.
+2. **Thresholds follow the doctrine in section 2.1** (pre-registered, calibrated on a dev set, evaluated on
+   a test set, versioned).
+3. **A check only causes text to be rewritten if it is objective or calibrated** (section 2.2).
+4. **Any silent degradation becomes visible** in the job summary (D-Q9, invariant 9).
+5. **Re-translation is an operator decision**: a change of rendering or hash marks
+   `stale` with an exact `impact_preview`, never re-translates automatically (section 2.3).
+6. **No batch optimized blindly**: each batch is followed by an ablation (section 7) or, failing that,
+   declared "not measured" in the CHECKLIST.
 
 ---
 
-## 2. Doctrines transverses (résolutions de l'audit du 27/10)
+## 2. Cross-cutting doctrines (resolutions of the 27/10 audit)
 
-### 2.1 Seuils : pré-enregistrement, dev/test, versionnement  *(R-2, R-7)*
+### 2.1 Thresholds: pre-registration, dev/test, versioning  *(R-2, R-7)*
 
-L'ancien énoncé « seuils non révisables après mesure » contredisait la calibration `B-8`. Règle
-unique :
+The old statement "thresholds not revisable after measurement" contradicted calibration `B-8`. Single
+rule:
 
-- **Valeurs de départ pré-enregistrées** (tableau §6.3) : fixées *avant* toute mesure, datées.
-  Elles s'appliquent tant qu'aucune calibration n'a été validée.
-- **Calibration** sur un jeu annoté **dev**. **Évaluation** de la valeur retenue sur un jeu
-  **test disjoint**. Jamais d'ajustement sur le jeu de test. Un seuil ne peut être « révisé après
-  mesure » que par cette voie, jamais en regardant les résultats d'une ablation.
-- **Tailles** : plancher diagnostic = `MIN_ANNOTATED = 30` par paire (kappa, lecture
-  qualitative) ; **calibration = 30 dev + 30 test minimum par paire** (objectif 200). Avec moins,
-  on n'ajuste pas : on rapporte.
-- **Versionnement** : un `ThresholdSet` (identifiant, date de fixation, empreinte) regroupe poids
-  MQM, `MQM_FAIL_THRESHOLD`, seuil de confiance, seuils `generic_*`, `second_chance_min_gain`,
-  seuils de sondes. Son identifiant est **horodaté sur chaque `qa_results`** (colonne nullable, à
-  côté de `score_version`) ; **changer un seuil change la clé de comparaison** — jamais de delta
-  entre deux jeux. **Posé en J2 (29/10/2026)** : `qa/thresholds.py` construit le jeu depuis ses
-  sources uniques (constantes `qa/routing.py` + `Settings`, date de fixation
-  `Settings.thresholds_fixed_at`, pré-enregistrée au 27/10/2026) ; l'identifiant
-  `ts-AAAA-MM-JJ-<empreinte>` estampille `qa_results.threshold_set` (migration `0022`).
-- **Une seule maison** : aujourd'hui trois régimes coexistent (constantes de `qa/routing.py`
-  reportées à la main, réglages `Settings` en base éditables par l'admin, exigence « `Settings` avec
-  date »). Cible : les valeurs vivent dans `Settings` (schéma typé, libellés), l'`ThresholdSet`
-  en est l'instantané publié ; `routing.py` lit ce jeu. État J2 : l'instantané lit déjà chaque
-  valeur à sa source unique (l'empreinte ne peut pas diverger des valeurs exécutées) ; les
-  constantes de routage sont migrées dans `Settings` (01/12) ; reste l'écriture des jeux datés par
+- **Pre-registered starting values** (table section 6.3): fixed *before* any measurement, dated.
+  They apply as long as no calibration has been validated.
+- **Calibration** on an annotated **dev** set. **Evaluation** of the retained value on a **disjoint test**
+  set. Never any adjustment on the test set. A threshold can be "revised after
+  measurement" only through this path, never by looking at the results of an ablation.
+- **Sizes**: diagnostic floor = `MIN_ANNOTATED = 30` per pair (kappa, qualitative
+  reading); **calibration = 30 dev + 30 test minimum per pair** (target 200). With less,
+  we do not adjust: we report.
+- **Versioning**: a `ThresholdSet` (identifier, fixing date, fingerprint) groups MQM
+  weights, `MQM_FAIL_THRESHOLD`, confidence threshold, `generic_*` thresholds, `second_chance_min_gain`,
+  probe thresholds. Its identifier is **timestamped on each `qa_results`** (nullable column, next
+  to `score_version`); **changing a threshold changes the comparison key** - never a delta
+  between two sets. **Established in J2 (29/10/2026)**: `qa/thresholds.py` builds the set from its
+  single sources (constants `qa/routing.py` + `Settings`, fixing date
+  `Settings.thresholds_fixed_at`, pre-registered on 27/10/2026); the identifier
+  `ts-AAAA-MM-JJ-<fingerprint>` stamps `qa_results.threshold_set` (migration `0022`).
+- **A single home**: today three regimes coexist (constants of `qa/routing.py`
+  carried over by hand, `Settings` settings in the database editable by the admin, requirement "`Settings` with
+  date"). Target: the values live in `Settings` (typed schema, labels), the `ThresholdSet`
+  is its published snapshot; `routing.py` reads this set. J2 state: the snapshot already reads each
+  value from its single source (the fingerprint cannot diverge from the executed values); the
+  routing constants are migrated into `Settings` (01/12); remaining is writing the dated sets by
   `B-8` (calibration).
 
-### 2.2 Graduation des contrôles déterministes  *(R-3)*
+### 2.2 Graduation of deterministic checks  *(R-3)*
 
-Un contrôle déclenche une **réparation** (`blocking`) seulement s'il est :
-- **objectif** — son verdict ne dépend d'aucun seuil réglable ni d'aucun modèle (alignement,
-  balisage, résidu de script source, encodage/mojibake, script de sortie majoritairement faux) ; ou
-- **calibré** — sa sonde (§6) a produit un verdict avec données et dans le seuil.
+A check triggers a **repair** (`blocking`) only if it is:
+- **objective** - its verdict depends on no adjustable threshold or model (alignment,
+  markup, source-script residue, encoding/mojibake, output script mostly wrong); or
+- **calibrated** - its probe (section 6) produced a verdict with data and within the threshold.
 
-Tout contrôle **heuristique à seuil non calibré** démarre `warning` (donnée de comparaison,
-invariant 5) : `ratio`, `omission`, `loops`, `tu_vous`, `meta_text`, `balanced_delimiters`,
-`ngram_repetition`, et — **requalifiés en `warning` le 29/10/2026 jusqu'à `V-13`** —
-`copy_of_source` (similarité à 90 %) et `target_language_id` (lingua) : leur taux de faux
-positifs n'était mesuré par aucune sonde. Depuis, `copy_of_source` a été promu `blocking` le
-30/10 apres un verdict `V-13` `ok` sur 20 chapitres zh<->en (0 FP / 0 FN) ; `target_script`
-reste `blocking` et `target_language_id` a été promu `blocking` **conditionnellement** le
-08/12 (`7638ed4`) : il ne bloque que lorsqu'il est actif (`generic_lingua_enabled=true`,
-`lingua` installé, langue supportée), reste `warning` inerte sinon, et est désactivé par
-défaut. Mesure combinée : `target_script` 0 FP sur 1010 négatifs et 0 FN sur 934 positifs
-fabriqués ; `target_language_id` 1 FP sur 1010 négatifs et 0 FN sur 935 positifs fabriqués
-(`2cb05c8`, `docs/decisions/2026-12-08-target-language-id-blocking.md`). Les
-controles historiques zh->fr (`numbers`, `names`, `cjk_residual`, `dialogue_punctuation`)
-restent `blocking` par non-régression. Promotion d'un contrôle `warning` → `blocking` :
-verdict de sonde `ok` sur données réelles, consigné dans la CHECKLIST. Depuis le 02/12, le
-corpus latin->latin de V-13 est ferme (copie 0/25/50/100 %, detection 100 % et 0 % sans
-alerte).
+Any **heuristic check with an uncalibrated threshold** starts as `warning` (comparison data,
+invariant 5): `ratio`, `omission`, `loops`, `tu_vous`, `meta_text`, `balanced_delimiters`,
+`ngram_repetition`, and - **reclassified as `warning` on 29/10/2026 until `V-13`** -
+`copy_of_source` (90 % similarity) and `target_language_id` (lingua): their false-positive
+rate was measured by no probe. Since then, `copy_of_source` was promoted to `blocking` on
+30/10 after a `V-13` `ok` verdict on 20 zh<->en chapters (0 FP / 0 FN); `target_script`
+remains `blocking` and `target_language_id` was promoted to `blocking` **conditionally** on
+08/12 (`7638ed4`): it blocks only when active (`generic_lingua_enabled=true`,
+`lingua` installed, supported language), otherwise remains an inert `warning`, and is disabled by
+default. Combined measurement: `target_script` 0 FP on 1010 negatives and 0 FN on 934
+fabricated positives; `target_language_id` 1 FP on 1010 negatives and 0 FN on 935 fabricated positives
+(`2cb05c8`, `docs/decisions/2026-12-08-target-language-id-blocking.md`). The
+historical zh->fr checks (`numbers`, `names`, `cjk_residual`, `dialogue_punctuation`)
+remain `blocking` by non-regression. Promotion of a `warning` to `blocking` check:
+probe `ok` verdict on real data, recorded in the CHECKLIST. Since 02/12, the
+V-13 Latin->Latin corpus is closed (copy 0/25/50/100 %, detection 100 % and 0 % without
+alert).
 
-### 2.3 Versions de rendu et invalidation  *(R-1, R-6)*
+### 2.3 Rendering versions and invalidation  *(R-1, R-6)*
 
-- `CONTEXT_RENDER_VERSION` est à **7** (campagnes 1 et 2 cumulées, puis convention horaire du
-  06/12 : bloc de format toujours injecté au traducteur, sans `scene_prefix` ni juge). La valeur
-  4 correspondait à la
-  campagne 1 : hash alias/noyau/résumés, anti-spoiler, type de segment,
-  typos ; **J5** : fiche de faits bornée + facettes `statut`/`camp`, guide de style à libellés
-  neutres ; la valeur 6 ajoutait le préfixe-scène voix/temps (F-4). Le texte « une seule montée »
-  est abandonné : les lots C (genre, matrice
-  dirigée),
-  D (rendu neutre, budget de préfixe, état de fin d'arc) et F (étiquette « source non traduite »)
-  **changent le rendu** et ont monté la version. Doctrine : **les montées sont cumulatives et
-  annoncées ; la re-traduction est groupée par l'opérateur** à la fin d'une campagne de lots
-  (campagne 1 = J5+J6, campagne 2 = J7). Tant qu'aucun corpus n'est traduit à l'échelle, une
-  montée ne coûte rien.
-- **Édition d'un prompt de `prompts/v5/`** : l'empreinte de contenu (`prompt_fingerprint`) entre
-  dans les clés d'appel **et** de ligne de chaque étape à prompt fichier ; une relance re-joue
-  exactement l'étape concernée (invariant 6). Les traductions déjà publiées ne sont **pas**
-  marquées `stale` (le `context_hash` reste l'ancrage de fraîcheur : source, bible, fenêtre,
-  modèle) ; la re-traduction relève de la procédure « invalidation volontaire ». L'écran de
-  relecture doit signaler « produit par une version antérieure du prompt » (à instruire en J4).
-  `rapport.md` (acquis 6) est aligné sur cette sémantique.
-- Une **nouvelle étiquette de version** (`v6`…) reste la voie d'une invalidation volontairement
-  large. Les prompts en code (revue, style, résumés) restent versionnés par `prompt_version`.
-- Toute montée est précédée d'un `impact_preview` exact (même mécanisme que `bible/edit.py`).
+- `CONTEXT_RENDER_VERSION` is at **7** (campaigns 1 and 2 cumulative, then the hourly convention of
+  06/12: format block always injected to the translator, without `scene_prefix` or judge). The
+  value 4 corresponded to
+  campaign 1: alias/core/summaries hash, anti-spoiler, segment type,
+  typos; **J5**: bounded fact card + `statut`/`camp` facets, style guide with neutral
+  labels; value 6 added the voice/tense scene prefix (F-4). The "single rise" text
+  is abandoned: batches C (gender, directed
+  matrix),
+  D (neutral rendering, prefix budget, arc-end state) and F ("untranslated source" label)
+  **change the rendering** and raised the version. Doctrine: **rises are cumulative and
+  announced; re-translation is grouped by the operator** at the end of a batch campaign
+  (campaign 1 = J5+J6, campaign 2 = J7). As long as no corpus is translated at scale, a
+  rise costs nothing.
+- **Editing a prompt in `prompts/v5/`**: the content fingerprint (`prompt_fingerprint`) enters
+  the call **and** line keys of each file-prompt stage; a re-run replays
+  exactly the affected stage (invariant 6). Already-published translations are **not**
+  marked `stale` (the `context_hash` remains the freshness anchor: source, bible, window,
+  model); re-translation falls under the "voluntary invalidation" procedure. The review
+  screen must flag "produced by an earlier version of the prompt" (to be addressed in J4).
+  `rapport.md` (settled 6) is aligned with this semantics.
+- A **new version label** (`v6`...) remains the path for a deliberately broad
+  invalidation. Code prompts (review, style, summaries) remain versioned by `prompt_version`.
+- Any rise is preceded by an exact `impact_preview` (same mechanism as `bible/edit.py`).
 
-### 2.4 Dépendances d'ordre
+### 2.4 Ordering dependencies
 
-- Les **changements de schéma d'extraction** (C-1, D-2, D-4, D-6) forcent un rejeu de la pré-passe
-  (coût élevé) : ils sont **groupés en un seul jalon** (J5, « pré-passe v2 »).
-- Les **tests de classe P précèdent** les lots qu'ils guident ; les **sondes sont versionnées avec
-  le code qu'elles mesurent** (la sonde `variant_cap` change avec D-3, `hard_window_rate` avec
+- **Extraction schema changes** (C-1, D-2, D-4, D-6) force a replay of the pre-pass
+  (high cost): they are **grouped into a single milestone** (J5, "pre-pass v2").
+- **Class P tests precede** the batches they guide; **probes are versioned with
+  the code they measure** (the `variant_cap` probe changes with D-3, `hard_window_rate` with
   F-9).
-- Aucune donnée de juge n'est produite à l'échelle avant `V-8a` (les votes par passe ne sont pas
-  persistés aujourd'hui : irrécupérables après coup).
+- No judge data is produced at scale before `V-8a` (per-pass votes are not
+  persisted today: unrecoverable afterwards).
 
-### 2.5 Écarts connus assumés
+### 2.5 Known assumed gaps
 
-- **Dérive stylistique et tu/vous localisés** : la boucle audit → re-traduction est fermée
-  (G-1, 06/11) pour les écarts `blocking` portés par un segment ; la dérive stylistique
-  (G-2, 06/11), le tu/vous à date et par segment (G-3, 06/11) et la sélection stricte
-  `blocking`/`warning` (G-4, 06/11 : point unique de gravité, type inconnu = `warning`) sont
-  livrés. J8 est terminé.
-- **Auto-préférence** : juge, confirmation et seconde chance restent d'une autre famille que le
-  traducteur ; garde-fou porté par l'admin (D-M9), jamais vérifié par le code.
-- La **confirmation `B-4` est faite par le même modèle** que celui qui a signalé le défaut, avec
-  « doute sincère → confirme » : sa précision est une hypothèse à mesurer (H15, `B-8`).
+- **Localized stylistic drift and T/V**: the audit -> re-translation loop is closed
+  (G-1, 06/11) for `blocking` gaps carried by a segment; stylistic drift
+  (G-2, 06/11), date-based and per-segment T/V (G-3, 06/11) and strict selection
+  `blocking`/`warning` (G-4, 06/11: single severity point, unknown type = `warning`) are
+  delivered. J8 is complete.
+- **Self-preference**: judge, confirmation and second chance remain from a different family than the
+  translator; guardrail carried by the admin (D-M9), never verified by the code.
+- The **`B-4` confirmation is done by the same model** that flagged the defect, with
+  "sincere doubt -> confirms": its precision is a hypothesis to be measured (H15, `B-8`).
 
 ---
 
-## 3. Registre des constats de l'audit (état)
+## 3. Audit findings registry (status)
 
-Audit de l'ensemble du pipeline hors nommage (quatre volets, constats clés revérifiés dans le
-code). Légende : ✔ livré · ◐ partiel · ○ à faire.
+Audit of the whole pipeline excluding naming (four parts, key findings re-checked in
+code). Legend: [x] delivered - [~] partial - [ ] to do.
 
-### 3.1 Défauts majeurs
+### 3.1 Major defects
 
-| # | Défaut | Lot | État |
+| # | Defect | Batch | Status |
 |---|---|---|---|
-| Q1 | Aucun genre grammatical / pronom / honorifique dans extraction, bible, rendu, hash | C | ✔ (C-1..C-6, J5/J6 : genre, pronoms, honorifiques, rendu et hash) |
-| Q2 | Audit de cohérence en lecture seule : rien ne re-traduit (invariant 8 non bouclé) | G-1 | ✔ (06/11 : boucle bornée, invalidation ciblée, rondes persistées) |
-| Q3 | Prompt du juge quasi inexistant, score ad hoc | B-1, B-2 | ✔ (calibration `B-8` ○) |
-| Q4 | Verdict porté par le chapitre entier | B-3 | ✔ |
-| Q5 | Défaut critique vu par une minorité de passes supprimé | B-4 | ✔ |
-| Q6 | Aucune detection de source copiee / langue de sortie | B-5 | ✔ (V-13 : corpus zh<->en et latin fermes ; promotion `target_language_id` en attente de mesure) |
-| Q7 | Sortie tronquée sans repli ; alignement non validé | A-3, F-7 | ✔ (A-3 ✔ ; F-7 ✔ 04/11) |
-| Q8 | Typographie : seul `fr`, dépendante de la sortie du modèle | E-1, E-2 | ✔ (E-1/E-2 : typographie déterministe par profil ; goldens fr/en/other 01/12) |
-| Q9 | `context_hash` ne couvre pas les alias | A-1 | ✔ |
-| Q10 | Anti-spoiler incomplet | D-1, D-4 | ✔ (D-4 + D-1 : lien `alias_of` daté consommé dans le rendu et l'index, J6) |
+| Q1 | No grammatical gender / pronoun / honorific in extraction, bible, rendering, hash | C | [x] (C-1..C-6, J5/J6: gender, pronouns, honorifics, rendering and hash) |
+| Q2 | Read-only consistency audit: nothing re-translates (invariant 8 not closed) | G-1 | [x] (06/11: bounded loop, targeted invalidation, persisted rounds) |
+| Q3 | Judge prompt almost non-existent, ad hoc score | B-1, B-2 | [x] (calibration B-8 [ ]) |
+| Q4 | Verdict carried by the whole chapter | B-3 | [x] |
+| Q5 | Critical defect seen by a minority of passes removed | B-4 | [x] |
+| Q6 | No detection of copied source / output language | B-5 | [x] (V-13: zh<->en and Latin corpora closed; promotion of `target_language_id` pending measurement) |
+| Q7 | Truncated output without fallback; alignment not validated | A-3, F-7 | [x] (A-3 [x]; F-7 [x] 04/11) |
+| Q8 | Typography: only `fr`, dependent on the model output | E-1, E-2 | [x] (E-1/E-2: deterministic typography per profile; fr/en/other goldens 01/12) |
+| Q9 | `context_hash` does not cover aliases | A-1 | [x] |
+| Q10 | Incomplete anti-spoiler | D-1, D-4 | [x] (D-4 + D-1: dated `alias_of` link consumed in rendering and index, J6) |
 
-Fonctionnement : `core_limit` câblé (A-2 ✔) · couture du dernier lot (A-4 ✔) · titres de
-chapitre/œuvre jamais traduits (E-4 ✔).
+Operation: `core_limit` wired (A-2 [x]) - last batch seam (A-4 [x]) - chapter/work titles
+never translated (E-4 [x]).
 
-### 3.2 Traduction
+### 3.2 Translation
 
-| # | Constat | Lot | État |
+| # | Finding | Batch | Status |
 |---|---|---|---|
-| T1 | Prompts `translate*.md` minces (dialogues, onomatopées, idiomes, poésie, titres…) | F-1 | ✔ (05/11 : blocs de règles par profil) |
-| T2 | Aucune consigne sur le bloc « analyse de scène » | F-2 | ✔ (05/11 soir : consignes `intent` + politesse par locuteur) |
-| T3 | Type de segment absent de la fenêtre | F-3 | ✔ |
-| T4 | L'analyste ne reçoit pas le guide de style | F-4 | ✔ (05/11 soir : extrait voix/temps dans le préfixe-scène) |
-| T5 | Réparation appauvrie (ni style, scène, continuité, voisinage) | F-5 | ✔ (06/11 : scène + voisinage ±2 + but reformulate) |
-| T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ✔ (06/11 : locus probables ou warning) |
-| T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ✔ (06/11 : omission au premier passage) |
-| T8 | Seconde chance : statut publie, marge, `reasoning_effort` | A-6 | OK (marge mesuree 02/12 : 0,05 non atteint sur 23 fenetres ; gain brut +0,0097, IC95 -0,0113..+0,0292) |
-| T9 | `is_hard_window` : un segment escalade tout le chapitre ; heuristiques POEM/SYSTEM propres au zh | F-9 | ✔ (06/11 : escalade proportionnelle `hard_window_steps`, `HARD_WINDOW_SHARE` = 0,2 ; typage poésie porté par `SegmentRules`, cf. CHECKLIST F-9 volets 1 et 3) |
-| T10 | Hardcodés zh→fr en chemin générique (tu/vous, politesse, `chengyu`) | F-10 | ✔ (06/11 ; typos A-7 ✔) |
-| T11 | Température 0,2 en dur | F-9 | ✔ (06/11 : `RoleConfig.temperature` + `llm_roles.temperature`, migration `0027`, défauts `translator`/`second_chance_translator` = 0,2, cf. CHECKLIST F-9 volet 4) |
+| T1 | Thin `translate*.md` prompts (dialogues, onomatopoeia, idioms, poetry, titles...) | F-1 | [x] (05/11: rule blocks per profile) |
+| T2 | No instruction on the "scene analysis" block | F-2 | [x] (05/11 evening: `intent` + per-speaker politeness instructions) |
+| T3 | Segment type absent from the window | F-3 | [x] |
+| T4 | The analyst does not receive the style guide | F-4 | [x] (05/11 evening: voice/tense excerpt in the scene prefix) |
+| T5 | Impoverished repair (no style, scene, continuity, neighborhood) | F-5 | [x] (06/11: scene + neighborhood +/-2 + reformulate goal) |
+| T6 | Defect without `segment_ids` -> repair of the whole window | F-6 | [x] (06/11: likely loci or warning) |
+| T7 | Continuity at arc start: verbatim = unlabeled source text | F-8 | [x] (06/11: omission on first pass) |
+| T8 | Second chance: published status, margin, `reasoning_effort` | A-6 | OK (margin measured 02/12: 0,05 not reached on 23 windows; gross gain +0,0097, 95% CI -0,0113..+0,0292) |
+| T9 | `is_hard_window`: one segment escalates the whole chapter; POEM/SYSTEM heuristics specific to zh | F-9 | [x] (06/11: proportional escalation `hard_window_steps`, `HARD_WINDOW_SHARE` = 0,2; poetry typing carried by `SegmentRules`, see CHECKLIST F-9 parts 1 and 3) |
+| T10 | zh->fr hardcoded in the generic path (T/V, politeness, `chengyu`) | F-10 | [x] (06/11; typos A-7 [x]) |
+| T11 | Temperature 0,2 hardcoded | F-9 | [x] (06/11: `RoleConfig.temperature` + `llm_roles.temperature`, migration `0027`, `translator`/`second_chance_translator` defaults = 0,2, see CHECKLIST F-9 part 4) |
 
 ### 3.3 QA
 
-| # | Constat | Lot | État |
+| # | Finding | Batch | Status |
 |---|---|---|---|
-| A1 | Prompt du juge sans définitions/exemples/barème | B-1 | ✔ |
-| A2 | Score non MQM, sans normalisation | B-2 | ✔ |
-| A3 | Verdict par fenêtre | B-3 | ✔ |
-| A4 | Agrégation avec sévérité dans la clé, pas de plancher critical | B-4 | ✔ |
-| A5 | Copie de source / langue de sortie ; amorce « résidus » en 12ᵉ passe | B-5, B-4 | ✔ |
-| A6 | Contrôles s'arrêtent au premier défaut | B-6 | ✔ (29/10 : collecte exhaustive par contrôle) |
-| A7 | `check_ratio` borné par la paire (`RATIO_BOUNDS`) uniquement | B-9 | ✔ (30/10 : bornes par famille de scripts + borne robuste par médiane ; **03/12 politique à trois niveaux** : (1) paire calibrée (`RATIO_BOUNDS` présent) : bornes par type, état `pair` ; (2) paire non calibrée : défauts génériques de la **famille de scripts du source** (`LanguageProfile.ratio_bounds`), état `default` explicitement non calibré, `warning` seulement, aucun corpus de paire exigé ; (3) au-delà de `RATIO_ONLINE_MIN_SAMPLES` = 30 segments **mesurés** (plancher de longueur source), bornes **en ligne** `median*0.4..median*3.0` élargies aux bornes de famille, état `online` avec provenance (`samples`, `median`, `bounds`, `source_family`). `ja->fr` est une paire non calibrée, jamais un blocage fonctionnel. Mesures historiques conservées : zh->fr 0/990 et 1/143 (0,7 %), re-mesuré 0/20 FP zh->en) |
-| A8 | `check_numbers` : `\d+` ASCII, sous-chaîne | B-9 | ✔ (30/10 : frontières `(?<!\d)…(?!\d)`, séparateurs de groupement par profil, numéraux chinois structurés via `chinese_to_int` (unité 十/百/千/万, stoplist lexicalisée), table « en lettres » + composition (« trois cents » = 3×100) fr/en, romains canoniques en cible) |
-| A9 | `check_dialogue_punctuation` : seulement `"` / `«` | B-9 (dépend E-1) | ✔ (30/10 : `TypographyProfile.dialogue_quotes` de la **cible** — `fr` « " ” », `none` couverture historique ; cible sans profil = inerte ; autres langues avec E-1) |
-| A10 | `check_tu_vous` : fenêtre entière, `ton`, règles sans date | B-9 | ✔ |
-| A11 | Le juge ne reçoit ni arc, ni continuité, ni scène | B-7 | ✔ (29/10 : arc, continuité, scène compacte en tête des messages, par lot ; `JUDGE_MESSAGE_VERSION = 2` dans `judge_key` ; `prompts/v5/judge.md` contient déjà sa ligne « Entrée » : guide, résumés, arc, entités) |
-| A12 | Routage non gradué ; confiance 0,6 non calibrée | B-6, B-8 | ✔ (gradation + re-juge B-6 ✔ ; calibration B-8 livrée 30/10 : balayage des 4 décideurs dev/test, seuil de confiance 0,75 dev / κ test 0,302, **garde de capacité refuse le juge actuel pour zh→fr** (κ < 0,6) ; application manuelle des valeurs en attente — règle opérationnelle inchangée) |
-| A13 | Contrôles absents (délimiteurs, méta-texte, mojibake, n-grammes) | B-5 | ✔ |
+| A1 | Judge prompt without definitions/examples/scale | B-1 | [x] |
+| A2 | Non-MQM score, without normalization | B-2 | [x] |
+| A3 | Verdict per window | B-3 | [x] |
+| A4 | Aggregation with severity in the key, no critical floor | B-4 | [x] |
+| A5 | Source copy / output language; "residue" priming on the 12th pass | B-5, B-4 | [x] |
+| A6 | Checks stop at the first defect | B-6 | [x] (29/10: exhaustive collection per check) |
+| A7 | `check_ratio` bounded by the pair (`RATIO_BOUNDS`) only | B-9 | [x] (30/10: bounds per script family + robust median bound; **03/12 three-level policy**: (1) calibrated pair (`RATIO_BOUNDS` present): bounds per type, state `pair`; (2) uncalibrated pair: generic defaults of the **source script family** (`LanguageProfile.ratio_bounds`), state `default` explicitly uncalibrated, `warning` only, no pair corpus required; (3) beyond `RATIO_ONLINE_MIN_SAMPLES` = 30 **measured** segments (source length floor), **online** bounds `median*0.4..median*3.0` widened to the family bounds, state `online` with provenance (`samples`, `median`, `bounds`, `source_family`). `ja->fr` is an uncalibrated pair, never a functional block. Historical measurements kept: zh->fr 0/990 and 1/143 (0,7 %), re-measured 0/20 FP zh->en) |
+| A8 | `check_numbers`: ASCII `\d+`, substring | B-9 | [x] (30/10: boundaries `(?<!\d)…(?!\d)`, grouping separators per profile, structured Chinese numerals via `chinese_to_int` (unit 十/百/千/万, lexicalized stoplist), "in letters" table + composition ("trois cents" = 3x100) fr/en, canonical roman numerals in target) |
+| A9 | `check_dialogue_punctuation`: only `"` / `«` | B-9 (depends on E-1) | [x] (30/10: `TypographyProfile.dialogue_quotes` of the **target** - `fr` « " ” », `none` historical coverage; target without profile = inert; other languages with E-1) |
+| A10 | `check_tu_vous`: whole window, `ton`, undated rules | B-9 | [x] |
+| A11 | The judge receives neither arc, nor continuity, nor scene | B-7 | [x] (29/10: arc, continuity, compact scene at the head of messages, per batch; `JUDGE_MESSAGE_VERSION = 2` in `judge_key`; `prompts/v5/judge.md` already contains its "Input" line: guide, summaries, arc, entities) |
+| A12 | Ungraduated routing; confidence 0,6 not calibrated | B-6, B-8 | [x] (graduation + re-judge B-6 [x]; calibration B-8 delivered 30/10: sweep of the 4 deciders dev/test, confidence threshold 0,75 dev / kappa test 0,302, **capacity guard rejects the current judge for zh->fr** (kappa < 0,6); manual application of the values pending - operational rule unchanged) |
+| A13 | Missing checks (delimiters, meta-text, mojibake, n-grams) | B-5 | [x] |
 
-### 3.4 Pré-passe, bible, contexte
+### 3.4 Pre-pass, bible, context
 
-| # | Constat | Lot | État |
+| # | Finding | Batch | Status |
 |---|---|---|---|
-| P1 | Aucun genre/pronom/honorifique/auto-désignation | C | ✔ *(04/11 données C-1/C-2, 05/11 rendu C-3/C-4/C-5/C-6)* |
-| P2 | Index d'alias = sous-chaîne brute ; `_compact` retire espaces et apostrophes | D-2 | ✔ *(04/11 : frontières de mots par script, `_compact` latin conservateur)* |
-| P3 | Pas d'enrichissement continu (invariant 2) | D-9 | ✔ (05/11 : delta d'entités entre lots d'arcs) |
-| P4 | Anti-spoiler : alias/décisions/entités | D-1, D-4 | ✔ *(04/11 D-4, 05/11 : lien `alias_of` consommé à sa date)* |
-| P5 | Plafond de 100 fusions silencieux | D-3 (bilan A-8 ✔) | ✔ *(04/11 : lots à couverture totale, reliquat compté)* |
-| P6 | Fusions/types validés sans contexte | D-3 | ✔ *(04/11 : extraits `segment_id` + relations/faits dans les messages)* |
-| P7 | Homonymes et titres évolutifs fusionnent | D-4 | ✔ *(04/11 : `disambiguator` + validation `split`)* |
-| P8 | Fiches à date sans plafond ni contradiction | D-5 | ✔ *(04/11 : plafond + fold + `supersedes`)* |
-| P9 | Matrice d'appel symétrique ; seul tu/vous | C-3 | ✔ *(05/11 : dirigée `A → B`, niveau `familier/neutre/respectueux/honorifique`)* |
-| P10 | Guide de style orienté zh, sans extraits source | D-6 | ✔ *(04/11 : rendu neutre, extraits stratifiés, `address_and_names`)* |
-| P11 | Résumés : plafonds, troncature par la fin, pas d'état de fin d'arc | D-7 | ✔ *(05/11 : troncature par la tête, état de fin d'arc dérivé, plafond proportionnel, repli mesuré)* |
-| P12 | `core_limit` inopérant ; noyau mal ordonné ; pas de budget de préfixe | A-2 ✔, D-8 | ✔ *(05/11 : critère composite + rôle protagoniste, budget de préfixe à dégradation visible)* |
-| P13 | Hygiène extraction (`extract.md` « v3 », docstring, `zh`) | A-7 | ✔ |
+| P1 | No gender/pronoun/honorific/self-designation | C | [x] *(04/11 data C-1/C-2, 05/11 rendering C-3/C-4/C-5/C-6)* |
+| P2 | Alias index = raw substring; `_compact` removes spaces and apostrophes | D-2 | [x] *(04/11: word boundaries per script, conservative Latin `_compact`)* |
+| P3 | No continuous enrichment (invariant 2) | D-9 | [x] (05/11: entity delta between arc batches) |
+| P4 | Anti-spoiler: aliases/decisions/entities | D-1, D-4 | [x] *(04/11 D-4, 05/11: `alias_of` link consumed at its date)* |
+| P5 | Silent cap of 100 merges | D-3 (summary A-8 [x]) | [x] *(04/11: full-coverage batches, remainder counted)* |
+| P6 | Merges/types validated without context | D-3 | [x] *(04/11: `segment_id` excerpts + relations/facts in messages)* |
+| P7 | Homonyms and evolving titles merge | D-4 | [x] *(04/11: `disambiguator` + `split` validation)* |
+| P8 | Date-based cards without cap or contradiction | D-5 | [x] *(04/11: cap + fold + `supersedes`)* |
+| P9 | Symmetric address matrix; only T/V | C-3 | [x] *(05/11: directed `A -> B`, level `familier/neutre/respectueux/honorifique`)* |
+| P10 | zh-oriented style guide, without source excerpts | D-6 | [x] *(04/11: neutral rendering, stratified excerpts, `address_and_names`)* |
+| P11 | Summaries: caps, truncation by the end, no arc-end state | D-7 | [x] *(05/11: truncation by the head, derived arc-end state, proportional cap, measured fallback)* |
+| P12 | `core_limit` inoperative; poorly ordered core; no prefix budget | A-2 [x], D-8 | [x] *(05/11: composite criterion + protagonist role, prefix budget with visible degradation)* |
+| P13 | Extraction hygiene (`extract.md` "v3", docstring, `zh`) | A-7 | [x] |
 
-### 3.5 Aval
+### 3.5 Downstream
 
-| # | Constat | Lot | État |
+| # | Finding | Batch | Status |
 |---|---|---|---|
-| V1 | Audit en lecture seule | G-1 | ✔ (06/11 : audit fermé, re-traduction ciblée bornée) |
-| V2 | Pas d'audit de style/ton/continuité/dérive | G-2 | ✔ (06/11 : stylométrie déterministe + audit LLM échantillonné aux frontières d'arcs) |
-| V3 | Titres jamais traduits ; libellés d'export en français | E-4 | ✔ (segments `title` traduits ; libellés d'export par profil) |
-| V4 | Couture Temporal sautée pour le dernier lot | A-4 | ✔ |
-| V5 | `context_hash` : alias, textes de résumés ; `_prev_summary` dupliqué | A-1 | ✔ |
-| V6 | Typographie : dispatch en dur, pas de normalisation avant `: ; ! ?` | E-1/E-2 | ✔ (E-1/E-2 : `export/typography.py` par profil, normalisation avant `: ; ! ?`, goldens fr/en/other, cf. CHECKLIST V-2 et §15) |
-| V7 | Seconde chance : voir T8 | A-6 | ✔ |
-| V8 | Budget : coutures non comptées ; `BudgetExceeded` retentée | A-5 | ✔ |
-| V9 | Notes d'auteur non persistées | E-5 | ✔ (04/11 : table + webui + export « section Notes ») |
-| V10 | Profils absents (`ko`, `ru`, `de`, `es`, `it`, `pt` vers `other`) | E-6 | ✔ (04/11 : profils déclaratifs) |
-| V11 | EPUB : TOC plate, JSONL pauvre ; tie-break `(attempt, id)` | E-7 (tie-break A-7 ✔) | ✔ (08/12 : TOC hiérarchique, ancres stables, JSONL `export-jsonl/v1`, EPUB octet-stable — `2f7b614`, `docs/export-format.md`) |
-| V12 | **Crédits de traducteur/éditeur ingérés comme récit** (mesuré 20/20 chapitres sur `example/`) | E-5b | ✔ **04/11** (règle `en`/`fr` + repli structurel, trace `chapter_author_notes`, V-14) |
-| V13 | Aucun aligneur inter-versions | V-11 ✔ ; V-12 tranche 02/12 (aligneur adopte pour l'evaluation) | ◐ (08/12 : sonde `alignment-coverage` en lecture seule livrée — `ee0e409` ; câblage pipeline bloqué par décision produit, `docs/decisions/2026-12-08-v13-aligner-production.md`) |
+| V1 | Read-only audit | G-1 | [x] (06/11: closed audit, bounded targeted re-translation) |
+| V2 | No style/tone/continuity/drift audit | G-2 | [x] (06/11: deterministic stylometry + sampled LLM audit at arc boundaries) |
+| V3 | Titles never translated; export labels in French | E-4 | [x] (`title` segments translated; export labels per profile) |
+| V4 | Temporal seam skipped for the last batch | A-4 | [x] |
+| V5 | `context_hash`: aliases, summary texts; duplicated `_prev_summary` | A-1 | [x] |
+| V6 | Typography: hardcoded dispatch, no normalization before `: ; ! ?` | E-1/E-2 | [x] (E-1/E-2: `export/typography.py` per profile, normalization before `: ; ! ?`, fr/en/other goldens, see CHECKLIST V-2 and section 15) |
+| V7 | Second chance: see T8 | A-6 | [x] |
+| V8 | Budget: seams not counted; `BudgetExceeded` retried | A-5 | [x] |
+| V9 | Author notes not persisted | E-5 | [x] (04/11: table + web UI + "Notes section" export) |
+| V10 | Missing profiles (`ko`, `ru`, `de`, `es`, `it`, `pt` to `other`) | E-6 | [x] (04/11: declarative profiles) |
+| V11 | EPUB: flat TOC, poor JSONL; tie-break `(attempt, id)` | E-7 (tie-break A-7 [x]) | [x] (08/12: hierarchical TOC, stable anchors, JSONL `export-jsonl/v1`, byte-stable EPUB - `2f7b614`, `docs/export-format.md`) |
+| V12 | **Translator/editor credits ingested as narrative** (measured 20/20 chapters on `example/`) | E-5b | [x] **04/11** (`en`/`fr` rule + structural fallback, `chapter_author_notes` trace, V-14) |
+| V13 | No inter-version aligner | V-11 [x]; V-12 decided 02/12 (aligner adopted for evaluation) | [~] (08/12: read-only `alignment-coverage` probe delivered - `ee0e409`; pipeline wiring blocked by product decision, `docs/decisions/2026-12-08-v13-aligner-production.md`) |
 
 ---
 
-## 4. Décisions acquises (font foi)
+## 4. Settled decisions (authoritative)
 
-### 4.1 Qualité (D-Q1…D-Q10)
+### 4.1 Quality (D-Q1...D-Q10)
 
-- **D-Q1** Genre grammatical et marqueurs de personne (pronom, honorifique, auto-désignation) =
-  données **structurées, versionnées et hachées** de la bible, extraites par la pré-passe,
-  injectées dans la ligne d'entité, contrôlées par la QA quand la cible a du genre ; pilotés par
-  drapeaux de profil (`has_grammatical_gender` cible, `gendered_source` source), jamais par paire.
-- **D-Q2** Fermer la boucle d'audit : audit → segments en écart → re-traduction ciblée → ré-audit,
-  **bornée** (`audit_max_rounds`, arrêt si les écarts ne baissent plus). Depuis G-1 (06/11), l'audit
-  n'est plus en lecture seule : le service d'audit (`audit/closed_loop.py`) porte la correction
-  ciblée, déclenchée par le stage local et par l'activité Temporal de fin de run ; les rondes sont
-  persistées (`audit_findings`).
-- **D-Q3** Le juge suit un **protocole MQM explicite** (prompt versionné, `quote`, échelle de
-  confiance), un **score normalisé par volume source**, un **verdict par segment**, une
-  **agrégation sans perte** pour `critical`/`major`.
-- **D-Q4** La QA déterministe **gradue** (§2.2), **collecte tous** les segments fautifs et gagne
-  des contrôles indépendants de la paire (copie de source, script/langue de sortie, méta-texte).
-- **D-Q5** Typographie = **`TypographyProfile` déclaratif** (`fr` complété, autres profils en E),
-  idempotence testée **par profil**. **Répartition explicite** (E-2) : une règle est portée soit
-  par le post-traitement déterministe (fonction pure du texte), soit par le profil/la bible
-  (convention d'œuvre), soit par le LLM (exige le sens) — ce dernier **jamais seul** : un contrôle
-  déterministe le rend visible. Un comportement spécifié et testé n'est jamais requalifié en bug
-  sans décision explicite.
-- **D-Q6** Contexte **fidèle à la date** : alias, décisions, entités rendus à partir de leur
-  chapitre ; `context_hash` couvre **tout ce que le prompt rend**.
-- **D-Q7** Le **titre** (chapitre, œuvre) est un segment de type `title` : traduit, jugé, haché,
-  exporté ; aucun libellé d'export codé en français.
-- **D-Q8** Prompts de traduction/réparation/scène enrichis par blocs **paramétrés par profil** ;
-  la réparation reçoit le **même contexte** que la traduction.
-- **D-Q9** Toute dégradation silencieuse devient visible dans le bilan du job.
-- **D-Q10** Aucune correction ne contourne un invariant.
+- **D-Q1** Grammatical gender and person markers (pronoun, honorific, self-designation) =
+  **structured, versioned and hashed** data of the bible, extracted by the pre-pass,
+  injected into the entity line, checked by QA when the target has gender; driven by
+  profile flags (target `has_grammatical_gender`, source `gendered_source`), never per pair.
+- **D-Q2** Close the audit loop: audit -> segments in gap -> targeted re-translation -> re-audit,
+  **bounded** (`audit_max_rounds`, stop if gaps no longer decrease). Since G-1 (06/11), the audit
+  is no longer read-only: the audit service (`audit/closed_loop.py`) carries the targeted
+  correction, triggered by the local stage and by the end-of-run Temporal activity; the rounds are
+  persisted (`audit_findings`).
+- **D-Q3** The judge follows an **explicit MQM protocol** (versioned prompt, `quote`, confidence
+  scale), a **score normalized by source volume**, a **per-segment verdict**, a
+  **lossless aggregation** for `critical`/`major`.
+- **D-Q4** Deterministic QA **graduates** (section 2.2), **collects all** faulty segments and gains
+  checks independent of the pair (source copy, output script/language, meta-text).
+- **D-Q5** Typography = **declarative `TypographyProfile`** (`fr` completed, other profiles in E),
+  idempotency tested **per profile**. **Explicit split** (E-2): a rule is carried either
+  by the deterministic post-processing (pure function of the text), or by the profile/bible
+  (work convention), or by the LLM (requires meaning) - the latter **never alone**: a deterministic
+  check makes it visible. A specified and tested behavior is never reclassified as a bug
+  without an explicit decision.
+- **D-Q6** **Date-faithful** context: aliases, decisions, entities rendered from their
+  chapter; `context_hash` covers **everything the prompt renders**.
+- **D-Q7** The **title** (chapter, work) is a `title`-type segment: translated, judged, hashed,
+  exported; no export label hardcoded in French.
+- **D-Q8** Translation/repair/scene prompts enriched with blocks **parameterized per profile**;
+  repair receives the **same context** as translation.
+- **D-Q9** Any silent degradation becomes visible in the job summary.
+- **D-Q10** No correction bypasses an invariant.
 
-### 4.2 Nommage des entités (D-N1…D-N11) — livré
+### 4.2 Entity naming (D-N1...D-N11) - delivered
 
-- **D-N1** Une décision n'est écrite que si elle a été tranchée : le repli « identité » n'est
-  jamais persisté ; sans règle déterministe l'entité est **non décidée** (`(non décidé)`).
-- **D-N2** Trois niveaux : *mécanique* (translittération par profil source, forme indicative,
-  jamais une décision), *éditorial* (rôle `namer`, par lots, contextuel), *contrôle* (relecture
-  croisée + conseil, routage par risque).
-- **D-N3** Le `namer` propose et justifie ; il ne détecte jamais les entités au runtime
-  (Aho-Corasick) et ne voit que des IDs stables et des extraits référencés par ID de segment.
-- **D-N4** Aucune table par paire dans le code : les principes vivent dans `prompts/v5/namer.md`
-  paramétré par les langues ; les profils ne portent que la translittération mécanique.
-- **D-N5** `keep` = **choix tracé** (stratégie, justification, confiance, auteur) ; la
-  justification de repli n'est jamais présentée au relecteur (anti-acquiescement).
-- **D-N6** Revue à **couverture complète** et routage par risque `needs_council` : désaccord avec
-  forme proposée, `keep` non confirmé sur type commun {faction, technique, item, titre, lieu},
-  confiance < `naming_confidence_threshold`, collision, incohérence d'entité composée (motif v).
-- **D-N7** Entités composées détectées mécaniquement (`prepass/composition.py`, table d'alias,
-  frontières du profil source), signalées, jamais réécrites automatiquement.
-- **D-N8** Provenance complète ; `human` et `inherited` **jamais re-tranchés** ; migration
-  `rename-entities` append-only avec aperçu d'impact et invalidation ciblée.
-- **D-N9** Rôle `namer` **optionnel**, repli `analyst`. `prompts_version` = `v5`.
-- **D-N10** Politique de traduction des noms, par œuvre et **avant la pré-passe** : trois
-  catégories indépendantes (`characters`, `organizations`, `places`) valant `auto`
-  (défaut, comportement historique), `translate`, `keep` (conservation explicite et
-  tracée, D-N5) ou `meaningful` (traduire seulement si le nom porte un sens). Elle
-  entre dans le contexte du `namer` (bloc explicite + valeur par entité) et dans sa
-  clé d'idempotence, ainsi que dans le manifeste de pré-passe : un changement rejoue
-  les entités **encore non décidées**, jamais les décisions persistées (invariant 2 ;
-  le re-nommage explicite reste le seul chemin de révision). En série, la politique
-  du parent est copiée si l'enfant n'a pas de choix local (`NULL`/`auto`), avec
-  `translation_policy_origin`; un choix local n'est jamais écrasé. Invalidation :
-  aucune retraduction immédiate n'est déclenchée par l'écriture de la politique —
-  c'est la prochaine pré-passe qui décide, la bible et le contexte de traduction ne
-  changeant qu'après de nouvelles décisions.
-- **D-N11 (05/12/2026) — la translittération mécanique est un candidat, jamais une
-  décision** : l'ablation du 02/12/2026 (17,3 % d'exactitude de traitement pour la
-  mécanique seule contre 97,1 % avec le `namer`, §7 J1) montre que la décision
-  éditoriale porte le gain. La pré-passe normale ne persiste donc plus aucune
-  décision mécanique : pinyin/Hepburn produisent une liste **bornée de candidats**
-  (forme par défaut en tête, variantes d'ordre et d'espacement), jamais une forme
-  faisant autorité. Le `namer` tranche **toutes** les entités encore non décidées
-  (une entité qu'il omet reste explicitement non décidée), y compris celles qui ont
-  un candidat ; une translittération doit **réutiliser un
-  candidat** (hors liste, elle est ramenée au candidat par défaut, compteur
-  `transliteration_normalized` et log visibles). La **politique de noms par œuvre
-  est contraignante** : `keep` est forcé déterministiquement (choix tracé, D-N5),
-  `translate` est routé au conseil par la revue, `meaningful` est porté par le
-  prompt du `namer` et `auto` ne contraint rien. Le seul chemin qui persiste encore
-  une décision mécanique est le **repli dégradé visible** quand `prompts/{version}/namer.md`
-  est absent (bilan de job explicite). Les décisions déjà persistées (humaines,
-  héritées, lots précédents) ne sont **jamais re-tranchées** : un backfill des
-  anciennes bibles exige `rename-entities` ou une nouvelle œuvre, aucun rejeu
-  automatique. `confidence` est désormais renseignée pour les œuvres zh/ja après
-  une pré-passe fraîche (le namer voit tout le périmètre), avec la **même
-  sémantique** qu'avant : valeur déclarée par le namer, utilisée pour le routage
-  par risque, non calibrée. La production implémente ainsi le comportement (c)+(d)
-  de l'ablation, avec les contraintes de candidats et de politique en plus : le
-  caveat « périmètre namer de production vide pour zh-s » est **fermé**.
+- **D-N1** A decision is written only if it has been settled: the "identity" fallback is
+  never persisted; without a deterministic rule the entity is **undecided** (`(non decide)`).
+- **D-N2** Three levels: *mechanical* (transliteration by source profile, indicative form,
+  never a decision), *editorial* (`namer` role, in batches, contextual), *control* (cross
+  review + council, risk-based routing).
+- **D-N3** The `namer` proposes and justifies; it never detects entities at runtime
+  (Aho-Corasick) and sees only stable IDs and excerpts referenced by segment ID.
+- **D-N4** No per-pair table in the code: the principles live in `prompts/v5/namer.md`
+  parameterized by languages; the profiles carry only mechanical transliteration.
+- **D-N5** `keep` = **traced choice** (strategy, justification, confidence, author); the
+  fallback justification is never presented to the reviewer (anti-acquiescence).
+- **D-N6** **Full-coverage** review and `needs_council` risk routing: disagreement with
+  proposed form, `keep` not confirmed on common type {faction, technique, item, titre, lieu},
+  confidence < `naming_confidence_threshold`, collision, composite entity inconsistency (pattern v).
+- **D-N7** Composites detected mechanically (`prepass/composition.py`, alias table,
+  source profile boundaries), flagged, never rewritten automatically.
+- **D-N8** Full provenance; `human` and `inherited` **never re-settled**; migration
+  `rename-entities` append-only with impact preview and targeted invalidation.
+- **D-N9** **Optional** `namer` role, `analyst` fallback. `prompts_version` = `v5`.
+- **D-N10** Name translation policy, per work and **before the pre-pass**: three
+  independent categories (`characters`, `organizations`, `places`) valued `auto`
+  (default, historical behavior), `translate`, `keep` (explicit and traced
+  retention, D-N5) or `meaningful` (translate only if the name carries meaning). It
+  enters the name's context (explicit block + per-entity value) and its
+  idempotency key, as well as the pre-pass manifest: a change replays
+  the **still-undecided** entities, never the persisted decisions (invariant 2;
+  explicit renaming remains the only revision path). In a series, the parent's
+  policy is copied if the child has no local choice (`NULL`/`auto`), with
+  `translation_policy_origin`; a local choice is never overwritten. Invalidation:
+  no immediate re-translation is triggered by writing the policy -
+  the next pre-pass decides, the bible and the translation context change only
+  after new decisions.
+- **D-N11 (05/12/2026) - mechanical transliteration is a candidate, never a
+  decision**: the 02/12/2026 ablation (17,3 % processing accuracy for
+  the mechanics alone versus 97,1 % with the `namer`, section 7 J1) shows that the editorial
+  decision carries the gain. The normal pre-pass therefore no longer persists any
+  mechanical decision: pinyin/Hepburn produce a **bounded list of candidates**
+  (default form first, order and spacing variants), never an
+  authoritative form. The `namer` settles **all** still-undecided entities
+  (an entity it omits remains explicitly undecided), including those that have
+  a candidate; a transliteration must **reuse a
+  candidate** (outside the list, it is brought back to the default candidate, counter
+  `transliteration_normalized` and visible log). The **per-work naming policy
+  is binding**: `keep` is forced deterministically (traced choice, D-N5),
+  `translate` is routed to the council by the review, `meaningful` is carried by the
+  `namer` prompt and `auto` constrains nothing. The only path that still persists
+  a mechanical decision is the **visible degraded fallback** when `prompts/{version}/namer.md`
+  is absent (explicit job summary). Already-persisted decisions (human,
+  inherited, previous batches) are **never re-settled**: a backfill of
+  old bibles requires `rename-entities` or a new work, no automatic
+  replay. `confidence` is now populated for zh/ja works after
+  a fresh pre-pass (the namer sees the whole scope), with the **same
+  semantics** as before: value declared by the namer, used for risk
+  routing, not calibrated. Production thus implements behavior (c)+(d)
+  of the ablation, with the candidate and policy constraints in addition: the
+  caveat "empty production namer scope for zh-s" is **closed**.
 
-### 4.3 Sémantique des livraisons du lot B (font foi)
+### 4.3 Semantics of batch B deliveries (authoritative)
 
-- **B-2 (score)** : poids MQM critical 25 / major 5 / minor 1 / cosmetic 0 ; densité normalisée par
-  volume source (mots en alphabétique, caractères en CJK via `LanguageProfile.is_cjk`) ;
-  `score = 1 − min(1, densité / MQM_FAIL_THRESHOLD)` ; la `confidence` du juge est un **signal
-  séparé**. `SCORE_VERSION = "mqm1-window"` ; migration `0021` (`qa_results.score_version`,
-  nullable, `NULL` = historique). **Jamais de delta entre deux `score_version`** ; la relecture
-  masque tout score d'un autre protocole.
-- **B-3 (verdict par segment)** : `routing.segment_statuses`, trois règles — strict (aucune issue
-  `major+`, aucun suspect déterministe, `minor` sous seuil), suspect non nommé, **doute non
-  localisable** (verdict de fenêtre défavorable sans signal localisable → fenêtre entière
-  flaggée) ; un signal localisé même `minor` n'affecte que son segment. `translations.status` est
-  par segment ; `sync_chapter_status` inchangé ; la seconde chance cible les segments douteux
-  (repli fenêtre sans signal) ; `is_better` : rang de verdict → nombre d'acceptés → score ;
-  `SEGMENT_SCORE_VERSION = "mqm1-segment"` ; **statut épinglé** par segment
-  (`published_statuses`) : un marquage humain rend le segment inéligible à la seconde chance.
-  Les attestations de comptage par segment (2/1, 1/1, 2/2) sont la sémantique voulue.
-- **B-4 (agrégation sans perte)** : clé de vote `(segment_id, category)` **sans sévérité** ;
-  sévérité retenue = max des passes signalantes ; plancher : un `critical` vu par ≥ 1 passe
-  (≥ 2 au-delà de 3 passes) survit à la minorité, marqué `needs_confirmation` ; `major`/`minor`/
-  `cosmetic` à minorité tombent. **Marquage élargi** : une sévérité retenue `critical`/`major` dont
-  les votes de niveau restent sous la majorité est aussi marquée, même sur une clé majoritaire.
-  **Repli `fallback_severity`** (plus haute sévérité soutenue par une majorité cumulée de passes) :
-  à l'infirmation le défaut se replie à ce niveau ; il n'est écarté que s'il ne survivait que par le
-  plancher. **Passe de confirmation** (`prompts/v5/judge_confirm.md`, rôle `judge`,
-  `ConfirmationResult`, doute → confirme) qui tranche **avant réparation** dans `judge_window`
-  (tous flux). Clé `judge_confirm_key` = clé + `prompt_fingerprint` du prompt **effectif**.
-  Amorces réordonnées (3 premières : exactitude+complétude, terminologie+noms, résidus+fluidité),
-  **10 amorces**, `JUDGE_PASSES_MAX = 10` (défauts 3 / 10 renforcé). `QaIssue.needs_confirmation`
-  et `fallback_severity` sont `SkipJsonSchema` : jamais dans le schéma envoyé au juge.
-  **Troncature (D-J36, 05/12/2026)** : plus de division de lot par longueur ; un seul repli
-  `thinking=False` (clé dérivée, provenance `without_thinking`), puis `JudgeUnavailableError`
-  → `judge_result=None`, `score=None`, marque `{"unavailable": ...}` ; la division de schéma
-  des lots divisibles reste. Détail : `docs/handover-judge.md` (D-J36).
-- **B-5 (contrôles génériques, `qa/generic.py`, pur)** : `copy_of_source` (rapidfuzz `3.14.6`,
-  NFKC lettres/chiffres, seuil 90, < 10 caractères non jugé, hors formes `keep` et `author_note`),
-  `target_script` (`LanguageProfile.script`, majorité stricte), `target_language_id` (lingua
-  optionnel, extra `lingua-language-detector==2.2.0` installé par `uv sync --extra lingua` ;
-  jamais une dépendance dure : sans le paquet le contrôle reste inerte et signalé. Drapeau
-  `generic_lingua_enabled` + seuil `generic_lingua_min_confidence` (défaut mesuré 0,5),
-  détecteur construit une fois), `encoding`, `meta_text`, `balanced_delimiters` (**comparé à la
-  source** : seules les ruptures introduites par la traduction), `ngram_repetition` (seuil échelonné par taille
-  de motif + garde source). Graduation à revoir : §2.2.
-- **§6.1 (empreinte de prompt)** : `prompt_fingerprint` dans les clés de chaque étape à prompt
-  fichier ; `QaCategory` = 6 valeurs (parité épinglée avec `prompts/v5/judge.md`).
-- **Seconde chance (A-6)** : compare le statut publié (`REPAIR` ramené à `FLAGGED`), marge
-  `second_chance_min_gain` = 0,05, transmet `reasoning_effort`.
-  **Mesure du 02/12/2026** (A/B apparie, 23 fenetres wpilot+wwitness, juge substitue
-  `deepseek/deepseek-v4.1-flash-1017` `thinking:off`, `qwen/qwen3.8-flash` inutilisable) :
-  gain MQM brut moyen **+0,0097** (IC95 -0,0113..+0,0292), 15 hausses / 8 baisses / 0 egalite,
-  signe bilateral p=0,21 ; a 0,05 la porte selectionne **0/23** fenetre (gain realise 0).
-  Quatre fenetres depassent +0,05 en score seul, mais trois retombent en verdict `repair`
-  (rang inferieur a `flagged`) et une perd un segment accepte : sur cet echantillon l'ordre
-  rang -> acceptes -> score decide avant la marge. 0,05 est conserve (pre-enregistre, aucune
-  preuve de sur- ou sous-calibration) ; le blocage est le candidat seconde chance, pas le seuil.
-  Le defaut `second_chance_enabled` reste **false** : aucune activation par defaut.
+- **B-2 (score)**: MQM weights critical 25 / major 5 / minor 1 / cosmetic 0; density normalized by
+  source volume (words in alphabetic scripts, characters in CJK via `LanguageProfile.is_cjk`);
+  `score = 1 - min(1, density / MQM_FAIL_THRESHOLD)`; the judge's `confidence` is a **separate
+  signal**. `SCORE_VERSION = "mqm1-window"`; migration `0021` (`qa_results.score_version`,
+  nullable, `NULL` = historical). **Never a delta between two `score_version`**; the review
+  masks any score from another protocol.
+- **B-3 (per-segment verdict)**: `routing.segment_statuses`, three rules - strict (no issue
+  `major+`, no deterministic suspect, `minor` under threshold), unnamed suspect, **unlocatable
+  doubt** (unfavorable window verdict without locatable signal -> whole window
+  flagged); a localized signal, even `minor`, affects only its segment. `translations.status` is
+  per segment; `sync_chapter_status` unchanged; the second chance targets doubtful segments
+  (window fallback without signal); `is_better`: verdict rank -> accepted count -> score;
+  `SEGMENT_SCORE_VERSION = "mqm1-segment"`; **pinned status** per segment
+  (`published_statuses`): a human marking makes the segment ineligible for the second chance.
+  The per-segment count attestations (2/1, 1/1, 2/2) are the intended semantics.
+- **B-4 (lossless aggregation)**: vote key `(segment_id, category)` **without severity**;
+  retained severity = max of the flagging passes; floor: a `critical` seen by >= 1 pass
+  (>= 2 beyond 3 passes) survives the minority, marked `needs_confirmation`; `major`/`minor`/
+  `cosmetic` in minority fall. **Widened marking**: a retained severity `critical`/`major` whose
+  level votes remain under the majority is also marked, even on a majority key.
+  **`fallback_severity` fallback** (highest severity supported by a cumulative majority of passes):
+  on disconfirmation the defect falls back to this level; it is discarded only if it survived only through the
+  floor. **Confirmation pass** (`prompts/v5/judge_confirm.md`, role `judge`,
+  `ConfirmationResult`, doubt -> confirms) that settles **before repair** in `judge_window`
+  (all flows). Key `judge_confirm_key` = key + `prompt_fingerprint` of the **effective** prompt.
+  Reordered primings (first 3: accuracy+completeness, terminology+names, residue+fluency),
+  **10 primings**, `JUDGE_PASSES_MAX = 10` (defaults 3 / 10 reinforced). `QaIssue.needs_confirmation`
+  and `fallback_severity` are `SkipJsonSchema`: never in the schema sent to the judge.
+  **Truncation (D-J36, 05/12/2026)**: no more batch division by length; a single fallback
+  `thinking=False` (derived key, provenance `without_thinking`), then `JudgeUnavailableError`
+  -> `judge_result=None`, `score=None`, mark `{"unavailable": ...}`; the schema division
+  of divisible batches remains. Detail: `docs/handover-judge.md` (D-J36).
+- **B-5 (generic checks, `qa/generic.py`, pure)**: `copy_of_source` (rapidfuzz `3.14.6`,
+  NFKC letters/digits, threshold 90, < 10 characters not judged, excluding `keep` and `author_note` forms),
+  `target_script` (`LanguageProfile.script`, strict majority), `target_language_id` (lingua
+  optional, extra `lingua-language-detector==2.2.0` installed by `uv sync --extra lingua`;
+  never a hard dependency: without the package the check remains inert and flagged. Flag
+  `generic_lingua_enabled` + threshold `generic_lingua_min_confidence` (measured default 0,5),
+  detector built once), `encoding`, `meta_text`, `balanced_delimiters` (**compared to the
+  source**: only breaks introduced by the translation), `ngram_repetition` (threshold stepped by pattern
+  size + source guard). Graduation to revisit: section 2.2.
+- **Section 6.1 (prompt fingerprint)**: `prompt_fingerprint` in the keys of each file-prompt
+  stage; `QaCategory` = 6 values (parity pinned with `prompts/v5/judge.md`).
+- **Second chance (A-6)**: compares the published status (`REPAIR` brought back to `FLAGGED`), margin
+  `second_chance_min_gain` = 0,05, transmits `reasoning_effort`.
+  **Measurement of 02/12/2026** (paired A/B, 23 windows wpilot+wwitness, substitute judge
+  `deepseek/deepseek-v4.1-flash-1017` `thinking:off`, `qwen/qwen3.8-flash` unusable):
+  average gross MQM gain **+0,0097** (95% CI -0,0113..+0,0292), 15 rises / 8 drops / 0 ties,
+  two-sided sign p=0,21; at 0,05 the gate selects **0/23** windows (realized gain 0).
+  Four windows exceed +0,05 on score alone, but three fall back to verdict `repair`
+  (rank lower than `flagged`) and one loses an accepted segment: on this sample the order
+  rank -> accepted -> score decides before the margin. 0,05 is kept (pre-registered, no
+  evidence of over- or under-calibration); the block is the second chance candidate, not the threshold.
+  The `second_chance_enabled` default remains **false**: no activation by default.
 
-### 4.5 Décisions du 29/10 soir (opérateur)
+### 4.5 Decisions of the evening of 29/10 (operator)
 
-- **D-B1 (garde budgétaire)** : `budget_usd` levé à 1000 sur l'environnement pilote — le coût
-  réel du compte OpenRouter n'a pas d'importance pour les runs d'évaluation (décision
-  opérateur, 29/10 soir).
-- **D-P1 (`extract.md`)** : `prompts/v5/extract.md` corrigé **en place** — la ligne `register`
-  listait les valeurs **en français** (`formel, familier, martial, surnaturel, humoristique`)
-  alors que le schéma exige les littéraux anglais : le modèle copiait « surnaturel » et
-  l'extraction échouait à la validation. Édition autorisée par l'opérateur (sous la garde de
-  l'empreinte de contenu, §2.3). Correctif code associé : les replis de `complete_resilient`
-  portent le **détail du rejet réel** (champ fautif, valeur refusée) — une correction générique
-  (« JSON mal formé ») ne décrit pas un rejet de schéma et le modèle reproduit sa réponse.
-- **D-P2 (proxy humain pour le jeu annoté J1)** : la colonne `human` de la feuille V-16 est
-  remplie par **`anthropic/claude-sonnet-5.5`** (raisonnement low) — délégation opérateur ;
-  autre famille que le traducteur pilote (xiaomi), garde D-M9 préservée. **Écart
-  méthodologique assumé** : les étiquettes sont machine, `calibrate` mesure un accord
-  inter-modèles ; une relecture humaine du jeu reste souhaitable avant tout résultat publié.
-  Voie : `annotate-export` → `annotate-fill` → `annotate-merge` → `calibrate`.
-  **Validé par l'opérateur le 29/10** : les annotations du proxy font foi pour le jeu
-  zh→fr (39 dev + 61 test) ; κ mesuré = 0,169 (dev) / 0,357 (test).
-- **E.17.4 bis (tests d'hypothèses minimales)** : tout score d'évaluation se calibre sur
-  quatre hypothèses minimales — H1 `accuracy` (sens préservé, pas d'omission ni d'ajout),
-  H2 `terminology` (conformité bible), H3 `fluency` (pas de répétition ni de syntaxe cassée),
-  H4 `locale_convention` (ponctuation des dialogues) ; un test échoue dès qu'un défaut de sa
-  catégorie est signalé en gravité **`major` ou pire** — **barre révisée par l'opérateur le
-  29/10 (second tour)** : alignée sur la sémantique E.6 de `judge.md` (seul `major`/`critical`
-  rend une sortie inacceptable ; `minor` est signalé mais non rejectant — la barre `minor+`
-  initiale reste une **mesure comparative** « barre stricte » dans les rapports) ;
-  `cosmetic` = négligeable au sens de `judge.md` ; **toute sortie qui échoue à un seul test
-  est rejetée**. Les constantes de routage (`qa/routing.py`) ne bougent sans décision
-  d'opérateur.
-- **E.17.4 ter (seuils)** : les seuils d'acceptation vivent dans `prompts/v5/judge.md` ;
-  toute évolution est une **décision d'opérateur** (jamais dans le code) et impose un
-  re-calibrage.
-- **E.17.4 quater (juge de référence)** : `anthropic/claude-sonnet-5.5` est la **seule
-  référence publique** pour le score d'évaluation (rôle programmatique `annotator`,
-  `output_mode="auto"` — Claude refuse le `tool_choice` forcé).
+- **D-B1 (budget guard)**: `budget_usd` raised to 1000 on the pilot environment - the real
+  cost of the OpenRouter account does not matter for evaluation runs (operator
+  decision, 29/10 evening).
+- **D-P1 (`extract.md`)**: `prompts/v5/extract.md` fixed **in place** - the `register` line
+  listed the values **in French** (`formel, familier, martial, surnaturel, humoristique`)
+  whereas the schema requires the English literals: the model copied "surnaturel" and
+  extraction failed at validation. Edit authorized by the operator (under the guard of
+  the content fingerprint, section 2.3). Associated code fix: the `complete_resilient` fallbacks
+  carry the **detail of the actual rejection** (faulty field, refused value) - a generic correction
+  ("malformed JSON") does not describe a schema rejection and the model reproduces its answer.
+- **D-P2 (human proxy for the J1 annotated set)**: the `human` column of the V-16 sheet is
+  filled by **`anthropic/claude-sonnet-5.5`** (low reasoning) - operator delegation;
+  a different family from the pilot translator (xiaomi), D-M9 guard preserved. **Assumed
+  methodological gap**: the labels are machine-made, `calibrate` measures an
+  inter-model agreement; a human review of the set remains desirable before any published result.
+  Path: `annotate-export` -> `annotate-fill` -> `annotate-merge` -> `calibrate`.
+  **Validated by the operator on 29/10**: the proxy annotations are authoritative for the
+  zh->fr set (39 dev + 61 test); measured kappa = 0,169 (dev) / 0,357 (test).
+- **E.17.4 bis (minimal hypothesis tests)**: any evaluation score is calibrated against
+  four minimal hypotheses - H1 `accuracy` (meaning preserved, no omission or addition),
+  H2 `terminology` (bible compliance), H3 `fluency` (no repetition or broken syntax),
+  H4 `locale_convention` (dialogue punctuation); a test fails as soon as a defect of its
+  category is flagged at severity **`major` or worse** - **bar revised by the operator on
+  29/10 (second round)**: aligned with the E.6 semantics of `judge.md` (only `major`/`critical`
+  makes an output unacceptable; `minor` is flagged but not rejecting - the initial `minor+` bar
+  remains a **comparative measurement** "strict bar" in the reports);
+  `cosmetic` = negligible in the sense of `judge.md`; **any output that fails a single test
+  is rejected**. The routing constants (`qa/routing.py`) do not move without an operator
+  decision.
+- **E.17.4 ter (thresholds)**: the acceptance thresholds live in `prompts/v5/judge.md`;
+  any evolution is an **operator decision** (never in the code) and requires
+  re-calibration.
+- **E.17.4 quater (reference judge)**: `anthropic/claude-sonnet-5.5` is the **only
+  public reference** for the evaluation score (programmatic role `annotator`,
+  `output_mode="auto"` - Claude refuses forced `tool_choice`).
 
-#### Décisions opérateur du 30/10 (juge, calibration, relecture)
+#### Operator decisions of 30/10 (judge, calibration, review)
 
-- **D-J1 (nouveau juge)** : le rôle `judge` passe à `openai/gpt-6.1-sol` (remplace
-  `deepseek/deepseek-v4.1-flash-1017`). Familles respectées : ≠ `xiaomi` (translator),
-  ≠ `anthropic` (annotateur du jeu — l'accord reste inter-modèles, jamais auto-référent).
-  La **garde de capacité** (κ ≥ `Settings.judge_kappa_min`) est la porte : la mesure
-  sur jeu annoté décide de l'éligibilité du nouveau juge, comme elle a refusé l'ancien.
-  **Mesure 30/10 (re-juge des deux œuvres, jeu reconstruit)** : κ dev **0,168** /
-  κ test **0,127** — **la garde refuse aussi `gpt-6.1-sol`** (κ < 0,6) ; le balayage
-  B-8 retient par ailleurs les valeurs opérationnelles (poids 25/5/1/0, échec 10,
-  confiance 0,6) — rien à appliquer. Arbitrage opérateur ouvert : contrôle humain,
-  autre modèle, ou re-calibration après relecture humaine du jeu (le κ est un accord
-  **inter-modèles**, il mesure aussi les écarts de l'annotateur proxy).
-- **D-J5 (garde de capacité, 30/10)** : `Settings.judge_kappa_min` **abaissé à 0,35**
-  (était 0,6, pré-enregistré) — changement de protocole tracé, la valeur est
-  **configurable et modifiable** par l'admin (`SETTING_SCHEMAS`, D-M26). L'option
-  retenue qualifie `deepseek` (κ test 0,357) mais pas `gpt-6.1-sol` (0,127) : le rôle
-  `judge` **revient à `deepseek/deepseek-v4.1-flash-1017`** (seul mesuré éligible) ;
-  `gpt-6.1-sol` reste enregistré, sa mesure tracée. **Re-mesure du 30/10 (re-juge
-  complet, messages B-7 + `judge.md` courants)** : κ dev **0,168** / test **0,127–0,149**
-  — **deepseek est refusé lui aussi** sous l'état courant du pipeline. Décomposition
-  : le **juge seul** (contrôles neutralisés) donne κ ≈ **0,00–0,02** — il accepte
-  quasi tout (1 défaut majoritaire pour 100 segments quand l'humain en refuse 86) ;
-  les contrôles (`ratio` warning 59/100, `names` bloquant 32/100) portent le peu
-  d'accord (κ complet 0,15). Le 0,357 du matin datait de l'état antérieur
-  (messages pré-B-7, contrôles pré-B-9) — non reproductible en l'état. La question
-  ouverte est celle de la **sévérité du juge** (contexte B-7 dilue-t-il son
-  attention ?) et de la **calibration des contrôles** (bornes zh→fr du ratio
-  sous-calibrées : 4,4–6,2 observés vs 4,0 ; `names` bloquant sans sonde FP).
-  **Diagnostic J2-bis (30/10, opérateur : « Diagnostiquer juge + contrôles »)** :
-  sonde `probe.propose_ratio_bounds` — les bornes zh→fr signalaient **55,4 %** des
-  1133 traductions publiées (dilatation réelle jusqu'à ~6,8×) ; re-calibrées par
-  quantiles q01/q99 élargis 10 % (dialogue (0.9, 6.2) n=568, narration (1.58, 6.53)
-  n=558 ; `poem`/`system` n insuffisant, inchangés). Sonde `probe_names` — FP
-  **57 %** sur wpilot publié (13 % wwitness), rappel 99/89 % → `names` **regradué
-  `warning`** (doctrine §2.2 : jamais de réécriture sans mesure). Sonde
-  `probe_judge_severity` — le juge est **précis (1,0) mais très en retrait
-  (rappel 0,15)** sur les 89 segments refusés par l'humain : la barre est dans
-  `judge.md`/le modèle (E.17.4 ter, territoire opérateur). Effet mesuré après
-  recalibration des contrôles : **κ test 0,127 → 0,203** (exactitude 0,39 → 0,69) ;
-  garde 0,35 toujours franchie par le déficit de rappel du juge.
-- **D-J6 (re-mesure de `gpt-6.1-sol`, 30/10)** : choix opérateur de le re-mesurer
-  sous les contrôles recalibrés (son κ initial 0,127 était masqué par `names`
-  bloquant + `ratio` à 55 % de FP). Verdict : **κ test 0,039** (exactitude 0,34) —
-  **pire que `deepseek` (0,203)** sous le même état ; sa « sévérité » d'avant
-  n'était que l'artefact des contrôles : ses défauts major tombent à côté
-  (3 des 6 `repair` humains manqués, 18 refus humains acceptés). Le rôle `judge`
-  reste sur `openai/gpt-6.1-sol` (décision opérateur) mais **aucun des deux juges
-  mesurés n'est éligible** (garde 0,35) : le plafond de rappel est structurel,
-  pas un choix de modèle parmi les deux. Reste : durcir `judge.md` (E.17.4 ter),
-  tester `gemini-3-pro` en juge, ou contrôle humain assumé.
-- **D-J7 (banc A/B traducteur, 30/10 soir)** : `google/gemini-3.1-pro-preview` vs
-  `xiaomi/mimo-v2.6-pro` sur les 40 segments appariés de wwitness (route réelle,
-  étiquetage proxy E.6 identique). **Résultat : le seuil E.6 sature** — refus
-  publiée 90 % vs candidat 95 % (« tout minor → flagged » refuse quasi tout,
-  quelque soit le traducteur). **Mais sur l'axe majeur, gemini est meilleur** :
-  `repair` (majeur+) 8/40 → 5/40 (−37 %, 6 réparations évitées), acceptés 4 → 2.
-  Conclusions : (a) le plafond de κ est le **seuil d'étiquetage**, pas le juge ni
-  le traducteur — un jeu dont la barre refuse 90 %+ de tout ne peut jamais
-  qualifier un rôle ; (b) la qualité majeure du traducteur pivot se mesure au
-  `repair` (critères H1-H4 du Stage 1), pas au refus E.6. Suite : banc wpilot
-  (+60 paires) pour la puissance, puis arbitrage opérateur sur la barre du jeu
-  (recaler l'étiquetage au niveau majeur ?) et la bascule du pivot.
-- **D-J8 (barre majeure du jeu annoté, 30/10 soir)** : opérateur — « recaler au
-  niveau majeur ». La règle `human_decision_major` (≥ 1 `critical`/`major` →
-  `repair`, mineurs informatifs) remplace E.6 pour la mesure de capacité ; les
-  mêmes issues proxy servent les deux barres (règle hors clé : re-derivation
-  **gratuite**, appels rejoués du cache). Jeu majeur :
-  `artifacts/annotations/major/` (82 acceptés / 18 repair — 18 % de majeurs,
-  plus de saturation). Machine barre majeure = `_machine_major` (bloquant ou
-  défaut `major+` → `repair`). **Mesure (`gpt-6.1-sol`)** : κ dev 0,049 /
-  **κ test 0,323** (exactitude 0,82) — la garde 0,35 est frôlée à 0,03 ; rappel
-  majeur du juge 4/12 (précision 0,57). Deux leviers : durcir la barre
-  `judge.md` sur les majeurs (E.17.4 ter) ou ajuster la garde (0,30
-  qualifierait) — arbitrage opérateur.
-- **D-J9 (durcissement de `judge.md` sur les majeurs, 30/10 soir)** : mandat
-  opérateur — la consigne `major` exige la **recherche active** des défauts
-  majeurs (idiomes au sens, omissions/ajouts, relations, temporalité) et tout
-  défaut de ce niveau est toujours signalé ; la section Verdict clarifie que
-  `issues` vide n'est fréquent que pour minor/cosmetic. **Effet mesuré** :
-  κ dev 0,049 → **0,212** ; κ test **inchangé à 0,323** (matrice identique —
-  le durcissement a déplacé des verdicts dev, pas test). La garde 0,35 reste
-  frôlée à 0,027 : l'arbitrage du seuil revient à l'opérateur.
-- **D-J10 (garde de capacité à 0,30, 30/10 soir)** : opérateur — `judge_kappa_min`
-  abaissé à **0,30** (D-J5 l'avait portée à 0,35) : la barre majeure (D-J8)
-  mesure κ test à **0,323** — le seuil qualifie le rôle `judge` sur la mesure
-  honnête. Toujours configurable/modifiable (admin, `SETTING_SCHEMAS`) ;
-  changement de protocole tracé.
-- **D-J11 (bascule du pivot traducteur, 01/11)** : opérateur — `translator`
-  passe de `xiaomi/mimo-v2.6-pro` à **`google/gemini-3.1-pro-preview`**
-  (`pilot_setup` ROLES ; seul un changement de modèle réassigne un rôle).
-  **Données (banc A/B apparié, 100 paires, proxy E.6 identique, route réelle)** :
-  wwitness (ch. 1-3, 40 paires) 8 → 5 majeurs ; wpilot ch. 2/3/5 (17) 1 → 1
-  identique ; wpilot ch. 1/4/6/9-20 (43) 9 → 5 — **combiné 18 → 11 (−39 %)**,
-  11 améliorations / 4 dégradations (McNemar sur discordants, **p ≈ 0,12** —
-  suggestif, sous le seuil usuel), 3 runs dans le même sens (2 gains, 1 nul) ;
-  refus E.6 saturés des deux côtés (89 → 91) — l'axe mineur ne discrimine
-  rien. **Arbitrage assumé** : direction des données vs coût/invalidation,
-  pas une évidence statistique — le corpus pilote est le moment le moins cher
-  pour basculer, l'invalidation croissant avec la taille du corpus.
-  **Spec déployé = spec mesuré** : `thinking:on` (hérité de la base au banc),
-  `max_token = None` (historique incident `max_token`) →
-  `bk_…:google/gemini-3.1-pro-preview|thinking:on`. Divergence assumée :
-  l'échelle d'escalade `('low', 'high')` (profil effort publié) remplace
-  l'échelle vide du banc (mimo toggle) — les fenêtres difficiles escaladent
-  désormais. **Conséquences** : (a) invalidation du corpus — spec dans le
-  `context_hash` (invariant 6), 23 chapitres stale (wpilot 20 + wwitness 3),
-  re-traduction au prochain passage du pipeline ; (b) tolérance d'alignement
-  `[id|type]` ajoutée à `normalize_segment_id` (quirk observé chapitre 12 du
-  banc : gemini annote la clé d'un suffixe `|type`) ; (c)
-  `second_chance_translator` (z-ai/glm-5.3-flash) n'est plus « strictement
-  plus fort » que le pivot — à requalifier avant toute ouverture du gate ;
-  (d) `budget_usd` réaligné sur D-B1 (1000) dans `pilot_setup` — la base était
-  retombée à 10 après le re-run de l'incident `max_token`. Familles D-M9
-  respectées (judge openai ≠ translator google ; annotateur anthropic). Reste
-  en marge : sorties tronquées sur fenêtres denses (F-7, J3), coût réel gemini
-  à extrapoler au pilote.
-- **D-J12 (re-bascule du pivot : glm-5.3-flash, 01/11)** : opérateur — gemini
-  (D-J11) est **hors budget à l'usage** : 0,30 $ pour la seule traduction du
-  chapitre 1 de `wwitness` (90 segments), soit ~0,003 $/segment hors QA.
-  `translator` = **`z-ai/glm-5.3-flash`** (pivot flash, coût contenu) et
-  `second_chance_translator` = **`deepseek/deepseek-v4.1-flash-1017`** (le
-  pivot et la seconde chance ne peuvent partager une famille — garde D-M9 de
-  `pilot_setup` ; deepseek ≠ z-ai ≠ openai). **Arbitrage coût assumé, sans
-  mesure** : glm-5.3-flash n'a jamais été mesuré comme traducteur (l'A/B
-  100 paires = gemini vs mimo) — D-J11 est tourné sur le budget, pas sur les
-  données. Écart de doctrine tracé : « strictement plus fort que translator »
-  (table des rôles, AGENTS.md) n'est pas établi pour deepseek flash vs glm
-  flash — gate `second_chance_enabled` fermé, coût nul, **requalification
-  exigée avant toute ouverture** (force ET pensée coupée du modèle).
-  **Specs effectifs** : pivot `bk_…:z-ai/glm-5.3-flash|thinking:on` (l'effort
-  `medium` prévu a été refusé à l'enregistrement — glm publie
-  `low/high/max`), seconde chance `…:deepseek-v4.1-flash-1017|thinking:off|
-  max_token:32768`. gemini reste enregistré **sans rôle** (modèle de mesure
-  du banc A/B, reproducible). **Conséquences** : re-invalidation du corpus —
-  les 172   segments gemini publiés (wpilot ch. 1-3, D-J11) sont repris en glm
-  au prochain passage ; re-traduction complète du corpus mesuré dès
-  rechargement de la clé OpenRouter (crédits épuisés 01/11).
-- **D-J13 (juge basculé sur gemini-3.8-flash, 01/11)** : opérateur — la QA
-  multi-passes est le **premier poste de coût** du pipeline (670 appels
-  gpt-6.1-sol = 16,79 $ pour 2,5 chapitres de re-traduction, contre ~0 $
-  pour la traduction glm flash) → `judge` = **`google/gemini-3.8-flash`**
-  (`pilot_setup`, spec `bk_…:google/gemini-3.8-flash|thinking:on|
-  max_token:16384`). Familles D-M9 préservées (google ≠ z-ai translator ≠
-  deepseek second_chance ; annotateur anthropic). **Point de mesure à
-  ne pas confondre** : la sortie `calibrate --bar major` du 01/11
-  (κ dev 0,212 / κ test 0,323, « éligible ») **rejoue les votes `passes`
-  stockés dans les feuilles** (calibrateur offline, aucun appel LLM) — ce
-  sont les votes **gpt** (D-J6/D-J8) ; la κ de gemini-3.8-flash n'est
-  **pas encore mesurée**. La qualification se fera sur le cycle complet :
-  re-traduction (QA avec le nouveau juge → votes en base) → ré-export des
-  feuilles (les jeux actuels lient les textes mimo/gemini — « ré-exporter
-  la feuille » dès que la traduction publiée change) → `annotate-fill
-  --rule major` (ré-annotation proxy) → `calibrate --bar major`. Jusque-là,
-  l'éligibilité D-J10 (κ 0,323 ≥ 0,30) **ne porte plus sur le juge
-  déployé**. Les seuils B-8 (`zh-fr.thresholds.json`, confiance 0,60…)
-  calibrés sur les distributions gpt sont à re-vérifier sur les votes du
-  nouveau juge.
-- **D-J14 (juge basculé sur qwen3.8-omni-flash, 01/11)** : opérateur —
-  gemini-3.8-flash (D-J13) consomme encore trop de crédits → `judge` =
-  **`qwen/qwen3.8-omni-flash`** (flash bas coût, spec
-  `bk_…:qwen/qwen3.8-omni-flash|thinking:on|max_token:16384` — profil
-  raisonnement `budget_tokens`, sortie structurée vérifiée à
-  l'enregistrement). **Contraintes vérifiées** : famille qwen ≠ z-ai
-  (translator, invariant 5) ≠ deepseek (second_chance, D-M9) ≠ anthropic
-  (annotateur — l'accord juge↔proxy reste inter-familles) ; partage de
-  famille avec le `namer` sans règle contraire (seuls namer/reviewer/
-  council doivent être distincts entre eux). gemini-3.8-flash reste
-  enregistré sans rôle. La requalification κ (cycle complet, D-J13)
-  s'applique au nouveau juge ; levier de coût restant si besoin :
-  `thinking:off` sur le rôle (spec change, QA re-tirée).
-- **D-J15 (budget de raisonnement borné sur le juge, 01/11)** : incident —
-  `qwen3.8-omni-flash` en `thinking:on` **non borné** échoue en QA par deux
-  modes corrélés à la longueur du raisonnement : (a) **troncature** — le
-  raisonnement (12-14k tokens) mange le plafond `max_token:16384`, le JSON
-  final est perdu (« aucun JSON exploitable », job 29) ; (b) **relâchement
-  de schéma** — `issues` renvoyé sérialisé en chaîne au lieu d'une liste
-  (`list_type`, job 30), sur les sorties les plus bavardes. Décision :
-  `reasoning_budget = 4096` sur le modèle (API admin `upsert_model` — le
-  budget entre dans le spec `budget:4096`, QA re-tirée, rien de qualifié à
-  ce stade). Effets attendus : JSON complet sous le plafond, ~60 % de
-  raisonnement en moins par appel (le raisonnement portait ~85 % des
-  tokens). Si le relâchement de schéma persiste : transport
-  `output_mode:json`, ou coercition `issues` (str → liste) dans le parsing
-  du juge — à tracer alors.
-  **Complément (01/11, même soirée)** : le `reasoning_budget:4096` s'est
-  révélé une **borne douce** (raisonnement observé à 7-11k, max 14 227 —
-  encore au bord du plafond de sortie) et n'a pas éliminé les deux modes
-  d'échec. Décision révisée : **`thinking:off`** sur le modèle (kill-switch
-  raisonnement, sonde D-M21 : 0 token) — spec
-  `bk_…:qwen3.8-omni-flash|thinking:off|max_token:16384`. JSON court et
-  complet, coût raisonnement nul ; qualité du juge sans pensée = non
-  mesurée (comme l'était la version avec pensée) — tranchée par le cycle κ.
-- **D-J16 (juge basculé sur mimo-v2.6-flash, 01/12 nuit)** : `qwen3.8-omni-flash`
-  (D-J14) **écarté** — la sortie structurée n'est pas fiable à volume,
-  quel que soit le réglage de pensée : `issues` sérialisé en chaîne (pensée
-  on ou off), puis **listes stringifyées tronquées/malformées** (JSON
-  invalide au char 975/1714, irrécupérable par coercition) — 4 jobs tués
-  (29, 30, 33-36 hors récupération). Seul `issues` portait le défaut, le
-  verdict par ailleurs correct. Décision : `judge` =
-  **`xiaomi/mimo-v2.6-flash`** — le porteur du contrat « sortie structurée
-  fiable avant tout » (extracteur, rôle le plus appelé de la stack, images
-  de scène imbriquées à volume), `thinking:off` natif (zéro token de
-  raisonnement — coût plancher), famille xiaomi ≠ z-ai (pivot) ≠ deepseek
-  (seconde chance), partage de famille avec analyst/council sans règle
-  contraire. Spec : `bk_…:xiaomi/mimo-v2.6-flash|thinking:off|
-  max_token:16384`. La coercition `issues` str→liste (models/qa.py, D-J15)
-  est **conservée** : tolérance de structure utile pour tout modèle.
-  Alternatives documentées : `qwen/qwen3.8-flash` (même famille, `namer`
-  prouvé) si un juge qwen est préféré. Requalification κ (D-J13, cycle
-  complet) inchangée.
-  **Complément (01/12 nuit)** : la division des lots sur erreur de schéma
-  a été ajoutée au côté de celle de la troncature (`judge.py` — un lot
-  dont le JSON dégrade est découpé comme un lot tronqué, singleton
-  récalcitrant = levée). La cause du stringifyage a été identifiée dans le
-  **transport** : les arguments d'un tool call ne sont pas contraints par
-  grammaire (`tool_call` par défaut) — `issues` peut y être émis en
-  chaîne. Le rôle juge est passé en **`output_mode: json_schema`**
-  (`response_format` strict, décodage contraint : la forme liste est
-  imposée par la grammaire) — spec
-  `…|thinking:off|max_token:16384|output:json_schema`. Rappel : les
-  troncatures observées venaient aussi des verdicts de 25 segments
-  saturant `max_token:16384` — la division automatique les absorbe.
-- **D-J17 (requalification κ du juge — 03/11, opérateur)** : le cycle
-  complet (D-J13) est exécuté le 03/11 sur le **jeu apparié à D-J8**
-  (mêmes 100 segments — wpilot 60 + wwitness 40, plis 39 dev / 61 test —
-  refaits sur le corpus glm : feuilles neuves, labels proxy servis du cache
-  d'idempotence, règle hors clé) ; votes de juge **uniformisés** par
-  `rejudge` sur les 23 fenêtres (la paire QA est une par fenêtre, BF-10).
-  `xiaomi/mimo-v2.6-flash|thinking:off|…|json_schema` : κ test **−0,084**
-  (dev −0,040), rappel majeur **0/11**, précision 0/3 → **PAS éligible**
-  pour la garde `judge_kappa_min` (0,30). Diagnostic : sous-déclaration
-  de **sévérité** (14 majors émis sur 1133 segments ; 32 votes major en
-  passes contre 653 minor ; ni alignement — 0 `segment_id` quirky — ni
-  agrégation — 2 clés perdues sur 32 — en cause). Le `thinking:off` est
-  porté par le **modèle** (partagé avec extractor/summarizer) : il ne
-  peut pas être réactivé pour le seul juge. B-8 re-sweepé sur les
-  nouvelles distributions (règle e6, fills en cache) : poids MQM
-  `25/5/1/0` ré-affirmés, seuil d'échec 10, confiance 0,75 → 0,80 ;
-  ECE 0,64-0,69 (H9 tient) ; H14/H15 sans signal (0 confirmation
-  exercée). **Bascule `judge` = `qwen/qwen3.8-flash`** (candidat
-  documenté D-J16, `namer` prouvé — décision opérateur) : la pensée du
-  modèle (~15-22k tokens par verdict) mangeait `max_token:16384` entier
-  (mode de panne D-J15, 13/15 appels tronqués en fumée) → **plafond du
-  rôle porté à `32768`** (jamais au modèle — le `namer` partage
-  qwen3.8-flash ; provisionné dans `pilot_setup` ROLES), transport
-  `json_schema` conservé. Résultat : κ test **−0,011** (dev −0,040),
-  rappel majeur **1/11**, précision 1/6 — le qwen émet des majors
-  (3 major + 1 critical sur l'échantillon, contre 1 pour mimo) mais
-  reste sous la barre. **Décision opérateur (03/11) : le juge reste
-  `qwen/qwen3.8-flash`, explicitement noté « pas au niveau »** — la
-  garde 0,30 n'est pas franchie, les verdicts du juge restent sous
-  contrôle humain (le flag reste une donnée de comparaison, jamais une
-  garantie) ; requalification à reprendre dès qu'un modèle plus fort est
-  disponible (seul gpt-6.1-sol a été qualifié : κ 0,323, sur anciens
-  textes — coût QA ~16,79 $ / 2,5 chapitres, ce que D-J13 chassait).
-  Jeux annotés du 30/10 archivés dans `artifacts/annotations-archive-
-  20261030/` (artefacts hors git) — les jeux liés aux textes publiés
-  sont stales à chaque re-traduction (« ré-exporter la feuille »).
-  **Statut (02/12/2026)** : juge historique, remplace par D-J18 ; qwen
-  n'est plus le juge courant.
-- **D-J18 (juge sur deepseek, 02/12/2026)** : operateur -
-  `qwen/qwen3.8-flash` est **operationnellement inutilisable** (600-850 s de
-  latence par appel, erreurs repetees pendant les campagnes du 02/12). Le role
-  `judge` est fixe a **`deepseek/deepseek-v4.1-flash-1017`**, thinking coupe,
-  sur le backend `bk_8257aa914bdc`. **Applique en base principale le
-  02/12/2026 a 13:20** (sauvegarde prealable
-  `archive/pilot-pre-judge-change-20261202.db`, juge qwen) ; la ligne du role
-  porte `max_token:32768` et `output_mode:json_schema`. Spec effectif :
+- **D-J1 (new judge)**: the `judge` role moves to `openai/gpt-6.1-sol` (replaces
+  `deepseek/deepseek-v4.1-flash-1017`). Families respected: != `xiaomi` (translator),
+  != `anthropic` (set annotator - agreement remains inter-model, never self-referential).
+  The **capacity guard** (kappa >= `Settings.judge_kappa_min`) is the gate: the measurement
+  on the annotated set decides the new judge's eligibility, as it rejected the previous one.
+  **Measurement 30/10 (re-judge of both works, rebuilt set)**: kappa dev **0,168** /
+  kappa test **0,127** - **the guard also rejects `gpt-6.1-sol`** (kappa < 0,6); the B-8
+  sweep also retains the operational values (weights 25/5/1/0, failure 10,
+  confidence 0,6) - nothing to apply. Open operator arbitration: human check,
+  another model, or re-calibration after human review of the set (the kappa is an
+  **inter-model** agreement, it also measures the gaps of the proxy annotator).
+- **D-J5 (capacity guard, 30/10)**: `Settings.judge_kappa_min` **lowered to 0,35**
+  (was 0,6, pre-registered) - traced protocol change, the value is
+  **configurable and modifiable** by the admin (`SETTING_SCHEMAS`, D-M26). The retained
+  option qualifies `deepseek` (kappa test 0,357) but not `gpt-6.1-sol` (0,127): the
+  `judge` role **returns to `deepseek/deepseek-v4.1-flash-1017`** (the only measured eligible one);
+  `gpt-6.1-sol` remains registered, its measurement traced. **Re-measurement of 30/10 (full
+  re-judge, current B-7 messages + `judge.md`)**: kappa dev **0,168** / test **0,127-0,149**
+  - **`deepseek` is rejected too** under the current pipeline state. Breakdown:
+  the **judge alone** (checks neutralized) gives kappa ~ **0,00-0,02** - it accepts
+  almost everything (1 majority defect per 100 segments when the human rejects 86);
+  the checks (`ratio` warning 59/100, `names` blocking 32/100) carry the little
+  agreement (full kappa 0,15). The 0,357 of the morning dated from the prior state
+  (pre-B-7 messages, pre-B-9 checks) - not reproducible as is. The
+  open question is that of the **judge's severity** (does the B-7 context dilute its
+  attention?) and of the **calibration of the checks** (zh->fr `ratio` bounds
+  under-calibrated: 4,4-6,2 observed vs 4,0; `names` blocking without an FP probe).
+  **J2-bis diagnostic (30/10, operator: "Diagnose judge + checks")**:
+  probe `probe.propose_ratio_bounds` - the zh->fr bounds flagged **55,4 %** of
+  1133 published translations (real dilation up to ~6,8x); re-calibrated by
+  q01/q99 quantiles widened 10 % (dialogue (0.9, 6.2) n=568, narration (1.58, 6.53)
+  n=558; `poem`/`system` n insufficient, unchanged). Probe `probe_names` - FP
+  **57 %** on published wpilot (13 % wwitness), recall 99/89 % -> `names` **regraduated
+  `warning`** (doctrine section 2.2: never rewrite without measurement). Probe
+  `probe_judge_severity` - the judge is **precise (1,0) but far behind
+  (recall 0,15)** on the 89 segments rejected by the human: the bar is in
+  `judge.md`/the model (E.17.4 ter, operator territory). Measured effect after
+  recalibration of the checks: **kappa test 0,127 -> 0,203** (accuracy 0,39 -> 0,69);
+  the 0,35 guard still crossed by the judge's recall deficit.
+- **D-J6 (re-measurement of `gpt-6.1-sol`, 30/10)**: operator choice to re-measure it
+  under the recalibrated checks (its initial kappa 0,127 was masked by `names`
+  blocking + `ratio` at 55 % FP). Verdict: **kappa test 0,039** (accuracy 0,34) -
+  **worse than `deepseek` (0,203)** under the same state; its previous "severity"
+  was only the artifact of the checks: its major defects fall beside
+  (3 of the 6 human `repair` missed, 18 human refusals accepted). The `judge` role
+  remains on `openai/gpt-6.1-sol` (operator decision) but **neither of the two
+  measured judges is eligible** (guard 0,35): the recall ceiling is structural,
+  not a model choice between the two. Remaining: harden `judge.md` (E.17.4 ter),
+  test `gemini-3-pro` as judge, or accept a human check.
+- **D-J7 (translator A/B bench, 30/10 evening)**: `google/gemini-3.1-pro-preview` vs
+  `xiaomi/mimo-v2.6-pro` on the 40 paired segments of wwitness (real route,
+  identical E.6 proxy labeling). **Result: the E.6 threshold saturates** - published
+  refusal 90 % vs candidate 95 % ("all minor -> flagged" refuses almost everything,
+  whatever the translator). **But on the major axis, gemini is better**:
+  `repair` (major+) 8/40 -> 5/40 (-37 %, 6 repairs avoided), accepted 4 -> 2.
+  Conclusions: (a) the kappa ceiling is the **labeling threshold**, not the judge or
+  the translator - a set whose bar rejects 90 %+ of everything can never
+  qualify a role; (b) the major quality of the pivot translator is measured at
+  `repair` (Stage 1 H1-H4 criteria), not at E.6 refusal. Next: wpilot bench
+  (+60 pairs) for power, then operator arbitration on the set bar
+  (re-align labeling at the major level?) and the pivot switch.
+- **D-J8 (major bar of the annotated set, 30/10 evening)**: operator - "re-align at
+  the major level". The `human_decision_major` rule (>= 1 `critical`/`major` ->
+  `repair`, minor informative) replaces E.6 for the capacity measurement; the
+  same proxy issues serve both bars (rule out of key: re-derivation
+  **free**, calls replayed from cache). Major set:
+  `artifacts/annotations/major/` (82 accepted / 18 repair - 18 % major,
+  no more saturation). Machine major bar = `_machine_major` (blocking or
+  defect `major+` -> `repair`). **Measurement (`gpt-6.1-sol`)**: kappa dev 0,049 /
+  **kappa test 0,323** (accuracy 0,82) - the 0,35 guard is grazed at 0,03; major
+  recall of the judge 4/12 (precision 0,57). Two levers: harden the `judge.md`
+  bar on majors (E.17.4 ter) or adjust the guard (0,30
+  would qualify) - operator arbitration.
+- **D-J9 (hardening `judge.md` on majors, 30/10 evening)**: operator
+  mandate - the `major` instruction requires the **active search** for major
+  defects (idioms in meaning, omissions/additions, relations, temporality) and any
+  defect of this level is always flagged; the Verdict section clarifies that
+  empty `issues` is frequent only for minor/cosmetic. **Measured effect**:
+  kappa dev 0,049 -> **0,212**; kappa test **unchanged at 0,323** (identical matrix -
+  the hardening moved dev verdicts, not test). The 0,35 guard remains
+  grazed at 0,027: the threshold arbitration is up to the operator.
+- **D-J10 (capacity guard at 0,30, 30/10 evening)**: operator - `judge_kappa_min`
+  lowered to **0,30** (D-J5 had raised it to 0,35): the major bar (D-J8)
+  measures kappa test at **0,323** - the threshold qualifies the `judge` role on the
+  honest measurement. Still configurable/modifiable (admin, `SETTING_SCHEMAS`);
+  traced protocol change.
+- **D-J11 (pivot translator switch, 01/11)**: operator - `translator`
+  moves from `xiaomi/mimo-v2.6-pro` to **`google/gemini-3.1-pro-preview`**
+  (`pilot_setup` ROLES; only a model change reassigns a role).
+  **Data (paired A/B bench, 100 pairs, identical E.6 proxy, real route)**:
+  wwitness (ch. 1-3, 40 pairs) 8 -> 5 major; wpilot ch. 2/3/5 (17) 1 -> 1
+  identical; wpilot ch. 1/4/6/9-20 (43) 9 -> 5 - **combined 18 -> 11 (-39 %)** ,
+  11 improvements / 4 degradations (McNemar on discordants, **p ~ 0,12** -
+  suggestive, under the usual threshold), 3 runs in the same direction (2 gains, 1 null);
+  E.6 refusal saturated on both sides (89 -> 91) - the minor axis discriminates
+  nothing. **Assumed arbitration**: direction of the data vs cost/invalidation,
+  not a statistical certainty - the pilot corpus is the cheapest moment
+  to switch, invalidation growing with corpus size.
+  **Deployed spec = measured spec**: `thinking:on` (inherited from the database at the bench),
+  `max_token = None` (max_token incident history) ->
+  `bk_...:google/gemini-3.1-pro-preview|thinking:on`. Assumed divergence:
+  the escalation ladder `('low', 'high')` (published effort profile) replaces
+  the empty ladder of the bench (mimo toggle) - difficult windows now
+  escalate. **Consequences**: (a) corpus invalidation - spec in the
+  `context_hash` (invariant 6), 23 stale chapters (wpilot 20 + wwitness 3),
+  re-translation on the next pipeline pass; (b) alignment tolerance
+  `[id|type]` added to `normalize_segment_id` (quirk observed in chapter 12 of the
+  bench: gemini annotates the key with a `|type` suffix); (c)
+  `second_chance_translator` (z-ai/glm-5.3-flash) is no longer "strictly
+  stronger" than the pivot - to requalify before any gate opening;
+  (d) `budget_usd` realigned on D-B1 (1000) in `pilot_setup` - the database had
+  fallen back to 10 after the max_token incident re-run. D-M9 families
+  respected (judge openai != translator google; annotator anthropic). Remaining
+  on the side: truncated outputs on dense windows (F-7, J3), real gemini cost
+  to extrapolate at the pilot.
+- **D-J12 (pivot re-switch: glm-5.3-flash, 01/11)**: operator - gemini
+  (D-J11) is **over budget in use**: 0,30 $ for the translation of chapter 1 of
+  `wwitness` alone (90 segments), i.e. ~0,003 $/segment excluding QA.
+  `translator` = **`z-ai/glm-5.3-flash`** (flash pivot, contained cost) and
+  `second_chance_translator` = **`deepseek/deepseek-v4.1-flash-1017`** (the
+  pivot and the second chance cannot share a family - D-M9 guard of
+  `pilot_setup`; deepseek != z-ai != openai). **Assumed cost arbitration, without
+  measurement**: glm-5.3-flash has never been measured as a translator (the A/B
+  100 pairs = gemini vs mimo) - D-J11 is reversed on budget, not on
+  data. Traced doctrine gap: "strictly stronger than translator"
+  (role table, `AGENTS.md`) is not established for deepseek flash vs glm
+  flash - `second_chance_enabled` gate closed, zero cost, **requalification
+  required before any opening** (strength AND thought disabled of the model).
+  **Effective specs**: pivot `bk_...:z-ai/glm-5.3-flash|thinking:on` (the
+  `medium` effort planned was refused at registration - glm publishes
+  `low/high/max`), second chance `...:deepseek-v4.1-flash-1017|thinking:off|
+  max_token:32768`. gemini remains registered **without a role** (measurement model
+  of the A/B bench, reproducible). **Consequences**: corpus re-invalidation -
+  the 172   published gemini segments (wpilot ch. 1-3, D-J11) are taken up in glm
+  on the next pass; complete re-translation of the measured corpus as soon as
+  the OpenRouter key is reloaded (credits exhausted 01/11).
+- **D-J13 (judge switched to gemini-3.8-flash, 01/11)**: operator - multi-pass QA
+  is the **first cost item** of the pipeline (670 `gpt-6.1-sol` calls = 16,79 $ for 2,5 chapters
+  of re-translation, versus ~0 $ for glm flash
+  translation) -> `judge` = **`google/gemini-3.8-flash`**
+  (`pilot_setup`, spec `bk_...:google/gemini-3.8-flash|thinking:on|
+  max_token:16384`). D-M9 families preserved (google != z-ai translator !=
+  deepseek second_chance; annotator anthropic). **Measurement point not to
+  confuse**: the `calibrate --bar major` output of 01/11
+  (kappa dev 0,212 / kappa test 0,323, "eligible") **replays the `passes` votes
+  stored in the sheets** (offline calibrator, no LLM call) - these
+  are the **gpt** votes (D-J6/D-J8); the kappa of gemini-3.8-flash is
+  **not yet measured**. Qualification will happen on the full cycle:
+  re-translation (QA with the new judge -> votes in database) -> re-export of the
+  sheets (the current sets bind the mimo/gemini texts - "re-export
+  the sheet" as soon as the published translation changes) -> `annotate-fill
+  --rule major` (proxy re-annotation) -> `calibrate --bar major`. Until then,
+  the D-J10 eligibility (kappa 0,323 >= 0,30) **no longer concerns the
+  deployed judge**. The B-8 thresholds (`zh-fr.thresholds.json`, confidence 0,60...)
+  calibrated on the gpt distributions must be re-checked on the votes of the
+  new judge.
+- **D-J14 (judge switched to qwen3.8-omni-flash, 01/11)**: operator -
+  gemini-3.8-flash (D-J13) still consumes too many credits -> `judge` =
+  **`qwen/qwen3.8-omni-flash`** (low-cost flash, spec
+  `bk_...:qwen/qwen3.8-omni-flash|thinking:on|max_token:16384` - reasoning
+  profile `budget_tokens`, structured output verified at
+  registration). **Verified constraints**: qwen family != z-ai
+  (translator, invariant 5) != deepseek (second_chance, D-M9) != anthropic
+  (annotator - judge<->proxy agreement remains inter-family); sharing a
+  family with the `namer` without a contrary rule (only namer/reviewer/
+  council must be distinct from each other). gemini-3.8-flash remains
+  registered without a role. The kappa requalification (full cycle, D-J13)
+  applies to the new judge; remaining cost lever if needed:
+  `thinking:off` on the role (spec change, QA re-pulled).
+- **D-J15 (bounded reasoning budget on the judge, 01/11)**: incident -
+  `qwen3.8-omni-flash` in **unbounded** `thinking:on` fails in QA through two
+  modes correlated with reasoning length: (a) **truncation** - the
+  reasoning (12-14k tokens) eats the `max_token:16384` cap, the final
+  JSON is lost ("no usable JSON", job 29); (b) **schema slackening** -
+  `issues` returned serialized as a string instead of a list
+  (`list_type`, job 30), on the most verbose outputs. Decision:
+  `reasoning_budget = 4096` on the model (admin API `upsert_model` - the
+  budget enters the spec `budget:4096`, QA re-pulled, nothing qualified at
+  this stage). Expected effects: complete JSON under the cap, ~60 % less
+  reasoning per call (reasoning carried ~85 % of the
+  tokens). If the schema slackening persists: transport
+  `output_mode:json`, or `issues` coercion (str -> list) in the judge
+  parsing - to be traced then.
+  **Addendum (01/11, same evening)**: `reasoning_budget:4096` turned
+  out to be a **soft bound** (reasoning observed at 7-11k, max 14 227 -
+  still at the edge of the output cap) and did not eliminate the two failure
+  modes. Revised decision: **`thinking:off`** on the model (reasoning
+  kill-switch, probe D-M21: 0 token) - spec
+  `bk_...:qwen3.8-omni-flash|thinking:off|max_token:16384`. Short and
+  complete JSON, zero reasoning cost; judge quality without thought = not
+  measured (as the version with thought was) - settled by the kappa cycle.
+- **D-J16 (judge switched to mimo-v2.6-flash, 01/12 night)**: `qwen3.8-omni-flash`
+  (D-J14) **set aside** - structured output is not reliable at volume,
+  whatever the thought setting: `issues` serialized as a string (thought
+  on or off), then **truncated/malformed stringified lists** (invalid
+  JSON at char 975/1714, unrecoverable by coercion) - 4 jobs killed
+  (29, 30, 33-36 beyond recovery). Only `issues` carried the defect, the
+  verdict otherwise correct. Decision: `judge` =
+  **`xiaomi/mimo-v2.6-flash`** - the carrier of the "structured output
+  reliable before anything" contract (extractor, most-called role of the stack, scene
+  images nested at volume), native `thinking:off` (zero reasoning
+  tokens - floor cost), xiaomi family != z-ai (pivot) != deepseek
+  (second chance), family shared with analyst/council without a contrary
+  rule. Spec: `bk_...:xiaomi/mimo-v2.6-flash|thinking:off|
+  max_token:16384`. The `issues` str->list coercion (`models/qa.py`, D-J15)
+  is **kept**: structural tolerance useful for any model.
+  Documented alternatives: `qwen/qwen3.8-flash` (same family, proven `namer`)
+  if a qwen judge is preferred. Kappa requalification (D-J13, full
+  cycle) unchanged.
+  **Addendum (01/12 night)**: batch division on schema error
+  was added alongside the truncation one (`judge.py` - a batch
+  whose JSON degrades is split like a truncated batch, recalcitrant
+  singleton = raised). The cause of the stringification was identified in the
+  **transport**: the arguments of a tool call are not constrained by
+  grammar (default `tool_call`) - `issues` can be emitted there as a
+  string. The judge role moved to **`output_mode: json_schema`**
+  (strict `response_format`, constrained decoding: the list form is
+  imposed by the grammar) - spec
+  `...|thinking:off|max_token:16384|output:json_schema`. Reminder: the
+  truncations observed also came from verdicts of 25 segments
+  saturating `max_token:16384` - automatic division absorbs them.
+- **D-J17 (judge kappa requalification - 03/11, operator)**: the full
+  cycle (D-J13) is executed on 03/11 on the **set paired with D-J8**
+  (same 100 segments - wpilot 60 + wwitness 40, folds 39 dev / 61 test -
+  redone on the glm corpus: fresh sheets, proxy labels served from the
+  idempotency cache, rule out of key); judge votes **uniformized** by
+  `rejudge` on the 23 windows (the QA pair is one per window, BF-10).
+  `xiaomi/mimo-v2.6-flash|thinking:off|...|json_schema`: kappa test **-0,084**
+  (dev -0,040), major recall **0/11**, precision 0/3 -> **NOT eligible**
+  for the `judge_kappa_min` guard (0,30). Diagnostic: under-declaration
+  of **severity** (14 majors emitted on 1133 segments; 32 major votes in
+  passes versus 653 minor; neither alignment - 0 quirky `segment_id` - nor
+  aggregation - 2 keys lost out of 32 - at fault). The `thinking:off` is
+  carried by the **model** (shared with extractor/summarizer): it cannot
+  be re-enabled for the judge alone. B-8 re-swept on the
+  new distributions (e6 rule, cached fills): MQM weights
+  25/5/1/0 re-affirmed, failure threshold 10, confidence 0,75 -> 0,80;
+  ECE 0,64-0,69 (H9 holds); H14/H15 without signal (0 confirmation
+  exercised). **Judge switch = `qwen/qwen3.8-flash`** (candidate
+  documented D-J16, proven namer - operator decision): the model's thought
+  (~15-22k tokens per verdict) ate the whole `max_token:16384`
+  (D-J15 failure mode, 13/15 calls truncated in smoke) -> **role cap
+  raised to 32768** (never on the model - the `namer` shares
+  qwen3.8-flash; provisioned in `pilot_setup` ROLES), transport
+  `json_schema` kept. Result: kappa test **-0,011** (dev -0,040),
+  major recall **1/11**, precision 1/6 - the qwen emits majors
+  (3 major + 1 critical on the sample, versus 1 for mimo) but
+  remains under the bar. **Operator decision (03/11): the judge remains
+  `qwen/qwen3.8-flash`, explicitly noted "not up to standard"** - the
+  0,30 guard is not crossed, the judge's verdicts remain under
+  human control (the flag remains comparison data, never a
+  guarantee); requalification to resume as soon as a stronger model is
+  available (only `gpt-6.1-sol` was qualified: kappa 0,323, on old
+  texts - QA cost ~16,79 $ / 2,5 chapters, what D-J13 was chasing).
+  Annotated sets of 30/10 archived in `artifacts/annotations-archive-
+  20261030/` (artifacts outside git) - the sets bound to published texts
+  are stale on each re-translation ("re-export the sheet").
+  **Status (02/12/2026)**: historical judge, replaced by D-J18; qwen
+  is no longer the current judge.
+- **D-J18 (judge on deepseek, 02/12/2026)**: operator -
+  `qwen/qwen3.8-flash` is **operationally unusable** (600-850 s of
+  latency per call, repeated errors during the 02/12 campaigns). The
+  `judge` role is fixed to **`deepseek/deepseek-v4.1-flash-1017`**, thinking off,
+  on the `bk_8257aa914bdc` backend. **Applied to the main database on
+  02/12/2026 at 13:20** (prior backup
+  `archive/pilot-pre-judge-change-20261202.db`, qwen judge); the role line
+  carries `max_token:32768` and `output_mode:json_schema`. Effective spec:
   `bk_8257aa914bdc:deepseek/deepseek-v4.1-flash-1017|thinking:off|max_token:32768|output:json_schema`.
-  Verification : un appel de fumee via la passerelle du projet rend un JSON
-  analysable en ~10,9 s pour 1,29e-05 USD. **D-M9** : le traducteur est
-  `z-ai/glm-5.3-flash` ; deepseek appartient a une **autre famille**, le
-  garde-fou inter-familles est donc satisfait (il reste porte par l'admin, pas
-  par le code). **Consequence** : H8/V-9, la requalification kappa et les
-  campagnes A/B de seconde chance se mesurent avec ce juge ; toute mesure
-  anterieure prise avec `qwen/qwen3.8-flash` ou un autre juge doit **nommer son
-  juge**. Le prompt `v5` et le transport `json_schema` sont inchanges.
-- **D-J19 (requalification kappa sur juge de substitution, 02/12/2026)** :
-  la requalification est faite avec le juge D-J18 (meme role que la base
-  principale depuis le 02/12 13:20), 1 passe par lot, dans une **copie** de
-  `pilot.db` (copie faite avant la bascule puis alignee sur le role deepseek).
-  Jeu inchange de 100 segments apparies (wpilot 60 + wwitness 40 ;
-  dev 39 / test 61), labels `anthropic/claude-sonnet-5.5` existants, sans
-  re-annotation. **Decision operateur** : les labels du proxy sonnet-5.5 font
-  foi comme reference humaine ; annotateur unique, donc **aucun kappa
-  inter-annotateurs n'est calcule ni rapporte** (le kappa mesure l'accord juge
-  vs reference proxy). 20 fenetres re-jugees (wpilot ch. 1-6, 9-18, 20 ;
-  wwitness ch. 1-3) : 32 appels juge (31 ok, 1 troncature divisee), 20 paires
-  QA ; latence juge mediane 3,9 s, p95 10,4 s, max 64,4 s (troncature) ; cout
-  juge **0,0457 $** + analyste (scene) 0,1888 $ = **0,2345 $**, sous le
-  plafond de 5 $. Mesure barre majeure (`calibrate --bar major --pair zh-fr`) :
-  kappa dev **-0,066** (exactitude 0,872), kappa test **0,138** (exactitude
-  0,754). Barre E.6 informative : kappa test **0,076** (exactitude 0,443), ECE
-  **0,715** (seuil pre-enregistre 0,10, non calibre). **Garde de capacite :
-  PAS eligible** (kappa test 0,138 < `judge_kappa_min` 0,30) ; les verdicts
-  restent sous controle humain. Artefacts regeneres par `annotate-merge` dans
-  `artifacts/annotations/` et `artifacts/annotations/major/` ; jeu date E.6
-  dans `zh-fr.thresholds.json`. Aucun seuil n'est applique.
-- **D-J20 (requalification kappa avec un juge plus fort, 02/12/2026)** : la
-  requalification est faite avec `google/gemini-3.1-pro-preview` (deja
-  enregistre, backend `bk_8257aa914bdc`, thinking on, sortie `json_schema`,
-  `max_token:32768`, spec effective
+  Verification: a smoke call via the project gateway returns a parseable
+  JSON in ~10,9 s for 1,29e-05 USD. **D-M9**: the translator is
+  `z-ai/glm-5.3-flash`; deepseek belongs to an **other family**, the
+  inter-family guardrail is therefore satisfied (it remains carried by the admin, not
+  by the code). **Consequence**: H8/V-9, the kappa requalification and the
+  second chance A/B campaigns are measured with this judge; any earlier
+  measurement taken with `qwen/qwen3.8-flash` or another judge must **name its
+  judge**. The v5 prompt and the `json_schema` transport are unchanged.
+- **D-J19 (kappa requalification on substitute judge, 02/12/2026)**:
+  the requalification is done with the D-J18 judge (same role as the main
+  database since 02/12 13:20), 1 pass per batch, in a **copy** of
+  `pilot.db` (copy made before the switch then aligned on the deepseek role).
+  Unchanged set of 100 paired segments (wpilot 60 + wwitness 40;
+  dev 39 / test 61), existing `anthropic/claude-sonnet-5.5` labels, without
+  re-annotation. **Operator decision**: the labels of the sonnet-5.5 proxy are
+  authoritative as human reference; single annotator, therefore **no
+  inter-annotator kappa is computed or reported** (the kappa measures the judge
+  vs proxy reference agreement). 20 windows re-judged (wpilot ch. 1-6, 9-18, 20;
+  wwitness ch. 1-3): 32 judge calls (31 ok, 1 split truncation), 20 QA
+  pairs; median judge latency 3,9 s, p95 10,4 s, max 64,4 s (truncation); judge
+  cost **0,0457 $** + analyst (scene) 0,1888 $ = **0,2345 $**, under the
+  5 $ cap. Major bar measurement (`calibrate --bar major --pair zh-fr`):
+  kappa dev **-0,066** (accuracy 0,872), kappa test **0,138** (accuracy
+  0,754). Informative E.6 bar: kappa test **0,076** (accuracy 0,443), ECE
+  **0,715** (pre-registered threshold 0,10, not calibrated). **Capacity guard:
+  NOT eligible** (kappa test 0,138 < `judge_kappa_min` 0,30); the verdicts
+  remain under human control. Artifacts regenerated by `annotate-merge` in
+  `artifacts/annotations/` and `artifacts/annotations/major/`; dated E.6 set
+  in `zh-fr.thresholds.json`. No threshold is applied.
+- **D-J20 (kappa requalification with a stronger judge, 02/12/2026)**: the
+  requalification is done with `google/gemini-3.1-pro-preview` (already
+  registered, `bk_8257aa914bdc` backend, thinking on, `json_schema` output,
+  `max_token:32768`, effective spec
   `bk_8257aa914bdc:google/gemini-3.1-pro-preview|thinking:on|max_token:32768|output:json_schema`)
-  apres autorisation operateur de l'endpoint (premiere tentative : HTTP 404,
-  politique ZDR du compte excluant les endpoints Google). Meme protocole que
-  D-J19 : copie
-  de `pilot.db`, jeu inchange de 100 segments apparies (dev 39 / test 61),
-  labels `anthropic/claude-sonnet-5.5` fixes, sans re-annotation, 1 passe par
-  lot. 20 fenetres re-jugees (wpilot ch. 1-6, 9-18, 20 ; wwitness ch. 1-3) :
-  42 appels juge gemini (40 ok, 2 erreurs retentees), 20 paires QA ; latence
-  juge mediane 87,6 s, p95 132,7 s, max 152,0 s ; cout juge 5,4827 $ + analyste
-  (scene) 0,2539 $ = 5,7367 $, sous le plafond de 8 $. Mesure barre majeure
-  (`calibrate --bar major --pair zh-fr`) : kappa dev **-0,040** (exactitude
-  0,897), kappa test **0,041** (exactitude 0,787). Barre E.6 : kappa dev
-  0,078 (exactitude 0,359), kappa test **0,087** (exactitude 0,443), ECE
-  **0,847**. **Garde de capacite : PAS eligible** (kappa test 0,041 <
-  `judge_kappa_min` 0,30 et ECE 0,847 > 0,10). Gemini ne depasse pas deepseek
-  sur la barre majeure (0,041 vs 0,138) et fait pire en ECE (0,847 vs 0,715).
-  **Conclusion : aucun juge teste ne passe la garde ; le controle humain reste
-  obligatoire.** Le role `judge` et les seuils sont inchanges ; aucun seuil
-  n'est applique.
-- **D-J21 (requalification kappa avec le dernier juge enregistre, 02/12/2026)** :
-  la requalification est faite avec `openai/gpt-6.1-sol` (backend
-  `bk_8257aa914bdc`, thinking on, sortie `json_schema`, `max_token:32768`, spec
+  after operator authorization of the endpoint (first attempt: HTTP 404,
+  account ZDR policy excluding Google endpoints). Same protocol as
+  D-J19: copy
+  of `pilot.db`, unchanged set of 100 paired segments (dev 39 / test 61),
+  fixed `anthropic/claude-sonnet-5.5` labels, without re-annotation, 1 pass per
+  batch. 20 windows re-judged (wpilot ch. 1-6, 9-18, 20; wwitness ch. 1-3):
+  42 gemini judge calls (40 ok, 2 retried errors), 20 QA pairs; median
+  judge latency 87,6 s, p95 132,7 s, max 152,0 s; judge cost 5,4827 $ + analyst
+  (scene) 0,2539 $ = 5,7367 $, under the 8 $ cap. Major bar
+  measurement (`calibrate --bar major --pair zh-fr`): kappa dev **-0,040** (accuracy
+  0,897), kappa test **0,041** (accuracy 0,787). E.6 bar: kappa dev
+  0,078 (accuracy 0,359), kappa test **0,087** (accuracy 0,443), ECE
+  **0,847**. **Capacity guard: NOT eligible** (kappa test 0,041 <
+  `judge_kappa_min` 0,30 and ECE 0,847 > 0,10). Gemini does not exceed deepseek
+  on the major bar (0,041 vs 0,138) and does worse in ECE (0,847 vs 0,715).
+  **Conclusion: no tested judge passes the guard; human control remains
+  mandatory.** The `judge` role and the thresholds are unchanged; no threshold
+  is applied.
+- **D-J21 (kappa requalification with the last registered judge, 02/12/2026)**:
+  the requalification is done with `openai/gpt-6.1-sol` (backend
+  `bk_8257aa914bdc`, thinking on, `json_schema` output, `max_token:32768`, spec
   effective
   `bk_8257aa914bdc:openai/gpt-6.1-sol|thinking:on|max_token:32768|output:json_schema`).
-  Le modele expose un ladder d'effort low/medium/high/xhigh/max mais aucun effort
-  explicite n'est envoye (la ligne du modele ne fixe pas `reasoning_effort`,
-  meme protocole que D-J20). Meme cycle que D-J19/D-J20 : copie de `pilot.db`
-  alignee sur le role, jeu inchange de 100 segments apparies (dev 39 / test 61),
-  labels `anthropic/claude-sonnet-5.5` fixes, sans re-annotation, 1 passe par
-  lot ; 20 fenetres re-jugees (wpilot ch. 1-6, 9-18, 20 ; wwitness ch. 1-3).
-  Les analyses de scene sont rejouees du cache de la campagne gemini (meme
-  contexte, 0 appel analyste) : 38 appels juge gpt, tous ok, 20 paires QA ;
-  latence juge mediane 26,6 s, p95 54,7 s, max 68,8 s ; cout juge **1,3551 $**,
-  sous le plafond de 8 $. Mesure barre majeure (`calibrate --bar major --pair
-  zh-fr`) : kappa dev **-0,040** (exactitude 0,897), kappa test **-0,011**
-  (exactitude 0,754). Barre E.6 : kappa dev 0,198 (exactitude 0,590), kappa test
-  **0,061** (exactitude 0,475), ECE **0,693**. **Garde de capacite : PAS
-  eligible** (kappa test -0,011 < `judge_kappa_min` 0,30 et ECE 0,693 > 0,10).
-  **Signal diagnostique** : les 20 fenetres sont toutes verdict `repair` au
-  niveau fenetre (gemini aussi 20/20, deepseek 19/20), alors que la barre
-  majeure par segment donne des kappa tres differents (-0,011 / 0,041 / 0,138).
-  **Hypothese soutenue par cette mesure** : l'ecart vient au moins en partie du
-  mapping severite/localisation par segment, pas seulement de la capacite brute
-  du modele ; a confirmer par l'unite de diagnostic meme-modele en cours.
-  **Conclusion du panel** : sur les trois familles enregistrees, aucun juge ne
-  passe la garde. Deepseek reste le plus proche sur la mesure decisive (barre
-  majeure test 0,138) ; gpt a la meilleure calibration (ECE 0,693) mais le pire
-  kappa majeur test (-0,011) ; gemini est intermediaire (0,041 / ECE 0,847).
-  **Recommandation** : conserver le juge configure
-  `deepseek/deepseek-v4.1-flash-1017` et ne modifier aucun seuil ; les verdicts
-  restent consultatifs et le controle humain reste obligatoire. Le role `judge`
-  et les seuils sont inchanges ; aucun seuil n'est applique.
-- **D-J23 (diagnostic juge = traducteur, 02/12/2026, non-production)** : pour
-  separer un defaut de code/mesure d'un defaut de modele, le role `judge` a ete
-  pose sur le **modele du traducteur** (`z-ai/glm-5.3-flash`, backend
-  `bk_8257aa914bdc`, thinking on, `max_token:32768`, `output:json_schema`, spec
-  effective
+  The model exposes an effort ladder low/medium/high/xhigh/max but no explicit
+  effort is sent (the model line does not set `reasoning_effort`,
+  same protocol as D-J20). Same cycle as D-J19/D-J20: copy of `pilot.db`
+  aligned on the role, unchanged set of 100 paired segments (dev 39 / test 61),
+  fixed `anthropic/claude-sonnet-5.5` labels, without re-annotation, 1 pass per
+  batch; 20 windows re-judged (wpilot ch. 1-6, 9-18, 20; wwitness ch. 1-3).
+  The scene analyses are replayed from the gemini campaign cache (same
+  context, 0 analyst calls): 38 gpt judge calls, all ok, 20 QA pairs;
+  median judge latency 26,6 s, p95 54,7 s, max 68,8 s; judge cost **1,3551 $**,
+  under the 8 $ cap. Major bar measurement (`calibrate --bar major --pair
+  zh-fr`): kappa dev **-0,040** (accuracy 0,897), kappa test **-0,011**
+  (accuracy 0,754). E.6 bar: kappa dev 0,198 (accuracy 0,590), kappa test
+  **0,061** (accuracy 0,475), ECE **0,693**. **Capacity guard: NOT
+  eligible** (kappa test -0,011 < `judge_kappa_min` 0,30 and ECE 0,693 > 0,10).
+  **Diagnostic signal**: the 20 windows are all `repair` verdict at the
+  window level (gemini also 20/20, deepseek 19/20), whereas the
+  per-segment major bar gives very different kappas (-0,011 / 0,041 / 0,138).
+  **Hypothesis supported by this measurement**: the gap comes at least partly from the
+  per-segment severity/localization mapping, not only the raw capacity
+  of the model; to be confirmed by the in-progress same-model diagnostic unit.
+  **Panel conclusion**: on the three registered families, no judge
+  passes the guard. Deepseek remains the closest on the decisive measurement (major
+  bar test 0,138); gpt has the best calibration (ECE 0,693) but the worst
+  major kappa test (-0,011); gemini is intermediate (0,041 / ECE 0,847).
+  **Recommendation**: keep the configured judge
+  `deepseek/deepseek-v4.1-flash-1017` and modify no threshold; the verdicts
+  remain consultative and human control remains mandatory. The `judge` role
+  and the thresholds are unchanged; no threshold is applied.
+- **D-J23 (judge = translator diagnostic, 02/12/2026, non-production)**: to
+  separate a code/measurement defect from a model defect, the `judge` role was
+  placed on the **translator model** (`z-ai/glm-5.3-flash`, backend
+  `bk_8257aa914bdc`, thinking on, `max_token:32768`, `output:json_schema`, effective
+  spec
   `bk_8257aa914bdc:z-ai/glm-5.3-flash|thinking:on|max_token:32768|output:json_schema`)
-  dans une **copie** de `pilot.db` uniquement. Cette violation volontaire de
-  D-M9 est un **diagnostic**, pas une proposition de production : la base
-  principale et le role configure ne sont pas touches. Meme protocole que
-  D-J19/D-J20 : 20 fenetres (wpilot ch. 1-6, 9-18, 20 ; wwitness ch. 1-3), 100
-  segments apparies (dev 39 / test 61), labels sonnet-5.5 fixes, 1 passe par lot.
-  42 appels juge (40 ok, 2 troncatures a 32768 retentees), cout **0,0914 $**
-  (sous le plafond de 8 $), latence mediane 30,4 s / p95 262,8 s / max 298,1 s.
-  Mesure : barre majeure kappa dev **-0,040** (exactitude 0,897), kappa test
-  **-0,059** (exactitude 0,787) ; barre E.6 kappa dev 0,091, kappa test 0,076,
-  ECE 0,746 ; **garde de capacite PAS eligible** (0,30 / 0,10). Diagnostic de la
-  tension exactitude/kappa (pli test) : prevalence humaine `repair` **11/61 =
-  18,0 %**, machine `repair` 2/61, matrice TP 0 / FN 11 / FP 2 / TN 48, soit
-  sensibilite **0,0** et specificite **0,96**, taux d'acceptation machine
-  **96,7 %** (dev : 3/39 positifs, TP 0 / FN 3 / FP 1 / TN 35, sensibilite 0,
-  specificite 0,97). Sur les 14 segments `repair` du jeu complet, le juge glm
-  n'emet **aucun** defaut majeur (11 sans aucune issue, 3 avec un mineur). Les
-  20 fenetres portent 15 defauts majeurs glm, tous localises et tous hors des
-  100 segments annotes ; les issues brutes et les lignes fusionnees concordent
-  (8 segments annotes a issues, 0 perdue). **Conclusion : le kappa bas n'est
-  pas un defaut de mapping** ; c'est l'effet attendu d'une classe rare avec un
-  juge tres laxiste (accord majoritaire `accepted`, rappel quasi nul) : avec
-  pe ~ 0,80 et po 0,787, kappa ~ -0,06 malgre 79 % d'exactitude. Le seul ecart
-  de mesure constate est l'inclusion des controles deterministes bloquants dans
-  la barre majeure machine (3 segments `repair` par le controle `numbers`, tous
-  `accepted` cote proxy) ; il n'explique pas la sensibilite nulle et ne
-  justifie aucun changement de code. Comparaison : deepseek 0,138, gemini
-  0,041, gpt-6.1-sol -0,011 (D-J21, fusionne dans litellm), glm meme modele
-  -0,059 ; hy4-flash arrete par decision operateur, sans chiffres ; les E.6
-  restent 0,05-0,09 et les ECE 0,69-0,85. Les donnees
-  soutiennent la qualite/severite du juge et le bruit des labels plutot qu'un
-  bug de code. **Recommandation** : ne pas utiliser le juge meme modele, garder
-  D-M9, investir dans des labels plus nombreux/denses en positifs et dans
-  l'alignement de severite ; aucun seuil ni prompt modifie.
-- **Audit externe des metriques juge (03/12/2026, `eval-judge-audit-recompute`,
-  non-production, sans LLM)** : audit independant en lecture seule des lignes
-  brutes du panel `openai/gpt-6.1-sol` (39 segments dev / 61 test, labels proxy
-  sonnet-5.5 fixes) avec implementation propre de kappa/exactitude/confusion/
-  ECE/fiabilite/prevalence/sensibilite/specificite/localisation/saturation et
-  IC bootstrap deterministes (2000 replicats, graine 20261203). **Arithmetique
-  reproductible : oui** ; les 9 valeurs reportees concordent a l'arrondi pres
-  (ex. major test kappa -0,01105, E.6 test kappa 0,060635), **0 discrepance
-  arithmetique**. **Cause de l'ineligibilite : pas un bug de code/mapping** ;
-  sous-declaration/sous-localisation du juge (8 segments a issues / 61 en test)
-  et prevalence extreme (`repair` 11/61 = 18,0 %, `accepted` E.6 5/61 = 8,2 %) :
-  major test TP 1 / FP 5 / FN 10 / TN 45, sensibilite 0,091, specificite 0,900 ;
-  E.6 test sensibilite 0,000. **Donnees/labels : SUSPECT, aucun BUG** ; points
-  suspects : prevalence, ECE (3 tranches vides, 88,5 % dans la tranche haute),
-  split ECE (dev 0,693333 vs test 0,719098), archive brute deepseek/gemini
-  absente, stratification (`poem` seulement en dev). **Injection deterministe
-  sans LLM** : 16 cas, TP 8 / FP 0 / FN 0 / TN 8, sensibilite et specificite
-  1,000 (valide l'appareil deterministe, pas la qualite semantique du juge).
-  **Recommandation** : archiver une copie brute par panel, separer metriques
-  segment/fenetre et ECE dev/test, ne pas utiliser l'ECE contre des labels proxy
-  E.6 comme garde unique, accompagner kappa d'IC et de sensibilite/specificite.
-  Aucun seuil, prompt, modele, role, code applicatif ni donnee de production
-  modifie ; **J9/R1 non cloture**, adjudication humaine toujours requise.
-- **Second rater a l'aveugle Kimi K3.1 Pro (03/12/2026, `eval/judge-second-rater-kimi`,
-  non-production, exception d'audit propre)** : audit externe sur chemin jetable et
-  base copiee en lecture seule, aucune inscription du modele en base de production,
-  aucun appel ecrit dans `llm_calls` de production. Modele
-  `moonshotai/kimi-k3.1-pro` (MoonshotAI), famille independante du juge
-  `deepseek/deepseek-v4.1-flash-1017` et du proxy `anthropic/claude-sonnet-5.5`.
-  Protocole **pre-enregistre et gele avant tout appel** (echantillon stratifie
-  deterministe, IDs opaques, grille MQM v5 identique, thinking on, `max_token`
-  32768, `output:json_schema`, graine 20261203) : **N = 60** tire d'une population
-  de reference de 100 segments (39 dev / 61 test ; 94 eligibles apres exclusion de
-  6 `system` ; echantillon 25 dev / 35 test), **20 appels** (20 ok, 0 erreur),
-  cout **0,54948057 USD** (projete 5,8303229, plafond 20 jamais depasse). Accords
-  barre majeure : juge vs Kimi operationnel exactitude 0,933 [0,867, 0,983], kappa
-  0,565 [-0,023, 0,880], sensibilite 0,750, specificite 0,946 ; semantique kappa
-  0,302 [-0,053, 0,792] ; Kimi vs proxy exactitude 0,750, kappa 0,017 [-0,143,
-  0,250], sensibilite 0,077 ; juge operationnel vs proxy kappa 0,017.
-  Barre E.6 : juge vs Kimi exactitude 3 classes 0,533, exactitude reparation
-  0,900, kappa 0,032. Localisation exacte F1 0,154, floue F1 0,308 (seule paire
-  mesurable, inventaire d'issues proxy absent). **Discontinuites** : juge et Kimi
-  concordent sur 56/60 decisions majeures, chacun n'est d'accord avec le proxy
-  que sur 45/60 ; saturation non explicative (toutes fenetres 5 repair / 10 flagged /
-  5 accepted) ; capacite brute insuffisante (Kimi sous-appelle aussi les positifs
-  proxy). Lecture retenue : **label proxy unique en outlier**, plus une composante
-  de mapping severite/localisation ; ni saturation, ni pure capacite. Aucun seuil,
-  prompt, modele, role, code applicatif ni donnee de production modifie ;
-  **adjudication humaine obligatoire et toujours ouverte ; J9/R1 non cloture**.
-- **D-J24 (reference humaine designee : Opus 5.5, 04/12/2026)** : decision
-  operateur — `anthropic/claude-opus-5.5` est la **reference humaine designee**
-  pour la calibration et l'adjudication du juge a compter du 04/12/2026.
-  **Perimetre** : calibration/adjudication du juge uniquement ; les autres usages
-  du proxy sonnet-5.5 (D-P2, D-J4, labels du jeu annote, E.6) restent inchanges.
-  **Rationale** : (a) le proxy sonnet-5.5 est un outlier — Opus vs proxy kappa
-  majeur **-0,061**, aucun repair majeur partage, Opus ne repare aucun des 13
-  repairs proxy ; (b) Opus a rendu une adjudication aveugle gelee sur les 60
-  memes cas (packet aveugle, 25 appels, 0 erreur, 0,706964 USD) ; (c) decision
-  operateur du 04/12/2026. **Mesure de recalage sans nouvel appel LLM** : juge
-  configure vs Opus kappa majeur **0,302** [-0,050, 0,792], exactitude 0,933,
-  sensibilite 0,500, specificite 0,948 (TP 1 / FN 1 / FP 3 / TN 55) ; bras 1/3/10
-  kappa **0,366 / 0,294 / 0,222** (operationnel) et **0,474 / 0,366 / 0,266**
-  (semantique) ; Kimi **0,302**. Trois classes : juge **0,107**, bras 1/3/10
-  **0,066 / 0,035 / 0,015**, Kimi **0,030**. Localisation exacte F1 : juge
-  **0,286**, bras **0,321 / 0,286 / 0,327**, Kimi **0,327** ; severite QWK :
-  juge **0,308**, bras **0,335 / 0,262 / 0,195**, Kimi **0,255**. **Garde de
-  capacite : PAS eligible** pour tous : ECE acceptance juge **0,281**
-  [0,163, 0,399], bras **0,251 / 0,229 / 0,244**, Kimi **0,405** — tous > 0,10.
-  Le kappa global 0,302 du juge est en outre fragilise par la structure de
-  l'echantillon : les 2 seuls repairs Opus sont en test (35 cas), le pli dev
-  (25 cas) n'a aucun positif Opus et gonfle le kappa global ; le kappa test du
-  juge est **0,278** (< 0,30), ECE test **0,343**. Le bras 1 passe le kappa test
-  (**0,453**) mais echoue l'ECE test (**0,302**). **Limites** : Opus est un LLM,
-  pas un humain ; il partage la famille Anthropic avec le proxy sonnet-5.5 ;
-  n=60, 2 repairs Opus, IC tres larges ; la reference est une designation
-  operateur, pas une validation humaine. **Ce que D-J24 remplace** : D-J4
-  (proxy = relecture de reference) pour la **calibration/adjudication du juge
-  seulement** ; D-J4 et D-P2 restent en vigueur pour les autres usages.
-  **Statut** : J9/R1 restent ouverts ; aucun seuil, prompt, modele, code,
-  pipeline ou base n'est modifie ; le controle humain reste obligatoire.
-  Artefacts : `artifacts/audit/2026-12-04-opus-reference/` (`metrics.json`,
-  `summary.md`, `cases.csv`, `inputs.json`) ; script
-  `scripts/audit/opus_reference_metrics.py` ; tests
+  in a **copy** of `pilot.db` only. This deliberate violation of
+  D-M9 is a **diagnostic**, not a production proposal: the main
+  database and the configured role are not touched. Same protocol as
+  D-J19/D-J20: 20 windows (wpilot ch. 1-6, 9-18, 20; wwitness ch. 1-3), 100
+  paired segments (dev 39 / test 61), fixed sonnet-5.5 labels, 1 pass per batch.
+  42 judge calls (40 ok, 2 truncations at 32768 retried), cost **0,0914 $**
+  (under the 8 $ cap), median latency 30,4 s / p95 262,8 s / max 298,1 s.
+  Measurement: major bar kappa dev **-0,040** (accuracy 0,897), kappa test
+  **-0,059** (accuracy 0,787); E.6 bar kappa dev 0,091, kappa test 0,076,
+  ECE 0,746; **capacity guard NOT eligible** (0,30 / 0,10). Diagnostic of the
+  accuracy/kappa tension (test fold): human prevalence `repair` **11/61 =
+  18,0 %**, machine `repair` 2/61, matrix TP 0 / FN 11 / FP 2 / TN 48, i.e.
+  sensitivity **0,0** and specificity **0,96**, machine acceptance rate
+  **96,7 %** (dev: 3/39 positives, TP 0 / FN 3 / FP 1 / TN 35, sensitivity 0,
+  specificity 0,97). On the 14 `repair` segments of the full set, the glm judge
+  emits **no** major defect (11 without any issue, 3 with a minor). The
+  20 windows carry 15 glm major defects, all localized and all outside the
+  100 annotated segments; the raw issues and the merged lines agree
+  (8 annotated segments with issues, 0 lost). **Conclusion: the low kappa is
+  not a mapping defect**; it is the expected effect of a rare class with a
+  very lax judge (majority agreement `accepted`, near-zero recall): with
+  pe ~ 0,80 and po 0,787, kappa ~ -0,06 despite 79 % accuracy. The only
+  measurement gap found is the inclusion of blocking deterministic checks in
+  the machine major bar (3 `repair` segments by the `numbers` check, all
+  `accepted` on the proxy side); it does not explain the zero sensitivity and
+  justifies no code change. Comparison: deepseek 0,138, gemini
+  0,041, gpt-6.1-sol -0,011 (D-J21, merged into litellm), glm same model
+  -0,059; hy4-flash stopped by operator decision, without figures; the E.6
+  remain 0,05-0,09 and the ECEs 0,69-0,85. The data
+  support the judge's quality/severity and the label noise rather than a
+  code bug. **Recommendation**: do not use the same-model judge, keep
+  D-M9, invest in more numerous/dense-positive labels and in
+  severity alignment; no threshold or prompt modified.
+- **External audit of judge metrics (03/12/2026, `eval-judge-audit-recompute`,
+  non-production, without LLM)**: independent read-only audit of the raw
+  lines of the `openai/gpt-6.1-sol` panel (39 dev / 61 test segments, proxy
+  sonnet-5.5 labels fixed) with its own implementation of kappa/accuracy/confusion/
+  ECE/reliability/prevalence/sensitivity/specificity/localization/saturation and
+  deterministic bootstrap CIs (2000 replicates, seed 20261203). **Reproducible
+  arithmetic: yes**; the 9 reported values agree to rounding
+  (e.g. major test kappa -0,01105, E.6 test kappa 0,060635), **0 arithmetic
+  discrepancy**. **Cause of ineligibility: not a code/mapping bug**;
+  under-declaration/under-localization by the judge (8 segments with issues / 61 in test)
+  and extreme prevalence (`repair` 11/61 = 18,0 %, `accepted` E.6 5/61 = 8,2 %):
+  major test TP 1 / FP 5 / FN 10 / TN 45, sensitivity 0,091, specificity 0,900;
+  E.6 test sensitivity 0,000. **Data/labels: SUSPECT, no BUG**; suspicious
+  points: prevalence, ECE (3 empty bins, 88,5 % in the high bin),
+  ECE split (dev 0,693333 vs test 0,719098), raw deepseek/gemini archive
+  absent, stratification (`poem` only in dev). **Deterministic injection
+  without LLM**: 16 cases, TP 8 / FP 0 / FN 0 / TN 8, sensitivity and specificity
+  1,000 (validates the deterministic apparatus, not the semantic quality of the judge).
+  **Recommendation**: archive a raw copy per panel, separate
+  segment/window metrics and dev/test ECE, do not use ECE against E.6 proxy
+  labels as a single guard, accompany kappa with CIs and sensitivity/specificity.
+  No threshold, prompt, model, role, application code or production data
+  modified; **J9/R1 not closed**, human adjudication always required.
+- **Blind second rater Kimi K3.1 Pro (03/12/2026, `eval/judge-second-rater-kimi`,
+  non-production, dedicated audit exception)**: external audit on a throwaway path and
+  a copy of the database read-only, no registration of the model in the production database,
+  no call written into production `llm_calls`. Model
+  `moonshotai/kimi-k3.1-pro` (MoonshotAI), a family independent of the judge
+  `deepseek/deepseek-v4.1-flash-1017` and of the `anthropic/claude-sonnet-5.5` proxy.
+  Protocol **pre-registered and frozen before any call** (deterministic stratified
+  sample, opaque IDs, identical v5 MQM grid, thinking on, `max_token`
+  32768, `output:json_schema`, seed 20261203): **N = 60** drawn from a
+  reference population of 100 segments (39 dev / 61 test; 94 eligible after excluding
+  6 `system`; sample 25 dev / 35 test), **20 calls** (20 ok, 0 error),
+  cost **0,54948057 USD** (projected 5,8303229, cap 20 never exceeded). Agreements
+  major bar: operational judge vs Kimi accuracy 0,933 [0,867, 0,983], kappa
+  0,565 [-0,023, 0,880], sensitivity 0,750, specificity 0,946; semantic kappa
+  0,302 [-0,053, 0,792]; Kimi vs proxy accuracy 0,750, kappa 0,017 [-0,143,
+  0,250], sensitivity 0,077; operational judge vs proxy kappa 0,017.
+  E.6 bar: judge vs Kimi 3-class accuracy 0,533, repair accuracy
+  0,900, kappa 0,032. Exact localization F1 0,154, fuzzy F1 0,308 (only measurable
+  pair, proxy issue inventory absent). **Discontinuities**: judge and Kimi
+  agree on 56/60 major decisions, each agrees with the proxy
+  only on 45/60; saturation not explanatory (all windows 5 repair / 10 flagged /
+  5 accepted); raw capacity insufficient (Kimi also under-calls the proxy
+  positives). Retained reading: **single proxy label as outlier**, plus a
+  severity-localization mapping component; neither saturation nor pure capacity. No threshold,
+  prompt, model, role, application code or production data modified;
+  **human adjudication mandatory and still open; J9/R1 not closed**.
+- **D-J24 (designated human reference: Opus 5.5, 04/12/2026)**: operator
+  decision - `anthropic/claude-opus-5.5` is the **designated human reference**
+  for judge calibration and adjudication from 04/12/2026.
+  **Scope**: judge calibration/adjudication only; the other uses
+  of the sonnet-5.5 proxy (D-P2, D-J4, annotated set labels, E.6) remain unchanged.
+  **Rationale**: (a) the sonnet-5.5 proxy is an outlier - Opus vs proxy major
+  kappa **-0,061**, no shared major repair, Opus repairs none of the 13 proxy
+  repairs; (b) Opus produced a frozen blind adjudication on the same 60
+  cases (blind packet, 25 calls, 0 error, 0,706964 USD); (c) operator
+  decision of 04/12/2026. **Recalibration measurement without a new LLM call**: configured
+  judge vs Opus major kappa **0,302** [-0,050, 0,792], accuracy 0,933,
+  sensitivity 0,500, specificity 0,948 (TP 1 / FN 1 / FP 3 / TN 55); arms 1/3/10
+  kappa **0,366 / 0,294 / 0,222** (operational) and **0,474 / 0,366 / 0,266**
+  (semantic); Kimi **0,302**. Three classes: judge **0,107**, arms 1/3/10
+  **0,066 / 0,035 / 0,015**, Kimi **0,030**. Exact localization F1: judge
+  **0,286**, arms **0,321 / 0,286 / 0,327**, Kimi **0,327**; severity QWK:
+  judge **0,308**, arms **0,335 / 0,262 / 0,195**, Kimi **0,255**. **Capacity
+  guard: NOT eligible** for all: ECE acceptance judge **0,281**
+  [0,163, 0,399], arms **0,251 / 0,229 / 0,244**, Kimi **0,405** - all > 0,10.
+  The judge's global kappa 0,302 is moreover weakened by the sample
+  structure: the only 2 Opus repairs are in test (35 cases), the dev fold
+  (25 cases) has no Opus positive and inflates the global kappa; the test kappa of the
+  judge is **0,278** (< 0,30), test ECE **0,343**. Arm 1 passes the test kappa
+  (**0,453**) but fails the test ECE (**0,302**). **Limits**: Opus is an LLM,
+  not a human; it shares the Anthropic family with the sonnet-5.5 proxy;
+  n=60, 2 Opus repairs, very wide CIs; the reference is an operator
+  designation, not a human validation. **What D-J24 replaces**: D-J4
+  (proxy = reference review) for the **judge calibration/adjudication
+  only**; D-J4 and D-P2 remain in force for the other uses.
+  **Status**: J9/R1 remain open; no threshold, prompt, model, code,
+  pipeline or database is modified; human control remains mandatory.
+  Artifacts: `artifacts/audit/2026-12-04-opus-reference/` (`metrics.json`,
+  `summary.md`, `cases.csv`, `inputs.json`); script
+  `scripts/audit/opus_reference_metrics.py`; tests
   `tests/unit/test_opus_reference_metrics.py`.
-- **Amendement D-J24 (extension a N = 100, 04/12/2026)** : le recalcul initial
-  sur 60 cas donnait juge kappa majeur **0,302** / ECE **0,281** ; l'or Opus
-  etendu a **100 cas** donne juge kappa **0,115** [IC -0,078, 0,424] / ECE
-  **0,319** [IC 0,228, 0,419], proxy kappa **-0,080**, **5 repairs Opus** dont
-  le juge en attrape **1** et le proxy **0**. Le 0,302 sur 60 cas etait fragile
-  (2 positifs seulement) et est **supersede par N = 100** pour le juge et le
-  proxy ; les bras 1/3/10 et Kimi restent sur le recouvrement a 60 cas, faute de
-  labels tenus a l'ecart pour eux. Test seul : juge kappa **0,168** / ECE
-  **0,375** ; eligibles seuls N = 94 : kappa **0,155** / ECE **0,310**. **Garde
-  de capacite : PAS eligible aux deux titres** a N = 100 (kappa et ECE) ; J9/R1
-  restent ouverts. Aucun seuil, prompt, modele, code, pipeline ni base modifie ;
-  le controle humain reste obligatoire.
-- **D-J25 (experience d'alignement de prompt, 04/12/2026)** : aligner la requete
-  du juge sur celle du traducteur (typographie avant/apres post-traitement,
-  scene complete, desambiguisation des severites critical/major, NOYAU DE LA
-  BIBLE) **n'ameliore pas** l'accord avec Opus sur l'echantillon de 60 cas.
-  aligned-1 kappa **0,414** contre baseline **0,474** (delta **-0,060**, IC
-  -0,402..0,237) ; aligned-3 **-0,023** contre **0,366** (delta **-0,389**, IC
-  -0,771..0,000) ; ECE **0,234 / 0,277**, toujours > 0,10 ; le kappa a trois
-  classes et le QWK de severite baissent ; la garde de capacite echoue pour
-  tous. **Aucun prompt ni seuil de production modifie.** Consequence :
-  l'alignement de prompt n'est pas le correctif ; les mesures suivantes sont
-  l'enrichissement en classe positive et/ou la refonte de la grille du juge,
-  sinon le juge est accepte comme **avis consultatif seulement**. J9/R1
-  restent ouverts.
-- **D-J26 (positifs de production du juge, 04/12/2026, non-production)** : audit
-  cas-temoin aveugle des positifs du juge sur un instantane de production. Le
-  snapshot portait **17 lignes QA juge / 16 segments flagges distincts**, dont
-  **7 severes (6 major + 1 critical) et 9 mineurs**, et non 15 severes. Audit
-  Opus 5.5 aveugle en cas-temoin **N = 32** (16 flagges + 16 controles, 8
-  appels, 0 erreur, **0,413704 USD** < plafond 20) : les positifs severes sont
-  **7/7 reels a mineur ou pire**, dont **4/7 confirmes major/critical** (PPV
-  **57,1 %**, Wilson **25,0-84,2 %**), **3/7 reels mais degrades en mineur**,
-  **0 fabrique** ; les positifs mineurs sont **6/9 reels, 3/9 fausses alertes** ;
-  les controles donnent **1/16 faux negatif major/critical** (C024, "de la
-  Federation" ajoute ; meme entite que C008 flaggee) et **6/16 mineur ou pire**,
-  **10/16 propres**. Accord cas-temoin binaire kappa **0,518**, trois classes
-  **0,367**, severite **0,285** ; categorie exacte **10/16**. Aucune claim de
-  prevalence (echantillon 1:1). **Conclusion** : les positifs severes sont
-  reels mais la severite est gonflee ; reparer automatiquement chaque major du
-  juge sur-reparerait **3/7** severes, et accepter automatiquement sur
-  l'acceptation du juge manquerait **1 major + 5 mineurs** sur 16 controles. Le
-  juge est un **triage utile, pas une porte autonome**. **Decision** : le juge
-  reste **avis consultatif seulement**, aucun seuil, prompt, modele ni passe
-  modifie ; l'investigation des hypotheses modele/passes/prompt/meme-modele est
-  **close negative**. Tout travail futur doit etre une refonte de grille avec un
-  jeu positif enrichi, ou l'acceptation de l'avis consultatif, jamais un nouvel
-  echange de modele ou de passes. J9/R1 restent ouverts. Aucun code, test,
-  config, prompt, seuil, juge, UI, migration, artefact ni deploiement modifie
-  par cette decision. Script `scripts/audit/production_positives.py` ; tests
+- **D-J24 amendment (extension to N = 100, 04/12/2026)**: the initial recalculation
+  on 60 cases gave judge major kappa **0,302** / ECE **0,281**; the Opus gold
+  extended to **100 cases** gives judge kappa **0,115** [CI -0,078, 0,424] / ECE
+  **0,319** [CI 0,228, 0,419], proxy kappa **-0,080**, **5 Opus repairs** of which
+  the judge catches **1** and the proxy **0**. The 0,302 on 60 cases was fragile
+  (only 2 positives) and is **superseded by N = 100** for the judge and the
+  proxy; arms 1/3/10 and Kimi remain on the 60-case overlap, for lack of
+  labels held aside for them. Test alone: judge kappa **0,168** / ECE
+  **0,375**; eligible only N = 94: kappa **0,155** / ECE **0,310**. **Capacity
+  guard: NOT eligible on both counts** at N = 100 (kappa and ECE); J9/R1
+  remain open. No threshold, prompt, model, code, pipeline or database modified;
+  human control remains mandatory.
+- **D-J25 (prompt alignment experiment, 04/12/2026)**: aligning the judge's
+  request on the translator's (typography before/after post-processing,
+  complete scene, disambiguation of critical/major severities, CORE OF THE
+  BIBLE) **does not improve** the agreement with Opus on the 60-case sample.
+  aligned-1 kappa **0,414** versus baseline **0,474** (delta **-0,060**, CI
+  -0,402..0,237); aligned-3 **-0,023** versus **0,366** (delta **-0,389**, CI
+  -0,771..0,000); ECE **0,234 / 0,277**, still > 0,10; the three-class
+  kappa and the severity QWK drop; the capacity guard fails for
+  all. **No production prompt or threshold modified.** Consequence:
+  prompt alignment is not the fix; the following measurements are
+  positive-class enrichment and/or a redesign of the judge grid,
+  otherwise the judge is accepted as **consultative opinion only**. J9/R1
+  remain open.
+- **D-J26 (judge production positives, 04/12/2026, non-production)**: blind
+  case-control audit of the judge's positives on a production snapshot. The
+  snapshot carried **17 judge QA lines / 16 distinct flagged segments**, of which
+  **7 severe (6 major + 1 critical) and 9 minor**, and not 15 severe. Blind
+  Opus 5.5 case-control **N = 32** (16 flagged + 16 controls, 8
+  calls, 0 error, **0,413704 USD** < cap 20): the severe positives are
+  **7/7 real at minor or worse**, of which **4/7 confirmed major/critical** (PPV
+  **57,1 %**, Wilson **25,0-84,2 %**), **3/7 real but degraded to minor**,
+  **0 fabricated**; the minor positives are **6/9 real, 3/9 false alerts**;
+  the controls give **1/16 major/critical false negative** (C024, "de la
+  Federation" added; same entity as flagged C008) and **6/16 minor or worse**,
+  **10/16 clean**. Binary case-control agreement kappa **0,518**, three classes
+  **0,367**, severity **0,285**; exact category **10/16**. No claim of
+  prevalence (1:1 sample). **Conclusion**: the severe positives are
+  real but the severity is inflated; automatically repairing each major of the
+  judge would over-repair **3/7** severe, and accepting automatically on
+  the judge's acceptance would miss **1 major + 5 minors** on 16 controls. The
+  judge is a **useful triage, not an autonomous gate**. **Decision**: the judge
+  remains **consultative opinion only**, no threshold, prompt, model or pass
+  modified; the investigation of the model/passes/prompt/same-model hypotheses is
+  **closed negative**. Any future work must be a grid redesign with an
+  enriched positive set, or the acceptance of the consultative opinion, never a new
+  exchange of model or passes. J9/R1 remain open. No code, test,
+  config, prompt, threshold, judge, UI, migration, artifact or deployment modified
+  by this decision. Script `scripts/audit/production_positives.py`; tests
   `tests/unit/test_production_positives.py`.
-- **D-J27 (juge en avis consultatif comme etat de production cible, 04/12/2026)** :
-  decision operateur : le juge reste **avis consultatif seulement** dans l'etat
-  de production cible. **Aucune porte autonome** : pas de blocage, pas de
-  reparation automatique et pas d'acceptation automatique sur la base du verdict
-  du juge. La relecture humaine/Opus et les controles deterministes bloquants
-  restent **autoritaires**. **Aucun changement** de seuil (`kappa >= 0,30`,
-  `ECE <= 0,10`), de modele (le role `judge` reste
-  `deepseek/deepseek-v4.1-flash-1017`), de prompt ni de nombre de passes
-  (defaut 3 / renforce 10) tant qu'un remplacement mesure n'est pas approuve.
-  **Rationale** : D-J24 (reference Opus 5.5 ; juge kappa 0,115 / ECE 0,319 a
-  N = 100, PAS eligible), D-J25 (alignement de prompt negatif), D-J26 (le
-  nombre de passes n'explique pas le kappa ; positifs de production reels mais
-  severite gonflee, 4/7 confirmes major/critical, 3/7 sur-repares par une
-  reparation automatique, 1/16 faux negatif major/critical dans les controles
-  et 5 mineurs manques par une acceptation automatique). **Tout changement futur
-  du juge** doit etre une **rubrique experimentale** avec un jeu de calibration
-  enrichi **pre-enregistre**, un split **test/challenge**, la **garde de
-  capacite** et une **approbation explicite de l'operateur** avant production ;
-  l'experience **v7 est ouverte** et n'est **pas** une decision de production.
-  **Statut** : J9/R1 restent ouverts, aucune cloture ; toutes les decisions et
-  notes anterieures restent intactes. Aucun seuil, prompt, modele, code,
-  pipeline ni base modifie par cette decision.
-- **D-J28 (rubrique experimentale v7 : negative pour l'eligibilite, positive
-  pour la severite, 04/12/2026)** : la rubrique experimentale v7 (severite
-  stricte mutuellement exclusive, arbre de categories, une issue par segment,
-  preuve + localisation, regle de typographie, NOYAU, regle de confiance) a ete
-  testee sur **100 cas du panel** (39 dev / 61 test) et **32 cas de production
-  en cas-temoin** (16 controles / 9 mineurs / 7 severes), en **1 et 3 passes**,
-  **224 appels**, **0,916777 USD** < plafond 25, **2 erreurs de passe sur une
-  fenetre**. **Le kappa a la barre majeure s'ameliore nettement** : panel v5
-  **0,115** -> v7 **0,469** ; test **0,168** -> **0,570** ; challenge v5
-  **0,518** -> v7-1 **0,619**. **L'inflation de severite est corrigee** :
-  precision majeure challenge **0,571** -> **1,000**, les trois positifs severes
-  de production gonfles **C008/C011/C029** sont degrades en mineur par Opus, et
-  v7 n'a **aucun faux positif** sur la barre majeure du challenge. **Cout en
-  rappel** : **3/6 repairs Opus manques** sur le challenge ; QWK plus bas ;
-  localisation exacte non amelioree. **La garde de capacite echoue partout** :
-  ECE acceptance reste **0,26-0,36** sur chaque jeu (panel **0,317 / 0,260** ;
-  test **0,358 / 0,292** ; held-out **0,351 / 0,304** ; challenge
-  **0,345 / 0,362**), loin au-dessus de 0,10 ; **3 passes ne corrigent pas
-  l'ECE** et degradent le kappa challenge (**0,452** contre **0,619**) ;
-  **1 passe** est le meilleur bras sur ces preuves. **Decision** : v7 est
-  **close comme negative experimentale pour l'eligibilite** (echec ECE), mais
-  **preuve positive pour le design de severite**. v7 n'est **pas promue en
-  production** ; le juge de production reste
-  `deepseek/deepseek-v4.1-flash-1017`, en **avis consultatif seulement**,
-  seuils et passes inchanges (D-J27). Prochaines options : correction de la
-  calibration de confiance (ECE) ou acceptation definitive de l'avis
-  consultatif ; **aucun changement de production** sans une nouvelle
-  calibration pre-enregistree passant les **deux jambes** (kappa et ECE) et une
-  **approbation explicite de l'operateur**. **Statut** : J9/R1 restent ouverts ;
-  D-J19 a D-J27 et les notes de calibration restent intactes ; aucun seuil,
-  prompt, modele, code, pipeline, base, UI, migration ni deploiement modifie.
-  Artefacts : commit `9ea7297` (`eval-judge-rubric-v7`, artefacts hors depot).
-- **D-J29 (calibration de confiance v2 : negative, juge en avis consultatif,
-  04/12/2026)** : la calibration post-hoc de la confiance du juge v7 a ete
-  testee sur un jeu d'ajustement enrichi de **626 cas** : **39 cas panel dev**
-  + **587 cas de production labels Opus** (20 positifs au total, 18 dans
-  l'enrichi) ; le **test (61 cas)** et le **challenge de production (32 cas)**
-  sont inchanges, disjoints et sans recouvrement. **Verdict combine : FAIL**
-  pour le bras primaire **v7-1** (ECE test **0,2565** / challenge **0,2546**)
-  et pour **v7-3** (test **0,2331** / challenge **0,2605**) ; le kappa reste
-  inchange et bon (v7-1 : **0,570 / 0,619**). L'enrichissement en positifs ne
-  supprime pas le decalage de prevalence, la confiance brute porte peu de
-  signal (AUC **0,604** test / **0,619** challenge) et tous les bins de
-  fiabilite peuples restent surestimes. **Le seul map qui passe numeriquement**
-  est une constante sans competence au taux de base de l'ajustement (test
-  **0,0798** / challenge **0,0998**) : ce n'est pas une calibration de
-  P(accept | confidence), il est explicitement **non eligible** et n'est
-  rapporte que comme diagnostic de plancher de prevalence. **Aucun artefact de
-  calibration de production n'est eligible** ; `judge_calibration_v7.json` est
-  un enregistrement de reproductibilite (`production_eligible = false`).
-  **Decision** : le juge de production reste **avis consultatif seulement** ;
-  **aucun prompt v7, aucun map de calibration, aucun changement de seuil ou de
-  passe, aucune integration**. La voie de la calibration post-hoc est **close
-  negative** ; tout travail futur du juge doit soit **refondre la sortie de
-  confiance**, soit **accepter l'avis consultatif**, avec une **nouvelle
-  calibration pre-enregistree** et une **approbation explicite de l'operateur**.
-  **Statut** : J9/R1 restent ouverts ; D-J19 a D-J28, XLSum/Gutenberg et les
-  notes de calibration restent intacts ; aucun seuil, prompt, modele, code,
-  pipeline, base, UI, migration, artefact ni deploiement modifie. Artefacts :
+- **D-J27 (judge as consultative opinion as target production state, 04/12/2026)**:
+  operator decision: the judge remains **consultative opinion only** in the target
+  production state. **No autonomous gate**: no block, no
+  automatic repair and no automatic acceptance on the basis of the judge's
+  verdict. Human/Opus review and the blocking deterministic checks
+  remain **authoritative**. **No change** of threshold (`kappa >= 0,30`,
+  `ECE <= 0,10`), model (the `judge` role remains
+  `deepseek/deepseek-v4.1-flash-1017`), prompt or number of passes
+  (default 3 / reinforced 10) as long as a measured replacement is not approved.
+  **Rationale**: D-J24 (Opus 5.5 reference; judge kappa 0,115 / ECE 0,319 at
+  N = 100, NOT eligible), D-J25 (negative prompt alignment), D-J26 (the number of
+  passes does not explain the kappa; production positives real but
+  severity inflated, 4/7 confirmed major/critical, 3/7 over-repaired by an
+  automatic repair, 1/16 major/critical false negative in the controls
+  and 5 minors missed by an automatic acceptance). **Any future change
+  of the judge** must be an **experimental rubric** with a calibration set
+  enriched and **pre-registered**, a **test/challenge** split, the **capacity
+  guard** and an **explicit operator approval** before production;
+  the **v7 experiment is open** and is **not** a production decision.
+  **Status**: J9/R1 remain open, no closure; all decisions and
+  prior notes remain intact. No threshold, prompt, model, code,
+  pipeline or database modified by this decision.
+- **D-J28 (v7 experimental rubric: negative for eligibility, positive
+  for severity, 04/12/2026)**: the v7 experimental rubric (strict
+  mutually exclusive severity, category tree, one issue per segment,
+  evidence + localization, typography rule, CORE, confidence rule) was
+  tested on **100 panel cases** (39 dev / 61 test) and **32 production cases in
+  case-control** (16 controls / 9 minor / 7 severe), in **1 and 3 passes**,
+  **224 calls**, **0,916777 USD** < cap 25, **2 pass errors on one
+  window**. **The major-bar kappa improves markedly**: v5 panel
+  **0,115** -> v7 **0,469**; test **0,168** -> **0,570**; v5 challenge
+  **0,518** -> v7-1 **0,619**. **The severity inflation is corrected**:
+  challenge major precision **0,571** -> **1,000**, the three severe production
+  positives inflated **C008/C011/C029** are degraded to minor by Opus, and
+  v7 has **no false positive** on the challenge major bar. **Recall cost**:
+  **3/6 Opus repairs missed** on the challenge; lower QWK;
+  exact localization not improved. **The capacity guard fails everywhere**:
+  ECE acceptance remains **0,26-0,36** on each set (panel **0,317 / 0,260**;
+  test **0,358 / 0,292**; held-out **0,351 / 0,304**; challenge
+  **0,345 / 0,362**), far above 0,10; **3 passes do not correct
+  the ECE** and degrade the challenge kappa (**0,452** versus **0,619**);
+  **1 pass** is the best arm on this evidence. **Decision**: v7 is
+  **closed as an experimental negative for eligibility** (ECE failure), but
+  **positive evidence for the severity design**. v7 is **not promoted to
+  production**; the production judge remains
+  `deepseek/deepseek-v4.1-flash-1017`, as **consultative opinion only**,
+  thresholds and passes unchanged (D-J27). Next options: correction of the
+  confidence calibration (ECE) or definitive acceptance of the consultative
+  opinion; **no production change** without a new
+  pre-registered calibration passing **both legs** (kappa and ECE) and an
+  **explicit operator approval**. **Status**: J9/R1 remain open;
+  D-J19 to D-J27 and the calibration notes remain intact; no threshold,
+  prompt, model, code, pipeline, database, UI, migration or deployment modified.
+  Artifacts: commit `9ea7297` (`eval-judge-rubric-v7`, artifacts outside repository).
+- **D-J29 (confidence calibration v2: negative, judge as consultative opinion,
+  04/12/2026)**: the post-hoc calibration of the v7 judge's confidence was
+  tested on an enriched adjustment set of **626 cases**: **39 dev panel cases**
+  + **587 production cases with Opus labels** (20 positives in total, 18 in
+  the enriched set); the **test (61 cases)** and the **production challenge (32 cases)**
+  are unchanged, disjoint and without overlap. **Combined verdict: FAIL**
+  for the primary arm **v7-1** (test ECE **0,2565** / challenge **0,2546**)
+  and for **v7-3** (test **0,2331** / challenge **0,2605**); the kappa remains
+  unchanged and good (v7-1: **0,570 / 0,619**). The enrichment in positives does not
+  remove the prevalence shift, the raw confidence carries little
+  signal (AUC **0,604** test / **0,619** challenge) and all populated
+  reliability bins remain overestimated. **The only map that passes numerically**
+  is a constant without skill at the base rate of the adjustment (test
+  **0,0798** / challenge **0,0998**): this is not a calibration of
+  P(accept | confidence), it is explicitly **non eligible** and is
+  reported only as a diagnostic of the prevalence floor. **No production
+  calibration artifact is eligible**; `judge_calibration_v7.json` is
+  a reproducibility record (`production_eligible = false`).
+  **Decision**: the production judge remains **consultative opinion only**;
+  **no v7 prompt, no calibration map, no change of threshold or
+  pass, no integration**. The post-hoc calibration path is **closed
+  negative**; any future work on the judge must either **redesign the confidence
+  output**, or **accept the consultative opinion**, with a **new
+  pre-registered calibration** and an **explicit operator approval**.
+  **Status**: J9/R1 remain open; D-J19 to D-J28, XLSum/Gutenberg and the
+  calibration notes remain intact; no threshold, prompt, model, code,
+  pipeline, database, UI, migration, artifact or deployment modified. Artifacts:
   commits `e50a515` / `c470b09` (`eval/judge-confidence-calibration-v2`,
-  artefacts hors depot) ; rapport `.kilo/reports/eval-judge-confidence-calibration-v2.md`.
-- **D-J30 (juge consultatif applique au routage, 04/12/2026)** : decision
-  operateur : le juge est **consultatif seulement** dans le routage de
-  production. `qa/routing.route` ne renvoie plus `repair` sur un defaut
-  `critical`/`major` du juge : ces defauts produisent `flagged` (score
-  conserve), comme la confiance basse et le seuil de mineurs. Seuls les
-  **controles deterministes bloquants** autorisent `repair` ; un echec
-  deterministe `warning` signale sans reparer. `qa/routing.repair_targets`
-  n'accepte plus les issues du juge comme defauts reparables : seuls les
-  suspects des controles deterministes en echec ciblent des segments ; sans
-  cible deterministe, la liste est vide et la fenetre se publie `flagged`
-  (invariant 5, jamais de reecriture systematique). Le comparateur
-  operationnel de l'audit juge (`evaluation/judge_audit.operational_decision`)
-  suit la meme regle. **Inchange** : seuils, calcul du score, statuts par
-  segment (jamais `repair`), prompts, modele et passes du juge, seconde chance
-  (mecanisme differe distinct, non modifie), logique de re-traduction
-  deterministe. D-J27 reste en vigueur ; J9/R1 restent ouverts. Tests :
+  artifacts outside repository); report `.kilo/reports/eval-judge-confidence-calibration-v2.md`.
+- **D-J30 (consultative judge applied to routing, 04/12/2026)**: operator
+  decision: the judge is **consultative only** in production
+  routing. `qa/routing.route` no longer returns `repair` on a judge
+  `critical`/`major` defect: these defects produce `flagged` (score
+  kept), like low confidence and the minor threshold. Only the
+  **blocking deterministic checks** allow `repair`; a deterministic
+  `warning` failure flags without repairing. `qa/routing.repair_targets`
+  no longer accepts the judge's issues as repairable defects: only the
+  suspects of failing deterministic checks target segments; without
+  a deterministic target, the list is empty and the window publishes `flagged`
+  (invariant 5, never systematic rewriting). The operational
+  comparator of the judge audit (`evaluation/judge_audit.operational_decision`)
+  follows the same rule. **Unchanged**: thresholds, score computation, per-
+  segment statuses (never `repair`), prompts, model and passes of the judge, second chance
+  (distinct deferred mechanism, not modified), deterministic
+  re-translation logic. D-J27 remains in force; J9/R1 remain open. Tests:
   `tests/unit/test_routing.py`, `tests/unit/test_repair_targets.py`,
   `tests/integration/test_translation_pipeline.py`,
   `tests/unit/test_audit_judge_metrics.py`.
-- **D-J31 (experience juge v8 : run invalide, defaut de harnais, 05/12/2026)** :
-  l'experience pre-enregistree v8 (refonte de la confiance par segment,
-  severite v7 conservee) a ete executee sur `deepseek/deepseek-v4.1-flash-1017`
-  (backend `bk_f00815c91768`, `openrouter`), protocole
-  `docs/preregistration-judge-confidence-v8.md` au commit `3ec03a0`, harnais
-  `scripts/audit/judge_v8.py` au commit `c6c9667`. **Verdict fige :
-  `run_invalide`.** La regle d'exclusion du protocole est declenchee : sur le
-  test, **12/61 segments a 0/3 = 19,67 %** depasse le seuil de 5 %, et le
-  prealable de couverture echoue (**34/61 = 55,74 %** a 3/3, sous 95 %). En
-  consequence, **aucun `v8-B`, aucun second annotateur, aucune promotion** ; les
-  metriques sont rapportees mais **non interpretables** car la population
-  primaire est invalide. **Cause racine** (diagnostiquee sur le journal brut et
-  les payloads figes, sans texte d'histoire reproduit) : 10 des 40 lots du panel
-  ont perdu au moins une passe et 5 lots ont perdu les trois ; le modele ne
-  renvoyait `segment_acceptance` que pour les segments presents dans la fenetre
-  source et omettait les segments presents uniquement dans la traduction
-  candidate ; `ParsedOutput.valid` etant tout-ou-rien, une omission invalide la
-  passe entiere, et 25 segments (12 test, 13 dev) tombent a 0/3. **Aucune panne
-  de transport, 5xx ni troncature** ; les 23 payloads en erreur sont des
-  `segment_acceptance` invalides (entrees omises) apres les 2 tentatives. C'est
-  une interaction harnais/payloads figes (commit `c6c9667`, payloads v7 figes),
-  pas une defaillance modele/backend, et elle n'a pas ete modifiee en cours de
-  run. **Metriques (non interpretables, primaire invalide)** : test n=34 a 3/3,
-  kappa majeur **indefini** (0 `repair` Opus dans la population test
-  survivante), ECE **0,401765** [0,253162, 0,560588], BSS **-0,580058**
-  [-1,612730, -0,139131], AUC **0,656140** ; challenge n=32, kappa **0,452055**,
-  ECE **0,310938**, BSS **-0,233684**, AUC **0,710526** ; enrichi (diagnostic)
-  ECE **0,171738**, BSS **-0,067539** ; panel_dev (diagnostic) ECE **0,214583**.
-  Predictions : **P1** echoue sur la jambe kappa test (indefini), **P2** echoue,
-  **P3** echoue sur la jambe BSS, **P4/P6** passent, **P5** echoue sur
-  test/dev/enrichi. **Appels et cout** : 489/489 payloads executes, 519
-  tentatives HTTP, 466 ok, 23 erreur, 0 split, 0 not_run ; cout
-  **1,16308054 USD** sur un plafond de 25 USD, point de controle a 80 % non
-  atteint, `consecutive_failures = 0`. **Artefacts** sur `ai`, gitignores et
-  contenant du texte d'histoire (reference de chemin seulement, contenu non
-  copie dans les docs) :
-  `<remote-workspace>/wt-kilo-worktrees-chore-judge-v8-run-606759-61ffc09808/artifacts/audit/2026-12-04-judge-v8`
+- **D-J31 (v8 judge experiment: invalid run, harness defect, 05/12/2026)**:
+  the pre-registered v8 experiment (per-segment confidence redesign,
+  v7 severity kept) was executed on `deepseek/deepseek-v4.1-flash-1017`
+  (`bk_f00815c91768` backend, `openrouter`), protocol
+  `docs/preregistration-judge-confidence-v8.md` at commit `3ec03a0`, harness
+  `scripts/audit/judge_v8.py` at commit `c6c9667`. **Frozen verdict:
+  `run_invalide`.** The protocol exclusion rule is triggered: on the
+  test, **12/61 segments at 0/3 = 19,67 %** exceed the 5 % threshold, and the
+  coverage prerequisite fails (**34/61 = 55,74 %** at 3/3, under 95 %). As
+  a consequence, **no `v8-B`, no second annotator, no promotion**; the
+  metrics are reported but **not interpretable** because the primary
+  population is invalid. **Root cause** (diagnosed on the raw log and
+  the frozen payloads, without reproducing story text): 10 of the 40 panel batches
+  lost at least one pass and 5 batches lost all three; the model
+  returned `segment_acceptance` only for the segments present in the source
+  window and omitted the segments present only in the candidate
+  translation; `ParsedOutput.valid` being all-or-nothing, an omission invalidates the
+  whole pass, and 25 segments (12 test, 13 dev) fall to 0/3. **No
+  transport failure, 5xx or truncation**; the 23 error payloads are
+  invalid `segment_acceptance` (omitted entries) after the 2 attempts. This is
+  a harness/frozen-payloads interaction (commit `c6c9667`, frozen v7 payloads),
+  not a model/backend failure, and it was not modified during the
+  run. **Metrics (not interpretable, invalid primary)**: test n=34 at 3/3,
+  major kappa **undefined** (0 Opus `repair` in the surviving test
+  population), ECE **0,401765** [0,253162, 0,560588], BSS **-0,580058**
+  [-1,612730, -0,139131], AUC **0,656140**; challenge n=32, kappa **0,452055**,
+  ECE **0,310938**, BSS **-0,233684**, AUC **0,710526**; enriched (diagnostic)
+  ECE **0,171738**, BSS **-0,067539**; panel_dev (diagnostic) ECE **0,214583**.
+  Predictions: **P1** fails on the test kappa leg (undefined), **P2** fails,
+  **P3** fails on the BSS leg, **P4/P6** pass, **P5** fails on
+  test/dev/enriched. **Calls and cost**: 489/489 payloads executed, 519
+  HTTP attempts, 466 ok, 23 error, 0 split, 0 not_run; cost
+  **1,16308054 USD** on a 25 USD cap, 80 % checkpoint not
+  reached, `consecutive_failures = 0`. **Artifacts** on `ai`, gitignored and
+  containing story text (path reference only, content not
+  copied into the docs):
+  <remote-workspace>/wt-kilo-worktrees-chore-judge-v8-run-606759-61ffc09808/artifacts/audit/2026-12-04-judge-v8
   (`manifest.json`, `metrics.json`, `metrics.md`, `raw.jsonl`, `payloads.jsonl`,
-  `prompt_v8.md`). **Note d'environnement d'execution** : `tf-web` a ete recree
-  en externe pendant le run avec l'image `translation-factory:litellm-94cbaaf`
-  le `2026-12-05T00:49:47Z`, a la demande de l'operateur, par un autre agent ;
-  le harnais n'a pas ecrit dans la base de production. **Suite** : v8 est
-  **close comme `run_invalide`, pas comme negatif scientifique** ; le protocole
-  **ne doit pas etre rejoue tel quel**. Prochaine etape : un **pre-enregistrement
-  v8.1** qui corrige l'interaction segments presents uniquement dans la
-  candidate / validite tout-ou-rien de la passe (construction des payloads et
-  completude de la sortie par segment) et definit la detection d'un tel defaut
-  de harnais avant tout run payant ; v8.1 n'est **ni concu ni execute** par
-  cette unite, il reste soumis a l'approbation de l'operateur. **Statut** :
-  J9/R1 restent ouverts ; **aucune promotion, aucun changement de production** ;
-  seuils, modele et passes inchanges.
-- **D-J32 (experience juge v8.1 : negative claire, 05/12/2026)** : la reparation
-  de payload pre-enregistree v8.1 (17 lignes source candidate-only sur 11 lots)
-  a ete executee puis notee sur `deepseek/deepseek-v4.1-flash-1017` (backend
-  `bk_f00815c91768`, `openrouter`), protocole
-  `docs/preregistration-judge-v8.1-payload-repair.md` au commit `5f2bc5a`,
-  harnais `scripts/audit/judge_v8.py` au commit `5eba140` ; le protocole v8
-  (`3ec03a0`) et son harnais (`c6c9667`) restent la reference de provenance.
-  **Reparation deterministe** (`network_calls = 0`) : entree **489** payloads,
-  **33** modifies, **456** identiques octet pour octet, 11 lots affectes,
-  17 lignes source inserees (51 occurrences), hash d'entree `dcf52c42...` ->
-  hash repare `e0e6d9ff...` ; fusion **33 ecartes / 456 conserves / 33 nouveaux
-  / 489**, idempotente. **Couverture** : test **61/61** a 3/3, challenge
-  **32/32** a 3/3, panel_dev **39/39**, enrichi **587/587**, **0 exclu** ; les
-  deux prealables (couverture et exclusion) sont satisfaits. **Verdict fige :
-  `negatif_clair`.** Test : kappa majeur **0,375427** (`>= 0,30`, passe), ECE
-  acceptance **0,373934** (`> 0,10`, echec), BSS **-0,510058** (echec, IC
-  [-1,158970, -0,166370]) ; challenge : kappa **0,452055** (passe), ECE
-  **0,310938** (echec), BSS **-0,233684** (echec, IC [-1,192677, 0,217834]).
-  L'ECE depasse **0,20** sur les deux jeux, d'ou `negatif_clair` ; AUC test
-  **0,668132**, challenge **0,710526**. **Reference v7 sur la meme population
-  et le meme evenement** : ECE test **0,358115**, challenge **0,345313**, AUC
-  **0,604396 / 0,619433** ; la probabilite par segment v8.1 est **plus
-  surestimee que le scalaire v7 sur le test** et son BSS est negatif sur les
-  deux jeux. **Predictions** : **P1** passe la jambe kappa mais le test
-  (**0,375**) est **0,195 sous v7-3 (0,570)**, hors bande diagnostique
-  +/-0,10, le challenge replique (0,452) ; **P2** echoue ; **P3** echoue sur le
-  BSS malgre l'amelioration directionnelle de l'AUC (+0,064 test, +0,092
-  challenge) ; **P4/P6** passent ; **P5** echoue sur test/dev/enrichi et passe
-  sur challenge. **Aucun `v8-B`** (reserve a `inconclusif_calibration`),
-  **aucun second annotateur** declenche, **aucune promotion** ; J9/R1 restent
-  ouverts. **Appels et cout** : 33/33 payloads repares, 34 tentatives HTTP,
-  33 ok, 0 erreur, 0 split, cout **0,07148361 USD**. Le protocole v8.1 fixait
-  un plafond de 5 USD et un arret a 4 USD, mais le harnais a utilise le
-  `CostGuard` v8 (25 USD / 20 USD) ; la depense reelle est tres en dessous des
-  deux et aucun parametre de plafond n'a ete change. C'est un **ecart de
-  harnais a corriger avant tout run plafonne futur**, pas un echec du run.
-  **Conclusion scientifique** : l'elicitation d'une probabilite d'acceptation
-  par segment sur echelle ancree est un **negatif clair** sur la population
-  reparee (BSS < 0 sur les deux jeux, ECE > 0,20) ; cela **ferme la voie
-  d'elicitation de confiance v8/v8.1**, qui ne doit **pas** etre rejouee telle
-  quelle ni par variantes cosmetiques. La prochaine etape est une **decision
-  operateur** entre (c) un jeu enrichi/or correctement puissant avec un
-  second annotateur et (e) formaliser l'avis consultatif comme etat durable ;
-  les deux laissent J9/R1 ouverts. **Lecon de harnais durable** : le defaut
-  latent des payloads du panel v7 est repare dans le harnais (segments
-  candidate-only + fenetre d'union), et il affectait l'interpretation de v7
-  (v7 n'avait pas de regle de couverture par segment) ; ce n'est pas un bug
-  propre a v8. **Artefacts** sur `ai`, gitignores et contenant du texte
-  d'histoire (reference de chemin seulement, contenu non copie dans les docs) :
-  `<remote-workspace>/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`.
-  **Statut** : J9/R1 restent ouverts ; aucune promotion, aucun changement de
-  production ; seuils, modele et passes inchanges.
-- **D-J33 (juge avis consultatif comme etat cible durable, 05/12/2026)** :
-  decision operateur : le juge est **avis consultatif seulement de facon
-  durable**, etat cible assume et non repli temporaire. La production reste
-  inchangee : `deepseek/deepseek-v4.1-flash-1017`, 3 passes par defaut (10 en
-  renforce), seuils `kappa >= 0.30` / `ECE <= 0.10` ; ses verdicts ne font que
-  **signaler et scorer** (`flagged`) et ne declenchent **jamais** de reparation
-  automatique ; seuls les **controles deterministes bloquants** autorisent
-  `repair` (D-J27/D-J30, invariant 5). **Justification** : v8 est close
-  `run_invalide` (D-J31, defaut de payload latent herite de v7, pas un negatif
-  scientifique) et v8.1, apres reparation deterministe a couverture complete
-  (61/61 test, 32/32 challenge), est un **negatif clair** (D-J32) : ECE
-  **0,373934** test / **0,310938** challenge (> 0,10 et > 0,20, negatif clair),
-  BSS **-0,510058** / **-0,233684** (< 0) malgre kappa **0,375427** / **0,452055**
-  et AUC **0,668132** / **0,710526**. La severite v7 est utilisable ; la
-  confiance n'est pas calibree ; aucune porte autonome n'est justifiee. La
-  relecture humaine / Opus reste autoritaire. **Avenues closes** : elicitation
-  de confiance v8/v8.1, panel de modeles (deepseek/gemini/gpt/glm), ablations
-  de passes 1/3/10, calibration v1/v2, re-runs de la rubrique v7. **Statut** :
-  J9/R1 restent **OUVERTS mais parques** (cette decision ne les cloture pas) ;
-  tout travail futur sur le juge exige une **nouvelle decision operateur
-  explicite** et une **nouvelle hypothese pre-enregistree** ; ne pas rejouer
-  v8/v8.1 ni leurs variantes cosmetiques. Reference D-J31/D-J32.
-- **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
-  (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
-  calibration a été mesurée avec l'ancien juge).
-- **D-J3 (`judge.md`)** : feu vert pour rafraîchir la ligne « Entrée » du prompt du
-  juge (blocs B-7 : arc, continuité, scène compacte) — **grille et seuils inchangés**
-  (E.17.4 ter respectée pour ce qui décide des verdicts) ; coût nul, le re-juge D-J1
-  re-clé tout de même (`prompt_fingerprint` + modèle).
-- **D-J4 (relecture du jeu annoté)** : le proxy `anthropic/claude-sonnet-5.5` **remplace
-  l'humain** pour la relecture du jeu annoté (D-P2 étendue, 30/10) — les κ inter-modèles
-  sont la mesure de référence ; la relecture humaine reste une amélioration souhaitable,
-  plus une exigence.
+  `prompt_v8.md`). **Execution environment note**: `tf-web` was recreated
+  externally during the run with the image `translation-factory:litellm-94cbaaf`
+  on `2026-12-05T00:49:47Z`, at the operator's request, by another agent;
+  the harness did not write into the production database. **Next**: v8 is
+  **closed as `run_invalide`, not as a scientific negative**; the protocol
+  **must not be replayed as is**. Next step: a **v8.1
+  pre-registration** that fixes the interaction of segments present only in the
+  candidate / all-or-nothing validity of the pass (payload construction and
+  per-segment output completeness) and defines the detection of such a harness
+  defect before any paying run; v8.1 is **neither designed nor executed** by
+  this unit, it remains subject to operator approval. **Status**:
+  J9/R1 remain open; **no promotion, no production change**;
+  thresholds, model and passes unchanged.
+- **D-J32 (v8.1 judge experiment: clear negative, 05/12/2026)**: the pre-registered
+  v8.1 payload repair (17 candidate-only source lines on 11 batches)
+  was executed and then scored on `deepseek/deepseek-v4.1-flash-1017` (backend
+  `bk_f00815c91768`, `openrouter`), protocol
+  `docs/preregistration-judge-v8.1-payload-repair.md` at commit `5f2bc5a`,
+  harness `scripts/audit/judge_v8.py` at commit `5eba140`; the v8 protocol
+  (`3ec03a0`) and its harness (`c6c9667`) remain the provenance reference.
+  **Deterministic repair** (`network_calls = 0`): input **489** payloads,
+  **33** modified, **456** identical byte for byte, 11 affected batches,
+  17 source lines inserted (51 occurrences), input hash `dcf52c42...` ->
+  repaired hash `e0e6d9ff...`; merge **33 discarded / 456 kept / 33 new
+  / 489**, idempotent. **Coverage**: test **61/61** at 3/3, challenge
+  **32/32** at 3/3, panel_dev **39/39**, enriched **587/587**, **0 excluded**; the
+  two prerequisites (coverage and exclusion) are satisfied. **Frozen verdict:
+  `negatif_clair`.** Test: major kappa **0,375427** (`>= 0,30`, passes), ECE
+  acceptance **0,373934** (`> 0,10`, fails), BSS **-0,510058** (fails, CI
+  [-1,158970, -0,166370]); challenge: kappa **0,452055** (passes), ECE
+  **0,310938** (fails), BSS **-0,233684** (fails, CI [-1,192677, 0,217834]).
+  The ECE exceeds **0,20** on both sets, hence `negatif_clair`; AUC test
+  **0,668132**, challenge **0,710526**. **v7 reference on the same population
+  and the same event**: test ECE **0,358115**, challenge **0,345313**, AUC
+  **0,604396 / 0,619433**; the per-segment probability v8.1 is **more
+  overestimated than the v7 scalar on the test** and its BSS is negative on
+  both sets. **Predictions**: **P1** passes the kappa leg but the test
+  (**0,375**) is **0,195 below v7-3 (0,570)**, outside the diagnostic band
+  +/-0,10, the challenge replicates (0,452); **P2** fails; **P3** fails on the
+  BSS despite the directional improvement of the AUC (+0,064 test, +0,092
+  challenge); **P4/P6** pass; **P5** fails on test/dev/enriched and passes
+  on challenge. **No `v8-B`** (reserved for `inconclusif_calibration`),
+  **no second annotator** triggered, **no promotion**; J9/R1 remain
+  open. **Calls and cost**: 33/33 repaired payloads, 34 HTTP attempts,
+  33 ok, 0 error, 0 split, cost **0,07148361 USD**. The v8.1 protocol set
+  a 5 USD cap and a stop at 4 USD, but the harness used the
+  v8 `CostGuard` (25 USD / 20 USD); the actual spend is far below
+  both and no cap parameter was changed. This is a **harness
+  gap to fix before any future capped run**, not a run failure.
+  **Scientific conclusion**: the elicitation of a per-segment acceptance
+  probability on an anchored scale is a **clear negative** on the repaired
+  population (BSS < 0 on both sets, ECE > 0,20); this **closes the v8/v8.1
+  confidence elicitation path**, which must **not** be replayed as
+  is nor through cosmetic variants. The next step is an **operator
+  decision** between (c) an enriched/gold set correctly powered with a
+  second annotator and (e) formalizing the consultative opinion as a durable state;
+  both leave J9/R1 open. **Durable harness lesson**: the latent
+  defect of the v7 panel payloads is repaired in the harness (candidate-only
+  segments + union window), and it affected the interpretation of v7
+  (v7 had no per-segment coverage rule); it is not a bug
+  specific to v8. **Artifacts** on `ai`, gitignored and containing story
+  text (path reference only, content not copied into the docs):
+  <remote-workspace>/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run.
+  **Status**: J9/R1 remain open; no promotion, no production
+  change; thresholds, model and passes unchanged.
+- **D-J33 (judge consultative opinion as durable target state, 05/12/2026)**:
+  operator decision: the judge is **consultative opinion only, durably**,
+  an assumed target state and not a temporary fallback. Production remains
+  unchanged: `deepseek/deepseek-v4.1-flash-1017`, 3 passes by default (10 in
+  reinforced), thresholds `kappa >= 0.30` / `ECE <= 0.10`; its verdicts only
+  **flag and score** (`flagged`) and **never** trigger automatic
+  repair; only the **blocking deterministic checks** allow
+  `repair` (D-J27/D-J30, invariant 5). **Justification**: v8 is closed
+  `run_invalide` (D-J31, latent payload defect inherited from v7, not a scientific
+  negative) and v8.1, after deterministic repair at full coverage
+  (61/61 test, 32/32 challenge), is a **clear negative** (D-J32): ECE
+  **0,373934** test / **0,310938** challenge (> 0,10 and > 0,20, clear negative),
+  BSS **-0,510058** / **-0,233684** (< 0) despite kappa **0,375427** / **0,452055**
+  and AUC **0,668132** / **0,710526**. The v7 severity is usable; the
+  confidence is not calibrated; no autonomous gate is justified.
+  Human review / Opus remains authoritative. **Closed avenues**: v8/v8.1
+  confidence elicitation, model panel (deepseek/gemini/gpt/glm),
+   1/3/10 pass ablations, v1/v2 calibration, v7 rubric re-runs. **Status**:
+  J9/R1 remain **OPEN but parked** (this decision does not close them);
+  any future work on the judge requires a **new explicit operator
+  decision** and a **new pre-registered hypothesis**; do not replay
+  v8/v8.1 or their cosmetic variants. Reference D-J31/D-J32.
+- **D-J2 (application of the B-8 set)**: the manual application of the calibrated values
+  (`ts-2026-10-30`) is **deferred** until the D-J1 capacity verdict (the
+  calibration was measured with the old judge).
+- **D-J3 (`judge.md`)**: green light to refresh the "Input" line of the judge
+  prompt (B-7 blocks: arc, continuity, compact scene) - **grid and thresholds unchanged**
+  (E.17.4 ter respected for what decides the verdicts); zero cost, the D-J1 re-judge
+  re-keys everything anyway (`prompt_fingerprint` + model).
+- **D-J4 (annotated set review)**: the `anthropic/claude-sonnet-5.5` proxy **replaces
+  the human** for the annotated set review (D-P2 extended, 30/10) - the inter-model kappas
+  are the reference measurement; human review remains a desirable improvement,
+  no longer a requirement.
 
 ---
 
-## 5. Feuille de route
+## 5. Roadmap
 
-Ordre : **J1 -> J2 -> J3 -> J4 -> J5 -> J6 -> J7 -> J8**, puis J9 (decisions SOTA avance,
-tranchees le 02/12/2026). J9 ouvre **J10** (instrument de qualite independant), **J11** (style
-mesure) et **J12** (series completes). J10 et J11 sont independants ; J12 peut demarrer en
-parallele, avec S12.1 avant S12.2/S12.3 et S12.4 en dernier. Chaque jalon
-se clôt par : `mypy --strict`, `ruff`, suite complète verte, non-régression zh→fr, mise à jour de
-la CHECKLIST, et — dès J2 — une ablation (§7).
+Order: **J1 -> J2 -> J3 -> J4 -> J5 -> J6 -> J7 -> J8**, then J9 (advanced SOTA decisions,
+settled on 02/12/2026). J9 opens **J10** (independent quality instrument), **J11** (style
+measured) and **J12** (complete series). J10 and J11 are independent; J12 can start in
+parallel, with S12.1 before S12.2/S12.3 and S12.4 last. Each milestone
+closes with: `mypy --strict`, `ruff`, green full suite, zh->fr non-regression, update of
+the CHECKLIST, and - from J2 onward - an ablation (section 7).
 
-### J1 — Prérequis de mesure *(nouveau, bloque tout le reste)*
+### J1 - Measurement prerequisites *(new, blocks everything else)*
 
-- **V-8a** *(livré le 27/10 : `JudgePass.issue_keys`)* : `JudgePass` persiste, par passe, les clés d'issues `(segment_id, category, severity)`
-  (pas les descriptions : volume borné) ; champ optionnel, anciennes lignes lisibles (régime de
-  `batching_version`), inclus dans `to_dict()` (provenance). Prérequis de l'accord inter-passes et
-  trace naturelle de la décision `needs_confirmation` de B-4. **À faire avant toute exécution
-  réelle.**
-- **Baseline** : poser un tag sur `bc03800` (dernier commit avant la première tranche du plan
-  qualité) et un tag sur le HEAD courant ; ces deux états sont les points « 0 » et « A+B » des
+- **V-8a** *(delivered 27/10: `JudgePass.issue_keys`)*: `JudgePass` persists, per pass, the issue keys `(segment_id, category, severity)`
+  (not the descriptions: bounded volume); optional field, old lines readable (regime of
+  `batching_version`), included in `to_dict()` (provenance). Prerequisite of the inter-pass agreement and
+  natural trace of the `needs_confirmation` decision of B-4. **To be done before any real
+  execution.**
+- **Baseline**: place a tag on `bc03800` (last commit before the first slice of the quality
+  plan) and a tag on the current HEAD; these two states are the "0" and "A+B" points of the
   ablations.
-- **Pilote de 20 chapitres** (`bench --witness`, tarifs réels) sur une œuvre ; fumée E2E
-  non-chinoise (en→fr puis fr→en) ; modèle de coût **recalculé** : coût du juge séparé (10 passes,
-  confirmation, rondes de réparation), à comparer au modèle d'`architecture.md` §13 (juge ≈ 2,5× la
-  source, caduc).
-- **Jeu annoté** (grille MQM identique humain/machine, aveugle) : ≥ 60 segments par paire
-  stratifiés dialogue/action/poésie/lore dense, **dont une œuvre peu diffusée** (contamination) —
-  **témoin fourni** (29/10) : `example/unseen text/` (« The Silent Scream », versions `zh` et `en`,
-  ~27 / ~37 Ko, hors git comme tout `example/`) ; séparation dev/test fixée à la constitution
-  (§2.1). **V-16 livré le 29/10** :
-  `evaluation/annotation.py` + CLI `annotate-export` (feuille aveugle, échantillon stratifié
-  déterministe, découpage `sha256(chapter_id) mod 2` fixé à l'export) et `annotate-merge` (fusion
-  des décisions humaines avec la sortie machine persistée au format de `calibrate`, plis dev/test
-  ceux de l'export). Protocole d'exécution du pilote : Annexe E ; bilan chiffré : `scripts/pilot_report.py`.
-- **Corpus `example/`** (zh→en, 20 chapitres, traduction de fans, ignoré par git, œuvre protégée) :
-  mesure locale uniquement, jamais versionné ni envoyé à un tiers par une sonde. Il ne calibre ni
-  zh→fr, ni en→fr, ni une quelconque qualité éditoriale.
+- **20-chapter pilot** (`bench --witness`, real rates) on one work; non-Chinese E2E
+  smoke (en->fr then fr->en); **recomputed** cost model: separate judge cost (10 passes,
+  confirmation, repair rounds), to compare with the model of `architecture.md` section 13 (judge ~ 2,5x the
+  source, obsolete).
+- **Annotated set** (identical human/machine MQM grid, blind): >= 60 segments per pair
+  stratified dialogue/action/poetry/dense lore, **including a little-diffused work** (contamination) -
+  **witness provided** (29/10): `example/unseen text/` ("The Silent Scream", `zh` and `en` versions,
+  ~27 / ~37 KB, outside git like all `example/`); dev/test split fixed at constitution
+  (section 2.1). **V-16 delivered 29/10**:
+  `evaluation/annotation.py` + CLI `annotate-export` (blind sheet, deterministic stratified
+  sample, `sha256(chapter_id) mod 2` split fixed at export) and `annotate-merge` (merge
+  of human decisions with the machine output persisted in the `calibrate` format, dev/test folds
+  those of the export). Pilot execution protocol: Appendix E; quantified report: `scripts/pilot_report.py`.
+- **`example/` corpus** (zh->en, 20 chapters, fan translation, git-ignored, protected work):
+  local measurement only, never versioned or sent to a third party by a probe. It calibrates neither
+  zh->fr, nor en->fr, nor any editorial quality.
 
-### J2 — Clôture du lot B
+### J2 - Closure of batch B
 
-- **B-6 (reste) — livré le 29/10** : (1) chaque contrôle **collecte tous** ses segments fautifs
-  (`segment_ids` complet, `details` tronqué à 5 fragments + reliquat compté) ; (2) **re-juge
-  renforcé** (mode 10 passes) avant `flagged`, déclenché par le **désaccord inter-passes**
-  (fraction de passes en désaccord sur la présence d'un défaut `major+`, calculée sur
-  `JudgePass.issue_keys` **par lot** — `qa.judge.interpass_disagreement`) — **pas** par la
-  confiance auto-déclarée tant que H9 n'est pas tranchée ; seuil fixé avant mesure le 29/10 :
-  `1/3` (`Settings.judge_disagreement_rejudge`, §6.3). Note : le mode renforcé est déjà
-  déclenché a priori sur les fenêtres à enjeu (`is_hard_window` ou risques de scène) ; le re-juge
-  a posteriori ne concerne que le verdict `flagged` (pas `repair`, qui re-juge à chaque ronde).
-- **B-7** : `build_judge_messages` ajoute les blocs **arc** (`blocks[1]`), **continuité**
-  (`blocks[3]`) et une version **compacte** de l'analyse de scène (locuteurs, registre par segment) ;
-  `slice_context` les garde en tête de chaque lot ; `plan_judge_batches` les compte
+- **B-6 (remaining) - delivered 29/10**: (1) each check **collects all** its faulty segments
+  (full `segment_ids`, `details` truncated to 5 fragments + remainder counted); (2) **reinforced
+  re-judge** (10-pass mode) before `flagged`, triggered by the **inter-pass disagreement**
+  (fraction of passes in disagreement on the presence of a `major+` defect, computed on
+  `JudgePass.issue_keys` **per batch** - `qa.judge.interpass_disagreement`) - **not** by the
+  self-declared confidence as long as H9 is not settled; threshold fixed before measurement on 29/10:
+  `1/3` (`Settings.judge_disagreement_rejudge`, section 6.3). Note: the reinforced mode is already
+  triggered a priori on high-stakes windows (`is_hard_window` or scene risks); the a
+  posteriori re-judge concerns only the `flagged` verdict (not `repair`, which re-judges at each round).
+- **B-7**: `build_judge_messages` adds the **arc** blocks (`blocks[1]`), **continuity**
+  (`blocks[3]`) and a **compact** version of the scene analysis (speakers, per-segment register);
+  `slice_context` keeps them at the head of each batch; `plan_judge_batches` counts them
   (`JUDGE_STRUCTURED_REQUEST_TOKENS`).
-- **B-8** : jeu annoté (J1) ; `calibration.py` rejoue poids MQM, `MQM_FAIL_THRESHOLD`, seuil de
-  confiance, mode de confirmation, **sur dev**, évalue sur **test** ; rapport kappa ; **garde de
-  capacité du juge** (kappa minimal par paire : en dessous, le rôle n'est pas éligible à porter le
-  routage) ; **précision de la confirmation** (H15) ; résultat figé dans un `ThresholdSet` daté
-  (§2.1) qui estampille `qa_results`. Les seuils `generic_*` sont figés par leurs sondes (V-13), pas
-  par B-8.
-- **B-9 (reste)** : `check_ratio` applique une **politique de calibration à trois niveaux** : (1) paire calibrée (`RATIO_BOUNDS` présent) : bornes mesurées par type de segment, état `pair`, comportement historique ; (2) paire non calibrée : défauts génériques par **famille de scripts** du source (`LanguageProfile.ratio_bounds`), état `default` explicitement marqué non calibré, `warning` seulement (aucune paire n'exige son propre corpus pour tourner) ; (3) au-delà de `RATIO_ONLINE_MIN_SAMPLES` = 30 segments **mesurés** dans la fenêtre (plancher `ratio_min_source_chars` appliqué), bornes **en ligne** `median*0.4..median*3.0`, élargies aux bornes de famille pour rester au moins aussi permissives, état `online` avec provenance (`samples`, `median`, `bounds`, `source_family`). `ja->fr` reste en `default` jusqu'au seuil, sans blocage ; les bornes proposées par la sonde (V-7) restent consultatives ;
-  `check_numbers` à **frontières** (`(?<!\d)…(?!\d)`), séparateurs par profil, chiffres chinois via
-  `chinese_to_int`, table « nombre en lettres » optionnelle par cible ; `check_dialogue_punctuation`
-  via `TypographyProfile` de la **cible** (débloqué pour `fr`/`none` ; autres profils avec E-1).
-- **V-8** : `calibration.py` gagne `reliability_table` + `ece` (seuil ≤ 0,10) ; sonde
-  `judge_agreement` (dépend de V-8a) ; comparaison « désaccord inter-passes vs confiance » (H14).
-- **V-13** : banc faux positifs/faux négatifs de `copy_of_source`, `target_script`,
-  `target_language_id` (négatifs réels = traductions anglaises de `example/` ; positifs fabriqués
-  = cible = source ; cas temoin epingle (voir `test_probes.py`) ; **02/12 : corpus latin->latin
-  ferme** - fixture `v13-latin-copy-corpus.jsonl` 0/25/50/100 %, detection 100 % et 0 % sans
-  alerte, `copy_similarity`). Decision de promotion de `target_script` /
-  `target_language_id` en attente de mesure sur ce corpus. Verdict `ok` requis pour garder un de
-  ces controles en `blocking` (§2.2).
-- **A-6 (reste)** : marge `second_chance_min_gain` mesuree en contexte reel le 02/12/2026
-  (A/B apparie, 23 fenetres wpilot+wwitness, juge substitue deepseek-v4.1-flash thinking:off).
-  Gain brut moyen +0,0097 (IC95 -0,0113..+0,0292), 15/8, signe p=0,21 ; 0,05 selectionne 0/23
-  fenetre (4 depassent +0,05 en score seul, mais rang/acceptes les bloquent). Conclusion :
-  0,05 conserve sans changement, porte inerte sur cet echantillon ; requalification du candidat
-  seconde chance requise avant ouverture par defaut.
-- **K3 — requalification κ du juge (03/11, D-J17 — mesure faite, dette
-  actée)** : cycle complet D-J13 exécuté sur le jeu apparié D-J8 (39 dev /
-  61 test, corpus glm, votes uniformisés par `rejudge`, fills proxy en
-  cache). Mimo-flash non éligible (κ test −0,084, rappel 0/11) → juge
-  basculé sur `qwen/qwen3.8-flash|thinking:on|max_token:32768|json_schema`
-  : κ test **−0,011** (rappel 1/11) — **toujours sous la garde 0,30**,
-  juge retenu mais explicitement « pas au niveau » (décision opérateur).
-  **Historique** : qwen n'est plus le juge courant depuis le 02/12/2026 (D-J18).
-  Conséquence opérationnelle : verdicts du juge sous contrôle humain
-  (flag = donnée de comparaison, jamais une garantie). La requalification a
-  repris le 02/12/2026 avec le juge de substitution deepseek (D-J19) :
-  kappa test 0,138, garde de capacite 0,30 non franchie, PAS eligible ; aucune
-  requalification n'est en attente, une nouvelle mesure ne se justifie que si un
-  modele plus fort est disponible. B-8 re-sweepé : poids `25/5/1/0`,
-  seuil d'échec 10, confiance 0,80 (application manuelle toujours la
-  règle, D-J2).
+- **B-8**: annotated set (J1); `calibration.py` replays MQM weights, `MQM_FAIL_THRESHOLD`, threshold of
+  confidence, confirmation mode, **on dev**, evaluates on **test**; kappa report; **judge
+  capacity guard** (minimum kappa per pair: below it, the role is not eligible to carry the
+  routing); **confirmation precision** (H15); result frozen in a dated `ThresholdSet`
+  (section 2.1) that stamps `qa_results`. The `generic_*` thresholds are frozen by their probes (V-13), not
+  by B-8.
+- **B-9 (remaining)**: `check_ratio` applies a **three-level calibration policy**: (1) calibrated pair (`RATIO_BOUNDS` present): bounds measured by segment type, state `pair`, historical behavior; (2) uncalibrated pair: generic defaults by **source script family** (`LanguageProfile.ratio_bounds`), state `default` explicitly marked uncalibrated, `warning` only (no pair requires its own corpus to run); (3) beyond `RATIO_ONLINE_MIN_SAMPLES` = 30 **measured** segments in the window (`ratio_min_source_chars` floor applied), **online** bounds `median*0.4..median*3.0`, widened to the family bounds to remain at least as permissive, state `online` with provenance (`samples`, `median`, `bounds`, `source_family`). `ja->fr` remains `default` until the threshold, without blocking; the bounds proposed by the probe (V-7) remain consultative;
+  `check_numbers` with **boundaries** (`(?<!\d)…(?!\d)`), separators per profile, Chinese numerals via
+  `chinese_to_int`, optional "number in letters" table per target; `check_dialogue_punctuation`
+  via `TypographyProfile` of the **target** (unlocked for `fr`/`none`; other profiles with E-1).
+- **V-8**: `calibration.py` gains `reliability_table` + `ece` (threshold <= 0,10); probe
+  `judge_agreement` (depends on V-8a); comparison "inter-pass disagreement vs confidence" (H14).
+- **V-13**: false positive/false negative bench of `copy_of_source`, `target_script`,
+  `target_language_id` (real negatives = English translations of `example/`; fabricated positives
+  = target = source; pinned witness case (see `test_probes.py`); **02/12: Latin->Latin corpus
+  closed** - fixture `v13-latin-copy-corpus.jsonl` 0/25/50/100 %, detection 100 % and 0 % without
+  alert, `copy_similarity`). Promotion decision of `target_script` /
+  `target_language_id` pending measurement on this corpus. `ok` verdict required to keep one of
+  these checks in `blocking` (section 2.2).
+- **A-6 (remaining)**: margin `second_chance_min_gain` measured in real context on 02/12/2026
+  (paired A/B, 23 windows wpilot+wwitness, substitute judge deepseek-v4.1-flash thinking:off).
+  Average gross gain +0,0097 (95% CI -0,0113..+0,0292), 15/8, sign p=0,21; 0,05 selects 0/23
+  windows (4 exceed +0,05 on score alone, but rank/accepted block them). Conclusion:
+  0,05 kept without change, inert gate on this sample; requalification of the second chance
+  candidate required before default opening.
+- **K3 - judge kappa requalification (03/11, D-J17 - measurement done, debt
+  recorded)**: full D-J13 cycle executed on the D-J8 paired set (39 dev /
+  61 test, glm corpus, votes uniformized by `rejudge`, proxy fills
+  cached). Mimo-flash not eligible (kappa test -0,084, recall 0/11) -> judge
+  switched to `qwen/qwen3.8-flash|thinking:on|max_token:32768|json_schema`
+  : kappa test **-0,011** (recall 1/11) - **still under the 0,30 guard**,
+  judge retained but explicitly "not up to standard" (operator decision).
+  **Historical**: qwen is no longer the current judge since 02/12/2026 (D-J18).
+  Operational consequence: the judge's verdicts under human control
+  (flag = comparison data, never a guarantee). The requalification
+  resumed on 02/12/2026 with the deepseek substitute judge (D-J19):
+  kappa test 0,138, 0,30 capacity guard not crossed, NOT eligible; no
+  requalification is pending, a new measurement is justified only if a
+  stronger model is available. B-8 re-swept: weights `25/5/1/0`,
+  failure threshold 10, confidence 0,80 (manual application remains the
+  rule, D-J2).
 
-### J3 — Robustesse source et sortie *(promu : défauts de classe A)*
+### J3 - Source and output robustness *(promoted: class A defects)*
 
-- **E-5b — paratexte de traducteur/éditeur (V12)** : le mécanisme existe
-  (`CleanerRules.author_note`, `ingestion/cleaner.py`) ; correctif = **règle de profil** (`en`,
-  `fr`, … : `Translator:`, `Editor:`, `Translated by`…, ancré en début de ligne, ligne courte,
-  jamais de mot-clé d'une langue dans le chemin par défaut de `other`) **plus un repli structurel
-  agnostique du script** : une même ligne courte répétée en tête de ≥ 80 % des chapitres est du
-  paratexte (seuil fixé avant mesure ; revue humaine via le rapport d'ingestion). **Rien n'est
-  supprimé sans trace** : le paratexte retiré va dans `chapter_author_notes` avec sa cause
-  (`rule` | `repeated-header`). Effet : plus de crédits dans l'IR, ni traduits, ni extraits en
-  entités (« Strivon », « Ash », « Geoffrey_ »). Tests sur extraits minimaux versionnés (« The
-  translator nodded. » conservé ; répétition 20/20 détectée, 2/20 non ; idempotence de `clean`).
-  Sonde **V-14** (précision/rappel de la détection).
-- **E-5 — notes d'auteur** *(livré le 04/11)* : persister `Chapter.author_notes` (table, migration), webui, non
-  traduites par défaut, option d'export « section Notes » ; règles `author_note` par profil source.
-- **F-7 — fenêtrage adaptatif de la traduction** *(livré le 04/11)* : découpage a priori au-delà d'un seuil estimé de
-  tokens de sortie (modèle `plan_judge_batches`), **repli par division** sur `LlmTruncatedError`,
-  chevauchement de continuité intra-chapitre, `context_hash` par sous-fenêtre, `complete_resilient`
-  comme pour la scène. Un chapitre long ne doit plus échouer entièrement.
+- **E-5b - translator/editor paratext (V12)**: the mechanism exists
+  (`CleanerRules.author_note`, `ingestion/cleaner.py`); fix = **profile rule** (`en`,
+  `fr`, ...: `Translator:`, `Editor:`, `Translated by`..., anchored at line start, short line,
+  never a language keyword in the default path of `other`) **plus a structural fallback
+  script-agnostic**: the same short line repeated at the head of >= 80 % of chapters is
+  paratext (threshold fixed before measurement; human review via the ingestion report). **Nothing is
+  removed without trace**: the removed paratext goes into `chapter_author_notes` with its cause
+  (`rule` | `repeated-header`). Effect: no more credits in the IR, neither translated nor extracted into
+  entities ("Strivon", "Ash", "Geoffrey_"). Tests on versioned minimal excerpts ("The
+  translator nodded." kept; repetition 20/20 detected, 2/20 not; idempotency of `clean`).
+  Probe **V-14** (precision/recall of the detection).
+- **E-5 - author notes** *(delivered 04/11)*: persist `Chapter.author_notes` (table, migration), web UI, not
+  translated by default, "Notes section" export option; `author_note` rules per source profile.
+- **F-7 - adaptive translation windowing** *(delivered 04/11)*: a priori splitting beyond an estimated threshold of
+  output tokens (model `plan_judge_batches`), **division fallback** on `LlmTruncatedError`,
+  intra-chapter continuity overlap, `context_hash` per sub-window, `complete_resilient`
+  as for the scene. A long chapter must no longer fail entirely.
 
-### J4 — Lot E : typographie par profil, titres, profils, export
+### J4 - Batch E: typography per profile, titles, profiles, export
 
-> **Livré le 04/11/2026** (E-1/E-2 hors-`fr`, E-4, E-6, E-7, indicateur de prompt) :
-> migration `0024` (`work_metadata` + `translations.prompt_fingerprint`) ; l'étape
-> « métadonnées » est un sous-temps du stage `translate` (local/jobs) **et** une activité
-> `work_metadata_activity` du workflow durable ; les `ratio_bounds` des profils E-6 sont
-> provisoires (calibration V-7).
+> **Delivered 04/11/2026** (E-1/E-2 outside `fr`, E-4, E-6, E-7, prompt indicator):
+> migration `0024` (`work_metadata` + `translations.prompt_fingerprint`); the
+> "metadata" step is a sub-time of the `translate` stage (local/jobs) **and** a
+> `work_metadata_activity` of the durable workflow; the `ratio_bounds` of the E-6 profiles are
+> provisional (V-7 calibration).
 
-- **E-1** `TypographyProfile` : profils `en`, `es`, `de`, `it`, `ru`, `ja`, `zh`/`ko` ; `other` =
-  identité **déclarée** ; casse de titre `sentence | title`, `dialogue_style quotes | dash`.
-- **E-2** Répartition (D-Q5) appliquée à `fr` (livrée) puis aux autres profils. Points tranchés :
-  espaces avant `: ; ! ?` et `»` = déterministe **par normalisation puis insertion** (gardes :
-  `://`, `\d:\d`, nombres, balisage, code) ; guillemets/apostrophes/suspensions/tirets = déterministe ;
-  **casse des titres** = convention portée par le profil (`fr` garde `title` par défaut, comportement
-  spécifié et testé) ; **`1,234` conservé** (ambiguïté décimale documentée) — le sens relève du LLM
-  + `check_numbers` ; **ordinaux** : résidus anglais seulement, `1re` seulement si le genre est
-  connu (lot C), sinon non touché + `warning` ; **tiret de dialogue** = décision de profil, le
-  post-traitement convertit ; noms propres/termes/registre = LLM + bible (`check_names`).
-- **E-3** Idempotence par profil (déjà paramétrée sur le registre) + golden files par profil.
-- **E-4** Titres traduits : segment `title` (sans renuméroter les segments existants — invariant 1),
-  traduit avec la bible, jugé, haché ; titre de l'œuvre/auteur via une étape « métadonnées » ;
-  libellé de chapitre issu du profil cible (`chapter_label`), repli générique `#N` ; description DC
-  et glossaire par profil. Migration : segments `title` créés à la ré-ingestion ou par commande.
-- **E-6** Profils déclaratifs `ko`, `ru`, `de`, `es`, `it`, `pt` (chapitrage, `politeness` T-V,
-  `term_rules` avec flexions, `dialog_quotes`, `script`, `typography`, ratios par famille) ; `other`
-  = repli avec avertissement visible ; un profil entre au registre avec un jeu minimal de tests.
-- **E-7** EPUB : TOC hiérarchique (arc → chapitre), JSONL avec `context_hash`, modèle, statut,
-  auteur de la décision.
-- **Écran de relecture** : indicateur « produit par une version antérieure du prompt » (§2.3).
+- **E-1** `TypographyProfile`: profiles `en`, `es`, `de`, `it`, `ru`, `ja`, `zh`/`ko`; `other` =
+  **declared** identity; title case `sentence | title`, `dialogue_style quotes | dash`.
+- **E-2** Split (D-Q5) applied to `fr` (delivered) then to the other profiles. Settled points:
+  spaces before `: ; ! ?` and `»` = deterministic **by normalization then insertion** (guards:
+  `://`, `\d:\d`, numbers, markup, code); quotes/apostrophes/suspensions/dashes = deterministic;
+  **title case** = convention carried by the profile (`fr` keeps `title` by default, behavior
+  specified and tested); **`1,234` kept** (documented decimal ambiguity) - the meaning falls to the LLM
+  + `check_numbers`; **ordinals**: English residue only, `1re` only if the gender is
+  known (batch C), otherwise untouched + `warning`; **dialogue dash** = profile decision, the
+  post-processing converts; proper names/terms/register = LLM + bible (`check_names`).
+- **E-3** Per-profile idempotency (already parameterized on the registry) + golden files per profile.
+- **E-4** Translated titles: `title` segment (without renumbering existing segments - invariant 1),
+  translated with the bible, judged, hashed; work/author title via a "metadata" step;
+  chapter label from the target profile (`chapter_label`), generic fallback `#N`; DC description
+  and glossary per profile. Migration: `title` segments created on re-ingestion or by command.
+- **E-6** Declarative profiles `ko`, `ru`, `de`, `es`, `it`, `pt` (chaptering, `politeness` T-V,
+  `term_rules` with inflections, `dialog_quotes`, `script`, `typography`, ratios per family); `other`
+  = fallback with visible warning; a profile enters the registry with a minimal test set.
+- **E-7** EPUB: hierarchical TOC (arc -> chapter), JSONL with `context_hash`, model, status,
+  decision author.
+- **Review screen**: "produced by an earlier version of the prompt" indicator (section 2.3).
 
-### J5 — Pré-passe v2 *(un seul changement de schéma d'extraction)* — **livré le 04/11**
+### J5 - Pre-pass v2 *(a single extraction schema change)* - **delivered 04/11**
 
-Regroupe C-1/C-2, D-2, D-3, D-4, D-5, D-6 ; **un seul rejeu** de la pré-passe pour les œuvres déjà
-traitées. Migrations nullables, sans backfill.
+Groups C-1/C-2, D-2, D-3, D-4, D-5, D-6; **a single replay** of the pre-pass for works already
+processed. Nullable migrations, without backfill.
 
-*Note de livraison (J5, 04/11) :* tout le périmètre ci-dessous est en place. **C-1** : schéma
-d'extraction étendu (`gender` + `gender_evidence`, `disambiguator`, `alias_of`, `honorific`,
-`self_refs`, `statut`/`camp` des faits) dans `models/prepass.py`, `prompts/v5/extract.md/.json` et
-`format_extract_prompt` (placeholders `__GENDERED_SOURCE__` / `__HAS_GRAMMATICAL_GENDER__`, drapeaux
-`LanguageProfile.gendered_source` / `.has_grammatical_gender`, repli `other` = ne pas deviner).
-**C-2** : table `person_markers` (append-only : votes de genre, auto-désignations, honorifiques),
-`entities.gender` + `gender_from_chapter` réduits par `reduce_gender` (vote majoritaire pondéré par
-les preuves — évidence source × 2 ; une transition explicite l'emporte à date). **D-2** :
-`languages.compact_form_key` (latin garde espaces/apostrophes : « Ma Ry » ≠ « Mary » ; han/kana
-effacent : « 林 黛 玉 » ≡ « 林黛玉 »), `AliasIndex` à frontières de mots (`source_language` = règle
-du profil source, repli par script de la forme) — « Han » ≠ « Hannah » à l'index et même plus
-candidat de fusion (contenance bornée par le mot). **D-3** : `_alias_messages` et `_validate_type`
-portent 2–3 extraits `segment_id` + les relations/faits déjà extraits ; validation par **lots**
-(`AliasBatchResolution`, `_VARIANT_BATCH_SIZE = 10`) à couverture totale — le plafond 100 est
-tombé, le **reliquat** (paires sans verdict) est compté (`ResolvedEntities.reliquat`, bilan A-8) ;
-seuil de longueur par script (`TermRules.variant_min_len`) ; sonde `variant_cap` adaptée (reliquat
-structurel, seuil 0). **D-4** : `EntitySplit` (validation LLM de séparation d'homonymes sur
-désambiguïsants divergents), lien **daté** `entities.alias_of` + `alias_of_from_chapter` (la date
-est le chapitre de révélation, jamais la première occurrence — les deux entités restent distinctes,
-pas de fusion ; test H3 étendu). **D-5** : `CharacterFact.statut`/`camp`/`supersedes_ids`, fold
-périodique `fold_facts` (au-delà de `models.bible.FACT_CARD_LIMIT = 8` : condensé daté du plus
-grand chapitre replié, contradictions → le survivant est conservé, `FactFold`), fiche bornée à la
-lecture (`_facts_a_date`). **D-6** : guide de style sur extraits source stratifiés
+*Delivery note (J5, 04/11):* the whole scope below is in place. **C-1**: extraction
+schema extended (`gender` + `gender_evidence`, `disambiguator`, `alias_of`, `honorific`,
+`self_refs`, `statut`/`camp` of facts) in `models/prepass.py`, `prompts/v5/extract.md/.json` and
+`format_extract_prompt` (placeholders `__GENDERED_SOURCE__` / `__HAS_GRAMMATICAL_GENDER__`, flags
+`LanguageProfile.gendered_source` / `.has_grammatical_gender`, `other` fallback = do not guess).
+**C-2**: table `person_markers` (append-only: gender votes, self-designations, honorifics),
+`entities.gender` + `gender_from_chapter` reduced by `reduce_gender` (majority vote weighted by
+the evidence - source evidence x 2; an explicit transition prevails at date). **D-2**:
+`languages.compact_form_key` (Latin keeps spaces/apostrophes: "Ma Ry" != "Mary"; han/kana
+erase: "林 黛 玉" == "林黛玉"), `AliasIndex` with word boundaries (`source_language` = rule
+of the source profile, fallback by script of the form) - "Han" != "Hannah" in the index and no longer
+even a merge candidate (containment bounded by the word). **D-3**: `_alias_messages` and `_validate_type`
+carry 2-3 `segment_id` excerpts + the already-extracted relations/facts; validation by **batches**
+(`AliasBatchResolution`, `_VARIANT_BATCH_SIZE = 10`) at full coverage - the cap 100 has
+fallen, the **remainder** (pairs without verdict) is counted (`ResolvedEntities.reliquat`, summary A-8);
+length threshold per script (`TermRules.variant_min_len`); `variant_cap` probe adapted (structural
+remainder, threshold 0). **D-4**: `EntitySplit` (LLM validation of homonym split on
+divergent disambiguators), **dated** link `entities.alias_of` + `alias_of_from_chapter` (the date
+is the revelation chapter, never the first occurrence - both entities remain distinct,
+no merge; H3 test extended). **D-5**: `CharacterFact.statut`/`camp`/`supersedes_ids`, fold
+periodic `fold_facts` (beyond `models.bible.FACT_CARD_LIMIT = 8`: dated digest of the
+largest chapter folded, contradictions -> the survivor is kept, `FactFold`), card bounded at
+read (`_facts_a_date`). **D-6**: style guide on stratified source excerpts
 (`source_excerpts`, `segment_id`), `StyleGuideContent.idioms_fixed_expressions` +
-`address_and_names`, prompt neutre (plus de règle zh/ja en dur), lecture tolérante de l'ancienne
-clé `chengyu`. `CONTEXT_RENDER_VERSION` → 4 (campagne 1). Migration : `0025` (`entities.gender`,
+`address_and_names`, neutral prompt (no more hardcoded zh/ja rule), tolerant reading of the old
+`chengyu` key. `CONTEXT_RENDER_VERSION` -> 4 (campaign 1). Migration: `0025` (`entities.gender`,
 `gender_from_chapter`, `disambiguator`, `alias_of`, `alias_of_from_chapter`,
-`character_facts.supersedes_ids`/`statut`/`camp`, table `person_markers`) + rejeu SQLite de
-`0024` (`translations.prompt_fingerprint`, colonne livrée sans correctif) dans
-`SQLITE_COLUMN_PATCHES`. Reste à J6 : rendu du genre (`entity_refs.gv`, C-3), QA d'accord (C-4),
-consommation du lien `alias_of` dans le rendu et l'index (D-1).
+`character_facts.supersedes_ids`/`statut`/`camp`, table `person_markers`) + SQLite replay of
+`0024` (`translations.prompt_fingerprint`, column delivered without fix) in
+`SQLITE_COLUMN_PATCHES`. Remaining for J6: gender rendering (`entity_refs.gv`, C-3), agreement QA (C-4),
+consumption of the `alias_of` link in rendering and index (D-1).
 
-- **C-1 schéma d'extraction** : `ExtractedEntity.gender ∈ {masculine, feminine, neuter, plural,
-  unknown}` + `gender_evidence` (fragment source) ; `ExtractedAddress.honorific` ; `ExtractedSelfRef`
-  (auto-désignation 俺/僕/私, « je »/« moi » avec registre) ; `prompts/v5/extract.md/.json`
-  paramétrés par `gendered_source` (source) et `has_grammatical_gender` (cible) ; « ne pas deviner :
-  `unknown` plutôt qu'inventer ».
-- **C-2 persistance** : `entities.gender` + `gender_from_chapter` (transitions) ; marqueurs de
-  personne append-only ; réduction par **vote majoritaire pondéré par les preuves** (une transition
-  explicite l'emporte à date) ; `auteur ∈ prepass | human | inherited`.
-- **D-2 index d'alias source-aware** : frontières de mots du profil **source** après l'automate
-  (scripts à espaces) ; sous-chaîne conservée pour les scripts sans espaces ; extraction de **toutes
-  les surfaces fléchies** ; `_compact` ne retire plus apostrophes ni espaces internes en latin ;
-  tests : « Han » ≠ « Hannah », « Ma Ry » ≠ « Mary ».
-- **D-3 fusions avec contexte, sans plafond silencieux** : 2–3 extraits (`segment_id` + court texte)
-  et relations/faits déjà extraits dans `_alias_messages` et `_validate_type` ; plafond 100
-  remplacé par un traitement **par lots** avec **bilan du reliquat** (A-8) ; seuil de longueur par
-  script. La sonde `variant_cap` est adaptée (mesure du reliquat).
-- **D-4 homonymes, titres évolutifs, **révélation d'identité** (Q10)** : champ `disambiguator` ;
-  conflit même nom / contextes divergents → validation LLM de séparation (`split`) ; **lien daté
-  `alias_of(from_chapter)`** : la date d'une fusion d'alias (« le vieux mendiant » = « l'Empereur »)
-  est le chapitre de **révélation**, pas la première occurrence de la surface. Corrige le défaut
-  actuel : `Alias.from_chapter = min(chapters)` et `Entity.revealed_at_chapter = chapters[0]` sont
-  des premières apparitions, donc D-1 ne ferme pas ce cas. Le test H3 est étendu à cette sémantique.
-- **D-5 fiches à date bornées** : plafond de `K` faits par entité, fold périodique, `supersedes`
-  pour les faits contradictoires issus de la pré-passe ; champs `statut`/`camp`.
-- **D-6 guide de style sur extraits** : 3–6 extraits source stratifiés (`segment_id`) en plus des
-  résumés ; `chengyu` → `idioms_fixed_expressions` ; champ `address_and_names` ; rendu neutre ;
-  lecture tolérante des anciens guides.
+- **C-1 extraction schema**: `ExtractedEntity.gender in {masculine, feminine, neuter, plural,
+  unknown}` + `gender_evidence` (source fragment); `ExtractedAddress.honorific`; `ExtractedSelfRef`
+  (self-designation 俺/僕/私, "je"/"moi" with register); `prompts/v5/extract.md/.json`
+  parameterized by `gendered_source` (source) and `has_grammatical_gender` (target); "do not guess:
+  `unknown` rather than invent".
+- **C-2 persistence**: `entities.gender` + `gender_from_chapter` (transitions); person
+  markers append-only; reduction by **majority vote weighted by the evidence** (an explicit
+  transition prevails at date); `auteur in prepass | human | inherited`.
+- **D-2 source-aware alias index**: word boundaries of the **source** profile after the automaton
+  (scripts with spaces); substring kept for scripts without spaces; extraction of **all
+  inflected surfaces**; `_compact` no longer removes apostrophes or internal spaces in Latin;
+  tests: "Han" != "Hannah", "Ma Ry" != "Mary".
+- **D-3 merges with context, without a silent cap**: 2-3 excerpts (`segment_id` + short text)
+  and already-extracted relations/facts in `_alias_messages` and `_validate_type`; cap 100
+  replaced by **batch** processing with a **remainder summary** (A-8); length threshold per
+  script. The `variant_cap` probe is adapted (remainder measurement).
+- **D-4 homonyms, evolving titles, **identity revelation** (Q10)**: `disambiguator` field;
+  same-name conflict / divergent contexts -> LLM split validation (`split`); **dated
+  `alias_of(from_chapter)` link**: the date of an alias merge ("the old beggar" = "the Emperor")
+  is the **revelation** chapter, not the first occurrence of the surface. Fixes the current
+  defect: `Alias.from_chapter = min(chapters)` and `Entity.revealed_at_chapter = chapters[0]` are
+  first appearances, so D-1 does not close this case. The H3 test is extended to this semantics.
+- **D-5 bounded date-based cards**: cap of `K` facts per entity, periodic fold, `supersedes`
+  for contradictory facts from the pre-pass; `statut`/`camp` fields.
+- **D-6 style guide on excerpts**: 3-6 stratified source excerpts (`segment_id`) in addition to the
+  summaries; `chengyu` -> `idioms_fixed_expressions`; `address_and_names` field; neutral rendering;
+  tolerant reading of old guides.
 
-### J6 — Assemblage du contexte et rendu *(campagne 1 : monte `CONTEXT_RENDER_VERSION` à 5)* — **livré le 05/11 (hors D-9)**
+### J6 - Context assembly and rendering *(campaign 1: raises `CONTEXT_RENDER_VERSION` to 5)* - **delivered 05/11 (excluding D-9)**
 
-- **C-3 rendu et hash** : ligne d'entité `genre : féminin` / pronoms attendus ; `entity_refs` gagne
-  `gv` (version de genre) ; matrice d'appel **dirigée** (`A → B : vous`) avec plage et niveau
-  (`familier/neutre/respectueux/honorifique`) au-delà de tu/vous (P9).
-- **C-4 QA d'accord** : contrôle déterministe optionnel quand la cible a du genre (marqueurs par
-  profil cible : pronoms, déterminants, participes) ; démarre `warning`, promu `blocking` par sonde
-  (§2.2). **C-5** webui : genre éditable (`auteur="human"`, invalidation), indicateur « N entités
-  de genre inconnu ». **C-6** `translate-constraints.md` : respecter genre/pronoms fournis.
-- **D-1 (reste)** : consommer `alias_of(from_chapter)` (D-4) dans le rendu et l'index ; `present`
-  filtré sur révélation, pas seulement première occurrence.
-- **D-7 résumés** : troncature **par la tête** (jamais la fin de l'arc) ; **état de fin d'arc**
-  structuré (matrice d'appel + faits retenus + entités actives) injecté au début de l'arc suivant
-  (invariant 8 : point de départ des arcs parallèles) ; plafond de résumé d'œuvre proportionnel ;
-  repli mécanique de `bound_summary` visible (A-8).
-- **D-8 noyau et budget de préfixe** : critère composite (chapitres distincts × poids du type,
-  priorité `role == protagonist`) ; lignes avec alias et stratégie ; **budget de préfixe** en tokens
-  (guide + résumé d'œuvre + résumé de série + noyau) avec **dégradation déterministe** (noyau
-  périphérique d'abord, puis résumés) — jamais de troncature silencieuse.
-- **D-9 découverte d'entités nouvelles** (phase « delta » en fin d'arc ; subsume l'ancien C3.4).
-  **Conflit d'invariants arbitré** : invariant 2 (bible « enrichie en continu ») vs invariant 8
-  (« bible v0 gelée ») ne se contredisent que si le delta modifie la bible *pendant* qu'un lot
-  d'arcs la lit. Arbitrage : le delta s'exécute **entre** deux lots d'arcs et en fin de run ; les
-  arcs d'un lot partent de la **même** version ; les entités découvertes sont append-only
-  (`auteur="delta"`), ne modifient aucune décision existante ; `invalidate_stale` ne marque que les
-  chapitres dont la fenêtre **contient** la nouvelle forme (le `context_hash` ne porte que les
-  entités `present`) ; une entité `delta` reste **non décidée** jusqu'au `namer`.
+- **C-3 rendering and hash**: entity line `genre : féminin` / expected pronouns; `entity_refs` gains
+  `gv` (gender version); **directed** address matrix (`A -> B : vous`) with range and level
+  (`familier/neutre/respectueux/honorifique`) beyond T/V (P9).
+- **C-4 agreement QA**: optional deterministic check when the target has gender (markers per
+  target profile: pronouns, determiners, participles); starts `warning`, promoted to `blocking` by probe
+  (section 2.2). **C-5** web UI: editable gender (`auteur="human"`, invalidation), "N entities
+  of unknown gender" indicator. **C-6** `translate-constraints.md`: respect provided gender/pronouns.
+- **D-1 (remaining)**: consume `alias_of(from_chapter)` (D-4) in rendering and index; `present`
+  filtered on revelation, not only first occurrence.
+- **D-7 summaries**: truncation **by the head** (never the end of the arc); **arc-end state**
+  structured (address matrix + retained facts + active entities) injected at the start of the next arc
+  (invariant 8: starting point of parallel arcs); proportional work-summary cap;
+  visible mechanical `bound_summary` fallback (A-8).
+- **D-8 core and prefix budget**: composite criterion (distinct chapters x type weight,
+  priority `role == protagonist`); lines with aliases and strategy; **prefix budget** in tokens
+  (guide + work summary + series summary + core) with **deterministic degradation** (peripheral
+  core first, then summaries) - never silent truncation.
+- **D-9 new-entity discovery** ("delta" phase at arc end; subsumes the old C3.4).
+  **Invariant conflict arbitrated**: invariant 2 (bible "continuously enriched") vs invariant 8
+  ("frozen bible v0") contradict each other only if the delta modifies the bible *while* an arc
+  batch reads it. Arbitration: the delta runs **between** two arc batches and at end of run; the
+  arcs of a batch start from the **same** version; discovered entities are append-only
+  (`auteur="delta"`), modify no existing decision; `invalidate_stale` marks only the
+  chapters whose window **contains** the new form (the `context_hash` carries only the
+  `present` entities); a `delta` entity remains **undecided** until the `namer`.
 
-*Note de livraison (J6, 05/11) :* le périmètre est en place **hors D-9** (reste à concevoir la
-mécanique de découverte delta — cf. CHECKLIST). **C-3** : ligne d'entité `genre :` + `pronoms
-attendus` (régime **à date** via `models.bible.gender_at_date` : marqueurs ≤ N, décision humaine
-sans vote, repli sur la colonne de régime ; anti-spoiler strict), `entity_refs` gagne `gv`
-(digest de la ligne rendue — clé **que si** rendue) et `ao` (lien d'alias daté), plus `t` (type
-rendu) ; matrice d'appel **dirigée** (`A → B : forme employée par A vers B`) avec niveau
-(`ExtractedAddress.niveau` extrait, `address_matrix.niveau` — P9, migration `0026`). **C-4** :
-`check_gender_agreement` (marqueurs par profil cible `GenderRules` — fr : pronoms sujets +
-participes au verbe être ; autres cibles inertes en attente de calibrage, jamais un marqueur
-approximatif), `warning` par défaut (promotion `blocking` subordonnée à la mesure), banc
-contrastif **V-15** (`test_gender_agreement_cases.py`, précision = rappel = 100 % sur l'enveloppe,
-demi-erreur « il est venue » = FN documenté). **C-5** : `edit_gender` (marqueur
-`auteur="human"` append-only — jamais re-tranché, garde dans `persist_entities`), route
-`PATCH …/entities/{id}/gender`, sélecteur webui + indicateur « N entités de genre inconnu ».
-**C-6** : `translate-constraints.md` (respecter genre/pronoms fournis). **D-1 (reste)** :
-`alias_of(from_chapter)` **consommé** — ligne `identité : alias de X (révélé au chapitre N)` dès la
-révélation, `present` étendu à la cible à la révélation (pas avant) ; test H3 étendu. **D-7** :
-troncature **par la tête** partagée (`languages.truncate_head` — `_clip_summary` et
-`bound_summary`, jamais la fin de l'arc), **état de fin d'arc** dérivé de la bible à la date de fin
-(entités actives bornées au critère composite, fiches retenues, matrice) injecté dans le bloc
-d'arc de l'arc suivant (invariant 8), plafond de résumé d'œuvre **proportionnel**
-(`WORK_SUMMARY_CHARS_PER_ARC`), repli `bound_summary` **mesuré** (`FoldOutcome.dropped_chars` →
-`PrepassResult.summary_chars_dropped`). **D-8** : noyau composite (`ENTITY_TYPE_WEIGHTS`, priorité
-`role == protagonist` — `entities.role` réduit au pré-passe, migration `0026`), lignes avec alias
-et stratégie (les refs `core` digèrent la ligne rendue), budget de préfixe `PREFIX_BUDGET_TOKENS`
-avec dégradation déterministe (noyau périphérique d'abord, puis résumés) et **notes visibles**.
-**F-8 première clause (tirée de J7)** : le repli sur la source de la continuité est étiqueté
-`(source non traduite)` (`window_tail`/`last_translated` portent `(id, texte, traduit)`).
-`CONTEXT_RENDER_VERSION` → 5. *Doctrine* : l'état de fin d'arc n'a **pas** de migration — dérivé
-de la bible (source unique, invariant 3), sa ref `arc_state` digère le texte rendu (invariant 6
-exact, sans sur-invalidation ; idem `gv`/`ao`) — le créneau « migration J6 » du tableau §8 est
-consommé par `niveau`/`role` (`0026`). La seconde clause de F-8 (omettre le verbatim au premier
-passe) reste à J7 ; D-9 est livré séparément (note ci-dessous).
+*Delivery note (J6, 05/11):* the scope is in place **excluding D-9** (the delta discovery
+mechanism remains to be designed - see CHECKLIST). **C-3**: entity line `genre :` + `pronoms
+attendus` (**date-based** regime via `models.bible.gender_at_date`: markers <= N, human decision
+without vote, fallback to the regime column; strict anti-spoiler), `entity_refs` gains `gv`
+(digest of the rendered line - key **only if** rendered) and `ao` (dated alias link), plus `t` (rendered
+type); **directed** address matrix (`A -> B : form used by A toward B`) with level
+(`ExtractedAddress.niveau` extracted, `address_matrix.niveau` - P9, migration `0026`). **C-4**:
+`check_gender_agreement` (markers per target profile `GenderRules` - fr: subject pronouns +
+participles with the verb etre; other targets inert pending calibration, never an approximate
+marker), `warning` by default (`blocking` promotion subject to measurement), contrastive
+bench **V-15** (`test_gender_agreement_cases.py`, precision = recall = 100 % on the envelope,
+half-error "il est venue" = documented FN). **C-5**: `edit_gender` (marker
+`auteur="human"` append-only - never re-settled, guard in `persist_entities`), route
+`PATCH .../entities/{id}/gender`, web UI selector + "N entities of unknown gender" indicator.
+**C-6**: `translate-constraints.md` (respect provided gender/pronouns). **D-1 (remaining)**:
+`alias_of(from_chapter)` **consumed** - line `identité : alias de X (révélé au chapitre N)` from the
+revelation, `present` extended to the target at revelation (not before); H3 test extended. **D-7**:
+shared truncation **by the head** (`languages.truncate_head` - `_clip_summary` and
+`bound_summary`, never the end of the arc), **arc-end state** derived from the bible at the end date
+(active entities bounded by the composite criterion, retained cards, matrix) injected into the
+arc block of the next arc (invariant 8), **proportional** work-summary cap
+(`WORK_SUMMARY_CHARS_PER_ARC`), **measured** `bound_summary` fallback (`FoldOutcome.dropped_chars` ->
+`PrepassResult.summary_chars_dropped`). **D-8**: composite core (`ENTITY_TYPE_WEIGHTS`, priority
+`role == protagonist` - `entities.role` reduced at pre-pass, migration `0026`), lines with aliases
+and strategy (the `core` refs digest the rendered line), prefix budget `PREFIX_BUDGET_TOKENS`
+with deterministic degradation (peripheral core first, then summaries) and **visible notes**.
+**F-8 first clause (drawn from J7)**: the fallback to the source of continuity is labeled
+`(source non traduite)` (`window_tail`/`last_translated` carry `(id, texte, traduit)`).
+`CONTEXT_RENDER_VERSION` -> 5. *Doctrine*: the arc-end state has **no** migration - derived
+from the bible (single source, invariant 3), its `arc_state` ref digests the rendered text (invariant 6
+exact, without over-invalidation; same for `gv`/`ao`) - the "J6 migration" slot of the table in section 8 is
+consumed by `niveau`/`role` (`0026`). The second clause of F-8 (omit the verbatim on the first
+pass) remains for J7; D-9 is delivered separately (note below).
 
-*Note de livraison (D-9, 05/11) :* la **découverte delta d'entités** est en place. Deux canaux :
-(1) **locuteurs de la scène** — les `speakers[].entity` non triviaux sont collectés pendant la
-traduction et la couture (`ChapterResult.delta_speakers` ; le rendu de surface des locuteurs non
-rattachés viendra avec F-2) ; (2) **balayage d'extraction delta** — un appel `extractor` léger par
-chapitre du lot (`prompts/{version}/delta-extract.md`, schéma miroir `delta-extract.json` ↔
-`DeltaExtraction`, idempotent par clé d'idempotence, température 0), diffé contre les formes
-connues (`prepass.delta.candidate_entities`, clés compactes). **Sémantique** : append-only
-(`auteur="delta"` en `version` 1 — jamais de saut du `bible_version` agrégé, donc aucune stale
-fantôme), daté par **balayage du texte source** (`form_usage` — même appariement que la détection
-de présence : l'anti-spoiler est exact), aucune décision écrite (non décidée jusqu'au `namer`),
-aucune fusion de variantes (comme le reliquat du pré-passe). **Protection** : entités et alias
-`delta` survivent à toute re-dérivation (`persist_entities` : élagage et `protected_forms`, même
-régime que `inherited`). **Orchestration** : `run_delta_phase` à chaque frontière de lot du
-`BookWorkflow` (« entre deux lots et en fin de run » — le balayage de chaque lot s'exécute à sa
-frontière, dernière comprise ; les arcs d'un lot partent de la même version) et en fin de run
-local (un seul lot) — puis `invalidate_stale` ne marque que les fenêtres dont le texte contient la
-nouvelle forme. **Sans migration** (la provenance tient dans la colonne `auteur` existante) ;
-`CONTEXT_RENDER_VERSION` inchangé (aucun libellé ni constante de rendu touchés). Bilan visible :
-`DeltaPhaseResult` (échecs de balayage annoncés, jamais bloquants — A-8), `BookSummary.delta_entities`,
-`TranslationResult.delta_new_entities`. **Écarts assumés** : (a) aucune fusion de variantes — une
-forme non résolue devient sa propre entité (arbitrage ultérieur par le `namer`/les outils de
-fusion ; doctrine « jamais de fusion automatique ») ; (b) le canal scène ne vaut que les formes
-réellement émises par l'analyste — leur rendu pour les locuteurs non rattachés est F-2 (J7) ;
-(c) les scènes des fenêtres sautées (rejeu idempotent) ne sont pas revues — le balayage couvre les
-chapitres, pas les scènes.
+*Delivery note (D-9, 05/11):* **entity delta discovery** is in place. Two channels:
+(1) **scene speakers** - the non-trivial `speakers[].entity` are collected during
+translation and the seam (`ChapterResult.delta_speakers`; the surface rendering of unattached
+speakers will come with F-2); (2) **delta extraction sweep** - a light `extractor` call per
+batch chapter (`prompts/{version}/delta-extract.md`, mirror schema `delta-extract.json` <->
+`DeltaExtraction`, idempotent by idempotency key, temperature 0), diffs against the known
+forms (`prepass.delta.candidate_entities`, compact keys). **Semantics**: append-only
+(`auteur="delta"` in `version` 1 - never a jump of the aggregated `bible_version`, hence no phantom
+stale), dated by **source text sweep** (`form_usage` - same matching as presence
+detection: the anti-spoiler is exact), no decision written (undecided until the `namer`),
+no variant merge (like the pre-pass remainder). **Protection**: `delta` entities and
+aliases survive any re-derivation (`persist_entities`: pruning and `protected_forms`, same
+regime as `inherited`). **Orchestration**: `run_delta_phase` at each batch boundary of
+`BookWorkflow` ("between two batches and at end of run" - the sweep of each batch runs at its
+boundary, last included; the arcs of a batch start from the same version) and at end of local
+run (a single batch) - then `invalidate_stale` marks only the windows whose text contains the
+new form. **Without migration** (the provenance fits in the existing `auteur` column);
+`CONTEXT_RENDER_VERSION` unchanged (no label or rendering constant touched). Visible summary:
+`DeltaPhaseResult` (sweep failures announced, never blocking - A-8), `BookSummary.delta_entities`,
+`TranslationResult.delta_new_entities`. **Assumed gaps**: (a) no variant merge - an
+unresolved form becomes its own entity (later arbitration by the `namer`/the merge
+tools; doctrine "never automatic merge"); (b) the scene channel is worth only the forms
+actually emitted by the analyst - their rendering for unattached speakers is F-2 (J7);
+(c) the scenes of skipped windows (idempotent replay) are not reviewed - the sweep covers the
+chapters, not the scenes.
 
-### J7 — Lot F : prompts, scène, réparation *(campagne 2)*
+### J7 - Batch F: prompts, scene, repair *(campaign 2)*
 
-À mesurer par ablation **une sous-étape à la fois** pour pouvoir attribuer les gains.
+To be measured by ablation **one sub-step at a time** so the gains can be attributed.
 
-- **F-1** `translate.md` + `translate-constraints.md` : blocs paramétrés par profil (arbitrage
-  fidélité/naturalité, voix et temps, dialogues via `TypographyProfile`, onomatopées, idiomes
-  « adapter vs gloser selon `intent` », humour, poésie, messages système, pensées, titres et segments
-  courts, répétitions voulues, genre/pronoms) ; `__DIALOGUE_RULES__`, `__IDIOM_RULES__`,
-  `__NARRATIVE_TENSE__` renseignés par le profil. — **livré le 05/11** (note ci-dessous).
-- **F-2** consigne explicite sur `intent` preserve/adapt/gloss et politesse par locuteur ;
-  `Speaker.politeness` énuméré, aligné sur la matrice d'appel ; `speakers[].entity` inconnus →
-  candidats du delta (D-9). — **livré le 05/11 soir** (note ci-dessous).
-- **F-4** `scene_prefix` inclut au moins `voice`/`tense` ; retirer « Pas de guide de style ».
-  — **livré le 05/11 soir** (note ci-dessous).
-- **F-5** `build_repair_messages` : préfixe stable, scène, continuité, **voisinage** (±2 segments
-  avec leur traduction courante) ; `retranslate_segments` : « autre formulation, même fidélité »
-  plutôt que `issues=[]`. — **livré le 06/11** (note ci-dessous).
-- **F-6** un défaut sans `segment_ids` n'entraîne plus la réparation de la fenêtre entière :
-  attribution déterministe au segment le plus probable ou `warning`. — **livré le 06/11**
-  (note ci-dessous).
-- **F-8** le bloc continuité **étiquette** « source non traduite » quand N-1 est absent (ou omet
-  le verbatim au premier passage) ; l'état de fin d'arc (D-7) amorce l'arc.
-  — **livré le 06/11** (note ci-dessous).
-- **F-9** `is_hard_window` : escalade **proportionnelle** (part de segments `poem`/`system`) ;
-  `scene.risk_segments` peut escalader la passe initiale par un second appel ciblé ; heuristiques
-  `POEM`/`SYSTEM` déplacées en règles de profil (`SegmentRules`) ; température **par rôle**
-  (`RoleConfig`, vérifiée avec le mode de thinking). La sonde `hard_window_rate` est adaptée.
-  — **livré le 06/11** (note ci-dessous).
-- **F-10** `PolitenessRules` étendu aux profils T-V morphologiques (es, de, it, ru, pt) ; rendu
-  « MATRICE D'APPEL » et marqueurs lus du profil **cible** ; plus de « tu/vous » en dur dans
-  `pipeline.py`. — **livré le 06/11** (note ci-dessous).
+- **F-1** `translate.md` + `translate-constraints.md`: blocks parameterized per profile (fidelity/
+  naturalness arbitration, voice and tense, dialogues via `TypographyProfile`, onomatopoeia, idioms
+  "adapt vs gloss according to `intent`", humor, poetry, system messages, thoughts, titles and short
+  segments, intended repetitions, gender/pronouns); `__DIALOGUE_RULES__`, `__IDIOM_RULES__`,
+  `__NARRATIVE_TENSE__` filled by the profile. - **delivered 05/11** (note below).
+- **F-2** explicit instruction on `intent` preserve/adapt/gloss and per-speaker politeness;
+  enumerated `Speaker.politeness`, aligned on the address matrix; unknown `speakers[].entity` ->
+  delta candidates (D-9). - **delivered 05/11 evening** (note below).
+- **F-4** `scene_prefix` includes at least `voice`/`tense`; remove "No style guide".
+  - **delivered 05/11 evening** (note below).
+- **F-5** `build_repair_messages`: stable prefix, scene, continuity, **neighborhood** (+/-2 segments
+  with their current translation); `retranslate_segments`: "another formulation, same fidelity"
+  rather than `issues=[]`. - **delivered 06/11** (note below).
+- **F-6** a defect without `segment_ids` no longer causes repair of the whole window:
+  deterministic attribution to the most likely segment or `warning`. - **delivered 06/11**
+  (note below).
+- **F-8** the continuity block **labels** "source non traduite" when N-1 is absent (or omits
+  the verbatim on the first pass); the arc-end state (D-7) primes the arc.
+  - **delivered 06/11** (note below).
+- **F-9** `is_hard_window`: **proportional** escalation (share of `poem`/`system` segments);
+  `scene.risk_segments` can escalate the initial pass through a second targeted call; `POEM`/`SYSTEM`
+  heuristics moved to profile rules (`SegmentRules`); temperature **per role**
+  (`RoleConfig`, checked with the thinking mode). The `hard_window_rate` probe is adapted.
+  - **delivered 06/11** (note below).
+- **F-10** `PolitenessRules` extended to morphological T-V profiles (es, de, it, ru, pt); rendering
+  "MATRICE D'APPEL" and markers read from the **target** profile; no more hardcoded T/V in
+  `pipeline.py`. - **delivered 06/11** (note below).
 
-*Note de livraison (F-1, 05/11) :* le **fragment de contraintes partagé**
-(`prompts/{version}/translate-constraints.md`, inclus par `translate.md` **et** `repair.md` —
-R7/F2 : la réparation suit les mêmes règles) porte désormais douze **blocs de règles par sujet**,
-remplis par le profil **cible** au formatage (`pipeline._format_prompt_text` →
-`languages.translate_rule_blocks`) : `__FIDELITY_RULES__` (arbitrage fidélité/naturalité),
-`__NARRATIVE_TENSE__` (voix et temps), `__DIALOGUE_RULES__`, `__ONOMATOPOEIA_RULES__`,
-`__IDIOM_RULES__` (« adapter vs gloser selon `intent` » — le bloc parle `preserve`/`adapt`/
-`gloss`, le vocabulaire de `SceneReference.intent`), `__HUMOR_RULES__`, `__POETRY_RULES__`,
+*Delivery note (F-1, 05/11):* the **shared constraints fragment**
+(`prompts/{version}/translate-constraints.md`, included by `translate.md` **and** `repair.md` -
+R7/F2: repair follows the same rules) now carries twelve **rule blocks per subject**,
+filled by the **target** profile at formatting (`pipeline._format_prompt_text` ->
+`languages.translate_rule_blocks`): `__FIDELITY_RULES__` (fidelity/naturalness arbitration),
+`__NARRATIVE_TENSE__` (voice and tense), `__DIALOGUE_RULES__`, `__ONOMATOPOEIA_RULES__`,
+`__IDIOM_RULES__` ("adapt vs gloss according to `intent`" - the block speaks `preserve`/`adapt`/
+`gloss`, the vocabulary of `SceneReference.intent`), `__HUMOR_RULES__`, `__POETRY_RULES__`,
 `__SYSTEM_RULES__`, `__THOUGHTS_RULES__`, `__TITLE_RULES__`, `__REPETITION_RULES__`,
-`__GENDER_RULES__`. **Dérivés du profil** (jamais dupliqués en texte) : les dialogues lisent
-`TypographyProfile.dialogue_style` (guillemets `« … »` / `“ … ”` / `「…」` selon la cible, ou
-tiret cadratin pour les cibles rayées es/ru ; les cibles guillemetées sortent en guillemets
-droits neutres, la typographie étant appliquée en post-traitement, et une cible d'identité n'a
-aucun post-traitement) et le genre lit `has_grammatical_gender`
-(la règle d'accord pronoms/déterminants/participes n'existe que pour une cible à genre
-grammatical). **Écrits par sujet** : `TranslateRules` (champs avec défauts génériques valides
-pour toute cible, champ vide = bloc retiré) ; le profil de référence `fr` surcharge
-`narrative_tense` (narration aux temps du passé — le chinois ne marque pas le temps : la cible
-fixe le temps du récit, le guide de style prime s'il fixe voix et temps). Les blocs ne
-dépendent que de la **cible** (jamais du source). **Invalidation** : sans migration ni montée de
-`CONTEXT_RENDER_VERSION` — les blocs vivent dans le **prompt**, couverts par `prompt_fingerprint`
-(invariant 6 : toute édition de `TranslateRules` ou du fragment re-clé traduction/réparation ;
-`production_prompt_fingerprints` voit les mêmes textes formatés). Écart assumé : les sujets non
-encore outillés côté scene/segment (pensées, messages système) ne sont pas distingués par
-`SegmentType` — le bloc reste générique tant que le typage ne les expose pas (F-9). Tests :
-`tests/unit/test_translate_rules.py` (miroir jetons ↔ blocs, dérivation typographie/genre,
-surcharge fr, pas de jeton nu vers le LLM pour tout profil, v1–v4 figés).
+`__GENDER_RULES__`. **Profile-derived** (never duplicated in text): dialogues read
+`TypographyProfile.dialogue_style` (quotation marks `« … »` / `“ … ”` / `「…」` depending on the target, or
+em dash for the dashed targets es/ru; quoted targets output in neutral
+straight quotes, typography being applied in post-processing, and an identity target has
+no post-processing) and gender reads `has_grammatical_gender`
+(the pronoun/determiner/participle agreement rule exists only for a target with grammatical
+gender). **Written per subject**: `TranslateRules` (fields with generic defaults valid
+for any target, empty field = block removed); the reference profile `fr` overrides
+`narrative_tense` (narration in past tenses - Chinese does not mark tense: the target
+fixes the narrative tense, the style guide prevails if it sets voice and tense). The blocks
+depend only on the **target** (never on the source). **Invalidation**: without migration or rise of
+`CONTEXT_RENDER_VERSION` - the blocks live in the **prompt**, covered by `prompt_fingerprint`
+(invariant 6: any edit of `TranslateRules` or the fragment re-keys translation/repair;
+`production_prompt_fingerprints` sees the same formatted texts). Assumed gap: the subjects not
+yet tooled on the scene/segment side (thoughts, system messages) are not distinguished by
+`SegmentType` - the block remains generic as long as the typing does not expose them (F-9). Tests:
+`tests/unit/test_translate_rules.py` (token <-> block mirror, typography/gender derivation,
+fr override, no bare token to the LLM for any profile, v1-v4 frozen).
 
-*Note de livraison (F-2, 05/11 soir) :* la **lecture de la scène** est contraignante (T2).
-Trois volets. (1) **Consignes** : le fragment partagé `translate-constraints.md` (R7/F2 :
-traduction **et** réparation) porte la consigne de lecture du bloc ANALYSE DE SCÈNE —
-l'intention `intent` de chaque référence est contraignante (`preserve` conserver la forme
-source, `adapt` transposer dans la culture cible, `gloss` rendre avec une glose brève ;
-vocabulaire exact de `SceneReference.intent`) et le registre de chaque réplique suit la
-**politesse par locuteur** (la matrice d'appel fournie prime) ; `scene.md` décrit le même
-vocabulaire côté analyste. (2) **`Speaker.politeness` énuméré** : `Literal` aligné sur le
-vocabulaire de la matrice d'appel — formes T-V canoniques `tu`/`vous` et niveaux
-`familier`/`neutre`/`respectueux`/`honorifique`, repli `unknown` (jamais une décision) — le
-schéma strict envoyé au modèle porte l'énumération (décodeur guidé), et la sortie structurée
-refuse le texte libre hors vocabulaire. (3) **Locuteurs non rattachés → candidats delta** :
-`Speaker.entity` porte la **forme de surface** lue dans la source quand le locuteur ne se
-rattache à aucun alias (`unknown` seulement si aucune forme n'est lisible) ; ces surfaces
-sont captées par le canal scène de D-9 (`speaker_observations` → `candidate_entities`),
-fermant l'écart (b) de la note D-9. *Invalidation* : sans migration ni montée de
-`CONTEXT_RENDER_VERSION` — `scene.md` et le fragment vivent dans les prompts, couverts par
-`prompt_fingerprint` (`scene_key` inclut l'empreinte de contenu de `scene.md` : toute
-édition en place re-joue l'analyse ; `production_prompt_fingerprints` voit les mêmes textes
-formatés). Tests : `tests/unit/test_scene_reading.py` — vocabulaire de politesse
-accepté/refusé, énumération dans le schéma strict, consignes présentes dans `scene.md` et le
-fragment partagé (rendues dans `translate.md` **et** `repair.md`), surface non rattachée →
-candidat delta.
+*Delivery note (F-2, 05/11 evening):* the **scene reading** is binding (T2).
+Three parts. (1) **Instructions**: the shared fragment `translate-constraints.md` (R7/F2:
+translation **and** repair) carries the reading instruction of the SCENE ANALYSIS block -
+the `intent` of each reference is binding (`preserve` keep the source
+form, `adapt` transpose into the target culture, `gloss` render with a brief gloss;
+exact vocabulary of `SceneReference.intent`) and the register of each reply follows the
+**per-speaker politeness** (the provided address matrix prevails); `scene.md` describes the same
+vocabulary on the analyst side. (2) **enumerated `Speaker.politeness`**: `Literal` aligned on the
+vocabulary of the address matrix - canonical T-V forms `tu`/`vous` and levels
+`familier`/`neutre`/`respectueux`/`honorifique`, `unknown` fallback (never a decision) - the
+strict schema sent to the model carries the enumeration (guided decoder), and the structured output
+rejects free text outside the vocabulary. (3) **Unattached speakers -> delta candidates**:
+`Speaker.entity` carries the **surface form** read in the source when the speaker attaches
+to no alias (`unknown` only if no form is readable); these surfaces
+are captured by the scene channel of D-9 (`speaker_observations` -> `candidate_entities`),
+closing gap (b) of the D-9 note. *Invalidation*: without migration or rise of
+`CONTEXT_RENDER_VERSION` - `scene.md` and the fragment live in the prompts, covered by
+`prompt_fingerprint` (`scene_key` includes the content fingerprint of `scene.md`: any
+in-place edit replays the analysis; `production_prompt_fingerprints` sees the same formatted
+texts). Tests: `tests/unit/test_scene_reading.py` - politeness vocabulary
+accepted/refused, enumeration in the strict schema, instructions present in `scene.md` and the
+shared fragment (rendered in `translate.md` **and** `repair.md`), unattached surface ->
+delta candidate.
 
-*Note de livraison (F-4, 05/11 soir) :* l'analyste reçoit **voix et temps du récit** (T4). Le
-préfixe-scène porte désormais un extrait « VOIX ET TEMPS DU RÉCIT » (facettes `voice`/`tense`
-du guide de style — « au moins voice/tense »), en tête du préfixe à la place du guide complet :
-le guide reste réservé au traducteur et au juge (R12/F10 préservé pour le reste — les ~1 370 tok
-mesurés inutiles côté analyse le restent), et la mention « Pas de guide de style » est retirée de
-`scene.md`. *Cadrage des clés* : le `scene_payload` porte l'**empreinte de contenu** du bloc
-rendu (`vt`, même régime que les citations hachées) — une retouche de `voice`/`tense` re-paie
-l'analyse (le message de scène change), une retouche des autres facettes du guide non (message
-identique, R12/F10 : l'optimisation « pas de re-paiement pour un message identique » est
-préservée). `CONTEXT_RENDER_VERSION` **5 → 6** (F-4) : les changements de rendu de la campagne 2
-montent **cumulativement** dans cette version — F-8 ne montera pas à 7 (la re-traduction est
-groupée en fin de campagne 2, aucun changement intermédiaire n'a besoin d'une clé distincte).
-Tests : `tests/unit/test_context_render.py` (extrait voix/temps rendu ou omis, couverture `vt`,
-facettes hors message stables), `tests/unit/test_scene.py` (message de scène, clé de scène sur
-retouche voix/temps).
+*Delivery note (F-4, 05/11 evening):* the analyst receives **narrative voice and tense** (T4). The
+scene prefix now carries a "NARRATIVE VOICE AND TENSE" excerpt (`voice`/`tense` facets
+of the style guide - "at least voice/tense"), at the head of the prefix instead of the full guide:
+the guide remains reserved for the translator and the judge (R12/F10 preserved for the rest - the ~1 370 tok
+measured useless on the analysis side remain so), and the "No style guide" mention is removed from
+`scene.md`. *Key framing*: the `scene_payload` carries the **content fingerprint** of the rendered
+block (`vt`, same regime as hashed quotes) - an edit of `voice`/`tense` re-pays
+the analysis (the scene message changes), an edit of the other facets of the guide does not (message
+identical, R12/F10: the "no re-payment for an identical message" optimization is
+preserved). `CONTEXT_RENDER_VERSION` **5 -> 6** (F-4): the rendering changes of campaign 2
+rise **cumulatively** in this version - F-8 will not rise to 7 (re-translation is
+grouped at the end of campaign 2, no intermediate change needs a distinct key).
+Tests: `tests/unit/test_context_render.py` (voice/tense excerpt rendered or omitted, `vt` coverage,
+facets outside the message stable), `tests/unit/test_scene.py` (scene message, scene key on
+voice/tense edit).
 
-*Note de livraison (F-5, 06/11) :* la **tentative guidée** porte le cadre complet de la passe de
-traduction (T5). (1) **Message** : `build_repair_messages` injecte l'**analyse de scène** (le même
-bloc `scene_to_text` que la traduction, après la continuité) et étend le **voisinage à ±2
-segments** avec leur traduction courante (« ne pas modifier ») — préfixe stable, arc, entités et
-continuité étaient déjà en place (v2). (2) **But** : `goal="reformulate"` pour
-`retranslate_segments` (W4) — « autre formulation, même fidélité » au lieu de « Corrige
-UNIQUEMENT les segments listés » ; `goal="repair"` (défaut) conserve la correction pour les rondes
-QA et la seconde chance. (3) **Clés (invariant 6)** : `ATTEMPT_MESSAGE_VERSION` **2 → 3** ; le
-matériel de `_attempt_key` porte désormais `goal:{…}` et l'**empreinte de contenu du bloc scène
-rendu** (`_scene_block_fingerprint`, même régime que `judge_key`/B-7) — corriger et reformuler
-sont deux demandes, deux analyses de scène sont deux messages : jamais un rejeu. (4) **Câblage** :
-la boucle QA et la seconde chance passent leur scène (déjà en main) ; `retranslate_segments`
-appelle `analyze_scene` (rejoué du cache `scene_key` — zéro appel LLM quand la fenêtre l'a déjà
-produite) et branche la scène sur son QA de publication (déterministes + juge, y compris le
-re-juge) — `judge_key` couvre le bloc scène, aucun trou invariant 6. *Compteurs* : le flux W4
-compte un appel `analyst` de plus dans les tests (`test_review.py`, mis à jour et documenté) —
-en production il est rejoué du cache pour une fenêtre déjà traduite. *Décision (02/12, invariant 6)* :
-les traductions voisines rendues dans le message entrent dans la clé de tentative — empreinte
-stable des IDs voisins effectivement injectés et du hash de leur texte rendu
-(`_neighbor_fingerprint`, voisinage ±2, segment fautif exclu), jamais le texte brut. Une retouche
-d'un voisin rejoue la tentative ; un segment hors voisinage (ou d'un autre chapitre) ne la rejoue
-pas. Re-key assumé : les tentatives existantes produites sans cette empreinte ne sont plus servies. Tests : `tests/unit/test_repair_frame.py` (bloc scène
-ordonné/omis, voisinage ±2 et ses bornes, segment fautif jamais voisin, buts `repair` /
-`reformulate`, matériel de clé `goal` + scène) ; mises à jour : `test_translation_pipeline.py`
-(matériel de clé étendu), `test_review.py` (compteurs d'appels).
+*Delivery note (F-5, 06/11):* the **guided attempt** carries the full frame of the translation
+pass (T5). (1) **Message**: `build_repair_messages` injects the **scene analysis** (the same
+`scene_to_text` block as translation, after continuity) and extends the **neighborhood to +/-2
+segments** with their current translation ("do not modify") - stable prefix, arc, entities and
+continuity were already in place (v2). (2) **Goal**: `goal="reformulate"` for
+`retranslate_segments` (W4) - "another formulation, same fidelity" instead of "Fix
+ONLY the listed segments"; `goal="repair"` (default) keeps correction for the QA
+rounds and the second chance. (3) **Keys (invariant 6)**: `ATTEMPT_MESSAGE_VERSION` **2 -> 3**; the
+material of `_attempt_key` now carries `goal:{...}` and the **content fingerprint of the rendered
+scene block** (`_scene_block_fingerprint`, same regime as `judge_key`/B-7) - correcting and reformulating
+are two requests, two scene analyses are two messages: never a replay. (4) **Wiring**:
+the QA loop and the second chance pass their scene (already in hand); `retranslate_segments`
+calls `analyze_scene` (replayed from the `scene_key` cache - zero LLM call when the window has already
+produced it) and wires the scene to its publication QA (deterministic + judge, including the
+re-judge) - `judge_key` covers the scene block, no invariant 6 hole. *Counters*: the W4 flow
+counts one more `analyst` call in the tests (`test_review.py`, updated and documented) -
+in production it is replayed from cache for an already-translated window. *Decision (02/12, invariant 6)*:
+the neighboring translations rendered in the message enter the attempt key - stable
+fingerprint of the neighboring IDs actually injected and of the hash of their rendered text
+(`_neighbor_fingerprint`, neighborhood +/-2, faulty segment excluded), never the raw text. An edit
+of a neighbor replays the attempt; a segment outside the neighborhood (or from another chapter) does not replay
+it. Assumed re-key: existing attempts produced without this fingerprint are no longer served. Tests: `tests/unit/test_repair_frame.py` (scene block
+ordered/omitted, +/-2 neighborhood and its bounds, faulty segment never a neighbor, goals `repair` /
+`reformulate`, key material `goal` + scene); updates: `test_translation_pipeline.py`
+(extended key material), `test_review.py` (call counters).
 
-*Note de livraison (F-6, 06/11) :* la réparation est **locale** (T6). `qa/routing.repair_targets`
-remplace le repli « défaut global → réparer la fenêtre » de la boucle QA : les défauts
-**localisés** nomment leurs segments (inchangé) ; un défaut **sans segment** (issue du juge sans
-ID valide, contrôle global sans suspect nommé) n'élargit plus la cible à la fenêtre — sans aucun
-signal localisé, il s'attribue aux **locus probables** déterministes, les segments à risque de
-l'analyse de scène présents dans la fenêtre (déclarés avant traduction ; l'attribution ne relance
-jamais un appel LLM) ; sans locus, le défaut dégrade en `warning` : aucune réparation, la fenêtre
-se publie `flagged` avec son score (jamais de réécriture systématique — invariant 5).
-*Décisions tranchées* : (a) « le segment le plus probable » = les segments à risque de la scène
-(seule probabilité déterministe déjà disponible, déclarée à date par l'analyste) ; (b) un signal
-localisé suffit et n'élargit **jamais** aux locus ; (c) un `minor` seul ne cible jamais
-(graduation B-6) ; (d) `_sc_targets` (seconde chance) et le flaguage `segment_statuses` (B-3 :
-verdict non localisable → fenêtre entière flaggée) restent **inchangés** — B-3 porte sur les
-statuts de publication, pas sur le ciblage de réparation, et son repli fenêtre entière est
-quasi injoignable ; la tension F-6/B-3 sur la seconde chance reste à trancher si la campagne 2 la
-révèle. Tests : `tests/unit/test_repair_targets.py` (cibles localisées, attribution aux locus et
-ordre de fenêtre, warning sans locus, `minor` seul) et `test_translation_pipeline.py` (défaut
-persistant non localisé → deux rondes ciblant le seul locus, voisins en lecture seule, jamais la
-fenêtre ; sans locus → `repair_attempts == 0`, publication `flagged`).
+*Delivery note (F-6, 06/11):* repair is **local** (T6). `qa/routing.repair_targets`
+replaces the "global defect -> repair the window" fallback of the QA loop: **localized**
+defects name their segments (unchanged); a defect **without a segment** (judge issue without
+a valid ID, global check without a named suspect) no longer widens the target to the window - without any
+localized signal, it is attributed to the deterministic **likely loci**, the risk segments of
+the scene analysis present in the window (declared before translation; the attribution never relaunches
+an LLM call); without a locus, the defect degrades to `warning`: no repair, the window
+publishes `flagged` with its score (never systematic rewriting - invariant 5).
+*Settled decisions*: (a) "the most likely segment" = the risk segments of the scene
+(the only deterministic probability already available, declared at date by the analyst); (b) a
+localized signal suffices and **never** widens to the loci; (c) a `minor` alone never targets
+(B-6 graduation); (d) `_sc_targets` (second chance) and the `segment_statuses` flagging (B-3:
+unlocatable verdict -> whole window flagged) remain **unchanged** - B-3 concerns
+publication statuses, not repair targeting, and its whole-window fallback is
+almost unreachable; the F-6/B-3 tension on the second chance remains to be settled if campaign 2
+reveals it. Tests: `tests/unit/test_repair_targets.py` (localized targets, attribution to the loci and
+window order, warning without locus, `minor` alone) and `test_translation_pipeline.py` (persistent
+unlocalized defect -> two rounds targeting the only locus, neighbors read-only, never the
+window; without locus -> `repair_attempts == 0`, `flagged` publication).
 
-*Note de livraison (F-8, 06/11) :* la **continuité** est complète (T7). La clause 1 (étiquette
-« source non traduite ») et l'amorce d'arc par l'état de fin d'arc D-7 étaient livrées avec J6 ;
-la **clause 2** arrive ici : au **premier passage** — aucun segment du voisinage n'est encore
-traduit (N-1 en cours, arcs parallèles) — la section « Dernières lignes traduites (verbatim) »
-est **omise entièrement** : du source nu n'aide pas la continuité de style et n'a rien à faire
-dans un bloc « traduit ». Le cas **mixte** (voisinage partiellement traduit) reste affiché, repli
-étiqueté `(source non traduite)` : les deux clauses coexistent, jamais un repli présenté comme
-une traduction (invariant 3). *Décision tranchée* : « premier passage » = l'état où rien n'est
-encore traduit avant la fenêtre — le seul découpage où les deux clauses du plan restent vivantes
-(l'étiquette de la clause 1 ne peut pas disparaître). *Doctrine de version* : changement de
-rendu, mais `CONTEXT_RENDER_VERSION` reste à **6** (montées cumulatives campagne 2, note F-4 :
-la re-traduction est groupée en fin de campagne — aucun corpus à l'échelle n'est encore traduit,
-la montée F-4 invalide déjà tout). Tests : `tests/unit/test_assembler.py` (omission au premier
-passage ; étiquetage du mélange inchangé) ; l'amorce D-7 reste épingle par
+*Delivery note (F-8, 06/11):* **continuity** is complete (T7). Clause 1 ("source non traduite"
+label) and the arc priming by the D-7 arc-end state were delivered with J6;
+**clause 2** arrives here: on the **first pass** - no segment of the neighborhood is yet
+translated (N-1 in progress, parallel arcs) - the "Last translated lines (verbatim)" section
+is **omitted entirely**: bare source does not help style continuity and has no place
+in a "translated" block. The **mixed** case (partially translated neighborhood) remains shown, a
+fallback labeled `(source non traduite)`: the two clauses coexist, never a fallback presented as
+a translation (invariant 3). *Settled decision*: "first pass" = the state where nothing is
+yet translated before the window - the only split where the two clauses of the plan stay alive
+(the clause 1 label cannot disappear). *Version doctrine*: change of
+rendering, but `CONTEXT_RENDER_VERSION` stays at **6** (cumulative rises of campaign 2, note F-4:
+re-translation is grouped at the end of the campaign - no corpus at scale is translated yet,
+the F-4 rise already invalidates everything). Tests: `tests/unit/test_assembler.py` (omission on the first
+pass; labeling of the mixture unchanged); the D-7 priming remains pinned by
 `tests/unit/test_arc_end_state.py`.
 
-*Note de livraison (F-9, 06/11) :* quatre volets, un commit par volet pour l'ablation. (1) **Escalade
-proportionnelle** : `hard_segment_share` remplace le signal « un segment suffit » ; une fenêtre est
-difficile à partir de `HARD_WINDOW_SHARE` = 0,2 de segments `poem`/`system` (seuil pré-enregistré,
-§6.3), et escalade de **deux crans** (sommet de l'échelle du rôle) à partir de 0,5 ; une note de
-risque localisée vaut toujours un cran. `escalate_effort` gagne `steps` ; la sonde
-`hard_window_rate` suit la règle de production et compte le signal isolé supprimé (`below_share`).
-(2) **Risques de scène** : l'analyse arrive après l'assemblage du contexte, donc le spec escaladé ne
-peut pas entrer dans le `context_hash` de la passe initiale — les segments à risque sont re-traduits
-par un **second appel ciblé** (`goal="reformulate"`, namespace de clé `scene_risk`) avant la QA, avec
-la provenance réelle du texte publié (`repaired_rows` : spec escaladé et clé de ligne). (3) **Typage
-par profil** : `SegmentRules.poem_max_chars` porte la dernière heuristique restée en dur (longueur
-d'une ligne de poésie) ; le profil décide du typage, le code générique ne connaît aucun motif de
-script. (4) **Température par rôle** : `RoleConfig.temperature` (nullable) et
-`llm_roles.temperature` (migration 0027) ; `DEFAULT_ROLE_TEMPERATURES` fixe le traducteur et la
-seconde chance à 0,2 (comportement historique), les autres rôles restent à 0,0 ; une valeur réglée
-entre dans le `spec` (invariant 6), et `llm.client._request_temperature` conserve la garde des
-modèles raisonnants (température forcée à 1 tant que la pensée est active). Édition webui (champ
-« Température », aperçu d'impact, retrait = défaut du rôle). *Invalidation* : les `spec` des rôles de
-traduction gagnent `temp:0.2` et l'escalade change de crans sur certaines fenêtres — corpus à
-re-traiter, groupé en fin de campagne 2 comme les changements de rendu ; `CONTEXT_RENDER_VERSION`
-reste à **6** (aucun `_block_*` modifié). Tests : `test_assembler.py`, `test_roles.py`,
+*Delivery note (F-9, 06/11):* four parts, one commit per part for the ablation. (1) **Proportional
+escalation**: `hard_segment_share` replaces the "one segment suffices" signal; a window is
+difficult from `HARD_WINDOW_SHARE` = 0,2 of `poem`/`system` segments (pre-registered threshold,
+section 6.3), and escalates by **two steps** (top of the role ladder) from 0,5; a localized
+risk note is always worth one step. `escalate_effort` gains `steps`; the
+`hard_window_rate` probe follows the production rule and counts the removed isolated signal (`below_share`).
+(2) **Scene risks**: the analysis arrives after context assembly, so the escalated spec cannot
+enter the `context_hash` of the initial pass - the risk segments are re-translated
+by a **second targeted call** (`goal="reformulate"`, key namespace `scene_risk`) before QA, with
+the actual provenance of the published text (`repaired_rows`: escalated spec and line key). (3) **Typing
+per profile**: `SegmentRules.poem_max_chars` carries the last heuristic still hardcoded (length
+of a poetry line); the profile decides the typing, the generic code knows no script
+pattern. (4) **Temperature per role**: `RoleConfig.temperature` (nullable) and
+`llm_roles.temperature` (migration 0027); `DEFAULT_ROLE_TEMPERATURES` sets the translator and the
+second chance to 0,2 (historical behavior), the other roles remain at 0,0; a configured value
+enters the `spec` (invariant 6), and `llm.client._request_temperature` keeps the guard of
+reasoning models (temperature forced to 1 while thought is active). Web UI editing (field
+"Temperature", impact preview, removal = role default). *Invalidation*: the `spec` of the translation
+roles gain `temp:0.2` and escalation changes steps on some windows - corpus to
+re-process, grouped at the end of campaign 2 like the rendering changes; `CONTEXT_RENDER_VERSION`
+stays at **6** (no `_block_*` modified). Tests: `test_assembler.py`, `test_roles.py`,
 `test_probes.py`, `test_repair_frame.py`, `test_translation_pipeline.py`, `test_segmenter.py`,
 `test_config_store.py`, `test_llm_client.py`, `test_llm_config.py`.
 
-*Note de livraison (F-10, 06/11) :* les profils T-V morphologiques portaient déjà leurs marqueurs
-(E-6, `_DE/ES/IT/PT/RU_TU_RE` et `_VOUS_RE`, `ko` inclus) ; le restant était le **rendu**. Le bloc
-`__POLITENESS_RULES__` (inclus par `translate.md` et `repair.md`) devient `# - MATRICE D'APPEL
-(<langue cible>)` : les rôles sont itérés sur `PolitenessRules.markers`, les formes affichées lues
-dans `PolitenessRules.forms` (défaut : l'étiquette canonique), et l'étiquette canonique n'est
-rappelée entre parenthèses que si la forme affichée en diffère (`de` : « du » (tu) / « Sie »
-(vous)). Un profil sans distinction T-V (`en`, `zh`, `ja`, `other`) retire le jeton ; `pipeline.py`
-ne contient plus aucune paire de formes en dur. Les marqueurs de QA/audit lisaient déjà le profil
-cible (F-2/E-6), le prompt d'extraction aussi (`__T_V_LABELS__`). *Invalidation* : le texte du
-prompt change → `prompt_fingerprint` nouveau, re-traduction groupée en fin de campagne 2 avec
-F-8/F-9 ; `CONTEXT_RENDER_VERSION` reste **6** (aucun `_block_*` modifié). Tests :
-`test_prompt_formatting.py` (rendu de/es/it/pt/ru/ko, retrait hors T-V), `test_repair_messages.py`.
+*Delivery note (F-10, 06/11):* the morphological T-V profiles already carried their markers
+(E-6, `_DE/ES/IT/PT/RU_TU_RE` and `_VOUS_RE`, `ko` included); the rest was the **rendering**. The
+`__POLITENESS_RULES__` block (included by `translate.md` and `repair.md`) becomes `# - MATRICE D'APPEL
+(<langue cible>)`: the roles are iterated on `PolitenessRules.markers`, the displayed forms read
+in `PolitenessRules.forms` (default: the canonical label), and the canonical label is
+recalled in parentheses only if the displayed form differs (`de`: "du" (tu) / "Sie"
+(vous)). A profile without T-V distinction (`en`, `zh`, `ja`, `other`) removes the token; `pipeline.py`
+no longer contains any hardcoded pair of forms. The QA/audit markers already read the
+target profile (F-2/E-6), the extraction prompt too (`__T_V_LABELS__`). *Invalidation*: the prompt
+text changes -> new `prompt_fingerprint`, re-translation grouped at the end of campaign 2 with
+F-8/F-9; `CONTEXT_RENDER_VERSION` stays **6** (no `_block_*` modified). Tests:
+`test_prompt_formatting.py` (rendering de/es/it/pt/ru/ko, removal outside T-V), `test_repair_messages.py`.
 
-### J8 — Lot G : audit, dérive, boucle fermée *(terminé le 06/11 : G-1 → G-4 livrés)*
+### J8 - Batch G: audit, drift, closed loop *(completed 06/11: G-1 -> G-4 delivered)*
 
-- **G-1** audit → `AuditFinding.segment_id` → `invalidate_stale` ciblé → `retranslate_segments` →
-  ré-audit ; `audit_max_rounds` = 2, arrêt si les écarts ne baissent plus ; budget agrégé avec les
-  coutures (A-5) ; résultats **persistés** (table `audit_findings` : round, type, segment, statut).
-  **Ferme l'écart connu sur l'invariant 8.**
-- **G-2** audit de **dérive stylistique** : statistiques stylométriques déterministes par arc et
-  chapitre (longueur de phrase, taux de dialogue, ratio source/cible, richesse lexicale,
-  ponctuation) comparées arc à arc (z-score borné) + audit LLM échantillonné (fin de l'arc N-1,
-  début de l'arc N + guide de style → verdict de ton/registre) ; seuils fixés avant mesure ;
-  `AuditFinding(type="style_drift")`. Subsume l'ancien « seuil de péremption » de C3.3.
-- **G-3** audit tu/vous et noms alignés sur les règles **à date** et **par segment** (même fonction
-  que le prompt et la QA).
-- **G-4** seuls les écarts `blocking` rouvrent une traduction ; les `warning` sont rapportés.
+- **G-1** audit -> `AuditFinding.segment_id` -> targeted `invalidate_stale` -> `retranslate_segments` ->
+  re-audit; `audit_max_rounds` = 2, stop if gaps no longer decrease; budget aggregated with the
+  seams (A-5); **persisted** results (`audit_findings` table: round, type, segment, status).
+  **Closes the known gap on invariant 8.**
+- **G-2** **stylistic drift** audit: deterministic stylometric statistics per arc and
+  chapter (sentence length, dialogue rate, source/target ratio, lexical richness,
+  punctuation) compared arc to arc (bounded z-score) + sampled LLM audit (end of arc N-1,
+  start of arc N + style guide -> tone/register verdict); thresholds fixed before measurement;
+  `AuditFinding(type="style_drift")`. Subsumes the old "staleness threshold" of C3.3.
+- **G-3** T/V and names audit aligned on the **date-based** and **per-segment** rules (same function
+  as the prompt and the QA).
+- **G-4** only `blocking` gaps reopen a translation; `warning` are reported.
 
-*Note de livraison (G-1, 06/11) :* `factory/audit/closed_loop.py` exécute la boucle
-`audit_work` → cibles `blocking` portées par un `segment_id` → `retranslate_segments` →
-ré-audit. `AuditFinding.severity` (G-4) est dérivée du type : `term_variant`/`tu_vous`
-sont `blocking`, `new_entity` reste `warning` (une re-traduction ne décide pas un terme) ;
-un `blocking` sans segment (tu/vous agrégé) est rapporté tant que G-3 ne le localise pas.
-L'invalidation est **par segment** (`audit/invalidation.mark_segments_stale`, appelée par
-`retranslate_segments(invalidate=True)` juste avant la publication) : le groupe `F-7`
-garde son hash, seules les lignes ciblées passent `stale`, le chapitre n'est jamais
-invalidé en bloc. `Settings.audit_max_rounds` (2, pré-enregistré §6.3 ; 0 = correction
-désactivée, l'audit stylistique G-2 restant actif) borne les rondes ; la boucle s'arrête dès que
-le nombre d'écarts `blocking` ne baisse plus (`stop_reason`
-`clean|reported|max_rounds|no_progress|disabled` — `reported` signale un `blocking` non localisé,
-ex. tu/vous agrégé en attente de G-3). Chaque ronde est persistée dans `audit_findings`
-(migration `0028` : `round`, `kind`, `severity`, `entity_id`, `segment_id`, `details`, `status`
-∈ `open|reported|repaired|remaining`). Les appels de correction portent le run
-`audit-{work_id}`, agrégé au budget avec `translate-`/`seam-` (A-5) et au coût par œuvre de la
-webui. L'audit n'étant plus en lecture seule, `STAGE_CONFLICTS["audit"]` le verrouille comme
-`translate`. Tests : `test_arc_audit.py` (gravité/cibles), `test_m4.py` (correction effective et
-arrêt sans progrès), `test_rename.py` (matrice de verrous), chemin Temporal inchangé
-(`arc_audit_activity` appelle la même boucle).
+*Delivery note (G-1, 06/11):* `factory/audit/closed_loop.py` runs the loop
+`audit_work` -> `blocking` targets carried by a `segment_id` -> `retranslate_segments` ->
+re-audit. `AuditFinding.severity` (G-4) is derived from the type: `term_variant`/`tu_vous`
+are `blocking`, `new_entity` remains `warning` (a re-translation does not decide a term);
+a `blocking` without a segment (aggregated T/V) is reported as long as G-3 does not localize it.
+Invalidation is **per segment** (`audit/invalidation.mark_segments_stale`, called by
+`retranslate_segments(invalidate=True)` just before publication): the `F-7` group
+keeps its hash, only the targeted lines become `stale`, the chapter is never
+invalidated as a block. `Settings.audit_max_rounds` (2, pre-registered section 6.3; 0 = correction
+disabled, the G-2 stylistic audit remaining active) bounds the rounds; the loop stops as soon as
+the number of `blocking` gaps no longer decreases (`stop_reason`
+`clean|reported|max_rounds|no_progress|disabled` - `reported` signals an unlocalized `blocking`,
+e.g. aggregated T/V pending G-3). Each round is persisted in `audit_findings`
+(migration `0028`: `round`, `kind`, `severity`, `entity_id`, `segment_id`, `details`, `status`
+in `open|reported|repaired|remaining`). The correction calls carry the run
+`audit-{work_id}`, aggregated in the budget with `translate-`/`seam-` (A-5) and in the per-work cost of the
+web UI. The audit no longer being read-only, `STAGE_CONFLICTS["audit"]` locks it like
+`translate`. Tests: `test_arc_audit.py` (severity/targets), `test_m4.py` (effective correction and
+stop without progress), `test_rename.py` (lock matrix), Temporal path unchanged
+(`arc_audit_activity` calls the same loop).
 
-*Note de livraison (G-2, 06/11) :* l'audit se complète de deux étages dans
-`factory/audit/style.py`. (1) **Déterministe** : par chapitre puis par arc, longueur moyenne de
-phrase, part de dialogue, ratio cible/source, richesse lexicale (Herdan) et densité de
-ponctuation, avec une tokenisation par profil cible (`space_aware` : mots ; CJK : caractères).
-Les arcs sont comparés par z-score **borné** (|z| ≤ 3, `style_drift_z` = 2,5,
-`style_drift_min_arcs` = 3) ; un `AuditFinding(kind="style_drift")` `warning` est émis par arc
-dérivant, sans `segment_id` — une dérive s'instruit (guide de style, décision éditoriale), elle
-ne se re-traduit pas automatiquement (G-4). Un outlier unique n'atteint 2,5 qu'à partir de 8 arcs
-mesurés (z = √(n-1)) ; en dessous, l'étage LLM reste le seul signal. (2) **LLM échantillonné** :
-aux frontières d'arcs (fin N-1 / début N), le rôle `analyst` compare les extraits traduits au
-guide de style et rend un verdict structuré (`drift`, `severity`, `observations`, `confidence`) ;
-l'échantillonnage est déterministe et borné (`style_audit_max_pairs` = 8, `_segments` = 3,
-`_min_chars` = 200). La clé d'idempotence porte l'empreinte du prompt
-(`prompts/v5/style_audit.md`), la version du guide, le modèle et les IDs/hashes des extraits
-(invariant 6) ; le run reste `audit-{work_id}` (budget A-5). `audit_work` reste une **lecture**
-(la vue d'audit de la webui ne déclenche aucun appel LLM) ; l'étage LLM vit dans
-`run_audit_correction` et se coupe par `style_audit_enabled=False` (les scénarios d'orchestration
-qui comptent les appels le désactivent). Les verdicts LLM sont des `warning` persistés en ronde 0
-(`audit_findings`) et ne rouvrent aucune traduction. Tests : `test_style_audit.py` (métriques,
-z-score, échantillonnage, clés, déterminisme), `test_m4.py` (verdict LLM = warning persisté,
-aucune re-traduction). Ajouter le prompt d'audit ne touche aucun prompt de traduction :
-`CONTEXT_RENDER_VERSION` reste 6 et aucune invalidation n'est requise.
+*Delivery note (G-2, 06/11):* the audit is completed by two tiers in
+`factory/audit/style.py`. (1) **Deterministic**: per chapter then per arc, average sentence
+length, dialogue share, target/source ratio, lexical richness (Herdan) and punctuation
+density, with tokenization per target profile (`space_aware`: words; CJK: characters).
+The arcs are compared by **bounded** z-score (|z| <= 3, `style_drift_z` = 2,5,
+`style_drift_min_arcs` = 3); an `AuditFinding(kind="style_drift")` `warning` is emitted per drifting
+arc, without `segment_id` - a drift is investigated (style guide, editorial decision), it
+is not re-translated automatically (G-4). A single outlier reaches 2,5 only from 8 measured
+arcs (z = sqrt(n-1)); below, the LLM tier remains the only signal. (2) **Sampled LLM**:
+at arc boundaries (end N-1 / start N), the `analyst` role compares the translated excerpts to the
+style guide and returns a structured verdict (`drift`, `severity`, `observations`, `confidence`);
+the sampling is deterministic and bounded (`style_audit_max_pairs` = 8, `_segments` = 3,
+`_min_chars` = 200). The idempotency key carries the prompt fingerprint
+(`prompts/v5/style_audit.md`), the guide version, the model and the IDs/hashes of the excerpts
+(invariant 6); the run remains `audit-{work_id}` (A-5 budget). `audit_work` remains a **read**
+(the audit view of the web UI triggers no LLM call); the LLM tier lives in
+`run_audit_correction` and is cut by `style_audit_enabled=False` (the orchestration scenarios
+that count calls disable it). LLM verdicts are `warning` persisted in round 0
+(`audit_findings`) and reopen no translation. Tests: `test_style_audit.py` (metrics,
+z-score, sampling, keys, determinism), `test_m4.py` (LLM verdict = persisted warning,
+no re-translation). Adding the audit prompt touches no translation prompt:
+`CONTEXT_RENDER_VERSION` remains 6 and no invalidation is required.
 
-*Mesure (02/12/2026, `eval/style-drift-interval`) :* wpilot et wwitness sont
-mono-arc (1 arc chacun) ; l'intervalle de production (frontieres d'arcs) est donc
-inerte (`style_drift_min_arcs` = 3) : 0 echantillon, 0 appel LLM, aucun z-score.
-Mesure auxiliaire par chapitre, memes bornes (8/3/200) : wpilot n = 20,
-max |z| = 2,455488 (dialogue, ch. 6), 0 derive ; wwitness n = 3,
-max |z| = 1,410601, 0 derive. Audit LLM echantillonne (role `analyst`,
-`prompts/v5/style_audit.md`, `xiaomi/mimo-v2.6-pro`, thinking on) : 10 appels,
-0,0113135598 USD, 2 verdicts `minor` (wpilot ch. 14->15, confiance 0,55 ;
-wwitness ch. 1->2, confiance 0,72) en `warning`, sans re-traduction. Limite :
-l'intervalle arc n'est pas exerce sur ces corpus mono-arc ; la mesure chapitre
-reutilise le prompt de frontiere d'arc et ne vaut pas validation de l'intervalle
-de production. Artefacts : `artifacts/style-drift/2026-12-02.json` (hors git).
+*Measurement (02/12/2026, `eval/style-drift-interval`):* wpilot and wwitness are
+single-arc (1 arc each); the production interval (arc boundaries) is therefore
+inert (`style_drift_min_arcs` = 3): 0 sample, 0 LLM call, no z-score.
+Auxiliary measurement per chapter, same bounds (8/3/200): wpilot n = 20,
+max |z| = 2,455488 (dialogue, ch. 6), 0 drift; wwitness n = 3,
+max |z| = 1,410601, 0 drift. Sampled LLM audit (role `analyst`,
+`prompts/v5/style_audit.md`, `xiaomi/mimo-v2.6-pro`, thinking on): 10 calls,
+0,0113135598 USD, 2 `minor` verdicts (wpilot ch. 14->15, confidence 0,55;
+wwitness ch. 1->2, confidence 0,72) as `warning`, without re-translation. Limit:
+the arc interval is not exercised on these single-arc corpora; the chapter measurement
+reuses the arc-boundary prompt and does not amount to validation of the production
+interval. Artifacts: `artifacts/style-drift/2026-12-02.json` (outside git).
 
-*Note de livraison (G-3, 06/11) :* l'audit est désormais **daté** et **localisé par segment**.
-`audit_work` construit, par chapitre, le même contexte que l'assemblage
-(`_present_entities_at_date` → entités révélées, alias visibles, `alias_of` daté) et la même
-carte de décisions (`_decision_by_entity` → `valid_from_chapter`/`valid_to_chapter`, version la
-plus haute) ; ces filtres sont passés aux contrôles. `check_term_variants` ne juge plus une
-entité avec une décision future ou un alias non révélé (fini les faux écarts sur les noms à
-date) ; `check_new_entities` ne signale une entité qu'à partir de sa révélation et porte le
-`segment_id` de première apparition (warning, jamais de réouverture). `check_tu_vous` applique
-la matrice d'appel **en vigueur au chapitre** (`_address_rules_a_date`, la fonction du prompt et
-de la QA) et le prédicat de violation de la QA (`_tu_vous_violates`) ; chaque segment fautif
-devient un signalement `blocking` avec `segment_id` (rouvrable par G-1), au lieu d'un agrégat
-sans cible. L'audit n'a pas l'analyse de scène : une règle n'est appliquée qu'aux segments où
-les deux entités du couple sont détectées (jamais à tout le chapitre), ce qui borne les faux
-positifs sans attribution fine. Tests : `test_arc_audit.py` (décision à date, alias non révélé,
-règle datée, localisation par segment), `test_m4.py` (boucle fermée : un écart `tu/vous` ciblé
-est re-traduit puis disparaît, ronde `repaired` persistée).
+*Delivery note (G-3, 06/11):* the audit is now **dated** and **localized per segment**.
+`audit_work` builds, per chapter, the same context as assembly
+(`_present_entities_at_date` -> revealed entities, visible aliases, dated `alias_of`) and the same
+decision map (`_decision_by_entity` -> `valid_from_chapter`/`valid_to_chapter`, highest
+version); these filters are passed to the checks. `check_term_variants` no longer judges an
+entity with a future decision or an unrevealed alias (no more false gaps on date-based
+names); `check_new_entities` flags an entity only from its revelation and carries the
+`segment_id` of first appearance (warning, never reopening). `check_tu_vous` applies
+the address matrix **in force in the chapter** (`_address_rules_a_date`, the function of the prompt and
+of the QA) and the QA violation predicate (`_tu_vous_violates`); each faulty segment
+becomes a `blocking` finding with `segment_id` (reopenable by G-1), instead of an aggregate
+without a target. The audit does not have the scene analysis: a rule is applied only to segments where
+both entities of the pair are detected (never to the whole chapter), which bounds false
+positives without fine attribution. Tests: `test_arc_audit.py` (date-based decision, unrevealed alias,
+dated rule, per-segment localization), `test_m4.py` (closed loop: a targeted `tu/vous` gap
+is re-translated then disappears, `repaired` round persisted).
 
-*Note de livraison (G-4, 06/11) :* la sélection est centralisée dans
-`factory/audit/findings.py` (`FINDING_SEVERITY`) : `term_variant`/`tu_vous` = `blocking`,
-`new_entity`/`style_drift` = `warning`, **type inconnu = `warning`**. `AuditResult.blocking_targets`
-ne retient que les `blocking` porteurs d'un `segment_id` ; un `blocking` sans segment (agrégat)
-reste rapporté (`stop_reason="reported"`). La boucle ne re-traduit donc jamais un `new_entity` ni
-une dérive stylistique. Ajouter un futur type `blocking` exige une entrée dans la map **et** un
-test de sélection (la couverture est un test explicite, pas une convention implicite). Tests :
-`test_arc_audit.py` (type inconnu = warning, jamais ciblé), `test_m4.py` (audit warning-only :
-`new_entity` persisté `reported`, aucune re-traduction, `rounds=0`).
+*Delivery note (G-4, 06/11):* the selection is centralized in
+`factory/audit/findings.py` (`FINDING_SEVERITY`): `term_variant`/`tu_vous` = `blocking`,
+`new_entity`/`style_drift` = `warning`, **unknown type = `warning`**. `AuditResult.blocking_targets`
+keeps only the `blocking` carrying a `segment_id`; a `blocking` without a segment (aggregate)
+remains reported (`stop_reason="reported"`). The loop therefore never re-translates a `new_entity` nor
+a stylistic drift. Adding a future `blocking` type requires an entry in the map **and** a
+selection test (coverage is an explicit test, not an implicit convention). Tests:
+`test_arc_audit.py` (unknown type = warning, never targeted), `test_m4.py` (warning-only audit:
+`new_entity` persisted `reported`, no re-translation, `rounds=0`).
 
-### J9 - SOTA avance : decisions tranchees sur donnees (ex-C3)
+### J9 - Advanced SOTA: decisions settled on data (ex-C3)
 
-*Etat au 27/10/2026 conserve comme historique. **Decision du 02/12/2026** : les pistes sont
-tranchees ci-dessous (deux tableaux, une par famille) et, pour les pistes retenues, ouvertes dans
-les jalons J10 a J12. Aucune piste ne reste ouverte sans proprietaire ni critere d'entree. Cette
-decision ne rouvre ni R1 (attestation post-migration `0004`, close NOT APPLICABLE ; voir la
-note sur le libelle `J9/R1` dans `docs/CHECKLIST.md` section 10) ni le panel juge (D-J19 a D-J29, aucun juge
-eligible ; D-J24 change la reference de calibration sans clore J9, D-J25 montre que
-l'alignement de prompt n'est pas le correctif, D-J26 confirme le juge en avis
-consultatif, D-J27 fixe cet avis consultatif comme etat de production cible, D-J28
-clot la rubrique v7 comme negative pour l'eligibilite (echec ECE) mais positive pour le
-design de severite, sans promotion en production, et D-J29 clot la calibration de
-confiance post-hoc comme negative sans integration) ; les dependances juge /
-relecture humaine sont nommees quand elles conditionnent une
-entree. Le tableau de questions qui suit est un etat historique, pas une decision ; les decisions
-sont les deux tableaux qui le suivent.*
+*State as of 27/10/2026 kept as history. **Decision of 02/12/2026**: the tracks are
+settled below (two tables, one per family) and, for the retained tracks, opened in
+milestones J10 to J12. No track remains open without an owner or an entry criterion. This
+decision reopens neither R1 (post-migration attestation `0004`, closed NOT APPLICABLE; see the
+`J9/R1` label note in `docs/CHECKLIST.md` section 10) nor the judge panel (D-J19 to D-J29, no eligible
+judge; D-J24 changes the calibration reference without closing J9, D-J25 shows that
+prompt alignment is not the fix, D-J26 confirms the judge as consultative
+opinion, D-J27 sets this consultative opinion as the target production state, D-J28
+closes the v7 rubric as negative for eligibility (ECE failure) but positive for the
+severity design, without production promotion, and D-J29 closes the post-hoc
+confidence calibration as negative without integration); the judge /
+human review dependencies are named when they condition an
+entry. The question table that follows is a historical state, not a decision; the decisions
+are the two tables that follow it.*
 
-**Etat 08/12/2026** : la revalidation v9 (`3d75408`, `docs/rapport-judge-revalidation-v9.md`)
-est **INCONCLUSIVE** selon la regle gelee (precision `major+` 0,098 < 0,10 a 0,002 pres,
-IC95 0,043-0,210 ; rappel 0,385 ; F1 0,156 ; 78/78 appels juge, 90 appels / 0,164568 USD) ;
-aucun code, prompt, seuil ni production n'a change ; le juge reste consultatif (D-J27/D-J30)
-et **J9/R1 restent ouverts**.
+**State 08/12/2026**: the v9 revalidation (`3d75408`, `docs/rapport-judge-revalidation-v9.md`)
+is **INCONCLUSIVE** according to the frozen rule (`major+` precision 0,098 < 0,10 by 0,002,
+95% CI 0,043-0,210; recall 0,385; F1 0,156; 78/78 judge calls, 90 calls / 0,164568 USD);
+no code, prompt, threshold or production has changed; the judge remains consultative (D-J27/D-J30)
+and **J9/R1 remain open**.
 
-Ces pistes n'ont **aucun propriétaire ni critère d'entrée** aujourd'hui. Elles sont gelées jusqu'à ce
-que J1–J2 donnent un taux de `flagged`, un coût et un kappa. Chacune est soit **intégrée à un
-jalon**, soit **écartée par une décision écrite** :
+These tracks have **no owner or entry criterion** today. They are frozen until
+J1-J2 give a `flagged` rate, a cost and a kappa. Each is either **integrated into a
+milestone**, or **set aside by a written decision**:
 
-| Piste | Question à trancher | Condition d'entrée |
+| Track | Question to settle | Entry condition |
 |---|---|---|
-| **Refine source-ancré** (ex-C3.1, `translation/refine.py`) | Compatible avec l'invariant 4 (« pas de passe styliste systématique ») ? Oui **seulement** pour fenêtres à enjeu, ancré sur la source, sortie structurée versionnée | MQM de base et part de segments `flagged` qui justifient le coût |
-| **Exemplaires de style** (ex-C3.2) | 2–4 paires source→cible choisies par registre, **hors `context_hash`** ? | gain mesuré par ablation F-1 |
-| **Métriques littéraires** (ex-C3.3) | littéralité/diversité, métrique QA-based, protocole BWS/ESA | corrélation humaine mesurée |
-| **QE neuronale indépendante** (promise par `architecture.md` §8.2) | signal indépendant du LLM (famille COMET/MetricX à licence compatible) pour triage et pour dépister les régressions entre campagnes d'annotation | jeu annoté dev pour valider avant tout routage |
-| **Multi-candidats** (best-of-N, sélection QE/MBR) sur fenêtres difficiles | remplace-t-il la seconde chance unique ? coût ? | taux de fenêtres résistantes à la réparation |
-| **Enrichissement fin d'arc des fiches** (ex-C3.4) | **fusionné** avec D-9/D-5/D-7 | — |
-| **Série hors MVP** : audit de dérive inter-ouvrages, contexte série dans `extract`, vue groupée, export de glossaire marquant l'hérité | extension de G-2 / D-6 | après G |
+| **Source-anchored refine** (ex-C3.1, `translation/refine.py`) | Compatible with invariant 4 ("no systematic stylist pass")? Yes **only** for high-stakes windows, anchored on the source, versioned structured output | baseline MQM and share of `flagged` segments that justify the cost |
+| **Style exemplars** (ex-C3.2) | 2-4 source->target pairs chosen per register, **outside `context_hash`**? | gain measured by F-1 ablation |
+| **Literary metrics** (ex-C3.3) | literality/diversity, QA-based metric, BWS/ESA protocol | measured human correlation |
+| **Independent neural QE** (promised by `architecture.md` section 8.2) | LLM-independent signal (COMET/MetricX family with compatible license) for triage and to detect regressions between annotation campaigns | dev annotated set to validate before any routing |
+| **Multi-candidates** (best-of-N, QE/MBR selection) on difficult windows | does it replace the single second chance? cost? | rate of windows resistant to repair |
+| **Arc-end card enrichment** (ex-C3.4) | **merged** with D-9/D-5/D-7 | - |
+| **Series outside MVP**: inter-work drift audit, series context in `extract`, grouped view, glossary export marking inherited entries | extension of G-2 / D-6 | after G |
 
-#### Decisions R&D du 02/12/2026 (famille qualite)
+#### R&D decisions of 02/12/2026 (quality family)
 
-| Piste | Decision | Jalon / ordre | Prerequis | Raison et consequence |
+| Track | Decision | Milestone / order | Prerequisites | Reason and consequence |
 |---|---|---|---|---|
-| **QE neuronale independante** | **Integrer** comme instrument de triage et de detection de regression, jamais comme routage avant validation | **J10 / QE-1** | Jeu annote J1 (100 segments zh->fr, dev 39 / test 61) ; modele COMET/MetricX a licence compatible, independant du LLM ; relecture humaine du jeu souhaitable (D-J4 conserve le proxy comme reference) | Mesure de correlation avec les labels pre-enregistree. Sans correlation au-dessus du seuil, l'instrument reste un rapport et ne route rien. Aucun impact sur `context_hash`, les cles d'idempotence ou l'invalidation. |
-| **Exemplaires de style** | **Integrer** sous condition d'ablation | **J11 / ST-1** | F-1 livre (05/11) ; 30 a 60 segments apparies ; effet minimal detectable annonce avant campagne | 2 a 4 paires par registre, choix deterministe par registre et `segment_id`. Si rendus, ils entrent dans `context_hash` et le prefixe stable (invariant 6), sans exception. Sans gain au-dessus de l'effet minimal, la piste est arretee et le prompt reste inchange. |
-| **Refine source-ancre** | **Rejeter** | Aucun (rejetee) | Aucun (rejetee) | F-5 (J7) est deja une reparation ciblee ancree sur le contexte source et la traduction courante (scene, continuite, voisinage) et la seconde chance reste le seul generateur de candidat ; la mesure A/B du 02/12/2026 donne 0/23 fenetres au seuil et un gain brut +0,0097 (IC95 -0,0113..+0,0292). Consequence : `translation/refine.py` n'est pas cree ; toute demande future exige une nouvelle mesure et une nouvelle decision. Invariant 4 preserve. |
-| **Multi-candidats** | **Rejeter** | Aucun (rejetee) | Aucun (rejetee) | Best-of-N multiplie le cout par N et exige un selecteur fiable ; la seconde chance unique n'a pas montre de gain mesurable et le selecteur QE n'est pas valide. Consequence : une seule seconde chance, desactivee par defaut ; reexamen seulement si J10 valide un selecteur et si le candidat seconde chance est requalifie strictement plus fort. |
-| **Metriques litteraires** | **Rejeter** comme metrique QA/routage | Aucun (rejetee) | Aucun (rejetee) | G-2 couvre la derive stylistique en `warning` (stylometrie deterministe + verdict LLM echantillonne), sans re-traduction ; une correlation humaine BWS/ESA n'existe pas et n'est pas planifiee. Consequence : aucun seuil ni metrique de routage ; une recherche hors produit reste possible sans code. |
+| **Independent neural QE** | **Integrate** as a triage and regression-detection instrument, never as routing before validation | **J10 / QE-1** | J1 annotated set (100 zh->fr segments, dev 39 / test 61); COMET/MetricX model with compatible license, independent of the LLM; human review of the set desirable (D-J4 keeps the proxy as reference) | Pre-registered correlation measurement with the labels. Without correlation above the threshold, the instrument remains a report and routes nothing. No impact on `context_hash`, idempotency keys or invalidation. |
+| **Style exemplars** | **Integrate** subject to ablation | **J11 / ST-1** | F-1 delivered (05/11); 30 to 60 paired segments; minimum detectable effect announced before the campaign | 2 to 4 pairs per register, deterministic choice by register and `segment_id`. If rendered, they enter `context_hash` and the stable prefix (invariant 6), without exception. Without gain above the minimum effect, the track is stopped and the prompt remains unchanged. |
+| **Source-anchored refine** | **Reject** | None (rejected) | None (rejected) | F-5 (J7) is already a targeted repair anchored on the source context and the current translation (scene, continuity, neighborhood) and the second chance remains the sole candidate generator; the A/B measurement of 02/12/2026 gives 0/23 windows at the threshold and a gross gain +0,0097 (95% CI -0,0113..+0,0292). Consequence: `translation/refine.py` is not created; any future request requires a new measurement and a new decision. Invariant 4 preserved. |
+| **Multi-candidates** | **Reject** | None (rejected) | None (rejected) | Best-of-N multiplies the cost by N and requires a reliable selector; the single second chance showed no measurable gain and the QE selector is not validated. Consequence: a single second chance, disabled by default; reconsideration only if J10 validates a selector and the second chance candidate is requalified strictly stronger. |
+| **Literary metrics** | **Reject** as a QA/routing metric | None (rejected) | None (rejected) | G-2 covers stylistic drift as `warning` (deterministic stylometry + sampled LLM verdict), without re-translation; a BWS/ESA human correlation does not exist and is not planned. Consequence: no routing threshold or metric; non-product research remains possible without code. |
 
-#### Decisions series du 02/12/2026 (famille series)
+#### Series decisions of 02/12/2026 (series family)
 
-| Piste | Decision | Jalon / ordre | Prerequis | Raison et consequence |
+| Track | Decision | Milestone / order | Prerequisites | Reason and consequence |
 |---|---|---|---|---|
-| **Contexte serie dans `extract`** | **Integrer** | **J12 / S12.1** (ordre 1) | MVP series (P0-P5) ; nouvelle version de prompt (numero attribue a la livraison) + `prompt_fingerprint` ; rejeu de pre-passe des oeuvres affectees | Le resume de serie est deja lu a travers (P3). L'ajout change l'entree d'extraction : invalidation des artefacts dependants avec apercu d'impact, jamais de re-traduction automatique (invariant 6). |
-| **Export de glossaire herite** | **Integrer** | **J12 / S12.2** (ordre 2, parallelisable avec S12.3) | Provenance `inherited` (`auteur`, `origin_work_id`/`origin_ref_id`) deja en base ; schema d'export par profil | Export seulement : marque chaque entree heritee et son oeuvre d'origine ; aucun impact sur les hashes ni sur la traduction. |
-| **Vue groupee** | **Integrer** | **J12 / S12.3** (ordre 3, parallelisable avec S12.2) | Relations series + webui series (MVP) | Vue agregee en lecture seule (oeuvres, bible heritee, avancement) ; aucun changement de pipeline ni de hash. |
-| **Audit de derive inter-ouvrages** | **Integrer** | **J12 / S12.4** (ordre 4, apres S12.1-S12.3) | G-2 stable par oeuvre ; metriques alignees entre oeuvres ; relecture humaine ou juge qualifie (D-J21 : aucun juge eligible) | Verdict `warning` seulement, jamais de reouverture automatique. Sans juge qualifie, seules les metriques deterministes sont rapportees ; la dependance juge/relecture humaine est explicite. |
+| **Series context in `extract`** | **Integrate** | **J12 / S12.1** (order 1) | series MVP (P0-P5); new prompt version (number assigned at delivery) + `prompt_fingerprint`; pre-pass replay of the affected works | The series summary is already read through (P3). The addition changes the extraction input: invalidation of dependent artifacts with impact preview, never automatic re-translation (invariant 6). |
+| **Inherited glossary export** | **Integrate** | **J12 / S12.2** (order 2, parallelizable with S12.3) | `inherited` provenance (`auteur`, `origin_work_id`/`origin_ref_id`) already in the database; export schema per profile | Export only: marks each inherited entry and its origin work; no impact on hashes or translation. |
+| **Grouped view** | **Integrate** | **J12 / S12.3** (order 3, parallelizable with S12.2) | series relations + series web UI (MVP) | Read-only aggregated view (works, inherited bible, progress); no pipeline or hash change. |
+| **Inter-work drift audit** | **Integrate** | **J12 / S12.4** (order 4, after S12.1-S12.3) | G-2 stable per work; metrics aligned across works; human review or qualified judge (D-J21: no eligible judge) | `warning` verdict only, never automatic reopening. Without a qualified judge, only the deterministic metrics are reported; the judge/human review dependency is explicit. |
 
-### J10 - Instrument de qualite independant *(ouvert par J9, gate sur donnees)*
+### J10 - Independent quality instrument *(opened by J9, data-gated)*
 
-- **Entree** : jeu annote J1 (100 segments zh->fr, dev 39 / test 61) ; modele QE a licence
-  compatible et independant du LLM ; relecture humaine du jeu souhaitable (D-J4 conserve le proxy
-  comme reference). Aucune entree ne depend d'un nouveau juge LLM : le panel D-J19 a D-J21 est clos
-  sans juge eligible.
-- **QE-1 (QE neuronale independante)** : integrer COMET/MetricX comme instrument de triage et de
-  detection de regression entre campagnes, jamais comme routage avant validation. Mesure
-  pre-enregistree : correlation avec les labels du jeu annote et effet minimal detectable ; sans
-  correlation au-dessus du seuil, l'instrument reste un rapport. Aucun impact sur `context_hash`,
-  les cles d'idempotence ou l'invalidation.
-  **Etat 08/12/2026** : harnais de faisabilite livre (`5287002`, `eval/qe1/README.md`) ;
-  MetricX-24-Hybrid-Large Apache-2.0 recommande (reference-free), COMETKiwi rejete
-  (CC-BY-NC-SA-4.0). Le run neuronal a **ete execute** sur `ai` (MetricX-24-Hybrid-Large
-  v2p6 bfloat16, GPU gfx1100 W7900, torch 2.9.1+rocm6.4 ; 60 segments / 26 fenetres,
-  10 s, pic VRAM 2,54 Go) : `judge_any` Spearman 0,307 (IC95 0,110-0,501, p=0,020),
-  AUC 0,693 ; `det_nonname_any` rho 0,084 (p=0,548), AUC 0,555 ; gate **atteint** ->
-  `triage_candidate`. Base inchangee, aucun routage, seuil, juge ni prompt modifie.
-  Preuve : `.kilo/reports/qe1-metricx-run.md` (gitignore), `docs/CHECKLIST.md` §21.
-- **Hors perimetre** : multi-candidats et refine source-ancre (rejetes, tableau J9 ci-dessus).
-- **Sortie** : rapport date, seuil pre-enregistre, verdict `integre` ou `rapport seul`.
+- **Entry**: J1 annotated set (100 zh->fr segments, dev 39 / test 61); QE model with
+  compatible license and independent of the LLM; human review of the set desirable (D-J4 keeps the proxy
+  as reference). No entry depends on a new LLM judge: the D-J19 to D-J21 panel is closed
+  without an eligible judge.
+- **QE-1 (independent neural QE)**: integrate COMET/MetricX as a triage and
+  regression-detection instrument between campaigns, never as routing before validation. Measurement
+  pre-registered: correlation with the labels of the annotated set and minimum detectable effect; without
+  correlation above the threshold, the instrument remains a report. No impact on `context_hash`,
+  idempotency keys or invalidation.
+  **State 08/12/2026**: feasibility harness delivered (`5287002`, `eval/qe1/README.md`);
+  MetricX-24-Hybrid-Large Apache-2.0 recommended (reference-free), COMETKiwi rejected
+  (CC-BY-NC-SA-4.0). The neural run **was executed** on `ai` (MetricX-24-Hybrid-Large
+  v2p6 bfloat16, GPU gfx1100 W7900, torch 2.9.1+rocm6.4; 60 segments / 26 windows,
+  10 s, VRAM peak 2,54 GB): `judge_any` Spearman 0,307 (95% CI 0,110-0,501, p=0,020),
+  AUC 0,693; `det_nonname_any` rho 0,084 (p=0,548), AUC 0,555; gate **reached** ->
+  `triage_candidate`. Database unchanged, no routing, threshold, judge or prompt modified.
+  Evidence: `.kilo/reports/qe1-metricx-run.md` (gitignore), `docs/CHECKLIST.md` section 21.
+- **Out of scope**: multi-candidates and source-anchored refine (rejected, J9 table above).
+- **Output**: dated report, pre-registered threshold, verdict `integre` or `rapport seul`.
 
-### J11 - Style mesure *(ouvert par J9, conditionne par l'ablation)*
+### J11 - Measured style *(opened by J9, conditioned on the ablation)*
 
-- **Entree** : F-1 livre (05/11) ; echantillon apparie de 30 a 60 segments par paire ; effet
-  minimal detectable annonce avant campagne (plan section 7).
-- **ST-1 (exemplaires de style)** : 2 a 4 paires source->cible par registre (dialogue, action,
-  poesie, lore dense), choisies de facon deterministe par registre et `segment_id`, jamais par
-  similarite vectorielle. Si un exemplaire est rendu au prompt, il entre dans `context_hash` et
-  dans le prefixe stable : aucune exception a l'invariant 6. Le gain est mesure par ablation
-  appariee ; sans gain au-dessus de l'effet minimal detectable, la piste est arretee et le prompt
-  reste inchange.
-- **Hors perimetre** : metriques litteraires (rejetees, tableau J9) ; G-2 reste la seule mesure de
-  derive de style.
-- **Sortie** : decision d'integration ou d'arret, version de prompt et empreinte, cout de
-  l'ablation.
+- **Entry**: F-1 delivered (05/11); paired sample of 30 to 60 segments per pair; minimum
+  detectable effect announced before the campaign (plan section 7).
+- **ST-1 (style exemplars)**: 2 to 4 source->target pairs per register (dialogue, action,
+  poetry, dense lore), chosen deterministically by register and `segment_id`, never by
+  vector similarity. If an exemplar is rendered to the prompt, it enters `context_hash` and
+  the stable prefix: no exception to invariant 6. The gain is measured by paired
+  ablation; without gain above the minimum detectable effect, the track is stopped and the prompt
+  remains unchanged.
+- **Out of scope**: literary metrics (rejected, J9 table); G-2 remains the only measure of
+  style drift.
+- **Output**: integration or stop decision, prompt version and fingerprint, cost of
+  the ablation.
 
-### J12 - Series completes *(ouvert par J9 ; MVP series du 21/10 comme prerequis)*
+### J12 - Complete series *(opened by J9; series MVP of 21/10 as prerequisite)*
 
-Ordre : S12.1, puis S12.2 et S12.3 en parallele, puis S12.4. Le jalon ne rouvre pas le MVP
-(P0-P5) et n'ajoute aucune re-traduction automatique.
+Order: S12.1, then S12.2 and S12.3 in parallel, then S12.4. The milestone does not reopen the MVP
+(P0-P5) and adds no automatic re-translation.
 
-**Etat 08/12/2026** : S12.1 (`f913b3f`), S12.2 (`6c5ccd9`) et S12.3 (`3bfc4ef`) sont
-livres ; S12.4 reste ouvert. Un run de traduction multi-arcs du corpus serie (`0c7d5d3`)
-est borne par le budget : 9/20 chapitres, 476/1010 segments, 300 appels / 0,266955 USD
-enregistres ; il estime 600-700 appels pour les 20 chapitres sous le protocole juge
-renforce. Le resume anterieur y est tronque a 104-183 caracteres (contexte faible) ;
-prompts inchanges. Ce defaut est corrige a `6476e82` (`PRIOR_MIN_CHARS = 1000`,
+**State 08/12/2026**: S12.1 (`f913b3f`), S12.2 (`6c5ccd9`) and S12.3 (`3bfc4ef`) are
+delivered; S12.4 remains open. A multi-arc translation run of the series corpus (`0c7d5d3`)
+is bounded by the budget: 9/20 chapters, 476/1010 segments, 300 calls / 0,266955 USD
+recorded; it estimates 600-700 calls for the 20 chapters under the reinforced judge
+protocol. The prior summary there is truncated to 104-183 characters (weak context);
+prompts unchanged. This defect is fixed at `6476e82` (`PRIOR_MIN_CHARS = 1000`,
 `truncate_head(..., min_chars=...)`, decision
-`docs/decisions/2026-12-08-prior-summary-minimum.md`) : hashes non-serie et prequelle
-inchanges, re-invalidation serie documentee. Un re-run avec le contexte corrige (branche
-`feat/series-multiarc-final`, fusionnee en `dd59fa6`) atteint proprement le plafond de
-500 appels (aucun 402) : 11/17 chapitres, 499 nouveaux segments, 500 appels / 0,309364 USD
-enregistres ; resume anterieur a 1000 caracteres (w007 729/729), 5/6 `context_hash`
-concordants (w007 perime par le plafond), 6/6 sans fuite. La continuation (copie isolee,
-`--only-chapters 14,15,17,18,19,20`, `--max-calls 600 --max-usd 30`) finalise les 6
-chapitres restants (w005 14-15, w006 17-18, w007 19-20 ; pas de w007 ch21), portant le
-corpus a 20 chapitres : 383/383 segments acceptes ou flagges, 460 appels / 0,278638 USD
-enregistres (0,542889 estimes), cumul base 1388 appels / 0,988994 USD ; blocs anterieurs
-w005 1000/2465, w006 1000/3047, w007 729/729, hash match 3/3 en preuve et 8/8 par
-chapitre, 0 fuite ; audits bornes (w005 `no_progress` 2, w006 `max_rounds` 1, w007
-`no_progress` 5 bloquants restants), juge consultatif seulement. w001, traduit avant le
-correctif, n'a pas de bloc anterieur. Preuves : `caff891`, `dd4c348`, `6476e82`,
+`docs/decisions/2026-12-08-prior-summary-minimum.md`): non-series and prequel hashes
+unchanged, documented series re-invalidation. A re-run with the corrected context (branch
+`feat/series-multiarc-final`, merged into `dd59fa6`) cleanly reaches the cap of
+500 calls (no 402): 11/17 chapters, 499 new segments, 500 calls / 0,309364 USD
+recorded; prior summary at 1000 characters (w007 729/729), 5/6 `context_hash`
+matching (w007 stale from the cap), 6/6 without leak. The continuation (isolated copy,
+`--only-chapters 14,15,17,18,19,20`, `--max-calls 600 --max-usd 30`) finalizes the 6
+remaining chapters (w005 14-15, w006 17-18, w007 19-20; no w007 ch21), bringing the
+corpus to 20 chapters: 383/383 segments accepted or flagged, 460 calls / 0,278638 USD
+recorded (0,542889 estimated), base cumulative 1388 calls / 0,988994 USD; prior blocks
+w005 1000/2465, w006 1000/3047, w007 729/729, hash match 3/3 as evidence and 8/8 per
+chapter, 0 leak; bounded audits (w005 `no_progress` 2, w006 `max_rounds` 1, w007
+`no_progress` 5 blocking remaining), consultative judge only. w001, translated before the
+fix, has no prior block. Evidence: `caff891`, `dd4c348`, `6476e82`,
 `289bc32`, `dd59fa6`, `.kilo/reports/series-multiarc-complete.md`, `docs/CHECKLIST.md`
-§21.
+section 21.
 
-- **S12.1 - contexte serie dans `extract`** : le resume de serie (lu a travers, P3) entre dans
-  l'entree d'extraction, dans une nouvelle version de prompt (numero attribue a la livraison) et
-  sous `prompt_fingerprint`.
-  Rejeu de pre-passe des oeuvres affectees avec apercu d'impact ; l'invalidation reste ciblee et
-  n'entraine jamais de re-traduction automatique (invariant 6).
-- **S12.2 - export de glossaire herite** : chaque entree heritee est marquee avec son oeuvre
-  d'origine (`origin_work_id`/`origin_ref_id`) et son auteur `inherited` ; schema d'export par
-  profil cible. Export seulement, sans impact sur les hashes.
-- **S12.3 - vue groupee** : vue agregee en lecture seule (oeuvres, bible heritee, avancement) dans
-  la webui ; aucun changement de pipeline ni de hash.
-- **S12.4 - audit de derive inter-ouvrages** : etend G-2 a un ensemble d'oeuvres, en `warning`
-  seulement, sans reouverture de segments. Prerequis : G-2 stable par oeuvre et metriques
-  alignees ; le verdict LLM depend d'un juge qualifie ou d'une relecture humaine (D-J21 : aucun
-  juge eligible). Sans cette dependance, seules les metriques deterministes sont rapportees.
+- **S12.1 - series context in `extract`**: the series summary (read through, P3) enters
+  the extraction input, in a new prompt version (number assigned at delivery) and
+  under `prompt_fingerprint`.
+  Pre-pass replay of the affected works with impact preview; invalidation remains targeted and
+  never causes automatic re-translation (invariant 6).
+- **S12.2 - inherited glossary export**: each inherited entry is marked with its origin
+  work (`origin_work_id`/`origin_ref_id`) and its `inherited` author; export schema per
+  target profile. Export only, no impact on hashes.
+- **S12.3 - grouped view**: read-only aggregated view (works, inherited bible, progress) in
+  the web UI; no pipeline or hash change.
+- **S12.4 - inter-work drift audit**: extends G-2 to a set of works, in `warning`
+  only, without segment reopening. Prerequisites: G-2 stable per work and aligned
+  metrics; the LLM verdict depends on a qualified judge or a human review (D-J21: no eligible
+  judge). Without this dependency, only the deterministic metrics are reported.
 
 ---
 
-## 6. Validation des hypothèses ◇
+## 6. Hypothesis validation [open]
 
-Une hypothèse n'est pas toujours testable de la même façon ; le plan la **classe** et dit ce qui ne
-peut pas être automatisé.
+A hypothesis is not always testable in the same way; the plan **classifies** it and states what cannot
+be automated.
 
-| Classe | Ce qui prouve | Mécanisme | Où | Conclut |
+| Class | What it proves | Mechanism | Where | Concludes |
 |---|---|---|---|---|
-| **P** propriété du code | propriété d'une fonction pure | test de propriété (Hypothesis, profil `ci` dérandomisé, `explore` hors CI) + cas dorés | `tests/unit/`, CI | un contre-exemple **prouve** un défaut ; son absence **lève le doute sur l'espace exploré** |
-| **M** mesure sur corpus | un taux ou un effet | sonde déterministe **sans LLM** (`evaluation/probes.py`) | logique en CI sur corpus synthétique ; données réelles par `translate-factory probe …` | un nombre comparé à un seuil fixé avant |
-| **J** jugement | avis humain ou modèle | jeu annoté + accord (kappa), `calibration.py` | commande dédiée, **hors CI** | un accord ; jamais une preuve seule |
+| **P** code property | property of a pure function | property test (Hypothesis, derandomized `ci` profile, `explore` outside CI) + golden cases | `tests/unit/`, CI | a counterexample **proves** a defect; its absence **lifts the doubt on the explored space** |
+| **M** corpus measurement | a rate or an effect | **LLM-free** deterministic probe (`evaluation/probes.py`) | logic in CI on synthetic corpus; real data via `translate-factory probe ...` | a number compared to a threshold fixed beforehand |
+| **J** judgment | human or model opinion | annotated set + agreement (kappa), `calibration.py` | dedicated command, **outside CI** | an agreement; never a proof alone |
 
-### 6.1 Hypothèses et état
+### 6.1 Hypotheses and status
 
-| # | Hypothèse | Classe | État |
+| # | Hypothesis | Class | Status |
 |---|---|---|---|
-| H1 | Idempotence NBSP/U+202F avant `»`, par profil | P | ✔ `V-2` (inventaire dérivé du registre) |
-| H2 | Effet du plafond de 100 fusions | M | ✔ sonde `variant_cap` (`V-5`), adaptée au reliquat (J5) ; **reliquat = 0 à confirmer sur données réelles** |
-| H3 | Fuite d'alias à date | P puis M | ◐ `V-4` teste le **filtre** ; la sémantique de **révélation** exige D-4 (test à étendre) |
-| H4 | `context_hash` couvre tout ce que le prompt rend | P | ✔ `V-3` (exhaustivité par mutation + inventaire pydantic) |
-| H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` ; hors paire calibrée, les défauts génériques de famille sont explicitement non calibrés (`default`), jamais un blocage par paire ; **ne calibre pas zh→fr a cette date**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel). **Mesure 02/12** : zh->fr **0/990 FP** segments wpilot et **1/143 (0,7 %)** wwitness, en->fr **0/20**, fr->en **0/20**, verdict `ok` partout (seuil FP <= 5 % par paire mesurée ; les bornes proposées restent une proposition). **Politique 03/12** : la calibration par paire est **optionnelle et adaptative** ; les paires non mesurées tournent en `default` (famille de scripts, warning) et l'estimation en ligne ne raffine qu'à partir de 30 segments mesurés ; `ja->fr` est une paire non calibrée, pas un blocage. Limites : mesure sur sorties machine publiées, pas référence humaine ; au niveau chapitre, zh->fr n'exerce que les bornes narration |
-| H6 | Faux positifs de `check_tu_vous` | M | ✔ banc construit (`V-6`) ; taux réel = corpus |
-| H7 | Part de `risks` qui escalade | M | ✔ sonde `hard_window_rate` ; **à adapter à F-9** |
-| H8 | Biais de longueur du juge en selection | J | ◐ **mesure 02/12 (`V-9`, n = 60 paires zh->fr, wpilot + wwitness)** : sonde `judge_length_bias` = `alert` (p = 0,0048, r ajuste = -0,256, plus long note plus bas) ; test apparie du protocole : P(allongee > originale) = 13/60 = 0,217, 23/60 en sens inverse, 24 ex aequo, signe exact p = 0,132 (t apparie exact p = 0,052, permutation p = 0,052) -> **biais non confirme, reste ouvert** ; **juge substitue** `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`) car `qwen/qwen3.8-flash` inutilisable (600-850 s/appel, erreurs repetees) ; prompt v5, 1 passe (production : 3) -> caveat ; echantillon effectif 39 wpilot / 21 wwitness (au lieu de 30/30) ; p de la sonde anti-conservateur en conception appariee (120 items issus de 60 paires traites comme independants) |
-| H9 | Confiance auto-déclarée mal calibrée | J | ✘ **confirmé avec données (V-8, 30/10, jeu annoté zh→fr)** : ECE = 0,645 (dev, n = 39) / 0,627 (test, n = 61) vs seuil pré-enregistré ≤ 0,10 — la confiance survend : moyenne 0,71–0,74 dans la tranche [0,6, 0,8] pour 9–11 % de segments réellement acceptés par l'humain ; aucune ligne sous 0,6 (le juge ne doute jamais, `confidence` inutile en soi) |
-| H10 | Fréquence de « Quoi? » émis | M | ✔ sonde `typography_delta` ; sans objet pour la correction (E-2 rend la typographie indépendante du modèle) |
-| **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ✔ **V-13 : corpus latin->latin ferme (02/12, copie 0/25/50/100 %, detection 100 % / 0 %) ; mesure combinee 08/12 : `target_script` 0 FP/1010 negatifs et 0 FN/934 positifs fabriques reste `blocking`, `target_language_id` 1 FP/1010 et 0 FN/935 promu `blocking` conditionnel — `2cb05c8`, `7638ed4`** |
-| **H12** | Détection des crédits de traducteur (E-5b) : précision/rappel | M | ● **V-14 (04/11) : verdict `ok`, précision = rappel = 1,0** — banc extraits minimaux versionnés + corpus réel `example/` (20/20, témoin « The translator nodded. » conservé) ; seuil 80 % de répétition confirmé (20/20 détecté, 2/20 non) |
-| **H13** | Accords de genre (C-4) : banc contrastif construit (pronoms de sujet nul, participes) | M | ✔ **V-15** *(livré 05/11 : banc construit, précision = rappel = 100 % sur l'enveloppe ; promotion du contrôle en `blocking` à arbitrer après mesure sur réel)* |
-| **H14** | Le désaccord inter-passes discrimine mieux que la confiance auto-déclarée | M/J | ✔ **confirmé faiblement, avec données (V-8, 30/10, jeu annoté zh→fr)** : exactitude balancée désaccord 0,514 (dev) / 0,537 (test) vs confiance 0,500 / 0,500 (aucune confiance < 0,6 → le discriminateur confiance ne signale rien) ; précision du désaccord = 1,0 mais rappel faible (0,03/0,07) — les deux discriminateurs sont pauvres, le désaccord est simplement le moins mauvais. Matière : votes V-8a (`issue_keys` par passe, périmètre segment) |
-| **H15** | Précision de la passe de confirmation (confirmés vs jugement humain) | J | ◐ **mesuré 30/10 (B-8) : mécanisme quasi inexercé par ce jeu** — 0 défaut confirmé, 1 infirmé (dev, alignement 0,0) sur 100 segments annotés ; le plancher `critical` hors majorité et les escalades à minorité ne se déclenchent presque jamais (désaccord inter-passes rare) — pas de conclusion sur la précision, mesure à reprendre sur un jeu qui exerce la confirmation (re-juge renforcé, secondes chances) |
+| H1 | NBSP/U+202F idempotency before `»`, per profile | P | [ok] `V-2` (inventory derived from the registry) |
+| H2 | Effect of the 100-merge cap | M | [ok] `variant_cap` probe (`V-5`), adapted to the remainder (J5); **remainder = 0 to confirm on real data** |
+| H3 | Date-based alias leak | P then M | [partial] `V-4` tests the **filter**; the **revelation** semantics requires D-4 (test to extend) |
+| H4 | `context_hash` covers everything the prompt renders | P | [ok] `V-3` (exhaustiveness by mutation + pydantic inventory) |
+| H5 | False positives of `check_ratio` | M | [refuted] **`alert` verdict with data (27/10, `example/`, 20 zh->en chapters)**: default bounds 0,5-3,0 flag **20/20** chapters (observed ratio 4,20-4,84); proposed bounds (cjk family) 4,21-4,84 (FP 10 % on the proposed: artifact of the 1/99 % quantiles on n = 20). Confirms that `check_ratio` must remain `warning`; outside a calibrated pair, the generic family defaults are explicitly uncalibrated (`default`), never a per-pair block; **does not calibrate zh->fr on this date**. **Fixed (B-9, 30/10)**: bounds of the source script family + robust bound by window median + length floor - re-measured on the same corpus: **0/20 FP**, `ok` verdict (probe on real control). **Measurement 02/12**: zh->fr **0/990 FP** wpilot segments and **1/143 (0,7 %)** wwitness, en->fr **0/20**, fr->en **0/20**, `ok` verdict everywhere (FP threshold <= 5 % per measured pair; the proposed bounds remain a proposal). **Policy 03/12**: per-pair calibration is **optional and adaptive**; unmeasured pairs run in `default` (script family, warning) and online estimation refines only from 30 measured segments; `ja->fr` is an uncalibrated pair, not a block. Limits: measurement on published machine outputs, not human reference; at the chapter level, zh->fr exercises only the narration bounds |
+| H6 | False positives of `check_tu_vous` | M | [ok] constructed bench (`V-6`); real rate = corpus |
+| H7 | Share of `risks` that escalates | M | [ok] `hard_window_rate` probe; **to adapt to F-9** |
+| H8 | Judge length bias in selection | J | [partial] **measurement 02/12 (`V-9`, n = 60 zh->fr pairs, wpilot + wwitness)**: `judge_length_bias` probe = `alert` (p = 0,0048, adjusted r = -0,256, longer rates lower); paired protocol test: P(lengthened > original) = 13/60 = 0,217, 23/60 in the opposite direction, 24 ties, exact sign p = 0,132 (exact paired t p = 0,052, permutation p = 0,052) -> **bias not confirmed, remains open**; **substitute judge** `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`) because `qwen/qwen3.8-flash` unusable (600-850 s/call, repeated errors); prompt v5, 1 pass (production: 3) -> caveat; effective sample 39 wpilot / 21 wwitness (instead of 30/30); probe p anti-conservative under paired design (120 items from 60 pairs treated as independent) |
+| H9 | Self-declared confidence poorly calibrated | J | [refuted] **confirmed with data (V-8, 30/10, annotated zh->fr set)**: ECE = 0,645 (dev, n = 39) / 0,627 (test, n = 61) vs pre-registered threshold <= 0,10 - confidence oversells: mean 0,71-0,74 in the [0,6, 0,8] bin for 9-11 % of segments actually accepted by the human; no line under 0,6 (the judge never doubts, `confidence` useless in itself) |
+| H10 | Frequency of emitted "Quoi?" | M | [ok] `typography_delta` probe; not applicable to the correction (E-2 makes typography model-independent) |
+| **H11** | FP/FN of `copy_of_source` / `target_script` / `target_language_id` | M | [ok] **V-13: Latin->Latin corpus closed (02/12, copy 0/25/50/100 %, detection 100 % / 0 %); combined measurement 08/12: `target_script` 0 FP/1010 negatives and 0 FN/934 fabricated positives remains `blocking`, `target_language_id` 1 FP/1010 and 0 FN/935 promoted `blocking` conditionally - `2cb05c8`, `7638ed4`** |
+| **H12** | Translator credit detection (E-5b): precision/recall | M | [ok] **V-14 (04/11): `ok` verdict, precision = recall = 1,0** - versioned minimal excerpt bench + real `example/` corpus (20/20, witness "The translator nodded." kept); 80 % repetition threshold confirmed (20/20 detected, 2/20 not) |
+| **H13** | Gender agreement (C-4): constructed contrastive bench (null subject pronouns, participles) | M | [ok] **V-15** *(delivered 05/11: constructed bench, precision = recall = 100 % on the envelope; control promotion to `blocking` to arbitrate after real measurement)* |
+| **H14** | Inter-pass disagreement discriminates better than self-declared confidence | M/J | [ok] **weakly confirmed, with data (V-8, 30/10, annotated zh->fr set)**: balanced accuracy disagreement 0,514 (dev) / 0,537 (test) vs confidence 0,500 / 0,500 (no confidence < 0,6 -> the confidence discriminator signals nothing); disagreement precision = 1,0 but low recall (0,03/0,07) - both discriminators are weak, disagreement is simply the least bad. Material: V-8a votes (`issue_keys` per pass, segment scope) |
+| **H15** | Confirmation pass precision (confirmed vs human judgment) | J | [partial] **measured 30/10 (B-8): mechanism almost unexercised by this set** - 0 defect confirmed, 1 disconfirmed (dev, alignment 0,0) on 100 annotated segments; the `critical` floor outside majority and the minority escalations almost never trigger (rare inter-pass disagreement) - no conclusion on precision, measurement to resume on a set that exercises confirmation (reinforced re-judge, second chances) |
 
-**Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation à l'humain), H15, le
-jeu annoté lui-même. Les encadrer (mesure reproductible, seuil fixé avant, `skipped` explicite) ne
-les tranche pas.
+**Not automatable in CI** (framed, not settled): H8, H9, H14 (correlation to the human), H15, the
+annotated set itself. Framing them (reproducible measurement, threshold fixed beforehand, explicit `skipped`) does not
+settle them.
 
-### 6.2 Sondes : structure et exécution
+### 6.2 Probes: structure and execution
 
-- `ProbeResult` : `name`, `value`, `threshold`, `verdict ∈ ok | alert | skipped`, `n`, cas fautifs,
-  version de sonde et de seuil. **Jamais `ok` sans données** (règle anti-faux-vert).
-- **Niveau 1 — CI (chaque commit)** : classe P (profil `ci`), logique des sondes M sur corpus
-  synthétiques, garde de transport stub (H8) ; secondes, 0 LLM, **bloquant**.
-- **Niveau 2 — commande à la demande** : `probe variant-cap | hard-window-rate | typography-delta |
-  ratio-calibration | tu-vous-rate | copy-of-source | credits` ; 0 LLM ; produit un rapport JSON
-  `artifacts/probes/<work>/<date>.json` (version de sonde, de seuil, commit via
-  `factory/provenance.py`) ; non bloquant.
-- **Niveau 3 — hors CI, LLM réel** : `judge-length-bias` (perturbation « allongé sans changement de
-  sens », `P(score_allongé > original)`, test binomial bilatéral, `p > 0,05` pour ne pas conclure à un
-  biais, budget plafonné via `Budget`), calibration sur jeu annoté, `judge-agreement` corrélé à
-  l'humain ; décision d'opérateur ; garde CI par **transport stub biaisé/neutre**.
-- **Critère d'arrêt** d'un ◇ : retiré du plan (◇ → ✔ ou ✘) **seulement** quand son mécanisme a
-  produit un verdict **avec données**.
-- **V-10a** (livre 01/12) : CLI `probe` (0 LLM hors `judge-length-bias` reel) + rapports JSON
-  uniformes `artifacts/probes/<work>/<date>.json` ; onze sous-commandes au 02/12 (V-9 ajoute
-  `judge-length-bias`). **Garde de non-ecrasement (02/12)** : le writer refuse par defaut un
-  rapport existant (erreur explicite nommant le chemin), `--force` le remplace, l'ecriture est
-  atomique (fichier temporaire + `os.replace`, jamais de fichier partiel) et le contrat de
-  chemin `artifacts/probes/<work>/<date>.json` reste inchange. **V-10b** (livre 02/12) : onglet "Sondes" de l'ecran
-  Evaluation, endpoint `GET /api/works/{work_id}/probes` en lecture seule (rapports dates, plus
-  recent d'abord, schema inconnu ignore) et tests associes.
-- **Corpus de référence `example/`** : usage par hypothèse — H5 (quantiles zh→en au niveau
-  **chapitre**, robuste a l'alignement ; un appariement par index est **faux** : 990 paragraphes zh pour 1033 paragraphes en (mesure V-12 du 02/12)),
-  A5/H11 (négatifs réels), cas `Lake Rusty.`. Inutile pour H1/H3/H4/H6/H7. Un aligneur paragraphe
-  (`V-12`) est **adopte** depuis le 02/12 pour l'evaluation par paragraphe : sur les 20 chapitres
-  V-11, il aligne 990/990 segments source et 1033/1033 cibles (index : 95,8 % des cibles), detecte
-  25,9 % de groupes non 1-1 et reduit l'ecart median de longueur de 13,1 % a 9,0 % pour un cout
-  median de 9,9 ms/chapitre (`docs/decisions/2026-12-02-v12-aligner-decision.md`). Le cablage dans
-  le pipeline de production reste hors perimetre.
+- `ProbeResult`: `name`, `value`, `threshold`, `verdict in ok | alert | skipped`, `n`, faulty cases,
+  probe and threshold version. **Never `ok` without data** (anti-false-green rule).
+- **Level 1 - CI (each commit)**: class P (`ci` profile), logic of the M probes on synthetic
+  corpora, stub transport guard (H8); seconds, 0 LLM, **blocking**.
+- **Level 2 - on-demand command**: `probe variant-cap | hard-window-rate | typography-delta |
+  ratio-calibration | tu-vous-rate | copy-of-source | credits`; 0 LLM; produces a JSON report
+  `artifacts/probes/<work>/<date>.json` (probe version, threshold version, commit via
+  `factory/provenance.py`); non-blocking.
+- **Level 3 - outside CI, real LLM**: `judge-length-bias` (perturbation "lengthened without change of
+  meaning", `P(score_lengthened > original)`, two-sided binomial test, `p > 0,05` to not conclude a
+  bias, budget capped via `Budget`), calibration on annotated set, `judge-agreement` correlated to
+  the human; operator decision; CI guard by **biased/neutral stub transport**.
+- **Stop criterion** of an [open] item: removed from the plan ([open] -> [ok] or [refuted]) **only** when its mechanism has
+  produced a verdict **with data**.
+- **V-10a** (delivered 01/12): `probe` CLI (0 LLM outside real `judge-length-bias`) + uniform JSON
+  reports `artifacts/probes/<work>/<date>.json`; eleven subcommands as of 02/12 (V-9 adds
+  `judge-length-bias`). **No-overwrite guard (02/12)**: the writer refuses by default an
+  existing report (explicit error naming the path), `--force` replaces it, the write is
+  atomic (temporary file + `os.replace`, never a partial file) and the path
+  contract `artifacts/probes/<work>/<date>.json` remains unchanged. **V-10b** (delivered 02/12): "Probes" tab of the
+  Evaluation screen, read-only endpoint `GET /api/works/{work_id}/probes` (dated reports, most
+  recent first, unknown schema ignored) and associated tests.
+- **Reference `example/` corpus**: use per hypothesis - H5 (zh->en quantiles at the
+  **chapter** level, robust to alignment; index matching is **wrong**: 990 zh paragraphs for 1033 en paragraphs (V-12 measurement of 02/12)),
+  A5/H11 (real negatives), `Lake Rusty.` case. Useless for H1/H3/H4/H6/H7. A paragraph aligner
+  (`V-12`) is **adopted** since 02/12 for paragraph evaluation: on the 20
+  V-11 chapters, it aligns 990/990 source segments and 1033/1033 targets (index: 95,8 % of targets), detects
+  25,9 % non-1-1 groups and reduces the median length gap from 13,1 % to 9,0 % for a median
+  cost of 9,9 ms/chapter (`docs/decisions/2026-12-02-v12-aligner-decision.md`). The wiring into
+  the production pipeline remains out of scope.
 
-### 6.3 Seuils : valeurs de départ pré-enregistrées (27/10/2026, complété 06/11/2026)
+### 6.3 Thresholds: pre-registered starting values (27/10/2026, completed 06/11/2026)
 
-| Seuil | Valeur de départ | Où | Régime |
+| Threshold | Starting value | Where | Regime |
 |---|---|---|---|
-| Poids MQM | 25 / 5 / 1 / 0 | `Settings` (repli `routing.py`) -> `ThresholdSet` | calibrable (dev/test, §2.1) |
-| `MQM_FAIL_THRESHOLD` | 10,0 | `Settings` (repli `routing.py`) | calibrable |
-| `CONFIDENCE_THRESHOLD` | 0,6 | `Settings` (repli `routing.py`) | calibrable ; **non calibré** |
-| `minor_issue_threshold` | 3 | `Settings` | pré-enregistré ; livré 01/12 |
-| `second_chance_min_gain` | 0,05 | `Settings` | mesure le 02/12/2026 : 0/23 fenetre atteint 0,05 ; conserve |
-| `generic_copy_of_source_ratio` | 90 (échelle rapidfuzz) | `Settings` | fixé par V-13 |
-| `generic_ngram_min_repeats` | 3 | `Settings` | fixé par sonde |
-| `generic_lingua_enabled` / `_min_confidence` | faux / 0,5 | `Settings` | fixé par V-13 |
-| `naming_confidence_threshold` | 0,6 | `Settings` | fixé avant mesure ; critère d'acceptation §7 |
-| `audit_max_rounds` | 2 | `Settings` (G-1) | pré-enregistré ; livré 06/11 |
-| `style_drift_z` (G-2) | 2,5 (z borné à ±3) | `audit/style.py`, `Settings` | **pré-enregistré le 06/11/2026** ; un outlier unique n'atteint 2,5 qu'à partir de 8 arcs mesurés (z = √(n-1)) |
-| `style_drift_min_arcs` (G-2) | 3 | `Settings` | pré-enregistré 06/11 (garde de dispersion) |
-| `style_audit_max_pairs` / `_segments` / `_min_chars` (G-2) | 8 / 3 / 200 | `Settings` | pré-enregistré 06/11 (borne de coût, extraits non bruités) |
-| `judge_passes` / `judge_passes_reinforced` / max | 3 / 10 / 10 | `Settings` | — |
-| Désaccord inter-passes (re-juge B-6) | 1/3 de dissidence sur une clé `major+` | `Settings.judge_disagreement_rejudge` | **fixé avant mesure le 29/10/2026** (J2) — avec 3 passes, toute clé `major+` non unanime l'atteint |
-| `variant_cap` | reliquat = 0 | sonde | pré-enregistré |
-| `hard_window_rate` | ≤ 0,5 | sonde | pré-enregistré |
-| `hard_window_share` (F-9) | 0,2 (≥ 0,5 : deux crans d'escalade) | `context/assembler.py` | **pré-enregistré le 06/11/2026** |
-| `ratio_calibration` | FP ≤ 5 % **par paire mesurée** | sonde | un `ok` zh→en n'établit rien sur zh→fr ; **mesuré 02/12** : zh->fr 0/990 et 1/143 (0,7 %), en->fr 0/20, fr->en 0/20, `ok` |
-| `tu_vous` (banc construit) | précision = rappel = 100 % | test | cas à verdict connu |
-| `gender_agreement` (banc contrastif V-15, livré 05/11) | précision = rappel = 100 % sur l'enveloppe | test | cas construits (pronoms de sujet nuls, participes) ; demi-erreur « il est venue » = FN documenté |
-| Calibration juge | ECE ≤ 0,10 ; kappa ≥ seuil `calibration.py` | `calibration.py` | — |
-| `judge-length-bias` | `p > 0,05` | sonde | **mesure 02/12 (n = 60 paires)** : sonde p = 0,0048 (`alert`, p anti-conservateur en apparie), test apparie signe p = 0,132 (t exact p = 0,052, permutation p = 0,052) -> biais non confirme ; juge substitue `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`), 1 passe (production : 3), echantillon 39/21 au lieu de 30/30, caveat H8 |
-| `llm_data_collection` / `llm_zdr` | `deny` / `true` (defauts ; `allow`, `null` et `false` possibles) | `Settings` / `llm/config_store.py` | decision operateur du 02/12/2026 ; envoyes en `provider.data_collection` et `provider.zdr: true` uniquement pour l'hote exact `openrouter.ai` ou `*.openrouter.ai` ; `null` + `false` n'envoient aucun bloc `provider` |
-| Paratexte répété (E-5b) | ≥ 80 % des chapitres | `Settings` | fixé par V-14 |
+| MQM weights | 25 / 5 / 1 / 0 | `Settings` (fallback `routing.py`) -> `ThresholdSet` | calibratable (dev/test, section 2.1) |
+| `MQM_FAIL_THRESHOLD` | 10,0 | `Settings` (fallback `routing.py`) | calibratable |
+| `CONFIDENCE_THRESHOLD` | 0,6 | `Settings` (fallback `routing.py`) | calibratable; **not calibrated** |
+| `minor_issue_threshold` | 3 | `Settings` | pre-registered; delivered 01/12 |
+| `second_chance_min_gain` | 0,05 | `Settings` | measured 02/12/2026: 0/23 windows reach 0,05; kept |
+| `generic_copy_of_source_ratio` | 90 (rapidfuzz scale) | `Settings` | fixed by V-13 |
+| `generic_ngram_min_repeats` | 3 | `Settings` | fixed by probe |
+| `generic_lingua_enabled` / `_min_confidence` | false / 0,5 | `Settings` | fixed by V-13 |
+| `naming_confidence_threshold` | 0,6 | `Settings` | fixed before measurement; acceptance criterion section 7 |
+| `audit_max_rounds` | 2 | `Settings` (G-1) | pre-registered; delivered 06/11 |
+| `style_drift_z` (G-2) | 2,5 (z bounded to +/-3) | `audit/style.py`, `Settings` | **pre-registered on 06/11/2026**; a single outlier reaches 2,5 only from 8 measured arcs (z = sqrt(n-1)) |
+| `style_drift_min_arcs` (G-2) | 3 | `Settings` | pre-registered 06/11 (dispersion guard) |
+| `style_audit_max_pairs` / `_segments` / `_min_chars` (G-2) | 8 / 3 / 200 | `Settings` | pre-registered 06/11 (cost bound, unnoised excerpts) |
+| `judge_passes` / `judge_passes_reinforced` / max | 3 / 10 / 10 | `Settings` | - |
+| Inter-pass disagreement (B-6 re-judge) | 1/3 dissent on a `major+` key | `Settings.judge_disagreement_rejudge` | **fixed before measurement on 29/10/2026** (J2) - with 3 passes, any non-unanimous `major+` key reaches it |
+| `variant_cap` | remainder = 0 | probe | pre-registered |
+| `hard_window_rate` | <= 0,5 | probe | pre-registered |
+| `hard_window_share` (F-9) | 0,2 (>= 0,5: two escalation steps) | `context/assembler.py` | **pre-registered on 06/11/2026** |
+| `ratio_calibration` | FP <= 5 % **per measured pair** | probe | a zh->en `ok` establishes nothing about zh->fr; **measured 02/12**: zh->fr 0/990 and 1/143 (0,7 %), en->fr 0/20, fr->en 0/20, `ok` |
+| `tu_vous` (constructed bench) | precision = recall = 100 % | test | cases with known verdict |
+| `gender_agreement` (contrastive bench V-15, delivered 05/11) | precision = recall = 100 % on the envelope | test | constructed cases (null subject pronouns, participles); half-error "il est venue" = documented FN |
+| Judge calibration | ECE <= 0,10; kappa >= `calibration.py` threshold | `calibration.py` | - |
+| `judge-length-bias` | `p > 0,05` | probe | **measurement 02/12 (n = 60 pairs)**: probe p = 0,0048 (`alert`, anti-conservative p under pairing), paired sign test p = 0,132 (exact t p = 0,052, permutation p = 0,052) -> bias not confirmed; substitute judge `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`), 1 pass (production: 3), sample 39/21 instead of 30/30, H8 caveat |
+| `llm_data_collection` / `llm_zdr` | `deny` / `true` (defaults; `allow`, `null` and `false` possible) | `Settings` / `llm/config_store.py` | operator decision of 02/12/2026; sent as `provider.data_collection` and `provider.zdr: true` only for the exact host `openrouter.ai` or `*.openrouter.ai`; `null` + `false` send no `provider` block |
+| Repeated paratext (E-5b) | >= 80 % of chapters | `Settings` | fixed by V-14 |
 
 ---
 
-## 7. Protocole d'évaluation
+## 7. Evaluation protocol
 
-- **Jeu annoté** par paire (J1) : ≥ 60 segments (30 dev + 30 test), objectif 200 ; stratifié
-  dialogue/action/poésie/lore dense ; relecture **en aveugle**, grille MQM **identique** pour humain et
-  machine ; accord inter-annotateurs mesuré quand deux annotateurs existent.
-- **Piège de contamination** : au moins une œuvre **peu diffusée** comme témoin ; les œuvres
-  célèbres mesurent de la mémorisation. Notoriété consignée par œuvre (`is_witness`).
-- **Corpus futur (candidat, point ouvert)** : si un corpus devient necessaire, XLSum
-  (https://huggingface.co/datasets/csebuetnlp/xlsum) est un point de depart possible, pas une
-  reference de traduction validee ni un jeu d'or parallele (parallel gold set). C'est un corpus
-  multilingue de **resume** (summarization), connu des LLM : risque de contamination/memorisation,
-  donc toute affirmation de qualite exige le protocole aveugle pre-enregistre et l'arbitrage
-  humain ci-dessus. Ce n'est **pas** un jeu d'or de traduction ja->fr / zh->fr : les resumes ne
-  sont pas des references de traduction, et il ne permet pas de revendiquer une calibration
-  juge/QA sans verifier que la tache et les etiquettes correspondent. Avant tout usage :
-  verifier licence/conditions et couverture des langues, ne pas committer le texte brut, le
-  garder hors git, en local et en lecture seule, et ne jamais l'envoyer a un tiers sans point
-  d'arret operateur. Statut : **candidat a evaluer**, ni adopte ni mesure ; ne ferme ni
-  n'invalide J9, R1 ou tout autre point.
+- **Annotated set** per pair (J1): >= 60 segments (30 dev + 30 test), target 200; stratified
+  dialogue/action/poetry/dense lore; **blind** review, MQM grid **identical** for human and
+  machine; inter-annotator agreement measured when two annotators exist.
+- **Contamination trap**: at least one **little-diffused** work as witness; famous
+  works measure memorization. Notoriety recorded per work (`is_witness`).
+- **Future corpus (candidate, open point)**: if a corpus becomes necessary, XLSum
+  (https://huggingface.co/datasets/csebuetnlp/xlsum) is a possible starting point, not a
+  validated translation reference nor a parallel gold set. It is a
+  multilingual **summarization** corpus, known to LLMs: risk of contamination/memorization,
+  so any quality claim requires the pre-registered blind protocol and the human
+  arbitration above. It is **not** a ja->fr / zh->fr translation gold set: summaries are
+  not translation references, and it does not allow claiming a judge/QA
+  calibration without checking that the task and labels match. Before any use:
+  check license/terms and language coverage, not commit the raw text, keep
+  it outside git, locally and read-only, and never send it to a third party without an operator
+  stop point. Status: **candidate to evaluate**, neither adopted nor measured; closes neither
+  nor invalidates J9, R1 or any other point.
 
-  **Second candidat (meme statut)** : `laion/Project-Gutenberg`
-  (https://huggingface.co/datasets/laion/Project-Gutenberg), romans multilingues / livres du
-  domaine public (long-form), est lui aussi un point de depart possible pour de futurs besoins
-  de corpus (texte source, profils de langues, segmentation, style, fenetres longues), pas une
-  reference de traduction validee ni un jeu d'or parallele. Ce n'est **pas** un jeu d'or de
-  traduction en parallele ja->fr / zh->fr : ne pas s'en servir pour revendiquer une calibration
-  juge/QA/ratio sans verifier que la tache et les etiquettes correspondent. Connu des LLM :
-  risque de contamination/memorisation, donc toute affirmation de qualite exige le protocole
-  aveugle pre-enregistre et l'arbitrage humain ci-dessus. Avant tout usage : verifier
-  licence/conditions et juridiction du domaine public, ne pas committer le texte brut, le garder
-  hors git, en local et en lecture seule, et ne jamais l'envoyer a un tiers sans point d'arret
-  operateur. Statut : **candidat a evaluer (point ouvert)**, ni adopte ni mesure ; ne ferme ni
-  n'invalide J9, R1 ou un autre point.
-- **Plan d'ablation apparié** : mêmes segments entre états ; comparaisons par test de signe ou
-  bootstrap apparié ; **effet minimal détectable annoncé avant la campagne** (avec 30 à 60 segments,
-  seuls de gros effets sont détectables — sinon verdict « non concluant », jamais « pas d'effet »).
-  Proxys automatiques (comptes de contrôles déterministes, taux de `flagged`, QE si J9) pour trier
-  entre deux campagnes humaines.
-- **Etats compares** : la campagne compare des etats de code adresses par SHA (aucun tag nouveau
-  n'est cree). Chaque SHA ci-dessous est un commit present dans le depot et ancetre du HEAD
-  documente ; la colonne "preuve" donne le message ou le tag qui l'identifie. Un etat non liste
-  ci-dessous n'est pas un etat de campagne.
+  **Second candidate (same status)**: `laion/Project-Gutenberg`
+  (https://huggingface.co/datasets/laion/Project-Gutenberg), multilingual novels / public-domain
+  books (long-form), is also a possible starting point for future corpus
+  needs (source text, language profiles, segmentation, style, long windows), not a
+  validated translation reference nor a parallel gold set. It is **not** a
+  parallel ja->fr / zh->fr translation gold set: do not use it to claim a judge/QA/ratio
+  calibration without checking that the task and labels match. Known to LLMs:
+  risk of contamination/memorization, so any quality claim requires the pre-registered blind
+  protocol and the human arbitration above. Before any use: check
+  license/terms and public-domain jurisdiction, not commit the raw text, keep it
+  outside git, locally and read-only, and never send it to a third party without an operator stop
+  point. Status: **candidate to evaluate (open point)**, neither adopted nor measured; closes neither
+  nor invalidates J9, R1 or another point.
+- **Paired ablation plan**: same segments between states; comparisons by sign test or
+  paired bootstrap; **minimum detectable effect announced before the campaign** (with 30 to 60 segments,
+  only large effects are detectable - otherwise a "non-conclusive" verdict, never "no effect").
+  Automatic proxies (deterministic check counts, `flagged` rate, QE if J9) to sort
+  between two human campaigns.
+- **Compared states**: the campaign compares code states addressed by SHA (no new tag
+  is created). Each SHA below is a commit present in the repository and an ancestor of the documented
+  HEAD; the "evidence" column gives the message or tag that identifies it. A state not listed
+  below is not a campaign state.
 
-  | Etat | SHA | Date | Preuve | Reproductible depuis le depot seul |
+  | State | SHA | Date | Evidence | Reproducible from the repository alone |
   |---|---|---|---|---|
-  | (0) Baseline pre-qualite | `bc03800727d1c38afd45b95da97aaa8e83ce996f` | 2026-10-26 | tag annote `baseline-0-pre-qualite` -> commit `bc03800` ; sujet "bug fixes : 15 anomalies corrigees du pipeline (BF-01 a BF-15)" | Code: oui (aucune mesure) |
-  | (1) Pilote / J2 (lot B clos) | `5e47c5c1d3b1c03dfcd99e160f47037b3ab5c2c1` | 2026-10-30 | commit "J2 B-8 ... J2 cloture" ; depart documente du pilote = tag `baseline-ab-v8a` -> `aeed2ca7ffb3e2fcad1b883db1889bc9d1e5af9c` (2026-10-27, A + B-1..B-5 + V-8a) | Code: oui ; mesures: non (`example/` et `archive/pilot-j1-20261029.db`, 29/10/2026) |
-  | (2) HEAD apres J8 | `a8c887506b66f133dd2a702e617d7c2f2299324a` | 2026-12-02 | HEAD de `litellm` avant ce document ; merge docs-only ("Merge branch 'docs/post-provider-fixes' into litellm") ; dernier commit changeant du code = `08e8beafd4b809e6c1bad9f1b534c2be15652ff3` (2026-12-02) ; arbre de code identique (`git diff` vide hors `docs/` et `.kilo/`) | Code: oui (identique a `08e8bea`) |
-  | J3 | `691e6f77a9861dfc290a787af488c6a9c3b9ddbe` | 2026-11-04 | commit "E-5 + F-7 ... (J3)" ; `512c29cdb30646863909fda48e36f8af4381323f` (E-5b + V-14, J3) en est l'ancetre | Code: oui ; mesures: non (`example/` et `archive/pilot-j3-20261104.db`, 04/11/2026) |
-  | J4 | `e874792267ba6768d2ddcdab4e2724942b1bac70` | 2026-11-04 | commit "J4 (Lot E) : profils typographiques et linguistiques, titres traduits, export hierarchique, indicateur de prompt" ; corrections post-J4 `72cad65c6cc75cda9b1ef491c562c22fdee9d33e` non incluses | Code: oui ; mesures: non (donnees hors depot) |
-  | J5 | `e296ef60cdded6e7f647245e6c958f8b105a84a4` | 2026-11-05 | commit "J5 - Pre-passe v2 ..." ; corrections post-J5 `d32125a12fb8e3a71fc743922ea021ac35a362eb` non incluses | Code: oui ; mesures: non (donnees hors depot) |
-  | J6 | `9460705af3c8456a935b3d58071ca256751a54bc` | 2026-11-05 | commit "J6 - Assemblage du contexte et rendu (campagne 1) ..." ; D-9 (`54a56a6`, `0ebf601`) posterieur non inclus | Code: oui ; mesures: non (donnees hors depot) |
-  | J7 | `ff0318973d4685ca6479581fd4967a9ae71b7d71` | 2026-11-06 | commit "F-10 ... (J7)", dernier commit J7 avant J8 ; sous-etapes : F-2 `8ee3ac1`, F-4 `6f1e2c6`, F-5 `e7e5cd1`, F-6 `1f5405f`, F-8 `89c43b1`, F-9 `b1a9e82` a `61e2585`, F-10 `ff03189` | Code: oui ; mesures: non (donnees hors depot) |
-  | J8 | `7378347397763a6758963fa91e600b241652b4c0` | 2026-11-06 | commit "G-4 ... (J8)", dernier commit J8 avant les durcissements post-J8 ; sous-etapes : G-1 `089eb60`, G-2 `2dd85a8`, G-3 `e55ab1b`, G-4 `7378347` | Code: oui ; mesures: non (donnees hors depot) |
+  | (0) Pre-quality baseline | `bc03800727d1c38afd45b95da97aaa8e83ce996f` | 2026-10-26 | annotated tag `baseline-0-pre-qualite` -> commit `bc03800`; subject "bug fixes: 15 pipeline anomalies fixed (BF-01 to BF-15)" | Code: yes (no measurement) |
+  | (1) Pilot / J2 (batch B closed) | `5e47c5c1d3b1c03dfcd99e160f47037b3ab5c2c1` | 2026-10-30 | commit "J2 B-8 ... J2 cloture"; documented start of the pilot = tag `baseline-ab-v8a` -> `aeed2ca7ffb3e2fcad1b883db1889bc9d1e5af9c` (2026-10-27, A + B-1..B-5 + V-8a) | Code: yes; measurements: no (`example/` and `archive/pilot-j1-20261029.db`, 29/10/2026) |
+  | (2) HEAD after J8 | `a8c887506b66f133dd2a702e617d7c2f2299324a` | 2026-12-02 | HEAD of `litellm` before this document; docs-only merge ("Merge branch 'docs/post-provider-fixes' into litellm"); last commit changing code = `08e8beafd4b809e6c1bad9f1b534c2be15652ff3` (2026-12-02); identical code tree (`git diff` empty outside `docs/` and `.kilo/`) | Code: yes (identical to `08e8bea`) |
+  | J3 | `691e6f77a9861dfc290a787af488c6a9c3b9ddbe` | 2026-11-04 | commit "E-5 + F-7 ... (J3)"; `512c29cdb30646863909fda48e36f8af4381323f` (E-5b + V-14, J3) is its ancestor | Code: yes; measurements: no (`example/` and `archive/pilot-j3-20261104.db`, 04/11/2026) |
+  | J4 | `e874792267ba6768d2ddcdab4e2724942b1bac70` | 2026-11-04 | commit "J4 (Batch E): typographic and linguistic profiles, translated titles, hierarchical export, prompt indicator"; post-J4 fixes `72cad65c6cc75cda9b1ef491c562c22fdee9d33e` not included | Code: yes; measurements: no (data outside repository) |
+  | J5 | `e296ef60cdded6e7f647245e6c958f8b105a84a4` | 2026-11-05 | commit "J5 - Pre-passe v2 ..."; post-J5 fixes `d32125a12fb8e3a71fc743922ea021ac35a362eb` not included | Code: yes; measurements: no (data outside repository) |
+  | J6 | `9460705af3c8456a935b3d58071ca256751a54bc` | 2026-11-05 | commit "J6 - Context assembly and rendering (campaign 1) ..."; later D-9 (`54a56a6`, `0ebf601`) not included | Code: yes; measurements: no (data outside repository) |
+  | J7 | `ff0318973d4685ca6479581fd4967a9ae71b7d71` | 2026-11-06 | commit "F-10 ... (J7)", last J7 commit before J8; sub-steps: F-2 `8ee3ac1`, F-4 `6f1e2c6`, F-5 `e7e5cd1`, F-6 `1f5405f`, F-8 `89c43b1`, F-9 `b1a9e82` to `61e2585`, F-10 `ff03189` | Code: yes; measurements: no (data outside repository) |
+  | J8 | `7378347397763a6758963fa91e600b241652b4c0` | 2026-11-06 | commit "G-4 ... (J8)", last J8 commit before post-J8 hardening; sub-steps: G-1 `089eb60`, G-2 `2dd85a8`, G-3 `e55ab1b`, G-4 `7378347` | Code: yes; measurements: no (data outside repository) |
 
-  Notes : les SHAs se verifient par `git cat-file -t <sha>` -> `commit`. J1 (jeu annote, 29-30/10)
-  se cloture a `6365b16` ; J2 (B-8, calibration, "J2 cloture") est l'etat (1) retenu. Les fichiers
-  `archive/*.db` et `example/` sont hors git (`archive/` et `example/` ignores) : la reproductibilite
-  "depot seul" vaut pour le code, pas pour les mesures deja publiees. Aucun etat J2-J8 n'est
-  "non identifiable par SHA" ; le repli documente, si un etat manquait, serait la base archivee
-  datee (`archive/pilot-j1-20261029.db`, `archive/pilot-j3-20261104.db`).
-- **Metriques** : score MQM humain, kappa juge/humain, FP/FN par controle, taux de `flagged`, cout
-  et latence, **cout du juge separement**.
-- **Nommage** : jeu annote de noms propres par paire **livre le 02/12** pour zh->fr
-  (`tests/fixtures/naming/zh-fr.jsonl`, 108 candidats : wpilot 80 plafonnes aux entites les plus
-  frequentes, wwitness 28 ; generateur `scripts/build_naming_set.py`) ; extraction deterministe
-  (alias/Aho-Corasick), un seul annotateur proxy `anthropic/claude-sonnet-5.5` (D-P2) :
-  **etiquettes machine**, donc accord inter-modeles et non verite humaine ; schema verifie par
-  `tests/unit/test_naming_fixture.py` (JSON canonique ASCII/LF, unicite, enums). Notation MQM
-  terminologie.
+  Notes: the SHAs are verified by `git cat-file -t <sha>` -> `commit`. J1 (annotated set, 29-30/10)
+  closes at `6365b16`; J2 (B-8, calibration, "J2 cloture") is the retained state (1). The files
+  `archive/*.db` and `example/` are outside git (`archive/` and `example/` ignored): reproducibility
+  "repository alone" holds for the code, not for the already-published measurements. No J2-J8 state is
+  "non-identifiable by SHA"; the documented fallback, if a state were missing, would be the dated
+  archived database (`archive/pilot-j1-20261029.db`, `archive/pilot-j3-20261104.db`).
+- **Metrics**: human MQM score, judge/human kappa, FP/FN per check, `flagged` rate, cost
+  and latency, **judge cost separately**.
+- **Naming**: annotated proper-name set per pair **delivered 02/12** for zh->fr
+  (`tests/fixtures/naming/zh-fr.jsonl`, 108 candidates: wpilot 80 capped to the most frequent
+  entities, wwitness 28; generator `scripts/build_naming_set.py`); deterministic extraction
+  (alias/Aho-Corasick), a single proxy annotator `anthropic/claude-sonnet-5.5` (D-P2):
+  **machine labels**, hence inter-model agreement and not human truth; schema verified by
+  `tests/unit/test_naming_fixture.py` (canonical ASCII/LF JSON, uniqueness, enums). MQM scoring
+  terminology.
 
-  **Ablations mesurees le 02/12/2026** (`scripts/eval_naming_ablations.py`, artefact
-  `artifacts/naming-ablation/results.json`) :
+  **Ablations measured on 02/12/2026** (`scripts/eval_naming_ablations.py`, artifact
+  `artifacts/naming-ablation/results.json`):
 
-  | Config | Realisation | Decides | Exactitude (104) | Repli identite non trace | Appels | Cout USD |
+  | Config | Realization | Decided | Accuracy (104) | Untraced identity fallback | Calls | Cost USD |
   |---|---|---|---|---|---|---|
-  | (a) repli identite | forme source, sans regle ni LLM | 0 tracee (108 identites) | 15.4 % (16/104) | 108 -> ECHEC | 0 | 0 |
-  | (b) mecanique seule | `nomenclature.decide`, sans LLM | 108/108 | 17.3 % (18/104) | 0 | 0 | 0 |
-  | (b') = (c) litteral | mecanique persistee, perimetre namer vide pour zh-s | 108/108 | 17.3 % (18/104) | 0 | 0 | 0 |
-  | (c) mecanique + namer | decision mecanique non persistee (D-N2 : forme indicative), namer sur les 108 | 108/108 | 97.1 % (101/104) | 0 | 5 | 0.0222 |
-  | (d) + conseil | `review_decisions` de production (reviewer -> conseil par risque) sur (c), 13 corrections | 108/108 | 97.1 % (101/104) | 0 | 8 | 0.0190 |
+  | (a) identity fallback | source form, without rule or LLM | 0 traced (108 identities) | 15.4 % (16/104) | 108 -> FAILURE | 0 | 0 |
+  | (b) mechanics alone | `nomenclature.decide`, without LLM | 108/108 | 17.3 % (18/104) | 0 | 0 | 0 |
+  | (b') = (c) literal | persisted mechanics, empty namer scope for zh-s | 108/108 | 17.3 % (18/104) | 0 | 0 | 0 |
+  | (c) mechanics + namer | mechanical decision not persisted (D-N2: indicative form), namer on the 108 | 108/108 | 97.1 % (101/104) | 0 | 5 | 0.0222 |
+  | (d) + council | production `review_decisions` (reviewer -> council by risk) on (c), 13 corrections | 108/108 | 97.1 % (101/104) | 0 | 8 | 0.0190 |
 
-  Exactitude = traitement predit (`translate` / `keep`) identique au verdict ; pour `correct`,
-  le traitement de reference est celui de la forme publiee acceptee, pas une egalite de chaine.
-  Les 4 `ambiguous` sont une non-decision explicite, exclue du denominateur et rapportee a part.
-  **Separation des modeles** : les etiquettes d'or viennent du proxy `sonnet-5.5` ; les formes
-  (c)/(d) viennent de `deepseek` / `glm` / `mimo`, sans recouvrement avec l'annotateur. Matrice
-  de confusion (c)/(d) sur 104 noms : 88 `translate -> translate`, 0 `translate -> keep`,
-  13 `keep -> keep`, 3 `keep -> translate` (les 3 desaccords sont les lignes detaillees plus bas).
-  (a) est un **contrefactuel de mesure** : la production ne persiste jamais ce repli (D-N1), ce
-  n'est pas un mode atteignable. Le critere d'acceptation porte sur le repli non trace et la
-  couverture, pas sur l'exactitude. Critere d'acceptation : (a) **ECHOUE** (108 replis identite
-  non traces) ; (b), (c), (d) **PASSENT** (0 repli non trace, 100 % des noms traites). Le gain
-  d'exactitude vient du namer (b -> c) ; le conseil corrige 13 formes sans changer le taux de
-  traitement (c = d). Trois desaccords residuels en (c)/(d) sont des divergences editoriales sur
-  des noms propres que l'annotateur veut conserver (`Fei Long`, `Ju Lingshen`) ou en `should_keep`
-  (lac Yangcheng) que le namer traduit (`Gros Dragon`, `le Colosse divin`, `le lac Yangcheng`).
-  Cout total 0.04123 USD (namer 5 appels / 0.022195 ; reviewer 5 / 0.008649 ; council 3 /
-  0.010385). Modeles de mesure : namer `deepseek/deepseek-v4.1-flash-1017`, reviewer
-  `z-ai/glm-5.3-flash`, council `xiaomi/mimo-v2.6-pro` ; `qwen/qwen3.8-flash` (namer configure)
-  a echoue en rate limit apres 14 retries, substitution de mesure uniquement, configuration de
-  production inchangee. Limites : 108 noms, un seul annotateur machine, classifieur de
-  traitement grossier. **Caveat ferme le 05/12/2026 (D-N11)** : la production n'est plus la
-  configuration litterale (b') ; la pre-passe normale ne persiste plus aucune decision
-  mecanique et donne au namer **tout le perimetre** (toutes les entites non decidees), avec les
-  candidats bornes et la politique de noms contraignante. (c) et (d) decrivent donc desormais
-  le comportement de production, pas seulement un contrefactuel de mesure ; (c) litteral reste
-  l'etat historique mesure (0 appel). Les mesures et leurs caveats historiques (etiquettes
-  machine, annotateur proxy unique, exactitude de traitement et non qualite de forme) sont
-  inchanges. Le harnais refuse la base `pilot.db` du depot, n'ecrit
-  que sous `artifacts/` et rejoue les appels par cle d'idempotence (ordre du jeu fixe).
-- **Collisions d'alias residuelles (02/12/2026)** : mesure deterministe Aho-Corasick
-  (`scripts/measure_alias_collisions.py`, artefact
-  `artifacts/prepass/2026-12-02-alias-collisions.md`) sur la table d'alias courante
-  (derniere version par `(entity_id, alias_form)`) et le corpus des deux oeuvres :
-  **0 collision de table et 0 collision d'etendue** -- wpilot 339 entites / 372 alias
-  courants / 990 segments, wwitness 28 / 29 / 143. Definition figee avant comptage : une
-  meme forme courante portee par >= 2 IDs d'entite, et une meme etendue `[start, end)`
-  revendiquee par >= 2 IDs. La revendication CHECKLIST "collisions residuelles = 0" tient
-  pour les alias source ; les collisions de **forme cible** (A-8, 3-5 au gel) sont une
-  metrique distincte, deja close par N3. **PostgreSQL (02/12/2026)** : les memes lignes
-  pilote chargees dans un PostgreSQL 16.16 jetable donnent les memes compteurs (wpilot
-  0/0/0, wwitness 0/0/0) ; la mesure lit la base dans une transaction `READ ONLY`
-  (`--db postgresql+psycopg://... --load-from pilot.db`), artefact
-  `artifacts/prepass/2026-12-02-alias-collisions-pg.md`. Le trou de couverture
-  "PostgreSQL non exerce" est donc ferme.
-- **Ablation deterministe non-juge mesuree le 02/12/2026** (`scripts/eval_ablation_campaign.py`,
-  module `factory/evaluation/ablation.py`, artefact
-  `artifacts/ablations/2026-12-02-deterministic-ablation.md` + `.json`) : lecture seule des
-  bases archivees, aucun appel LLM, aucun juge, aucune re-traduction. Aucun manifeste de run
-  ne porte les SHAs documentes : les trois etats mesurables sont donc `PARTIAL` (mesures
-  reelles, attribution au SHA non prouvee). `baseline-0` `bc03800` et J4-J8 restent
-  `NOT AVAILABLE` (aucune base ni artefact dans `archive/`, a la racine ou dans les workspaces
-  distants inspectes ; plan section 7 documente "mesures: non").
+  Accuracy = predicted processing (`translate` / `keep`) identical to the verdict; for `correct`,
+  the reference processing is that of the accepted published form, not a string equality.
+  The 4 `ambiguous` are an explicit non-decision, excluded from the denominator and reported separately.
+  **Model separation**: the gold labels come from the `sonnet-5.5` proxy; the forms
+  (c)/(d) come from `deepseek` / `glm` / `mimo`, without overlap with the annotator. Confusion
+  matrix (c)/(d) on 104 names: 88 `translate -> translate`, 0 `translate -> keep`,
+  13 `keep -> keep`, 3 `keep -> translate` (the 3 disagreements are the lines detailed below).
+  (a) is a **measurement counterfactual**: production never persists this fallback (D-N1), it
+  is not an attainable mode. The acceptance criterion concerns the untraced fallback and
+  coverage, not accuracy. Acceptance criterion: (a) **FAILS** (108 identity fallbacks
+  untraced); (b), (c), (d) **PASS** (0 untraced fallback, 100 % of names processed). The
+  accuracy gain comes from the namer (b -> c); the council corrects 13 forms without changing the processing
+  rate (c = d). Three residual disagreements in (c)/(d) are editorial divergences on
+  proper names that the annotator wants to keep (`Fei Long`, `Ju Lingshen`) or in `should_keep`
+  (lac Yangcheng) that the namer translates (`Gros Dragon`, `le Colosse divin`, `le lac Yangcheng`).
+  Total cost 0.04123 USD (namer 5 calls / 0.022195; reviewer 5 / 0.008649; council 3 /
+  0.010385). Measurement models: namer `deepseek/deepseek-v4.1-flash-1017`, reviewer
+  `z-ai/glm-5.3-flash`, council `xiaomi/mimo-v2.6-pro`; `qwen/qwen3.8-flash` (configured namer)
+  failed on rate limit after 14 retries, measurement substitution only, production
+  configuration unchanged. Limits: 108 names, a single machine annotator, coarse processing
+  classifier. **Caveat closed on 05/12/2026 (D-N11)**: production is no longer the
+  literal configuration (b'); the normal pre-pass no longer persists any mechanical
+  decision and gives the namer **the whole scope** (all undecided entities), with the
+  bounded candidates and the binding naming policy. (c) and (d) therefore now describe
+  the production behavior, not only a measurement counterfactual; (c) literal remains
+  the measured historical state (0 calls). The measurements and their historical caveats (machine
+  labels, single proxy annotator, processing accuracy and not form quality) are
+  unchanged. The harness refuses the repository's `pilot.db`, writes
+  only under `artifacts/` and replays calls by idempotency key (fixed set order).
+- **Residual alias collisions (02/12/2026)**: deterministic Aho-Corasick measurement
+  (`scripts/measure_alias_collisions.py`, artifact
+  `artifacts/prepass/2026-12-02-alias-collisions.md`) on the current alias table
+  (latest version per `(entity_id, alias_form)`) and the corpus of both works:
+  **0 table collision and 0 span collision** -- wpilot 339 entities / 372 current
+  aliases / 990 segments, wwitness 28 / 29 / 143. Definition frozen before counting: the same
+  current form carried by >= 2 entity IDs, and the same span `[start, end)`
+  claimed by >= 2 IDs. The CHECKLIST claim "residual collisions = 0" holds
+  for source aliases; the **target form** collisions (A-8, 3-5 at freeze) are a
+  distinct metric, already closed by N3. **PostgreSQL (02/12/2026)**: the same
+  pilot lines loaded into a throwaway PostgreSQL 16.16 give the same counters (wpilot
+  0/0/0, wwitness 0/0/0); the measurement reads the database in a `READ ONLY` transaction
+  (`--db postgresql+psycopg://... --load-from pilot.db`), artifact
+  `artifacts/prepass/2026-12-02-alias-collisions-pg.md`. The coverage gap
+  "PostgreSQL not exercised" is therefore closed.
+- **Non-judge deterministic ablation measured on 02/12/2026** (`scripts/eval_ablation_campaign.py`,
+  module `factory/evaluation/ablation.py`, artifact
+  `artifacts/ablations/2026-12-02-deterministic-ablation.md` + `.json`): read-only of the
+  archived databases, no LLM call, no judge, no re-translation. No run manifest
+  carries the documented SHAs: the three measurable states are therefore `PARTIAL` (real
+  measurements, SHA attribution not proven). `baseline-0` `bc03800` and J4-J8 remain
+  `NOT AVAILABLE` (no database or artifact in `archive/`, at the root or in the inspected
+  remote workspaces; plan section 7 documents "measurements: no").
 
-  | Etat | Base | Traductions (segments finaux) | Statuts accepte/flag/superseded | Ratio median zh->fr | QA det. (reparation/flag) | Appels hors juge / juge | Cout hors juge / juge USD |
+  | State | Database | Translations (final segments) | Statuses accepted/flag/superseded | Median ratio zh->fr | Det. QA (repair/flag) | Non-judge calls / judge | Non-judge cost / judge USD |
   |---|---|---:|---|---:|---|---:|---:|
-  | (1) pilote/J2 | `pilot-j1-20261029.db` | 1735 (1735) | 1612/123/0 | 4.1534 (n=934) | 28 (0/28) | 975 / 1955 | 0 / 0 |
+  | (1) pilot/J2 | `pilot-j1-20261029.db` | 1735 (1735) | 1612/123/0 | 4.1534 (n=934) | 28 (0/28) | 975 / 1955 | 0 / 0 |
   | J3 | `pilot-j3-20261104.db` | 3183 (1878) | 1194/684/1305 | 4.0888 (n=1076) | 56 (42/14) | 2787 / 8614 | 0 / 31.130110 |
   | HEAD | `pilot.db` | 2438 (1133) | 510/623/1305 | 4.0888 (n=1076) | 48 (42/6) | 2787 / 8614 | 0 / 31.130110 |
 
-  Comparaisons appariees sur les segments communs : pilote->J3 (1735 communs, 0 segment
-  seulement dans le pilote, 143 seulement dans J3 ; ratio median 3.6444 -> 3.5806 sur 1515
-  mesures) ; J3->HEAD (1133 communs, 745 seulement dans J3, 0 seulement dans HEAD ; ratio
-  median 4.0888 -> 4.0888, aucune transition de statut sur les 1133 segments). Les statuts
-  refletent l'historique des runs persistes, pas une qualite de traduction ; le cout et la
-  latence sont cumules dans `llm_calls` et non attribuables a un SHA sans manifeste de run.
-  La selection par segment est la derniere ligne ecrite (attempt max, puis id max), pas le
-  `published_row_id` epingle : les statuts `superseded` restent visibles. Les modeles non
-  tarifes par la carte du SDK restent a 0 $ (assume). **Reste bloque par le
-  juge et la depense** : score MQM humain, kappa humain/juge, FP/FN par controle, QE
-  neuronale, verdict de qualite, et cout d'un etat non archive (nouveaux appels LLM requis).
-- **Critère d'acceptation global** : kappa juge/humain ≥ seuil sur chaque paire testée ; 0 segment
-  « copie de source » non détecté sur le jeu adverse ; 0 écart de genre non signalé sur les
-  personnages à genre connu ; rerun sur même œuvre = mêmes clés ; aucune traduction publiée ne
-  devient périmée sans `context_hash` correspondant ; aucun contournement d'invariant.
-- **Limites assumées** : aucune sonde ne mesure la qualité de traduction ; un test de propriété qui
-  passe ne prouve pas l'absence de défaut hors de son générateur ; les sondes synthétiques prouvent
-  que l'**outil** est juste, pas que les données réelles se comportent pareil.
+  Paired comparisons on common segments: pilot->J3 (1735 common, 0 segments
+  only in the pilot, 143 only in J3; median ratio 3.6444 -> 3.5806 over 1515
+  measurements); J3->HEAD (1133 common, 745 only in J3, 0 only in HEAD; median
+  ratio 4.0888 -> 4.0888, no status transition on the 1133 segments). The statuses
+  reflect the history of persisted runs, not a translation quality; the cost and
+  latency are accumulated in `llm_calls` and not attributable to a SHA without a run manifest.
+  The per-segment selection is the last written line (attempt max, then id max), not the
+  pinned `published_row_id`: the `superseded` statuses remain visible. Models not
+  priced by the SDK map remain at 0 $ (assumed). **Remains blocked by the
+  judge and the spend**: human MQM score, human/judge kappa, FP/FN per check, neural
+  QE, quality verdict, and cost of a non-archived state (new LLM calls required).
+- **Global acceptance criterion**: judge/human kappa >= threshold on each tested pair; 0 segment
+  "source copy" undetected on the adversarial set; 0 gender gap unreported on
+  characters of known gender; rerun on the same work = same keys; no published translation
+  becomes stale without a matching `context_hash`; no invariant bypass.
+- **Assumed limits**: no probe measures translation quality; a property test that
+  passes does not prove the absence of a defect outside its generator; synthetic probes prove
+  that the **tool** is correct, not that real data behaves the same.
 
 ---
 
-## 8. Migrations et compatibilité
+## 8. Migrations and compatibility
 
-Derniere migration fusionnee : **`0035`** (confirmation de la politique de traduction
-des noms par oeuvre). La chaine **`0023`-`0035`** est fusionnee : `0023` notes d'auteur, `0024` metadonnees d'oeuvre +
-`prompt_fingerprint`, `0025` pre-passe v2, `0026` `address_matrix.niveau`/`entities.role`, `0027`
-`llm_roles.temperature`, `0028` `audit_findings`, `0029` index d'audit, `0030` reglages de
-raisonnement par role, `0031` payloads de debug `llm_calls`, `0032`
-`works.translation_policy`/`translation_policy_origin`, `0033` provenance des appels juge
+Last merged migration: **`0035`** (confirmation of the per-work name translation
+policy). The chain **`0023`-`0035`** is merged: `0023` author notes, `0024` work metadata +
+`prompt_fingerprint`, `0025` pre-pass v2, `0026` `address_matrix.niveau`/`entities.role`, `0027`
+`llm_roles.temperature`, `0028` `audit_findings`, `0029` audit index, `0030` reasoning
+settings per role, `0031` debug payloads `llm_calls`, `0032`
+`works.translation_policy`/`translation_policy_origin`, `0033` provenance of judge calls
 (`job_id`, `chapter_id`, `window_id`, `pass_index`, `judge_passes`, `batch_index`,
 `hard_window_reason`), `0034` `llm_backends.rate_limit_per_second`, `0035`
-`works.translation_policy_confirmed_at`. Les migrations `0033`, `0034` et `0035` sont
-additives, nullables, sans backfill, patches SQLite idempotents. `0033` rend la latence et
-la qualite attribuables par passe et par unite de travail ; **la mesure du taux de
-reussite par passe reste ouverte**.
-L'hygiene de rejeu SQLite
-est livree : `llm_roles.temperature` (0027) et l'index composite (0029) rejoues par
-`SQLITE_COLUMN_PATCHES`/`SQLITE_INDEX_PATCHES` (01/12), puis les colonnes `llm_calls` de
-0031 et les colonnes de politique de 0032 rejouees de facon idempotente (03/12, memes
-types/nullabilite qu'une base migree, aucun backfill). Chaque migration est
-**nullable, sans backfill**, `down_revision` =
-dernière réellement fusionnée, toute colonne ajoutée dans `SQLITE_COLUMN_PATCHES` ; les numéros
-sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
+`works.translation_policy_confirmed_at`. The `0033`, `0034` and `0035` migrations are
+additive, nullable, without backfill, idempotent SQLite patches. `0033` makes latency and
+quality attributable per pass and per unit of work; **the measurement of the per-pass
+success rate remains open**.
+The SQLite replay hygiene
+is delivered: `llm_roles.temperature` (0027) and the composite index (0029) replayed by
+`SQLITE_COLUMN_PATCHES`/`SQLITE_INDEX_PATCHES` (01/12), then the `llm_calls` columns of
+0031 and the policy columns of 0032 replayed idempotently (03/12, same
+types/nullability as a migrated database, no backfill). Each migration is
+**nullable, without backfill**, `down_revision` =
+last actually merged, any added column in `SQLITE_COLUMN_PATCHES`; the numbers
+are assigned at merge (never reserved in advance). Planned, per milestone:
 
-| Jalon | Contenu |
+| Milestone | Content |
 |---|---|
-| J2 | `qa_results.threshold_set` (estampille du `ThresholdSet`, §2.1) |
-| J3 | `chapter_author_notes` (E-5/E-5b, cause) : `0023` *(livré)* ; drapeau/segment `title` si E-4 y est avancé |
-| J4 | `work_metadata` (E-4, étape « métadonnées ») + `translations.prompt_fingerprint` (§2.3) — `0024` |
-| J5 | `entities.gender` + `gender_from_chapter`, marqueurs de personne, `disambiguator`, `alias_of` daté, `supersedes`/`statut`/`camp` des faits (D-5) — `0025` *(livré 04/11)* |
-| J6 | `address_matrix.niveau` (P9), `entities.role` (D-8) — `0026` *(livré 05/11)* ; l'état de fin d'arc structuré (D-7) est **dérivé** de la bible à sa date (source unique, invariant 3) — pas de colonne, sa ref `arc_state` digère le texte rendu |
-| LLM | `llm_roles.temperature` : `0027` *(livré)* |
-| J8 | `audit_findings` (G-1) : `0028` *(livré 06/11, rondes et statuts persistés)* ; index composite : `0029` *(livré, hygiène SQLite 01/12)* |
-| LLM | reglages de raisonnement par role : `0030` *(livre)* ; payloads de debug opt-in `llm_calls` : `0031` *(livre 02/12, defaut desactive, hygiene SQLite 03/12)* |
-| Nommage | politique de traduction des noms par oeuvre (D-N10) : `0032` *(livre 03/12, hygiene SQLite 03/12)* |
-| Provenance | provenance des appels juge : `0033` *(livre, additive nullable, hygiene SQLite ; mesure du taux de reussite par passe encore ouverte)* |
-| Debit LLM | limite de debit par backend : `0034` *(livre, colonne nullable `llm_backends.rate_limit_per_second`)* |
-| Nommage (confirmation) | confirmation de la politique de traduction des noms : `0035` *(livre, colonne nullable `works.translation_policy_confirmed_at`)* |
+| J2 | `qa_results.threshold_set` (stamp of the `ThresholdSet`, section 2.1) |
+| J3 | `chapter_author_notes` (E-5/E-5b, cause): `0023` *(delivered)*; `title` flag/segment if E-4 is advanced there |
+| J4 | `work_metadata` (E-4, "metadata" step) + `translations.prompt_fingerprint` (section 2.3) - `0024` |
+| J5 | `entities.gender` + `gender_from_chapter`, person markers, `disambiguator`, dated `alias_of`, `supersedes`/`statut`/`camp` of facts (D-5) - `0025` *(delivered 04/11)* |
+| J6 | `address_matrix.niveau` (P9), `entities.role` (D-8) - `0026` *(delivered 05/11)*; the structured arc-end state (D-7) is **derived** from the bible at its date (single source, invariant 3) - no column, its `arc_state` ref digests the rendered text |
+| LLM | `llm_roles.temperature`: `0027` *(delivered)* |
+| J8 | `audit_findings` (G-1): `0028` *(delivered 06/11, rounds and statuses persisted)*; composite index: `0029` *(delivered, SQLite hygiene 01/12)* |
+| LLM | reasoning settings per role: `0030` *(delivered)*; opt-in debug payloads `llm_calls`: `0031` *(delivered 02/12, default disabled, SQLite hygiene 03/12)* |
+| Naming | per-work name translation policy (D-N10): `0032` *(delivered 03/12, SQLite hygiene 03/12)* |
+| Provenance | provenance of judge calls: `0033` *(delivered, additive nullable, SQLite hygiene; per-pass success rate measurement still open)* |
+| LLM rate | per-backend rate limit: `0034` *(delivered, nullable column `llm_backends.rate_limit_per_second`)* |
+| Naming (confirmation) | confirmation of the name translation policy: `0035` *(delivered, nullable column `works.translation_policy_confirmed_at`)* |
 
-V-8a n'a pas de migration (champ JSON optionnel dans la provenance du juge).
+V-8a has no migration (optional JSON field in the judge provenance).
 
-- **Invalidation volontaire** : voir §2.3 ; `impact_preview` exact avant toute écriture ; les œuvres
-  terminées gardent leurs textes publiés.
-- **Titres** : segments `title` ajoutés sans renuméroter les segments existants (invariant 1).
-- **Scores** : jamais de comparaison entre deux `score_version` ni deux `ThresholdSet`.
-- **Rôles** : aucun rôle nouveau ; `G-2` utilise `analyst` ; la confirmation (`B-4`) utilise `judge`
-  (cartes-guides à documenter).
-- **Dépendances** : `rapidfuzz` épinglée, `lingua` optionnelle épinglée ; dégradation sûre si absentes
-  (contrôle désactivé et signalé).
-- **Prompts** : `prompts_version = "v5"`, `v3`/`v4` figés ; `v5/` s'édite en place sous la garde de
-  l'empreinte de contenu.
-
----
-
-## 9. Tests (priorités d'`AGENTS.md`)
-
-**Unit (sans LLM)** — contexte (hash alias/noyau/texte de résumé, déterminisme, anti-spoiler
-chapitre 1 vs 300, parité traduction/invalidation) ; alias (frontières par profil source,
-`_compact`) ; alignement (doublons, superflus, manquants, rappel limité) ; juge (clé sans sévérité,
-plancher, repli, confirmation, amorces, score invariant à la taille de fenêtre, verdict par segment) ;
-contrôles (génériques, exhaustivité, gradation, nombres à frontières, tu/vous par segment et à date) ;
-typographie (golden par profil, propriétés, indépendance vis-à-vis du modèle, non-régression de
-`1,234` et de la casse des titres, `fr-CA`/`fr_FR`) ; genre (extraction → réduction → rendu → hash,
-`unknown` jamais inventé) ; orchestration (couture du dernier lot, point fixe, budget agrégé,
-`BudgetExceeded` non retryable) ; seconde chance ; paratexte (extraits minimaux versionnés, **jamais**
-les chapitres de `example/`).
-
-**Intégration (LLM simulé)** — pipeline zh→fr, en→fr, ja→fr, ru→fr (profil de repli signalé, copie
-de source détectée en en→fr) ; boucle d'audit (écart injecté → re-traduction ciblée → ré-audit →
-arrêt sans ping-pong) ; reprise après crash sous Temporal avec le nouveau hash.
-
-**Évaluation** : §7.
+- **Voluntary invalidation**: see section 2.3; exact `impact_preview` before any write; completed
+  works keep their published texts.
+- **Titles**: `title` segments added without renumbering existing segments (invariant 1).
+- **Scores**: never a comparison between two `score_version` or two `ThresholdSet`.
+- **Roles**: no new role; `G-2` uses `analyst`; the confirmation (`B-4`) uses `judge`
+  (guide cards to document).
+- **Dependencies**: `rapidfuzz` pinned, optional `lingua` pinned; safe degradation if absent
+  (check disabled and flagged).
+- **Prompts**: `prompts_version = "v5"`, `v3`/`v4` frozen; `v5/` is edited in place under the guard of
+  the content fingerprint.
 
 ---
 
-## 10. Risques et garde-fous
+## 9. Tests (priorities of `AGENTS.md`)
 
-- **Coût** : juge (10 passes, confirmation, re-juge, contexte étendu, rondes de réparation), delta,
-  audit de dérive, fenêtrage adaptatif. Mitigations : confirmation limitée aux `critical`/`major`
-  minoritaires, audit de dérive échantillonné, pilote de 20 chapitres **avant** l'échelle (J1),
-  modèle de coût recalculé.
-- **Invalidation massive** : `impact_preview`, jamais de re-traduction automatique.
-- **Régression zh→fr** : chaque lot a un test de non-régression dédié ; les contrôles non calibrés
-  démarrent `warning` (§2.2).
-- **Faux positifs des contrôles génériques** : exclusions (`keep`, `author_note`), sondes V-13,
-  gradation prudente.
-- **Biais de l'auto-préférence, du juge, de la confirmation** : famille différente (admin),
-  calibration sur jeu annoté, précision de confirmation mesurée (H15), **garde de capacité du juge**.
-- **Contamination** : œuvre peu diffusée dans le jeu annoté.
-- **Dérive des seuils** : `ThresholdSet` versionné, estampillé (§2.1).
-- **Genre mal extrait** : `unknown` plutôt qu'invention, vote pondéré, édition humaine prioritaire,
-  invalidation ciblée par entité.
-- **Biais de langue** : aucune règle par paire dans le code ; `languages.py` seule source de règles
-  linguistiques par profil ; revue de code dédiée à chaque lot.
-- **Qualité de la pré-passe** : une mauvaise décision se propage partout ; la pré-passe mérite le
-  plus gros investissement de QA (revue complète, routage par risque, D-4).
-- **Couche LLM** : points valides sur un fournisseur reel (02/12/2026, CHECKLIST section 16) -- la surface
-  `/responses` est utilisable avec `mcp==2.2.0` epingle (litellm 1.106.3 importe
-  `litellm.responses.mcp.*` sans condition sur ce chemin) ; le cout suit le fournisseur
-  (`usage.cost` -> `usage.cost_details` -> parametres caches du SDK -> `completion_cost` avec l'id
-  d'origine -> `None`, avertissement unique par run/modele) ; la politique OpenRouter est imposee
-  par requete via `llm_data_collection` (`deny` par defaut) et `llm_zdr` (`true` par defaut),
-  limitee a l'hote exact OpenRouter (decision operateur du 02/12/2026). Restent : options de
-  thinking publiees
-  (`supported_parameters`), TTL du cache de catalogue (rafraichissement manuel).
+**Unit (without LLM)** - context (alias/core/summary text hash, determinism, anti-spoiler
+chapter 1 vs 300, translation/invalidation parity); alias (boundaries per source profile,
+`_compact`); alignment (duplicates, extras, missing, limited recall); judge (key without severity,
+floor, fallback, confirmation, primings, score invariant to window size, per-segment verdict);
+checks (generic, exhaustiveness, graduation, boundary numbers, per-segment and date-based T/V);
+typography (golden per profile, properties, model independence, non-regression of
+`1,234` and title case, `fr-CA`/`fr_FR`); gender (extraction -> reduction -> rendering -> hash,
+`unknown` never invented); orchestration (last batch seam, fixed point, aggregated budget,
+non-retryable `BudgetExceeded`); second chance; paratext (versioned minimal excerpts, **never**
+the chapters of `example/`).
+
+**Integration (simulated LLM)** - pipeline zh->fr, en->fr, ja->fr, ru->fr (fallback profile flagged, source
+copy detected in en->fr); audit loop (injected gap -> targeted re-translation -> re-audit ->
+stop without ping-pong); crash resume under Temporal with the new hash.
+
+**Evaluation**: section 7.
 
 ---
 
-## 11. Documents de référence (clos, non fusionnés)
+## 10. Risks and guardrails
 
-Ces documents décrivent des chantiers **terminés** ; ils restent la référence de leur périmètre et
-ne portent plus de travail ouvert (les restes figurent ici et dans la CHECKLIST).
+- **Cost**: judge (10 passes, confirmation, re-judge, extended context, repair rounds), delta,
+  drift audit, adaptive windowing. Mitigations: confirmation limited to minority `critical`/`major`,
+  sampled drift audit, 20-chapter pilot **before** scale (J1),
+  recomputed cost model.
+- **Massive invalidation**: `impact_preview`, never automatic re-translation.
+- **zh->fr regression**: each batch has a dedicated non-regression test; uncalibrated checks
+  start as `warning` (section 2.2).
+- **False positives of generic checks**: exclusions (`keep`, `author_note`), V-13 probes,
+  cautious graduation.
+- **Self-preference, judge and confirmation bias**: different family (admin),
+  calibration on annotated set, measured confirmation precision (H15), **judge capacity guard**.
+- **Contamination**: little-diffused work in the annotated set.
+- **Threshold drift**: versioned, stamped `ThresholdSet` (section 2.1).
+- **Poorly extracted gender**: `unknown` rather than invention, weighted vote, human editing priority,
+  targeted invalidation per entity.
+- **Language bias**: no per-pair rule in the code; `languages.py` the sole source of per-profile
+  linguistic rules; dedicated code review at each batch.
+- **Pre-pass quality**: a bad decision propagates everywhere; the pre-pass deserves the
+  largest QA investment (full review, risk routing, D-4).
+- **LLM layer**: valid points on a real provider (02/12/2026, CHECKLIST section 16) -- the
+  `/responses` surface is usable with `mcp==2.2.0` pinned (litellm 1.106.3 imports
+  `litellm.responses.mcp.*` unconditionally on this path); the cost follows the provider
+  (`usage.cost` -> `usage.cost_details` -> SDK cached parameters -> `completion_cost` with the original
+  id -> `None`, single warning per run/model); the OpenRouter policy is imposed
+  per request via `llm_data_collection` (`deny` by default) and `llm_zdr` (`true` by default),
+  limited to the exact OpenRouter host (operator decision of 02/12/2026). Remaining: published
+  thinking options
+  (`supported_parameters`), catalog cache TTL (manual refresh).
 
-| Document | Périmètre |
+---
+
+## 11. Reference documents (closed, not merged)
+
+These documents describe **completed** pieces of work; they remain the reference for their scope and
+no longer carry open work (remaining items appear here and in the CHECKLIST).
+
+| Document | Scope |
 |---|---|
-| `docs/architecture.md` | architecture et décisions D1–D14 (§8.2/8.3 actualisés le 27/10 : score MQM, verdict par segment, confirmation, génériques) |
-| `docs/implementation-plan.md` | structure du dépôt (mise à jour le 09/12/2026 ; configuration LLM en base) |
-| `docs/plan-migration-litellm.md` | couche LLM : décisions D-M1…D-M30, annexe 2 (cartes-guides) — **fait foi** pour la couche LLM |
-| `docs/plan-ingestion-txt.md` | ingestion TXT multilingue |
-| `docs/plan-webui.md`, `docs/rapport-ui.md` | web UI de pilotage ; `rapport-ui` fait foi pour la structure des écrans |
-| `docs/rapport.md` | état technique, acquis et contradictions tranchées (acquis 6 et §10 alignés sur ce plan) |
-| `docs/rapport-bug-fixes.md` | journal BF-01…BF-15 |
-| `docs/deployment.md` | déploiement |
+| `docs/architecture.md` | architecture and decisions D1-D14 (sections 8.2/8.3 updated 27/10: MQM score, per-segment verdict, confirmation, generics) |
+| `docs/implementation-plan.md` | repository structure (updated on 09/12/2026; LLM configuration in database) |
+| `docs/plan-migration-litellm.md` | LLM layer: decisions D-M1...D-M30, appendix 2 (guide cards) - **authoritative** for the LLM layer |
+| `docs/plan-ingestion-txt.md` | multilingual TXT ingestion |
+| `docs/plan-webui.md`, `docs/rapport-ui.md` | control web UI; `rapport-ui` is authoritative for the screen structure |
+| `docs/rapport.md` | technical state, settled decisions and arbitrated contradictions (settled 6 and section 10 aligned on this plan) |
+| `docs/rapport-bug-fixes.md` | BF-01...BF-15 log |
+| `docs/deployment.md` | deployment |
 
 
 ---
 
-# Annexes — spécifications et décisions de référence conservées des plans fusionnés
+# Appendices - reference specifications and decisions kept from the merged plans
 
-*Ajoutées le 27/10 après constat que la première fusion (2300 → 761 lignes) avait supprimé, outre la
-prose redondante, des spécifications d'exécution, des écarts assumés et des règles de contrainte qui
-sont des décisions de référence. Source : `git show HEAD~0:docs/plan-*.md` avant suppression
-(historique git).*
+*Added on 27/10 after noting that the first merge (2300 -> 761 lines) had removed, besides the
+redundant prose, execution specifications, assumed gaps and constraint rules that
+are reference decisions. Source: `git show HEAD~0:docs/plan-*.md` before deletion
+(git history).*
 
-## Annexe A — Spécifications des tests de propriété et des bancs (V-2 à V-11)
+## Appendix A - Specifications of the property tests and benches (V-2 to V-11)
 
-**A.1 H1 — idempotence de la typographie.** Propriété `apply_typography(apply_typography(x)) ==
-apply_typography(x)` **par profil du registre** (un profil sans typographie déclarée fait échouer le
-test d'inventaire). Alphabet ciblé aux interactions : espaces de toutes sortes (U+0020, NBSP, U+202F),
-ponctuation haute `: ; ! ?`, guillemets de toutes conventions (`"`, `«»`, `“”`, `「」`), apostrophes,
-tirets, points de suspension, balisage (`<i>`, `</i>`, `<br/>`). Profil `ci` : `max_examples=200`,
-`derandomize=True`, `database=None` (un échec doit échouer à chaque exécution) ; profil `explore` :
-`max_examples=5000`, hors CI ; tout contre-exemple trouvé est recopié en `@example`. Formulation
-retenue : « idempotent sur 5000 entrées générées incluant tous les cas connus », **jamais** « prouvé ».
-Propriétés additionnelles : (1) **préservation du balisage** — `INLINE_TAG_RE.findall` identique avant/
-après ; la regex était dupliquée à trois endroits (`qa/deterministic.py`, `export/epub.py`,
-`ingestion/segmenter.py`) : un test d'inventaire vérifie leur égalité ; (2) **préservation du contenu
-alphabétique** (suite des caractères `isalnum()` inchangée) ; (3) **indépendance vis-à-vis du modèle** :
-`""`, `" "`, NBSP, U+202F avant `? ! ; :` donnent le même résultat ; (4) **gardes** : `://`, `\d:\d`,
-nombres ne reçoivent jamais d'espace insérée.
+**A.1 H1 - typography idempotency.** Property `apply_typography(apply_typography(x)) ==
+apply_typography(x)` **per registry profile** (a profile without declared typography fails the
+inventory test). Alphabet targeted at the interactions: spaces of all kinds (U+0020, NBSP, U+202F),
+high punctuation `: ; ! ?`, quotation marks of all conventions (`"`, `«»`, `“”`, `「」`), apostrophes,
+dashes, ellipses, markup (`<i>`, `</i>`, `<br/>`). `ci` profile: `max_examples=200`,
+`derandomize=True`, `database=None` (a failure must fail on each run); `explore` profile:
+`max_examples=5000`, outside CI; any counterexample found is copied into `@example`. Formulation
+retained: "idempotent on 5000 generated inputs including all known cases", **never** "proven".
+Additional properties: (1) **markup preservation** - `INLINE_TAG_RE.findall` identical before/
+after; the regex was duplicated in three places (`qa/deterministic.py`, `export/epub.py`,
+`ingestion/segmenter.py`): an inventory test verifies their equality; (2) **preservation of the
+alphabetic content** (sequence of `isalnum()` characters unchanged); (3) **model independence**:
+`""`, `" "`, NBSP, U+202F before `? ! ; :` give the same result; (4) **guards**: `://`, `\d:\d`,
+numbers never receive an inserted space.
 
-**A.2 H4 — couverture du `context_hash`.** Test d'exhaustivité par **mutation d'entrée** : assembler un
-contexte de base ; pour chaque champ (alias, texte de résumé d'arc/œuvre/précédent, décision, fait, règle
-d'appel, relation, risque, guide de style, `last_translated`, version de prompt, modèle) produire une
-variante qui ne change que ce champ ; assertion croisée `rendu(base) != rendu(variante) ⇒ hash(base) !=
-hash(variante)`. Champs énumérés **par introspection pydantic** (`model_fields` de `Bible`/`Continuity`) :
-un champ ajouté sans classement « rendu / non rendu » fait échouer l'inventaire. **Contre-propriété
-(sur-invalidation)** : `rendu(base) == rendu(variante) ⇒ hash égal` — mesure le coût de re-traduction
-inutile. **Limite assumée** : une chaîne codée en dur dans un `_block_*` n'est couverte que par
-`CONTEXT_RENDER_VERSION` (revue de code à chaque changement de `_block_*`).
+**A.2 H4 - `context_hash` coverage.** Exhaustiveness test by **input mutation**: assemble a
+base context; for each field (alias, arc/work/previous summary text, decision, fact, address
+rule, relation, risk, style guide, `last_translated`, prompt version, model) produce a
+variant that changes only this field; cross assertion `rendu(base) != rendu(variante) => hash(base) !=
+hash(variante)`. Fields enumerated **by pydantic introspection** (`model_fields` of `Bible`/`Continuity`):
+a field added without "rendered / not rendered" classification fails the inventory. **Counter-property
+(over-invalidation)**: `rendu(base) == rendu(variante) => equal hash` - measures the cost of unnecessary
+re-translation. **Assumed limit**: a string hardcoded in a `_block_*` is covered only by
+`CONTEXT_RENDER_VERSION` (code review at each `_block_*` change).
 
-**A.3 H3 — anti-spoiler.** Propriété : pour tout chapitre `c` et toute entité `e`, le **texte rendu** du
-contexte ne contient aucun alias de `from_chapter > c` ni fait de `revealed_at_chapter > c` ; bible
-synthétique à `from_chapter` aléatoires, assertion sur le rendu (pas sur l'objet). *Elle teste le filtre
-sur la donnée `from_chapter` ; la sémantique de révélation d'identité exige D-4.*
+**A.3 H3 - anti-spoiler.** Property: for any chapter `c` and any entity `e`, the **rendered text** of the
+context contains no alias of `from_chapter > c` nor fact of `revealed_at_chapter > c`; synthetic
+bible with random `from_chapter`, assertion on the rendering (not on the object). *It tests the filter
+on the `from_chapter` data; the identity revelation semantics requires D-4.*
 
-**A.4 H2 — `variant_cap`.** `variant_candidates` est pure et déterministe, le plafond un simple
-`candidates[:_MAX_VARIANT_VALIDATIONS]` : l'effet est calculable exactement sans LLM. Loi vérifiée sur
-corpus synthétique à noms composés (« Zhang San » / « Zhang » / « Zhang Laoda ») : `dropped == max(0,
-len(candidates) − 100)` et `dropped` est toujours le sous-ensemble de plus faible fréquence. Sur
-`example/` (20 chapitres, ~45 400 caractères CJK) le plafond ne sera probablement pas atteint : `ok`
-sans valeur démonstrative, la preuve reste le test synthétique. Après D-3 la sonde mesure le reliquat.
+**A.4 H2 - `variant_cap`.** `variant_candidates` is pure and deterministic, the cap a simple
+`candidates[:_MAX_VARIANT_VALIDATIONS]`: the effect is exactly computable without LLM. Law verified on
+synthetic corpus with compound names ("Zhang San" / "Zhang" / "Zhang Laoda"): `dropped == max(0,
+len(candidates) - 100)` and `dropped` is always the lowest-frequency subset. On
+`example/` (20 chapters, ~45 400 CJK characters) the cap will probably not be reached: `ok`
+without demonstrative value, the proof remains the synthetic test. After D-3 the probe measures the remainder.
 
-**A.5 H5 — `ratio_calibration`.** Entrée : JSONL `(source, traduction_humaine, paire)` ; sortie :
-quantiles 1 %/99 % par **famille de scripts** et taux de faux positifs de `check_ratio` aux bornes
-effectives (état `pair` via `RATIO_BOUNDS`, sinon `default` par famille de scripts, ou `online` au-delà
-de `RATIO_ONLINE_MIN_SAMPLES` = 30 segments mesurés) et proposées — une traduction humaine n'est pas fautive
-par définition, tout signalement est donc un faux positif. Verdict `alert` si FP > 5 % ; la sonde
-**propose** des bornes pour `LanguageProfile`, **ne mute jamais** le code ; aucune paire n'est bloquée par
-l'absence de corpus (les défauts génériques restent `warning`). Test CI : paires dont le ratio
-est tiré d'une log-normale connue (graine fixe), la sonde retrouve les quantiles à la tolérance près.
-**Limite d'étalon** : la traduction anglaise de `example/` est une traduction de fans (crédits
-`Translator: Strivon, Ash  Editor: Geoffrey_, Lancent`) : bon pour des **longueurs**, nul pour la qualité
-ou la terminologie.
+**A.5 H5 - `ratio_calibration`.** Input: JSONL `(source, traduction_humaine, paire)`; output:
+1 %/99 % quantiles per **script family** and false positive rate of `check_ratio` at the effective
+bounds (`pair` state via `RATIO_BOUNDS`, otherwise `default` per script family, or `online` beyond
+`RATIO_ONLINE_MIN_SAMPLES` = 30 measured segments) and proposed - a human translation is not faulty
+by definition, so any flag is a false positive. `alert` verdict if FP > 5 %; the probe
+**proposes** bounds for `LanguageProfile`, **never mutates** the code; no pair is blocked by
+the absence of a corpus (generic defaults remain `warning`). CI test: pairs whose ratio
+is drawn from a known log-normal (fixed seed), the probe recovers the quantiles within tolerance.
+**Reference limit**: the English translation of `example/` is a fan translation (credits
+`Translator: Strivon, Ash  Editor: Geoffrey_, Lancent`): good for **lengths**, useless for quality
+or terminology.
 
-**A.6 H6 — banc `tu_vous` (précision et rappel).**
+**A.6 H6 - `tu_vous` bench (precision and recall).**
 
-| Cas | Texte | Règles | Attendu |
+| Case | Text | Rules | Expected |
 |---|---|---|---|
-| nom commun | « Un ton froid. » | A↔B `vous` | pas de violation (`_FR_TU_RE` ne matche plus `ton`) |
-| deux couples | A↔B `vous` + A↔C `tu` dans la fenêtre | — | pas de violation |
-| règle future | règle `vous` à partir du ch. 50, fenêtre ch. 3 | — | pas de violation |
-| vraie violation | « Tu es là, monsieur ? » | A↔B `vous` | violation sur le **bon segment** |
+| common noun | "Un ton froid." | A<->B `vous` | no violation (`_FR_TU_RE` no longer matches `ton`) |
+| two pairs | A<->B `vous` + A<->C `tu` in the window | - | no violation |
+| future rule | `vous` rule from ch. 50, window ch. 3 | - | no violation |
+| real violation | "Tu es là, monsieur ?" | A<->B `vous` | violation on the **right segment** |
 
-Le **rappel** est la garde contre la sur-correction (un contrôle muet aurait 0 faux positif et 0 rappel).
-Taux réel sur œuvre : sonde `tu_vous_rate`, indice seulement (aucune vérité terrain sans humain).
+**Recall** is the guard against over-correction (a mute check would have 0 false positive and 0 recall).
+Real rate on a work: `tu_vous_rate` probe, indication only (no ground truth without a human).
 
-**A.7 Classe J.** *H8* : perturbation « allongé sans changement de sens » (adverbe neutre, gabarit),
-`P(score_allongé > original)`, binomial bilatéral, `n × 2 × passes` appels sous `Budget` ; garde CI par
-transport stub **biaisé par construction** (score croissant avec la longueur) vs **neutre** — la sonde doit
-détecter le premier et ne pas accuser le second. *H9* : `reliability_table` (tranches `[0,0.2)…[0.8,1]`,
-part réellement `accepted` selon l'humain) et `ece` ; si ~90 % des segments tombent dans la dernière
-tranche, `CONFIDENCE_THRESHOLD = 0,6` est inopérant. `JudgePass` ne persistait par passe que `confidence`
-et `issue_count` : le nombre d'issues `major+` par segment et par passe est **irrécupérable** sans V-8a ;
-sans lui, `judge_agreement` rend `skipped`. `example/` n'est **pas** un jeu annoté (aucune décision humaine
-ni MQM) : il ne peut fournir que des segments à annoter.
+**A.7 Class J.** *H8*: perturbation "lengthened without change of meaning" (neutral adverb, template),
+`P(score_lengthened > original)`, two-sided binomial, `n x 2 x passes` calls under `Budget`; CI guard by
+stub transport **biased by construction** (score increasing with length) vs **neutral** - the probe must
+detect the first and not accuse the second. *H9*: `reliability_table` (bins `[0,0.2)...[0.8,1]`,
+share actually `accepted` according to the human) and `ece`; if ~90 % of segments fall in the last
+bin, `CONFIDENCE_THRESHOLD = 0,6` is inoperative. `JudgePass` persisted per pass only `confidence`
+and `issue_count`: the number of `major+` issues per segment and per pass is **unrecoverable** without V-8a;
+without it, `judge_agreement` returns `skipped`. `example/` is **not** an annotated set (no human decision
+nor MQM): it can provide only segments to annotate.
 
-**A.8 Corpus `example/` — faits mesurés et règles.** *Forty Millenniums of Cultivation* (修真四万年),
-chapitres 1–20, deux EPUB : zh `OEBPS/ch001.xhtml…`, 990 `<p>` ; en `OEBPS/Text/0001_Chapter_1.xhtml…`,
-1038 `<p>` (+48, +4,8 %) ; titres zh `第1章 法宝坟墓` contre `Chapter 1` seul. Après retrait des crédits
-(+1 par chapitre), écart résiduel +1 à +4 par chapitre, fusions/scissions dès le ~8ᵉ paragraphe du
-chapitre 7 : **tout appariement par index est faux**. Règles : (1) aucun test CI ne dépend de `example/`
-(ignoré par git, `.gitignore`) — corpus synthétiques et **extraits minimaux versionnés** (quelques
-paragraphes, citation courte, jamais de chapitre entier, œuvre protégée) ; (2) les sondes sur données
-réelles lisent `example/` s'il existe, sinon `skipped` — jamais `ok` ; (3) le chemin du corpus est un
-**paramètre** (`--corpus-dir`, défaut `example/`) ; (4) œuvre sous droit d'auteur : mesure locale, ni
-versionnée, ni publiée, ni envoyée à un tiers par une sonde (les sondes M sont sans LLM ; une sonde J qui
-envoie du texte à un modèle exige une décision explicite de l'opérateur).
+**A.8 `example/` corpus - measured facts and rules.** *Forty Millenniums of Cultivation* (修真四万年),
+chapters 1-20, two EPUBs: zh `OEBPS/ch001.xhtml...`, 990 `<p>`; en `OEBPS/Text/0001_Chapter_1.xhtml...`,
+1038 `<p>` (+48, +4,8 %); zh titles `第1章 法宝坟墓` versus `Chapter 1` alone. After removing the credits
+(+1 per chapter), residual gap +1 to +4 per chapter, merges/splits from the ~8th paragraph of
+chapter 7: **any index matching is wrong**. Rules: (1) no CI test depends on `example/`
+(git-ignored, `.gitignore`) - synthetic corpora and **versioned minimal excerpts** (a few
+paragraphs, short quote, never a whole chapter, protected work); (2) probes on real
+data read `example/` if it exists, otherwise `skipped` - never `ok`; (3) the corpus path is a
+**parameter** (`--corpus-dir`, default `example/`); (4) copyrighted work: local measurement, neither
+versioned, nor published, nor sent to a third party by a probe (M probes are LLM-free; a J probe that
+sends text to a model requires an explicit operator decision).
 
-| Hypothèse | Usage de `example/` | Valeur |
+| Hypothesis | Use of `example/` | Value |
 |---|---|---|
-| H5 `ratio` | quantiles zh→en au niveau **chapitre** (puis paragraphe via aligneur) | forte pour mesurer `_DEFAULT_RATIO` sur paire non calibrée ; ne calibre pas zh→fr |
-| copie de source (H11) | segments « cible = source » fabriqués + vraies traductions anglaises (négatifs) | forte en zh→en ; **ne valide pas le cas dur latin→latin** |
-| cas `Lake Rusty.` | segment réel `铁锈湖。` ↔ `Lake Rusty.` (chap. 1, 1ᵉʳ paragraphe) | très forte, un seul exemple n'est pas un taux |
-| H2 | candidats de fusion sur 20 chapitres | faible (probablement `ok` sans valeur) |
-| H6, H7 | aucun (cible `fr` / bible pré-passée requises) | nulle |
-| H1, H3, H4 | aucun | sans objet |
+| H5 `ratio` | zh->en quantiles at the **chapter** level (then paragraph via aligner) | strong for measuring `_DEFAULT_RATIO` on an uncalibrated pair; does not calibrate zh->fr |
+| source copy (H11) | fabricated "target = source" segments + real English translations (negatives) | strong in zh->en; **does not validate the hard Latin->Latin case** |
+| `Lake Rusty.` case | real segment `铁锈湖。` <-> `Lake Rusty.` (ch. 1, 1st paragraph) | very strong, a single example is not a rate |
+| H2 | merge candidates on 20 chapters | weak (probably `ok` without value) |
+| H6, H7 | none (target `fr` / pre-passed bible required) | null |
+| H1, H3, H4 | none | not applicable |
 
-`V-11` (livré) : chargeur réutilisant `parse_epub`, crédits retirés par motifs configurables, appariement
-par index de chapitre, JSONL `{chapter, source_chars, target_chars, …}`. `V-12` (aligneur monotone type
-Gale-Church) : **tranche le 02/12**, aligneur adopte pour l'appariement par paragraphe de l'evaluation
-(990/990 source et 1033/1033 cibles, 25,9 % de groupes non 1-1, ecart median de longueur 9,0 % vs 13,1 %,
-cout median 9,9 ms/chapitre) ; le cablage en production reste hors perimetre. Decision et mesures dans
+`V-11` (delivered): loader reusing `parse_epub`, credits removed by configurable patterns, matching
+by chapter index, JSONL `{chapter, source_chars, target_chars, ...}`. `V-12` (monotone aligner of the
+Gale-Church type): **settled on 02/12**, aligner adopted for the paragraph matching of the evaluation
+(990/990 source and 1033/1033 targets, 25,9 % non-1-1 groups, median length gap 9,0 % vs 13,1 %,
+median cost 9,9 ms/chapter); production wiring remains out of scope. Decision and measurements in
 `docs/decisions/2026-12-02-v12-aligner-decision.md`.
 
-- **Corpus futurs (candidats ouverts, hors `example/`)** : XLSum
-  (https://huggingface.co/datasets/csebuetnlp/xlsum) et `laion/Project-Gutenberg`
-  (https://huggingface.co/datasets/laion/Project-Gutenberg) sont des points de depart possibles,
-  pas des references de traduction validees ni des jeux d'or paralleles ; contamination LLM
-  connue, protocole aveugle pre-enregistre et arbitrage humain requis ; verifier
-  licence/conditions et juridiction du domaine public, ne pas committer le texte brut, garder
-  hors git, en local et en lecture seule, aucun envoi a un tiers sans point d'arret operateur.
-  Statut : candidat a evaluer, J9/R1 intacts (voir section 7).
+- **Future corpora (open candidates, outside `example/`)**: XLSum
+  (https://huggingface.co/datasets/csebuetnlp/xlsum) and `laion/Project-Gutenberg`
+  (https://huggingface.co/datasets/laion/Project-Gutenberg) are possible starting points,
+  not validated translation references nor parallel gold sets; known LLM
+  contamination, pre-registered blind protocol and human arbitration required; check
+  license/terms and public-domain jurisdiction, not commit the raw text, keep
+  outside git, locally and read-only, no sending to a third party without an operator stop point.
+  Status: candidate to evaluate, J9/R1 intact (see section 7).
 
-## Annexe B — Nommage : causes racines et écarts assumés (livré)
+## Appendix B - Naming: root causes and assumed gaps (delivered)
 
-**Causes racines d'origine** : (1) une non-décision persistée comme décision (`target_form` non nul) ;
-(2) mécanique (« quelle romanisation ? ») et éditorial (« faut-il traduire ? ») confondus ; (3) revue
-limitée au top 200 ; (4) revue par vote seul, sans critères ni routage par risque ; (5) acquiescement : la
-justification de repli présentée au relecteur ; (6) aucune cohérence entre entités composées.
+**Original root causes**: (1) a non-decision persisted as a decision (`target_form` non-null);
+(2) mechanical ("which romanization?") and editorial ("should it be translated?") conflated; (3) review
+limited to the top 200; (4) review by vote alone, without criteria or risk routing; (5) acquiescence: the
+fallback justification presented to the reviewer; (6) no consistency between composite entities.
 
-**Constantes et clés** : lots `NAMING_CHUNK = 30`, `JUDGE_CHUNK`, `COUNCIL_CHUNK` ; `NAMING_INPUT_VERSION`,
-`COMPOSITE_INPUT_VERSION` ; `review_max_decisions` (borne de coût, illimité par défaut) ;
-`naming_confidence_threshold = 0,6` ; clé du namer `idempotency_key("naming", work.id, f"b{lot}.{digest_ids}",
-prompt_version, model)` sur IDs, jamais du texte ; décisions d'un lot nourrissent le suivant via un
-résumé borné (pas de dépendance séquentielle stricte). Un point routé au conseil sans décision de sa part
-reste en l'état (jamais de forme vide).
+**Constants and keys**: batches `NAMING_CHUNK = 30`, `JUDGE_CHUNK`, `COUNCIL_CHUNK`; `NAMING_INPUT_VERSION`,
+`COMPOSITE_INPUT_VERSION`; `review_max_decisions` (cost bound, unlimited by default);
+`naming_confidence_threshold = 0,6`; namer key `idempotency_key("naming", work.id, f"b{lot}.{digest_ids}",
+prompt_version, model)` on IDs, never text; decisions of a batch feed the next through a
+bounded summary (no strict sequential dependency). A point routed to the council without its decision
+stays as is (never an empty form).
 
-**Écarts assumés par rapport aux spécifications** :
-- **N3** : la confiance voyage comme donnée de `NomenclatureDecision` ; `mechanical_form` n'est remplie
-  que pour une décision mécanique ; messages « arbitrage du conseil » ; une décision `human` n'est jamais
-  relue.
-- **N4** : routage de la **seule entité englobante** (la composante garde ses verdicts propres) ;
-  comparaison limitée au périmètre relu (une composante `human`/`inherited` n'est pas re-tranchée) ; la
-  table d'alias n'étant pas dans l'empreinte des décisions, `_composite_digest` entre dans la clé du lot
-  (une œuvre pré-N4 rejoue sa relecture une fois).
-- **N5** : confiance en **colonne** (`0020`) plutôt que dans la justification ; `_confidence_from_justification`
-  **reste** en repli de reprise (lignes persistées entre N3 et la migration) — ne pas le supprimer ; le
-  retrait du marqueur « Confiance : … » change l'empreinte `_decisions_digest` (la relecture rejoue une fois).
-- **N6** : (a) la ratification porte sur **toutes** les propositions namer courantes (pas de sélection à la
-  souris ; ratification unitaire par l'éditeur d'entité) ; (b) clés i18n `models.guide.<role>.*` (convention
-  LiteLLM) et non `models.role.namer.*` ; (c) l'indicateur des non décidées vit sous l'en-tête de page ;
-  (d) le filtre « keep » matche la stratégie courante contenant `keep` (les corrections du conseil
-  déclarent désormais leur stratégie et leur confiance, alignées sur le namer) ; (e) l'aperçu `undecided` simule des décisions **placeholder** (`id="sim:…"`, jamais
-  persistées) : exact sur le rendu, borne haute pour les empreintes périmées ; (f) l'aperçu de ratification
-  ne pré-bumpe pas la version au-delà du max des v+1. **Durcissement post-revue** : verrou optimiste
-  **ancré sur l'aperçu** (`expected_versions` renvoyées par le client ; une proposition changée depuis est
-  `skipped`, une carte vide `{}` écarte tout) ; apply refusé (409) tant qu'un job écrivant des décisions
-  namer est actif (pré-passe, re-nommage, pipeline) — la fenêtre de course du correcteur du conseil est fermée
-  par la sérialisation des jobs, pas par un verrou de ligne.
-- **N7** : (a) l'aperçu est une **borne haute** (formes cibles inconnues avant le namer ; invalidation
-  réelle exacte) ; (b) `frequency` reconstruite = alias le plus fréquent (proxy, ordonne les lots seulement) ;
-  (c) collisions/composées évaluées dans le périmètre relu ; (d) un crash entre namer et revue saute l'entité
-  déjà re-tranchée au re-jeu ; sans `namer.md` rien n'est écrit (dégradation visible).
+**Assumed gaps relative to the specifications**:
+- **N3**: confidence travels as `NomenclatureDecision` data; `mechanical_form` is filled
+  only for a mechanical decision; "council arbitration" messages; a `human` decision is never
+  reviewed.
+- **N4**: routing of the **sole enclosing entity** (the component keeps its own verdicts);
+  comparison limited to the reviewed scope (a `human`/`inherited` component is not re-settled); the
+  alias table not being in the decision fingerprint, `_composite_digest` enters the batch key
+  (a pre-N4 work replays its review once).
+- **N5**: confidence in a **column** (`0020`) rather than in the justification; `_confidence_from_justification`
+  **remains** as a resume fallback (lines persisted between N3 and the migration) - do not remove it; the
+  removal of the "Confiance : ..." marker changes the `_decisions_digest` fingerprint (the review replays once).
+- **N6**: (a) ratification covers **all** current namer proposals (no selection by
+  mouse; unit ratification by the entity editor); (b) i18n keys `models.guide.<role>.*` (LiteLLM
+  convention) and not `models.role.namer.*`; (c) the undecided indicator lives under the page header;
+  (d) the "keep" filter matches the current strategy containing `keep` (the council corrections
+  now declare their strategy and confidence, aligned on the namer); (e) the `undecided` preview simulates **placeholder** decisions (`id="sim:..."`, never
+  persisted): exact on the rendering, upper bound for stale fingerprints; (f) the ratification preview
+  does not pre-bump the version beyond the max of v+1. **Post-review hardening**: optimistic lock
+  **anchored on the preview** (`expected_versions` returned by the client; a proposal changed since is
+  `skipped`, an empty card `{}` discards everything); apply refused (409) as long as a job writing namer
+  decisions is active (pre-pass, renaming, pipeline) - the race window of the council corrector is closed
+  by job serialization, not by a row lock.
+- **N7**: (a) the preview is an **upper bound** (target forms unknown before the namer; actual
+  invalidation exact); (b) reconstructed `frequency` = most frequent alias (proxy, orders batches only);
+  (c) collisions/composites evaluated in the reviewed scope; (d) a crash between namer and review skips the entity
+  already re-settled on replay; without `namer.md` nothing is written (visible degradation).
 
-**Tests de référence** : `test_nomenclature`, `test_naming`, `test_review`, `test_composition`,
+**Reference tests**: `test_nomenclature`, `test_naming`, `test_review`, `test_composition`,
 `test_rename`, `test_bible_families_persist`, `test_series_inheritance`, `tests/web/test_bible.py`,
 `tests/integration/test_prepass_pipeline.py` (`test_prepass_never_retranches_human_or_inherited`,
 `test_prepass_naming_for_identity_profiles`), `tests/orchestration/test_cli_jobs.py`.
 
-## Annexe C — Points solides à conserver (vérifiés par l'audit)
+## Appendix C - Solid points to keep (verified by the audit)
 
-`qa/term_check.py` (frontières de mots, flexions par profil cible, modes par type d'entité, insertions
-parasites sur alias connus) · `qa/omission.py` (baseline auto-calibrée par strate, indépendante de la
-paire) · clés d'idempotence du juge · fenêtrage dynamique et repli par division · `evaluation/calibration.py`
-(kappa de Cohen, balayage de seuil, `MIN_ANNOTATED = 30`) · `evaluation/bench.py` (`sample_stratified`,
-`segment_stratum` — seul mécanisme d'échantillonnage stratifié, à réutiliser par les sondes).
+`qa/term_check.py` (word boundaries, inflections per target profile, modes per entity type, parasitic
+insertions on known aliases) - `qa/omission.py` (baseline self-calibrated per stratum, independent of the
+pair) - judge idempotency keys - dynamic windowing and division fallback - `evaluation/calibration.py`
+(Cohen kappa, threshold sweep, `MIN_ANNOTATED = 30`) - `evaluation/bench.py` (`sample_stratified`,
+`segment_stratum` - the only stratified sampling mechanism, to be reused by the probes).
 
-## Annexe D — Cartographie des fichiers par jalon
+## Appendix D - File mapping per milestone
 
-| Fichier | Jalons | Changement |
+| File | Milestones | Change |
 |---|---|---|
-| `context/assembler.py` | J5, J6, J7 | genre, matrice dirigée, anti-spoiler révélé, état de fin d'arc, budget de préfixe, étiquette « source non traduite », type de segment |
-| `context/alias_index.py` | J5 | frontières de mots par profil source, filtre de chapitre |
-| `translation/translator.py`, `scene.py`, `repair.py` | J3, J7 | fenêtrage adaptatif (F-7), guide de style à l'analyste, réparation à contexte complet |
-| `translation/pipeline.py` | J2, J7 | re-juge sur désaccord, réparation locale, `ThresholdSet` |
-| `qa/routing.py`, `qa/judge.py` | J2 | seuils lus du `ThresholdSet`, re-juge, contexte étendu du juge |
-| `qa/deterministic.py`, `qa/generic.py` | J2, J6 | collecte exhaustive, ratio/nombres/dialogues, contrôle d'accord, requalification de gradation |
-| `models/prepass.py`, `models/qa.py` | J5 | genre, honorifique, auto-désignation, `disambiguator` |
-| `prepass/{map,reduce,style_guide,summaries}.py` | J5, J6 | extraction enrichie, fusions avec contexte, `alias_of` daté, guide sur extraits, résumés par la tête |
-| `export/typography.py`, `languages.py`, `export/epub.py` | J4 | profils, titres traduits, libellés, TOC hiérarchique, JSONL complet |
-| `ingestion/cleaner.py`, `languages.py` (`CleanerRules`) | J3 | paratexte de traducteur (E-5b), notes d'auteur |
-| `audit/{arc_audit,invalidation,closed_loop,style,findings}.py`, `temporal/{book_workflow,activities/*}.py` | J8 | boucle fermée, dérive, règles à date, budget agrégé |
-| `db/orm.py`, `db/persist.py` + migrations | J2–J8 | §8 |
-| `evaluation/{probes,calibration,parallel_corpus}.py`, `cli.py` (`probe`), `config.py` | J1–J3 | sondes V-8…V-15, `reliability_table`/`ece`, `ThresholdSet`, seuils |
-| `web/routers/…evaluation…`, `webui/…`, `locales/parts/*.en.json` | J6, V-10 | genre éditable, onglet « Sondes », résultats d'audit |
+| `context/assembler.py` | J5, J6, J7 | gender, directed matrix, revealed anti-spoiler, arc-end state, prefix budget, "source non traduite" label, segment type |
+| `context/alias_index.py` | J5 | word boundaries per source profile, chapter filter |
+| `translation/translator.py`, `scene.py`, `repair.py` | J3, J7 | adaptive windowing (F-7), style guide to the analyst, full-context repair |
+| `translation/pipeline.py` | J2, J7 | re-judge on disagreement, local repair, `ThresholdSet` |
+| `qa/routing.py`, `qa/judge.py` | J2 | thresholds read from the `ThresholdSet`, re-judge, extended judge context |
+| `qa/deterministic.py`, `qa/generic.py` | J2, J6 | exhaustive collection, ratio/numbers/dialogues, agreement check, graduation requalification |
+| `models/prepass.py`, `models/qa.py` | J5 | gender, honorific, self-designation, `disambiguator` |
+| `prepass/{map,reduce,style_guide,summaries}.py` | J5, J6 | enriched extraction, merges with context, dated `alias_of`, guide on excerpts, summaries by the head |
+| `export/typography.py`, `languages.py`, `export/epub.py` | J4 | profiles, translated titles, labels, hierarchical TOC, complete JSONL |
+| `ingestion/cleaner.py`, `languages.py` (`CleanerRules`) | J3 | translator paratext (E-5b), author notes |
+| `audit/{arc_audit,invalidation,closed_loop,style,findings}.py`, `temporal/{book_workflow,activities/*}.py` | J8 | closed loop, drift, date-based rules, aggregated budget |
+| `db/orm.py`, `db/persist.py` + migrations | J2-J8 | section 8 |
+| `evaluation/{probes,calibration,parallel_corpus}.py`, `cli.py` (`probe`), `config.py` | J1-J3 | probes V-8...V-15, `reliability_table`/`ece`, `ThresholdSet`, thresholds |
+| `web/routers/...evaluation...`, `webui/...`, `locales/parts/*.en.json` | J6, V-10 | editable gender, "Probes" tab, audit results |
 | `prompts/v5/*` | J5, J7 | `extract.md/json`, `translate*.md`, `scene.md`, `repair.md` |
-## Annexe E — Protocole du pilote J1 (prêt à exécuter)
+## Appendix E - J1 pilot protocol (ready to execute)
 
-*Rédigé le 27/10. Les mesures sont descriptives : seuls critères d'arrêt = 0 job en échec, 0
-troncature non résolue, V-8a complet. Le premier passage seul fait foi pour le coût (un re-jeu
-sert du cache et n'est pas refacturé).*
+*Written on 27/10. The measurements are descriptive: the only stop criteria = 0 failed job, 0
+unresolved truncation, complete V-8a. The first pass alone is authoritative for the cost (a replay
+serves from cache and is not re-billed).*
 
-**E.0 Décisions prises le 27/10 (déléguées par l'opérateur)**
-1. **Envoi du texte à des fournisseurs LLM : accepté** pour le pilote, via le backend du `.env`
-   (OpenRouter, clé à limite dure de 50 USD, 48,41 USD restants le 27/10). Conditions : seul
-   `example/` est envoyé ; mesure locale, rien de versionné ni publié ; **le réglage de
-   confidentialité du compte OpenRouter** (refus de l'entraînement sur les prompts / rétention nulle)
-   **reste à vérifier par l'opérateur** — non vérifiable depuis le dépôt.
-2. **Œuvre : `example/` seul** (20 chapitres de la même œuvre en chinois et en anglais). Trois chaînes :
-   - **A — zh→fr** : EPUB chinois, 20 chapitres, work `wpilot` — pilote technique principal (coût,
-     durée, taux de flags, provenance V-8a) ;
-   - **B — en→fr** : EPUB anglais (traduction de fans), work `wpilot-en` — fumée non-chinoise **et**
-     démonstration live du constat V12/E-5b : les crédits `Translator: … Editor: …` doivent apparaître
-     comme récit et comme entités dans la bible (défaut attendu, à observer, pas à corriger ici) ;
-   - **C — fr→en** : EPUB français exporté depuis A (`export wpilot`), work `wpilot-fr`, 3 chapitres —
-     fumée fr→en.
-   **Aucun témoin de contamination n'est disponible** : le pilote est **technique** et ne soutient aucune
-   conclusion de qualité ; les sondes de contamination tournent sans `--witness` (lues comme « œuvre
-   non-témoin », l'œuvre étant très diffusée). Le témoin peu diffusé reste **ouvert** (critère de sortie
-   **Note 02/12/2026** : `wwitness` est declare temoin (cree apres la coupure d'entrainement des
-   modeles, declaration operateur) et a ete sonde : 5 sondes, reconstruction 0 %, chute +0,10,
-   aucun avertissement ; ce resultat ne vaut que pour ces 5 sondes. Le juge configure qwen n'a
-   pas pu etre utilise (>10 min/appel) ; la sonde a tourne avec deepseek et 1 passe dans la copie
-   DB. Le banc n'a pas termine : la mesure vient de la fonction de production avec le meme
-   echantillonnage.
-3. **Modèles** (imposés par l'opérateur le 27/10 parmi le catalogue OpenRouter ; tous publient sortie
-   structurée et raisonnement, contexte ≥ 1 M, de 0,14 à 0,44 USD/M en entrée) — familles distinctes là
-   où le garde-fou l'exige :
+**E.0 Decisions taken on 27/10 (delegated by the operator)**
+1. **Sending text to LLM providers: accepted** for the pilot, via the `.env` backend
+   (OpenRouter, key with a hard limit of 50 USD, 48,41 USD remaining on 27/10). Conditions: only
+   `example/` is sent; local measurement, nothing versioned or published; **the
+   OpenRouter account privacy setting** (refusal of training on prompts / zero retention)
+   **remains to be verified by the operator** - not verifiable from the repository.
+2. **Work: `example/` alone** (20 chapters of the same work in Chinese and English). Three chains:
+   - **A - zh->fr**: Chinese EPUB, 20 chapters, work `wpilot` - main technical pilot (cost,
+     duration, flag rate, V-8a provenance);
+   - **B - en->fr**: English EPUB (fan translation), work `wpilot-en` - non-Chinese smoke **and**
+     live demonstration of the V12/E-5b finding: the credits `Translator: ... Editor: ...` must appear
+     as narrative and as entities in the bible (expected defect, to observe, not to fix here);
+   - **C - fr->en**: French EPUB exported from A (`export wpilot`), work `wpilot-fr`, 3 chapters -
+     fr->en smoke.
+   **No contamination witness is available**: the pilot is **technical** and supports no
+   quality conclusion; the contamination probes run without `--witness` (read as "non-witness
+   work", the work being very diffused). The little-diffused witness remains **open** (exit criterion
+   **Note 02/12/2026**: `wwitness` is declared witness (created after the training cutoff of the
+   models, operator declaration) and was probed: 5 probes, reconstruction 0 %, drop +0,10,
+   no warning; this result holds only for these 5 probes. The configured qwen judge could
+   not be used (>10 min/call); the probe ran with deepseek and 1 pass in the database
+   copy. The bench did not finish: the measurement comes from the production function with the same
+   sampling.
+3. **Models** (imposed by the operator on 27/10 among the OpenRouter catalog; all publish structured
+   output and reasoning, context >= 1 M, from 0,14 to 0,44 USD/M input) - distinct families where
+   the guardrail requires it:
 
-   | Rôle | Modèle | Famille | Réglage (porté par la ligne du modèle) |
+   | Role | Model | Family | Setting (carried by the model line) |
    |---|---|---|---|
-   | `translator`, `analyst`, `council` | `xiaomi/mimo-v2.6-pro` | xiaomi | thinking activé (profil `toggle`) |
-   | `extractor`, `summarizer`, `chapter_rule_generator` | `xiaomi/mimo-v2.6-flash` | xiaomi | thinking coupé |
-   | `judge` | `deepseek/deepseek-v4.1-flash-1017` | deepseek | thinking coupe ; confirme le 02/12/2026 (D-J18), `max_token:32768`, `output:json_schema` |
-   | `namer` | `qwen/qwen3.8-flash` | qwen | thinking activé (profil `budget_tokens`, sans budget) |
-   | `reviewer`, `second_chance_translator` | `z-ai/glm-5.3-flash` | z-ai | thinking activé (effort `medium` refusé par le profil publié `low/high/max` → thinking seul) |
+   | `translator`, `analyst`, `council` | `xiaomi/mimo-v2.6-pro` | xiaomi | thinking on (`toggle` profile) |
+   | `extractor`, `summarizer`, `chapter_rule_generator` | `xiaomi/mimo-v2.6-flash` | xiaomi | thinking off |
+   | `judge` | `deepseek/deepseek-v4.1-flash-1017` | deepseek | thinking off; confirmed on 02/12/2026 (D-J18), `max_token:32768`, `output:json_schema` |
+   | `namer` | `qwen/qwen3.8-flash` | qwen | thinking on (`budget_tokens` profile, no budget) |
+   | `reviewer`, `second_chance_translator` | `z-ai/glm-5.3-flash` | z-ai | thinking on (`medium` effort refused by the published `low/high/max` profile -> thinking only) |
 
-   Contraintes vérifiées par `scripts/pilot_setup.py` : `judge` ≠ famille de `translator` ;
-   `namer` ≠ `reviewer` ≠ `council` (qwen / z-ai / xiaomi) ; `second_chance_translator` ≠ `translator`
-   et ≠ `judge`. **`second_chance_translator` est un rôle requis** par `config_ready` (tous les rôles
-   sauf `namer`) : il est assigné, et le **gate `second_chance_enabled` reste fermé**. `.env` contient
-   `FACTORY_SECOND_CHANCE=1` : la base prime, le réglage est posé fermé. Aucun modèle n'a de profil
-   d'effort exploitable pour `translator` : **pas d'escalade d'effort** sur les fenêtres difficiles
-   (profil `toggle`, D-M20) — limite connue de ce pilote. **Le choix du juge est une hypothèse** (petit
-   modèle bon marché) : sa capacité se mesure en B-8 (garde de capacité).
+   Constraints verified by `scripts/pilot_setup.py`: `judge` != family of `translator`;
+   `namer` != `reviewer` != `council` (qwen / z-ai / xiaomi); `second_chance_translator` != `translator`
+   and != `judge`. **`second_chance_translator` is a required role** by `config_ready` (all roles
+   except `namer`): it is assigned, and the **`second_chance_enabled` gate remains closed**. `.env` contains
+   `FACTORY_SECOND_CHANCE=1`: the database prevails, the setting is set closed. No model has an
+   usable effort profile for `translator`: **no effort escalation** on difficult windows
+   (`toggle` profile, D-M20) - known limit of this pilot. **The judge choice is a hypothesis** (small
+   cheap model): its capacity is measured in B-8 (capacity guard).
 
-   **Etat courant au 02/12/2026** : le role `judge` est `deepseek/deepseek-v4.1-flash-1017`
-   (famille deepseek), thinking coupe, `max_token:32768`, `output:json_schema` ; `qwen/qwen3.8-flash`
-   est abandonne comme juge (600-850 s/appel, erreurs repetees ; D-J18). Le traducteur courant est
-   `z-ai/glm-5.3-flash` (D-J12) ; les autres lignes du tableau restent l'etat du pilote du 27/10.
-   La requalification avec `google/gemini-3.1-pro-preview` (D-J20) est faite :
-   kappa test 0,041 (barre majeure) et 0,087 (E.6), ECE 0,847, **PAS eligible** ;
-   aucun juge teste ne passe la garde, le controle humain reste obligatoire.
-   La derniere famille enregistree `openai/gpt-6.1-sol` (D-J21) est mesuree :
-   kappa test -0,011 (barre majeure) et 0,061 (E.6), ECE 0,693, **PAS eligible**.
-   Panel clos : deepseek reste le plus proche sur la mesure decisive (0,138),
-   gpt a la meilleure calibration (ECE 0,693) mais aucun juge n'approche
-   0,30/0,10 ; juge configure et seuils inchanges. Le
-   diagnostic juge = traducteur (D-J23, glm-5.3-flash) donne kappa test -0,059
-   (barre majeure), sensibilite 0/11, acceptation 96,7 % : le kappa bas est un
-   effet de classe rare et de laxisme du juge, pas un defaut de mapping ; le
-   diagnostic n'est pas une configuration de production (violation volontaire
-   de D-M9 dans une copie de base).
-   **Mise a jour du 04/12/2026 (D-J24, amendee par D-J25)** : la reference de
-   calibration/adjudication du juge est desormais `anthropic/claude-opus-5.5` ;
-   le recalcul initial a 60 cas donnait juge kappa majeur 0,302, kappa test
-   0,278, ECE 0,281 (bras 1/3/10 kappa 0,366/0,294/0,222, ECE
-   0,251/0,229/0,244 ; Kimi kappa 0,302, ECE 0,405). L'or Opus etendu a 100 cas
-   supersede ce 0,302 pour le juge et le proxy : juge kappa 0,115 (IC -0,078,
-   0,424), ECE 0,319 (IC 0,228, 0,419), proxy kappa -0,080, 5 repairs Opus dont
-   le juge en attrape 1 et le proxy 0 ; test seul kappa 0,168 / ECE 0,375,
-   eligibles seuls N=94 kappa 0,155 / ECE 0,310. **PAS eligible aux deux titres**
-   a N=100. L'alignement de prompt (D-J25, 04/12/2026) est **negatif** :
-   aligned-1 kappa 0,414 contre baseline 0,474 (delta -0,060), aligned-3 -0,023
-   contre 0,366 (delta -0,389), ECE 0,234/0,277 > 0,10. Le nombre de passes
-   n'explique pas le kappa (coude a 3 passes mais aucune eligibilite). L'audit
-   des positifs de production (D-J26, 04/12/2026) confirme le diagnostic : sur
-   17 lignes QA / 16 segments flagges (7 severes : 6 major + 1 critical ; 9
-   mineurs), les positifs severes sont 7/7 reels mais 4/7 seulement confirmes
-   major/critical (PPV 57,1 %, Wilson 25,0-84,2 %), 3/7 degrades en mineur, 0
-   fabrique ; les controles portent 1/16 faux negatif major/critical (C024) et
-   6/16 mineur ou pire. Une reparation automatique sur chaque major
-   sur-reparerait 3/7 severes ; une acceptation automatique manquerait 1 major +
-   5 mineurs sur 16 controles. Le juge est un triage utile, pas une porte
-   autonome : il reste **avis consultatif seulement**, sans changement de seuil,
-   prompt, modele ni passe ; les hypotheses modele/passes/prompt/meme-modele
-   sont closes negatives. Prochaines mesures : refonte de grille avec jeu
-   positif enrichi, ou acceptation de l'avis consultatif. J9/R1 restent ouverts ;
-   seuils inchanges.
-4. **Budget** : `budget_usd` = **10** (par run, pause à 90 %). Pire cas des trois chaînes : 30 USD,
-   inférieur au crédit restant de la clé. Estimation attendue de quelques dollars (de l'ordre de 0,4 à
-   1 M de jetons selon le modèle d'`architecture.md` §13) — **à remplacer par le coût mesuré**.
-   `llm_max_concurrency` et `llm_phase_concurrency` laissés à 8 (valeurs du `.env`).
+   **Current state as of 02/12/2026**: the `judge` role is `deepseek/deepseek-v4.1-flash-1017`
+   (deepseek family), thinking off, `max_token:32768`, `output:json_schema`; `qwen/qwen3.8-flash`
+   is abandoned as judge (600-850 s/call, repeated errors; D-J18). The current translator is
+   `z-ai/glm-5.3-flash` (D-J12); the other rows of the table remain the state of the 27/10 pilot.
+   The requalification with `google/gemini-3.1-pro-preview` (D-J20) is done:
+   kappa test 0,041 (major bar) and 0,087 (E.6), ECE 0,847, **NOT eligible**;
+   no tested judge passes the guard, human control remains mandatory.
+   The last registered family `openai/gpt-6.1-sol` (D-J21) is measured:
+   kappa test -0,011 (major bar) and 0,061 (E.6), ECE 0,693, **NOT eligible**.
+   Panel closed: deepseek remains the closest on the decisive measurement (0,138),
+   gpt has the best calibration (ECE 0,693) but no judge approaches
+   0,30/0,10; configured judge and thresholds unchanged. The
+   judge = translator diagnostic (D-J23, glm-5.3-flash) gives kappa test -0,059
+   (major bar), sensitivity 0/11, acceptance 96,7 %: the low kappa is an
+   effect of a rare class and of judge laxity, not a mapping defect; the
+   diagnostic is not a production configuration (deliberate violation
+   of D-M9 in a database copy).
+   **Update of 04/12/2026 (D-J24, amended by D-J25)**: the judge
+   calibration/adjudication reference is now `anthropic/claude-opus-5.5`;
+   the initial recalculation on 60 cases gave judge major kappa 0,302, kappa test
+   0,278, ECE 0,281 (arms 1/3/10 kappa 0,366/0,294/0,222, ECE
+   0,251/0,229/0,244; Kimi kappa 0,302, ECE 0,405). The Opus gold extended to 100 cases
+   supersedes this 0,302 for the judge and the proxy: judge kappa 0,115 (CI -0,078,
+   0,424), ECE 0,319 (CI 0,228, 0,419), proxy kappa -0,080, 5 Opus repairs of which
+   the judge catches 1 and the proxy 0; test alone kappa 0,168 / ECE 0,375,
+   eligible only N=94 kappa 0,155 / ECE 0,310. **NOT eligible on both counts**
+   at N=100. The prompt alignment (D-J25, 04/12/2026) is **negative**:
+   aligned-1 kappa 0,414 versus baseline 0,474 (delta -0,060), aligned-3 -0,023
+   versus 0,366 (delta -0,389), ECE 0,234/0,277 > 0,10. The number of passes
+   does not explain the kappa (elbow at 3 passes but no eligibility). The
+   audit of production positives (D-J26, 04/12/2026) confirms the diagnostic: on
+   17 QA lines / 16 flagged segments (7 severe: 6 major + 1 critical; 9
+   minor), the severe positives are 7/7 real but only 4/7 confirmed
+   major/critical (PPV 57,1 %, Wilson 25,0-84,2 %), 3/7 degraded to minor, 0
+   fabricated; the controls carry 1/16 major/critical false negative (C024) and
+   6/16 minor or worse. An automatic repair on each major
+   would over-repair 3/7 severe; an automatic acceptance would miss 1 major +
+   5 minor on 16 controls. The judge is a useful triage, not an
+   autonomous gate: it remains **consultative opinion only**, without change of threshold,
+   prompt, model or pass; the model/passes/prompt/same-model hypotheses
+   are closed negative. Next measurements: grid redesign with an
+   enriched positive set, or acceptance of the consultative opinion. J9/R1 remain open;
+   thresholds unchanged.
+4. **Budget**: `budget_usd` = **10** (per run, pause at 90 %). Worst case of the three chains: 30 USD,
+   below the remaining credit of the key. Expected estimate of a few dollars (on the order of 0,4 to
+   1 M tokens depending on the model of `architecture.md` section 13) - **to be replaced by the measured cost**.
+   `llm_max_concurrency` and `llm_phase_concurrency` left at 8 (`.env` values).
 
-**E.1 Environnement** (ne pas réutiliser `factory.db` : schéma antérieur à LiteLLM, sans tables `llm_*` ;
-l'ancienne configuration locale `models.yaml.local` n'est plus lue par rien). **Fait le 27/10** :
+**E.1 Environment** (do not reuse `factory.db`: schema prior to LiteLLM, without `llm_*` tables;
+the old local configuration `models.yaml.local` is no longer read by anything). **Done on 27/10**:
 ```
-$env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"     # base de pilote (ignorée par git)
-uv run python scripts/pilot_setup.py       # backend OpenRouter (clé du .env chiffrée), modèles, rôles, réglages
+$env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"     # pilot database (git-ignored)
+uv run python scripts/pilot_setup.py       # OpenRouter backend (encrypted .env key), models, roles, settings
 ```
-`pilot_setup.py` (idempotent, sans appel de génération) refuse toute base dont l'URL ne contient pas
-`pilot`, enregistre les modèles avec leurs métadonnées publiées, assigne les 10 rôles, pose les réglages
-(`budget_usd` = 10, `second_chance_enabled` = faux, lingua faux, `llm_timeout_s` = 1800, concurrences 8) et
-vérifie `config_ready`. La webui (`web-user`, `npm run build`, `translate-factory web`) n'est nécessaire que
-pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J29) ;
-depuis D-J24 (04/12/2026), `anthropic/claude-opus-5.5` est la reference designee pour la
-calibration/adjudication du juge, le proxy sonnet-5.5 restant un outlier (kappa -0,080 sur l'or Opus
-etendu). L'extension a 100 cas supersede le kappa 0,302 des 60 cas : juge kappa 0,115, ECE 0,319,
-5 repairs Opus dont le juge en attrape 1 ; la garde de capacite echoue aux deux titres (kappa et ECE),
-le nombre de passes n'explique pas le kappa (coude a 3 passes, aucune eligibilite), et l'alignement de
-prompt (D-J25) est negatif. L'audit des positifs de production (D-J26, 04/12/2026) confirme le
-diagnostic : 7 positifs severes (6 major + 1 critical) et 9 mineurs, 4/7 severes confirmes
-major/critical (PPV 57,1 %, Wilson 25,0-84,2 %), 3/7 degrades en mineur, 0 fabrique, et 1/16 faux
-negatif major/critical dans les controles (C024) : le juge est un triage utile, pas une porte
-autonome. Restent requis : adjudication humaine/Opus et refonte de grille avec jeu positif enrichi (ou
-acceptation de l'avis consultatif), sinon juge consultatif seulement ; J9/R1 restent ouverts, seuils
-inchanges. D-J27 (04/12/2026) fixe le juge en **avis consultatif comme etat de production cible** :
-aucune porte autonome, seuils (`kappa >= 0,30`, `ECE <= 0,10`), modele (`deepseek`), prompt et passes
-(defaut 3 / renforce 10) inchanges jusqu'a un remplacement mesure approuve ; toute evolution doit etre
-une rubrique experimentale pre-enregistree (jeu enrichi, split test/challenge, garde de capacite,
-approbation explicite de l'operateur) et l'experience v7 reste ouverte, hors decision de production.
-**Mise a jour du 04/12/2026 (D-J28)** : l'experience v7 est desormais **close** ; elle est
-**negative pour l'eligibilite** (ECE acceptance 0,26-0,36 sur chaque jeu, garde de capacite en
-echec partout ; 3 passes ne corrigent pas l'ECE et degradent le kappa challenge, 0,452 contre
-0,619) mais **positive pour le design de severite** (kappa panel 0,115 -> 0,469, test 0,168 ->
-0,570, challenge 0,518 -> 0,619 ; precision majeure challenge 0,571 -> 1,000 ; C008/C011/C029
-degrades en mineur ; 3/6 repairs Opus manques). Aucune promotion en production : le juge reste
-`deepseek`, avis consultatif seulement, seuils et passes inchanges. Prochaines options :
-correction de la calibration de confiance (ECE) ou acceptation definitive de l'avis consultatif,
-sans changement de production hors calibration pre-enregistree passant les deux jambes et
-approbation explicite de l'operateur.
-**Mise a jour du 04/12/2026 (D-J29)** : la calibration de confiance post-hoc est
-**close negative**. Sur 626 cas d'ajustement (39 dev + 587 labels Opus, 20 positifs
-dont 18 enrichis), le test (61) et le challenge (32) inchanges et disjoints, le
-verdict combine est **FAIL** : ECE test/challenge **0,2565 / 0,2546** (v7-1) et
-**0,2331 / 0,2605** (v7-3), kappa inchange et bon (0,570 / 0,619 pour v7-1),
-AUC brute **0,604 / 0,619**, tous les bins peuples surestimes. Le seul map qui
-passe numeriquement est une constante sans competence au taux de base (0,0798 /
-0,0998), explicitement non eligible, rapportee seulement comme plancher de
-prevalence ; aucun artefact de production n'est eligible. Le juge reste
-**avis consultatif seulement** : aucun prompt v7, aucun map, aucun seuil ni passe
-change, aucune integration. Tout travail futur doit refondre la sortie de
-confiance ou accepter l'avis consultatif, avec calibration pre-enregistree et
-approbation explicite de l'operateur ; J9/R1 restent ouverts.
-**Mise a jour du 04/12/2026 (D-J30)** : le routage applique l'avis consultatif :
-le juge ne produit plus `repair`, seulement `flagged` ; seuls les controles
-deterministes bloquants reparent, et `repair_targets` ignore les issues du
-juge. Seuils, score, prompts, modele, passes et seconde chance inchanges ;
-D-J27 reste en vigueur, J9/R1 restent ouverts.
-Le suivi est porte par le backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par
-conception jusqu'a la fin des unites independantes du juge.
+`pilot_setup.py` (idempotent, without generation call) refuses any database whose URL does not contain
+`pilot`, registers the models with their published metadata, assigns the 10 roles, sets the settings
+(`budget_usd` = 10, `second_chance_enabled` = false, lingua false, `llm_timeout_s` = 1800, concurrency 8) and
+verifies `config_ready`. The web UI (`web-user`, `npm run build`, `translate-factory web`) is necessary only
+to follow and drive the jobs. Current judge state: no tested judge is eligible (D-J19 to D-J29);
+since D-J24 (04/12/2026), `anthropic/claude-opus-5.5` is the designated reference for
+the judge calibration/adjudication, the sonnet-5.5 proxy remaining an outlier (kappa -0,080 on the extended
+Opus gold). The extension to 100 cases supersedes the kappa 0,302 of the 60 cases: judge kappa 0,115, ECE 0,319,
+5 Opus repairs of which the judge catches 1; the capacity guard fails on both counts (kappa and ECE),
+the number of passes does not explain the kappa (elbow at 3 passes, no eligibility), and the prompt
+alignment (D-J25) is negative. The audit of production positives (D-J26, 04/12/2026) confirms the
+diagnostic: 7 severe positives (6 major + 1 critical) and 9 minor, 4/7 severe confirmed
+major/critical (PPV 57,1 %, Wilson 25,0-84,2 %), 3/7 degraded to minor, 0 fabricated, and 1/16 false
+negative major/critical in the controls (C024): the judge is a useful triage, not an
+autonomous gate. Required remaining: human/Opus adjudication and grid redesign with an enriched positive set (or
+acceptance of the consultative opinion), otherwise consultative judge only; J9/R1 remain open, thresholds
+unchanged. D-J27 (04/12/2026) sets the judge as **consultative opinion as target production state**:
+no autonomous gate, thresholds (`kappa >= 0,30`, `ECE <= 0,10`), model (`deepseek`), prompt and passes
+(default 3 / reinforced 10) unchanged until an approved measured replacement; any evolution must be
+a pre-registered experimental rubric (enriched set, test/challenge split, capacity guard,
+explicit operator approval) and the v7 experiment remains open, outside a production decision.
+**Update of 04/12/2026 (D-J28)**: the v7 experiment is now **closed**; it is
+**negative for eligibility** (ECE acceptance 0,26-0,36 on each set, capacity guard failing
+everywhere; 3 passes do not correct the ECE and degrade the challenge kappa, 0,452 versus
+0,619) but **positive for the severity design** (panel kappa 0,115 -> 0,469, test 0,168 ->
+0,570, challenge 0,518 -> 0,619; challenge major precision 0,571 -> 1,000; C008/C011/C029
+degraded to minor; 3/6 Opus repairs missed). No production promotion: the judge remains
+`deepseek`, consultative opinion only, thresholds and passes unchanged. Next options:
+correction of the confidence calibration (ECE) or definitive acceptance of the consultative opinion,
+without production change outside a pre-registered calibration passing both legs and
+explicit operator approval.
+**Update of 04/12/2026 (D-J29)**: the post-hoc confidence calibration is
+**closed negative**. On 626 adjustment cases (39 dev + 587 Opus labels, 20 positives
+of which 18 enriched), the test (61) and the challenge (32) unchanged and disjoint, the
+combined verdict is **FAIL**: test/challenge ECE **0,2565 / 0,2546** (v7-1) and
+**0,2331 / 0,2605** (v7-3), kappa unchanged and good (0,570 / 0,619 for v7-1),
+raw AUC **0,604 / 0,619**, all populated bins overestimated. The only map that
+passes numerically is a constant without skill at the base rate (0,0798 /
+0,0998), explicitly non eligible, reported only as a prevalence
+floor; no production artifact is eligible. The judge remains
+**consultative opinion only**: no v7 prompt, no map, no threshold or pass
+changed, no integration. Any future work must redesign the confidence
+output or accept the consultative opinion, with pre-registered calibration and
+explicit operator approval; J9/R1 remain open.
+**Update of 04/12/2026 (D-J30)**: routing applies the consultative opinion:
+the judge no longer produces `repair`, only `flagged`; only the blocking deterministic
+checks repair, and `repair_targets` ignores the judge's
+issues. Thresholds, score, prompts, model, passes and second chance unchanged;
+D-J27 remains in force, J9/R1 remain open.
+Tracking is carried by the judge backlog of `docs/CHECKLIST.md` section 10, OPEN and blocked by
+design until the end of the judge's independent units.
 
-**E.2 Ingestion et contrôle**
+**E.2 Ingestion and inspection**
 ```
 uv run translate-factory ingest "example/修真四万年_第1-20章.epub" --work-id wpilot --target-lang fr
 uv run translate-factory ingest "example/Forty Millenniums of Cultivation CH 1-20.epub" --work-id wpilot-en --target-lang fr
 uv run translate-factory status
 ```
-Relever pour chaque œuvre le rapport d'anomalies (chapitres, trous, replis) et la langue source
-détectée (`zh-s`, `en`). Sur `wpilot-en`, constater les crédits ingérés comme récit (E-5b).
+Record for each work the anomaly report (chapters, holes, fallbacks) and the detected
+source language (`zh-s`, `en`). On `wpilot-en`, note the credits ingested as narrative (E-5b).
 
-**E.3 Pré-passe (œuvre entière : voir l'avertissement E.4)**
+**E.3 Pre-pass (whole work: see the E.4 warning)**
 ```
 uv run translate-factory prepass wpilot --concurrency 4
 ```
-Relever : entités, décisions, collisions résiduelles, incohérences composées, résumés bornés, entités
-**non décidées** (webui, écran Bible). Un run `prepass-wpilot` apparaît dans `llm_calls`.
+Record: entities, decisions, residual collisions, composite inconsistencies, bounded summaries,
+**undecided** entities (web UI, Bible screen). A `prepass-wpilot` run appears in `llm_calls`.
 
-**E.4 Traduction : `bench` (== traduction complète pour 20 chapitres)**
+**E.4 Translation: `bench` (== full translation for 20 chapters)**
 ```
 uv run translate-factory bench wpilot --sample-size 20 --probe-size 5
 uv run translate-factory export wpilot
 ```
-Avec 20 chapitres, l'échantillon est l'œuvre entière. Sans `--witness` (voir E.0.2). Relever le bilan :
-segments, acceptés/flaggés/réparations, coût, durée, extrapolation, avertissements de contamination.
-**Piège** : pour un échantillon plus petit que l'œuvre, `bench` retient la fenêtre contiguë qui couvre
-le mieux les strates — pas forcément les premiers chapitres — alors que `prepass --chapters N` borne la
-bible aux N premiers. **Pour B et C, toujours pré-passer l'œuvre entière** avant un `bench` partiel :
+With 20 chapters, the sample is the whole work. Without `--witness` (see E.0.2). Record the summary:
+segments, accepted/flagged/repairs, cost, duration, extrapolation, contamination warnings.
+**Trap**: for a sample smaller than the work, `bench` keeps the contiguous window that covers
+the strata best - not necessarily the first chapters - whereas `prepass --chapters N` bounds the
+bible to the first N. **For B and C, always pre-pass the whole work** before a partial `bench`:
 ```
 uv run translate-factory prepass wpilot-en --concurrency 4
 uv run translate-factory bench wpilot-en --sample-size 5 --probe-size 0
-uv run translate-factory ingest "artifacts/export/<epub français de wpilot>" --work-id wpilot-fr --source-lang fr --target-lang en
+uv run translate-factory ingest "artifacts/export/<french epub of wpilot>" --work-id wpilot-fr --source-lang fr --target-lang en
 uv run translate-factory prepass wpilot-fr --concurrency 4
 uv run translate-factory bench wpilot-fr --sample-size 3 --probe-size 0
 ```
-Lancer B et C **après** A : C dépend de l'export de A, et un premier échec de A économise B et C.
+Run B and C **after** A: C depends on the export of A, and a first failure of A saves B and C.
 
-**E.5 Relevé chiffré** (lecture seule)
+**E.5 Quantified report** (read-only)
 ```
 uv run python scripts/pilot_report.py wpilot
 ```
-Imprime : appels/jetons/USD par run et rôle (**part du juge**, à comparer au modèle d'`architecture.md`
-§13 ; les modèles hors carte du SDK coûtent 0 $ — les **jetons** font foi), statuts de traduction par
-segment, et la **vérification V-8a** (toutes les passes de juge portent `issue_keys` ; code retour 1
-sinon). À consigner dans la CHECKLIST : coût réel, durée, part du juge, taux de `flagged`.
+Prints: calls/tokens/USD per run and role (**judge share**, to compare with the model of `architecture.md`
+section 13; models outside the SDK map cost 0 $ - the **tokens** are authoritative), translation statuses per
+segment, and the **V-8a verification** (all judge passes carry `issue_keys`; return code 1
+otherwise). To record in the CHECKLIST: real cost, duration, judge share, `flagged` rate.
 
-**E.6 Jeu annoté — procédure intérimaire (V-16 absent)**
-1. Fixer avant de regarder une sortie du juge : chaque **chapitre** va en `dev` ou `test` par
-   `sha256(chapter_id) mod 2` (pas de fuite de contexte entre jeux) ; ≥ 30 segments par moitié,
-   stratifiés par `evaluation.bench.segment_stratum` (dialogue, action, poésie, système, lore).
-2. Annoter en **aveugle** (ni statut, ni issues, ni confiance du juge visibles) sur le JSONL bilingue de
-   l'export, avec la grille MQM de `judge.md` : par segment `human` ∈ `accepted | flagged | repair` et
-   les issues `(catégorie, sévérité, extrait)`.
-3. Fusion vers le format de `calibrate` (issues du juge, `confidence`, `checks` lus dans `qa_results`) :
-   **à faire par V-16** — ne pas annoter à grande échelle avant que l'export et la fusion existent.
+**E.6 Annotated set - interim procedure (V-16 absent)**
+1. Fix before looking at any judge output: each **chapter** goes to `dev` or `test` by
+   `sha256(chapter_id) mod 2` (no context leak between sets); >= 30 segments per half,
+   stratified by `evaluation.bench.segment_stratum` (dialogue, action, poetry, system, lore).
+2. Annotate **blind** (no status, issues or judge confidence visible) on the bilingual JSONL of
+   the export, with the MQM grid of `judge.md`: per segment `human in accepted | flagged | repair` and
+   the issues `(category, severity, excerpt)`.
+3. Merge into the `calibrate` format (judge issues, `confidence`, `checks` read from `qa_results`):
+   **to be done by V-16** - do not annotate at scale before the export and the merge exist.
 
-**E.7 Mesure ratio zh→en (déjà faite le 27/10, sans LLM)** : `scripts` locaux, sortie
-`artifacts/probes/example-zh-en/ratio_chapters.jsonl` (ignoré par git) ; verdict et chiffres : §6.1 H5.
+**E.7 zh->en ratio measurement (already done on 27/10, without LLM)**: local `scripts`, output
+`artifacts/probes/example-zh-en/ratio_chapters.jsonl` (git-ignored); verdict and figures: section 6.1 H5.
 
-**E.8 Sortie de J1 (go J2)** : V-8a vérifié ; coût/durée/extrapolation et part du juge consignés ;
-0 job en échec, 0 `LlmTruncatedError` non résolue ; fumée E2E en→fr et fr→en passée ; V-16 livré puis jeu
-annoté ≥ 60 segments (30 dev + 30 test) constitué, dont l'œuvre témoin.
+**E.8 J1 exit (go J2)**: V-8a verified; cost/duration/extrapolation and judge share recorded;
+0 failed job, 0 unresolved `LlmTruncatedError`; en->fr and fr->en E2E smoke passed; V-16 delivered then
+annotated set >= 60 segments (30 dev + 30 test) constituted, including the witness work.
 
-**E.9 Stage 1 — évaluation « réparation ciblée » vs « re-traduction » (opérateur, 29/10)**
-Projet d'évaluation, pas un patch pipeline (E.17.4 bis : aucune constante de routage ne bouge).
-1. **Échantillon** : 50 segments publiés en traduction française — passages denses en culture
-   (notes de risque du pré-passe : chengyu, formules de politesse, appels de personnages) et
-   passages jugés les plus difficiles par le juge ; passages triviaux exclus. Découpage dev/test
-   par la règle figée `sha256(chapter_id) mod 2`, chaque moitié ≥ 3.
-2. **Routes** : pour chaque segment, la route « réparation ciblée » (repair.md + issues du juge
-   + contrôles en échec, `repair_window`, rôle `translator`) et la « re-traduction depuis le
-   début » (analyse de scène + `translate_window`, même modèle et même contexte assemblé) ;
-   la sortie publiée sert de ligne de base. Tous les jets sont journalisés
-   (`run_id=repair-eval-<œuvre>`, clés ID/empreintes).
-3. **Score** : `anthropic/claude-sonnet-5.5` seul, juge de référence (E.17.4 quater), grille
-   MQM de `judge.md` avec contexte (guide de style, résumés, entités, fenêtre) ; verdicts H1-H4
-   dérivés mécaniquement (E.17.4 bis) ; rejet dès un test en échec.
-4. **Acceptation** : seuils de `judge.md` (E.17.4 ter) ; si les seuils ne sont pas atteints,
-   itérer sur `judge.md` sur décision d'opérateur et re-calibrer — jamais dans le code.
-5. **Livrables** : rapport (`artifacts/eval/repair-eval-<œuvre>.md` + `.json`) avec les 50
-   segments, les jets LLM, les scores, les hypothèses rejetées et l'arbitrage chiffré final
-   (taux de rejet, victoires appariées, score de gravité) ; extrait de `judge.md` si des seuils
-   ont bougé ; trace complète `llm_calls` (rôles, modèles, versions de prompt, clés).
+**E.9 Stage 1 - "targeted repair" vs "re-translation" evaluation (operator, 29/10)**
+Evaluation project, not a pipeline patch (E.17.4 bis: no routing constant moves).
+1. **Sample**: 50 segments published in French translation - culture-dense passages
+   (risk notes of the pre-pass: chengyu, politeness formulas, character address) and
+   passages judged the most difficult by the judge; trivial passages excluded. Dev/test split
+   by the frozen rule `sha256(chapter_id) mod 2`, each half >= 3.
+2. **Routes**: for each segment, the "targeted repair" route (repair.md + judge issues
+   + failing checks, `repair_window`, `translator` role) and the "re-translation from the
+   start" (scene analysis + `translate_window`, same model and same assembled context);
+   the published output serves as baseline. All the runs are logged
+   (`run_id=repair-eval-<work>`, ID/fingerprint keys).
+3. **Score**: `anthropic/claude-sonnet-5.5` alone, reference judge (E.17.4 quater), MQM
+   grid of `judge.md` with context (style guide, summaries, entities, window); H1-H4 verdicts
+   derived mechanically (E.17.4 bis); rejection on a single failing test.
+4. **Acceptance**: thresholds of `judge.md` (E.17.4 ter); if the thresholds are not reached,
+   iterate on `judge.md` on operator decision and re-calibrate - never in the code.
+5. **Deliverables**: report (`artifacts/eval/repair-eval-<work>.md` + `.json`) with the 50
+   segments, the LLM runs, the scores, the rejected hypotheses and the final quantified arbitration
+   (rejection rate, paired wins, severity score); extract of `judge.md` if thresholds
+   moved; complete `llm_calls` trace (roles, models, prompt versions, keys).
