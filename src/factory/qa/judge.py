@@ -1,52 +1,49 @@
-"""Juge MQM multi-pass (invariant 5, étage 2) : grille localisée + agrégation.
+"""Multi-pass MQM judge (invariant 5, stage 2): localized grid + aggregation.
 
-Le rôle `judge` est d'une famille de modèles différente du traducteur (biais
-d'auto-préférence). Il localise les défauts sans traduire ni réécrire.
+The `judge` role uses a model family different from the translator (self-preference
+bias). It localizes defects without translating or rewriting.
 
-C2.1 : N passes indépendantes (défaut 3, mode renforcé 10) avec amorces
-distinctes (angle d'inspection tournant), agrégées **sans perte** (B-4) :
-clé de vote `(segment_id, category)` — **un vote par clé et par passe**, les
-doublons d'une même passe ne votent qu'une fois ; la sévérité retenue est le
-**max** des passes signalantes et la description celle de la première passe
-qui signale ; **score médian** (confiance). Une issue survit si une majorité
-stricte des passes la signale, ou — plancher de conservation — si elle est
-`critical` et verra au moins `JUDGE_CONFIRM_FLOOR_DEFAULT` passe (2 en mode
-renforcé) : conservée hors majorité, elle est marquée `needs_confirmation` et
-la **passe de confirmation dédiée** tranche (confirme ou infirme, avec
-citation) avant toute réparation. `minor`/`cosmetic` à minorité tombent
-toujours. Une sévérité `critical`/`major` portée par une **minorité de
-passes** est elle aussi marquée pour la confirmation, même sur une clé
-majoritaire (§9 : « confirmation limitée aux critical/major à minorité de
-passes »).
+C2.1: N independent passes (default 3, reinforced mode 10) with distinct
+seeds (rotating inspection angle), aggregated **without loss** (B-4):
+vote key `(segment_id, category)` - **one vote per key and per pass**, duplicates
+within a pass vote only once; the retained severity is the **max** of the flagging
+passes and the description that of the first pass that flags; **median score**
+(confidence). An outcome survives if a strict majority of passes flags it, or -
+conservation floor - if it is `critical` and seen by at least
+`JUDGE_CONFIRM_FLOOR_DEFAULT` pass (2 in reinforced mode): kept outside the
+majority, it is marked `needs_confirmation` and the **dedicated confirmation
+pass** decides (confirms or infirms, with citation) before any repair.
+`minor`/`cosmetic` in minority always fall. A `critical`/`major` severity carried
+by a **minority of passes** is also marked for confirmation, even on a majority
+key (section 9: "confirmation limited to critical/major with minority of
+passes").
 
-B-7 : le juge reçoit le contexte étendu — **arc** (`blocks[1]`), **continuité**
-(`blocks[3]`) et analyse de scène **compacte** (locuteurs du lot, registre) —
-les éléments variables que le traducteur voyait déjà et sans lesquels le juge
-ne pouvait noter la cohérence d'ensemble qu'avec la fenêtre sous les yeux.
+B-7: the judge receives the extended context - **arc** (`blocks[1]`),
+**continuity** (`blocks[3]`) and **compact** scene analysis (batch speakers,
+register) - the variable elements the translator already saw and without which
+the judge could only score overall consistency with the window in view.
 
-Idempotent : une clé par passe (`context_hash` + empreinte de la traduction +
-modèle juge + index de passe + **nombre total de passes** + **empreinte de la
-table d'amorces** + **empreinte de contenu du prompt** + **version du format
-des messages** + **empreinte du bloc scène compacte**). Les messages portent
-« (passe i/N) » et l'amorce de la passe : changer le décompte de passes ou
-éditer les amorces ou le format des messages change le prompt → change la clé
-(invariant 6, plus de rejeu en cache sous un autre prompt). L'empreinte de
-contenu du prompt rend l'édition en place de `prompts/{version}/judge.md`
-exactement aussi visible qu'un changement de version (§6.1 du plan qualité).
-Modèles épinglés dans la provenance : chaque passe porte le spec effectif du
-juge (`JudgePass.judge_model`), persisté avec le résultat — la dérive de version
-fournisseur d'un nom de modèle reste traçable (invariant 9).
+Idempotent: one key per pass (`context_hash` + translation fingerprint + judge
+model + pass index + **total number of passes** + **fingerprint of the seed
+table** + **prompt content fingerprint** + **message format version** +
+**fingerprint of the compact scene block**). Messages carry
+"(pass i/N)" and the pass seed: changing the pass count or editing the seeds or
+the message format changes the prompt -> changes the key (invariant 6, no more
+replay from cache under another prompt). The prompt content fingerprint makes the
+in-place edit of `prompts/{version}/judge.md` exactly as visible as a version
+change (section 6.1 of the quality plan). Models pinned in provenance: each pass
+carries the effective judge spec (`JudgePass.judge_model`), persisted with the
+result - the provider version drift of a model name remains traceable (invariant
+9).
 
-Amorces : au moins une par passe du mode renforcé (`JUDGE_PASSES_REINFORCED`),
-sans modulo redondant (des passes jumelles gonfleraient la majorité). Le
-décompte de passes est défini une seule fois — `qa.judge` — et importé par
-`config.Settings` (source unique).
+Seeds: at least one per pass of reinforced mode (`JUDGE_PASSES_REINFORCED`),
+without redundant modulo (twin passes would inflate the majority). The pass count
+is defined once - `qa.judge` - and imported by `config.Settings` (single source).
 
-Garde-fou anti-boucle : la sortie d'une passe est bornée
-(`sanitize_judge_result`) — une génération dégénérée qui répète la même issue
-des dizaines de fois est un artefact, pas un signal ; sans ce garde-fou, une
-sortie tronquée est « salvage » par l'adaptateur et produit un **verdict
-faux** silencieusement accepté.
+Anti-loop guard: the output of a pass is bounded (`sanitize_judge_result`) - a
+degenerate generation that repeats the same issue dozens of times is an artifact,
+not a signal; without this guard, a truncated output is "salvaged" by the adapter
+and produces a **false verdict** silently accepted.
 """
 
 from __future__ import annotations
@@ -81,61 +78,60 @@ from factory.models.translation import SceneAnalysis, Speaker
 
 JUDGE_PROMPT_FILE = "judge.md"
 JUDGE_CONFIRM_PROMPT_FILE = "judge_confirm.md"
-# Source unique des décomptes de passes (importés par `config.Settings`).
+# Single source of pass counts (imported by `config.Settings`).
 JUDGE_PASSES_DEFAULT = 3
 JUDGE_PASSES_REINFORCED = 10
 
-#: Version du **format des messages** du juge (`build_judge_messages`).
+#: Version of the **message format** of the judge (`build_judge_messages`).
 #:
-#: B-7 : le juge reçoit le contexte étendu — bloc d'arc (`blocks[1]`), bloc de
-#: continuité (`blocks[3]`) et analyse de scène **compacte** (locuteurs du lot,
-#: registre). Ces contenus sont couverts par le `context_hash` (arc, continuité :
-#: refs + versions + lignes verbatim hachées) ou par l'empreinte dédiée de la
-#: scène, mais la **structure** du message relève du code : cette version entre
-#: dans `judge_key` pour qu'un verdict mis en cache par l'ancien format ne soit
-#: jamais rejoué par le nouveau (invariant 6).
+#: B-7: the judge receives the extended context - arc block (`blocks[1]`),
+#: continuity block (`blocks[3]`) and **compact** scene analysis (batch speakers,
+#: register). These contents are covered by the `context_hash` (arc, continuity:
+#: refs + versions + hashed verbatim lines) or by the dedicated scene fingerprint,
+#: but the **structure** of the message belongs to the code: this version enters
+#: `judge_key` so that a verdict cached by the old format is never replayed by
+#: the new one (invariant 6).
 #:
-#: - `1` = format historique : guide de style, résumés, entités, fenêtre,
-#:   traduction candidate ;
-#: - `2` = B-7 : + arc, continuité, analyse de scène compacte.
+#: - `1` = historical format: style guide, summaries, entities, window,
+#:   candidate translation;
+#: - `2` = B-7: + arc, continuity, compact scene analysis.
 JUDGE_MESSAGE_VERSION = 2
 
-#: Plancher de conservation (B-4) : un `critical` vu par au moins une passe
-#: (deux en mode renforcé, où une passe isolée est trop bruyante) survit à la
-#: minorité, marqué `needs_confirmation` — la passe de confirmation dédiée
-#: tranche avant réparation. Au-delà du mode par défaut, le plancher monte.
+#: Conservation floor (B-4): a `critical` seen by at least one pass
+#: (two in reinforced mode, where an isolated pass is too noisy) survives the
+#: minority, marked `needs_confirmation` - the dedicated confirmation pass
+#: decides before repair. Beyond the default mode, the floor rises.
 JUDGE_CONFIRM_FLOOR_DEFAULT = 1
 JUDGE_CONFIRM_FLOOR_REINFORCED = 2
 
-# Amorces distinctes par passe : angle d'inspection tournant (déterministe).
-# L'index de passe entre dans les messages et dans la clé — chaque passe est une
-# évaluation indépendante, reproductible, proprement mise en cache. Une amorce
-# par passe du mode renforcé au minimum : `judge_window` refuse un `passes`
-# supérieur au nombre d'amorces plutôt que de recycler un angle. B-4 : les
-# 3 premières amorces (mode par défaut) couvrent exactitude+complétude,
-# terminologie+noms, résidus+fluidité — les résidus de source ne sont plus
-# jamais relégués en fin de table (constat A5).
+# Distinct seeds per pass: rotating inspection angle (deterministic).
+# The pass index enters the messages and the key - each pass is an independent,
+# reproducible evaluation, properly cached. One seed per pass of reinforced mode
+# at minimum: `judge_window` refuses a `passes` greater than the number of seeds
+# rather than recycling an angle. B-4: the first 3 seeds (default mode) cover
+# accuracy+completeness, terminology+names, residuals+fluency - source residuals
+# are no longer relegated to the end of the table (observation A5).
 _JUDGE_SEEDS = (
-    "Angle d'abord l'exactitude du sens et la complétude (omissions, ajouts, contresens, "
-    "segments tronqués, phrases abandonnées), puis les autres axes.",
-    "Angle d'abord la terminologie et la cohérence des noms propres (respect strict des "
-    "décisions de la bible, titres, noms), puis les autres axes.",
-    "Angle d'abord les résidus de la langue source et la fluidité en langue cible "
-    "(mots non traduits, faux amis, lisibilité), puis les autres axes.",
-    "Angle d'abord le style et le registre (voix, ton, dialogues), puis les autres axes.",
-    "Angle d'abord la cohérence inter-segments (enchaînements, chronologie), puis les autres axes.",
-    "Angle d'abord la ponctuation et la typographie des dialogues, puis les autres axes.",
-    "Angle d'abord les marques de politesse et d'adresse, puis les autres axes.",
-    "Angle d'abord les nombres, unités et références culturelles, puis les autres axes.",
-    "Angle d'abord la structure des phrases (calques syntaxiques de la source), puis les autres axes.",
-    "Angle d'abord les conventions locales (dates, formats, unités) et l'adéquation au public "
-    "cible (registre de lecture attendu), puis les autres axes.",
+    "First angle: accuracy of meaning and completeness (omissions, additions, mistranslations, "
+    "truncated segments, abandoned sentences), then the other axes.",
+    "First angle: terminology and consistency of proper names (strict respect of "
+    "bible decisions, titles, names), then the other axes.",
+    "First angle: source-language residuals and target-language fluency "
+    "(untranslated words, false friends, readability), then the other axes.",
+    "First angle: style and register (voice, tone, dialogue), then the other axes.",
+    "First angle: inter-segment consistency (transitions, chronology), then the other axes.",
+    "First angle: punctuation and dialogue typography, then the other axes.",
+    "First angle: politeness and address marks, then the other axes.",
+    "First angle: numbers, units and cultural references, then the other axes.",
+    "First angle: sentence structure (syntactic calques from the source), then the other axes.",
+    "First angle: local conventions (dates, formats, units) and fit to the target audience "
+    "(expected reading register), then the other axes.",
 )
 
-#: Plafond de passes = amorces **distinctes** : `judge_window` refuse d'aller
-#: au-delà (jamais deux passes jumelles). Source unique des bornes acceptées
-#: par `config.Settings` et le registre `SETTING_SCHEMAS` — deux bornes
-#: divergentes laisseraient poser une valeur que l'exécution refuserait.
+#: Pass cap = **distinct** seeds: `judge_window` refuses to go beyond (never two
+#: twin passes). Single source of the bounds accepted by `config.Settings` and the
+#: `SETTING_SCHEMAS` registry - two divergent bounds would let a value be set that
+#: execution would refuse.
 JUDGE_PASSES_MAX = len(_JUDGE_SEEDS)
 
 
@@ -145,11 +141,11 @@ def load_judge_prompt(prompts_dir: str | Path, version: str) -> str:
 
 
 def load_judge_confirm_prompt(prompts_dir: str | Path, version: str) -> str | None:
-    """Prompt de confirmation (B-4) depuis `prompts/{version}/judge_confirm.md` (None si absent).
+    """Confirmation prompt (B-4) from `prompts/{version}/judge_confirm.md` (None if absent).
 
-    Patron `load_namer_prompt` : les versions antérieures à l'introduction du
-    fichier n'ont pas de confirmation dédiée — les défauts conservés hors
-    majorité sont alors gardés sans arbitrage (jamais écartés par défaut).
+    Pattern `load_namer_prompt`: versions before the introduction of the file
+    have no dedicated confirmation - defects kept outside the majority are then
+    kept without arbitration (never discarded by default).
     """
     path = Path(prompts_dir) / version / JUDGE_CONFIRM_PROMPT_FILE
     if not path.is_file():
@@ -163,7 +159,7 @@ def _translations_digest(translations: dict[str, str]) -> str:
 
 
 def _seeds_digest() -> str:
-    """Empreinte de la table d'amorces : toute édition des angles re-juge."""
+    """Fingerprint of the seed table: any edit of the angles re-judges."""
     payload = json.dumps(_JUDGE_SEEDS, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -179,23 +175,21 @@ def judge_key(
     judge_prompt: str,
     scene: SceneAnalysis | None = None,
 ) -> str:
-    """Clé d'idempotence d'une passe de juge.
+    """Idempotency key of a judge pass.
 
-    `context_hash` + empreinte de la traduction + spec effectif du juge + index
-    de passe (C2.1 : une clé par passe) + nombre total de passes + empreinte de
-    la table d'amorces + **empreinte de contenu du prompt** (`judge_prompt`) +
-    **version du format des messages** (`JUDGE_MESSAGE_VERSION`, B-7) +
-    **empreinte du bloc scène compacte** (B-7 : le bloc réellement rendu pour
-    les segments du contexte, jamais l'objet ni le texte brut ; `None` et une
-    scène vide donnent la même empreinte, comme elles donnent le même message).
-    Le spec du juge entre dans la clé : changer de modèle ou de réglage de
-    raisonnement re-juge (invariant 6) ; changer `passes`, les amorces, le
-    format des messages ou la scène aussi, puisque tout cela figure dans le
-    prompt ; éditer `prompts/{version}/judge.md` en place re-juge pareillement
-    (l'empreinte de contenu, pas le seul nom de version — §6.1 du plan
-    qualité).
-    Le fenêtrage dynamique ajoute l'empreinte versionnée du plan et du lot ; le
-    mode fixe n'ajoute rien.
+    `context_hash` + translation fingerprint + effective judge spec + pass index
+    (C2.1: one key per pass) + total number of passes + fingerprint of the seed
+    table + **prompt content fingerprint** (`judge_prompt`) + **message format
+    version** (`JUDGE_MESSAGE_VERSION`, B-7) + **fingerprint of the compact scene
+    block** (B-7: the block actually rendered for the context segments, never the
+    object nor the raw text; `None` and an empty scene give the same fingerprint,
+    as they give the same message). The judge spec enters the key: changing model
+    or reasoning setting re-judges (invariant 6); changing `passes`, the seeds, the
+    message format or the scene does too, since all of it appears in the prompt;
+    editing `prompts/{version}/judge.md` in place re-judges likewise (the content
+    fingerprint, not the version name alone - section 6.1 of the quality plan).
+    Dynamic windowing adds the versioned fingerprint of the plan and the batch;
+    fixed mode adds nothing.
     """
     scene_block = judge_scene_block(scene, context.window.segment_ids) if scene is not None else ""
     parts = [
@@ -221,24 +215,23 @@ def _speaker_line(speaker: Speaker) -> str:
 
 
 def judge_scene_block(scene: SceneAnalysis, segment_ids: Sequence[str]) -> str:
-    """Analyse de scène **compacte** pour le juge (B-7) : registre, locuteurs.
+    """**Compact** scene analysis for the judge (B-7): register, speakers.
 
-    Le traducteur reçoit l'analyse entière (`scene_to_text` : implicites,
-    références, segments à risque) ; le juge n'en a besoin qu'au fil des axes
-    MQM qu'il note : le **registre** (axe `style` — la grille de `judge.md`
-    renvoie déjà à « la scène » pour les marques d'adresse) et les
-    **locuteurs** du lot. Restreinte aux segments demandés — le lot de
-    `judge_window` — dans l'ordre du schéma (déterministe) : rien à dire sur
-    ces segments → bloc vide → section omise, message inchangé par une scène
-    muette.
+    The translator receives the whole analysis (`scene_to_text`: implicits,
+    references, at-risk segments); the judge only needs it along the MQM axes it
+    scores: the **register** (`style` axis - the `judge.md` grid already refers to
+    "the scene" for address marks) and the **speakers** of the batch. Restricted to
+    the requested segments - the batch of `judge_window` - in schema order
+    (deterministic): nothing to say about these segments -> empty block -> section
+    omitted, message unchanged by a silent scene.
     """
-    lines: list[str] = ["== ANALYSE DE SCÈNE (compacte) =="]
+    lines: list[str] = ["== SCENE ANALYSIS (compact) =="]
     if scene.register_info:
-        lines.append(f"Registre : {scene.register_info}")
+        lines.append(f"Register: {scene.register_info}")
     wanted = set(segment_ids)
     speakers = [s for s in scene.speakers if s.segment_id in wanted]
     if speakers:
-        lines.append("Locuteurs :")
+        lines.append("Speakers:")
         lines.extend(_speaker_line(s) for s in speakers)
     if len(lines) == 1:
         return ""
@@ -254,15 +247,15 @@ def judge_confirm_key(
     confirm_prompt: str,
     user_message: str,
 ) -> str:
-    """Clé d'idempotence de la passe de confirmation (B-4).
+    """Idempotency key of the confirmation pass (B-4).
 
-    Porte `(segment_id, category, version de prompt, modèle)` et l'empreinte de
-    **contenu** du prompt de confirmation effectif (template + défaut + textes
-    du segment réellement envoyés — §6.1 du plan qualité, `prompt_fingerprint`,
-    digest **jamais le texte brut**) : éditer `judge_confirm.md` en place, ou
-    re-vérifier un défaut sur une traduction réparée, re-confirme ; la
-    reformulation du défaut ou le texte du segment ne pénètre jamais la clé
-    qu'en digest.
+    Carries `(segment_id, category, prompt version, model)` and the **content**
+    fingerprint of the effective confirmation prompt (template + default + texts
+    of the segment actually sent - section 6.1 of the quality plan,
+    `prompt_fingerprint`, digest **never the raw text**): editing
+    `judge_confirm.md` in place, or re-checking a defect on a repaired
+    translation, re-confirms; the reformulation of the defect or the segment text
+    only enters the key as a digest.
     """
     return idempotency_key(
         "judge_confirm",
@@ -284,26 +277,25 @@ def build_judge_messages(
     target_language: str = "fr",
     scene: SceneAnalysis | None = None,
 ) -> list[dict[str, str]]:
-    """Messages du juge pour une passe ; la langue de sortie est déclarée (v3).
+    """Judge messages for a pass; the output language is declared (v3).
 
-    Le juge reçoit le **guide de style** : il note l'axe `style` de la grille
-    MQM (« registre inadapté, voix incohérente, ton décalé ») et ne peut
-    constater un écart de registre que par rapport à un référentiel — sans lui,
-    cet axe n'était pas évaluable. Il reçoit aussi le **résumé de l'œuvre**
-    (quand la bible en porte un) : sans la diégèse globale, il ne peut noter la
-    cohérence d'un segment qu'avec la fenêtre sous les yeux. Série littéraire :
-    le **résumé de l'œuvre précédente** lui parvient de même, pour noter la
-    cohérence de suite (continuité du lexique et de la diégèse d'un tome à
-    l'autre).
+    The judge receives the **style guide**: it scores the `style` axis of the MQM
+    grid ("unsuitable register, inconsistent voice, off tone") and can only
+    observe a register gap relative to a reference - without it, this axis was not
+    evaluable. It also receives the **work summary** (when the bible carries one):
+    without the global diegesis, it can only score a segment's consistency with the
+    window in view. Literary series: the **previous work summary** reaches it
+    likewise, to score sequel consistency (continuity of the lexicon and diegesis
+    from one volume to another).
 
-    B-7 — contexte étendu : **arc** (`blocks[1]`), **continuité** (`blocks[3]`)
-    et **scène compacte** (locuteurs du lot, registre) rejoignent la tête des
-    messages, avant la fenêtre et la traduction candidate ; la scène reste
-    « muette » (bloc omis) si l'analyse n'a rien à dire sur les segments du
-    contexte. `slice_context` garde ces blocs en tête de chaque lot, dans le
-    même ordre que les blocs variables du traducteur ; sans eux, le juge ne
-    pouvait pas constater de rupture dans l'enchaînement du récit ni relire
-    les marques d'adresse contre la scène qui les porte.
+    B-7 - extended context: **arc** (`blocks[1]`), **continuity** (`blocks[3]`) and
+    **compact scene** (batch speakers, register) join the head of the messages,
+    before the window and the candidate translation; the scene remains "silent"
+    (block omitted) if the analysis has nothing to say about the context segments.
+    `slice_context` keeps these blocks at the head of each batch, in the same order
+    as the translator's variable blocks; without them, the judge could not observe
+    a break in the narrative sequence nor re-read the address marks against the
+    scene that carries them.
     """
     arc_block = context.blocks[1]
     continuity_block = context.blocks[3]
@@ -311,15 +303,15 @@ def build_judge_messages(
     entities_block = context.blocks[2]
     style_block = context.style_guide
     head_blocks = [style_block]
-    # Conventions d'unites de l'oeuvre : une conversion exigee par la politique
-    # ne doit jamais etre signalee comme une erreur d'exactitude. Le bloc est
-    # vide (donc absent) quand la politique de mesures est par defaut.
+    # Unit conventions of the work: a conversion required by the policy
+    # must never be flagged as an accuracy error. The block is
+    # empty (hence absent) when the measurement policy is default.
     if context.measurement_block:
         head_blocks.append(context.measurement_block)
     if context.prior_work_summary:
-        head_blocks.append(f"== SÉRIE (ŒUVRE PRÉCÉDENTE) ==\n{context.prior_work_summary}")
+        head_blocks.append(f"== SERIES (PREVIOUS WORK) ==\n{context.prior_work_summary}")
     if context.work_summary:
-        head_blocks.append(f"== RÉSUMÉ DE L'ŒUVRE ==\n{context.work_summary}")
+        head_blocks.append(f"== WORK SUMMARY ==\n{context.work_summary}")
     head_blocks.append(arc_block)
     head_blocks.append(entities_block)
     head_blocks.append(continuity_block)
@@ -333,10 +325,10 @@ def build_judge_messages(
     amorce = _JUDGE_SEEDS[pass_index % len(_JUDGE_SEEDS)]
     user = (
         "\n\n".join(head_blocks) + "\n\n"
-        f"== TRADUCTION CANDIDATE ==\n{translations_block}\n\n"
-        f"{amorce} (passe {pass_index + 1}/{passes})\n\n"
-        f"Langue de sortie : {target_name}.\n\n"
-        "Évalue la traduction candidate avec la grille MQM et réponds en JSON."
+        f"== CANDIDATE TRANSLATION ==\n{translations_block}\n\n"
+        f"{amorce} (pass {pass_index + 1}/{passes})\n\n"
+        f"Output language: {target_name}.\n\n"
+        "Evaluate the candidate translation with the MQM grid and respond in JSON."
     )
     return [{"role": "system", "content": judge_prompt}, {"role": "user", "content": user}]
 
@@ -347,39 +339,39 @@ def build_confirmation_messages(
     issue: QaIssue,
     confirm_prompt: str,
 ) -> list[dict[str, str]] | None:
-    """Messages de la passe de confirmation (B-4) pour un défaut précis.
+    """Confirmation pass messages (B-4) for a specific defect.
 
-    Montre la source et la traduction candidate du segment, puis le défaut
-    allégué (catégorie, sévérité, description, extrait) : le juge confirme ou
-    infirme, avec citation. `None` si le `segment_id` n'appartient pas à la
-    fenêtre (ID inventé, consigne du prompt violée) — le défaut est alors
-    conservé sans arbitrage, jamais écarté par défaut.
+    Shows the source and candidate translation of the segment, then the alleged
+    defect (category, severity, description, excerpt): the judge confirms or
+    infirms, with citation. `None` if the `segment_id` does not belong to the
+    window (invented ID, prompt instruction violated) - the defect is then kept
+    without arbitration, never discarded by default.
     """
     segment = next((s for s in context.window.segments if s.id == issue.segment_id), None)
     if segment is None:
         return None
     translation = translations.get(issue.segment_id, "")
-    quote_block = f"extrait cité : {issue.quote}\n" if issue.quote else ""
+    quote_block = f"quoted excerpt: {issue.quote}\n" if issue.quote else ""
     body = (
         f"== SEGMENT ==\n[{issue.segment_id}] {segment.source_text}\n\n"
-        f"== TRADUCTION CANDIDATE ==\n[{issue.segment_id}] {translation}\n\n"
-        "== DÉFAUT SIGNALÉ ==\n"
-        f"catégorie : {issue.category}\n"
-        f"sévérité : {issue.severity}\n"
-        f"description : {issue.description}\n"
+        f"== CANDIDATE TRANSLATION ==\n[{issue.segment_id}] {translation}\n\n"
+        "== REPORTED DEFECT ==\n"
+        f"category: {issue.category}\n"
+        f"severity: {issue.severity}\n"
+        f"description: {issue.description}\n"
         f"{quote_block}\n"
-        "Vérifie ce défaut précis : confirme ou infirme avec citation."
+        "Check this specific defect: confirm or infirm with a citation."
     )
-    # La confirmation doit voir les memes conventions d'unites que le juge
-    # principal ; le bloc entre dans le message donc dans la cle (fingerprint).
+    # Confirmation must see the same unit conventions as the main judge; the
+    # block enters the message and therefore the key (fingerprint).
     user = (
         f"{context.measurement_block}\n\n{body}" if context.measurement_block else body
     )
     return [{"role": "system", "content": confirm_prompt}, {"role": "user", "content": user}]
 
 
-#: Rang de sévérité pour le **max** des passes signalantes (B-4) — jamais le
-#: poids MQM (qui vit dans `qa.routing`) : ici on ne compare que des niveaux.
+#: Severity rank for the **max** of flagging passes (B-4) - never the MQM
+#: weight (which lives in `qa.routing`): here only levels are compared.
 _SEVERITY_RANK: dict[QaSeverity, int] = {
     QaSeverity.COSMETIC: 0,
     QaSeverity.MINOR: 1,
@@ -391,13 +383,13 @@ _SEVERITY_RANK: dict[QaSeverity, int] = {
 def _majority_severity(
     severity_votes: dict[QaSeverity, int], majority: float
 ) -> QaSeverity | None:
-    """Sévérité la plus haute soutenue par une **majorité** de passes (cumulée).
+    """Highest severity supported by a **majority** of passes (cumulative).
 
-    Un défaut noté `critical` par une passe et `minor` par deux autres reste
-    un défaut `minor` aux yeux de la majorité : c'est le repli appliqué si la
-    confirmation infirme l'escalade (« agrégation sans perte »). `None` si
-    aucune sévérité n'atteint la majorité — la survie est celle du plancher
-    seul, l'infirmation écarte alors le défaut.
+    A defect scored `critical` by one pass and `minor` by two others remains a
+    `minor` defect in the eyes of the majority: this is the fallback applied if
+    confirmation infirms the escalation ("lossless aggregation"). `None` if no
+    severity reaches the majority - survival is then that of the floor alone, and
+    the infirmation discards the defect.
     """
     cumulative = 0
     for level in (
@@ -413,35 +405,34 @@ def _majority_severity(
 
 
 def _confirmation_floor(passes: int) -> int:
-    """Plancher de votes conservant un `critical` hors majorité (B-4)."""
+    """Vote floor keeping a `critical` outside the majority (B-4)."""
     return JUDGE_CONFIRM_FLOOR_DEFAULT if passes <= JUDGE_PASSES_DEFAULT else JUDGE_CONFIRM_FLOOR_REINFORCED
 
 
 def aggregate_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
-    """Agrège N jugements indépendants (C2.1) sans perte (B-4) : vote + max.
+    """Aggregate N independent judgments (C2.1) without loss (B-4): vote + max.
 
-    La clé de vote est `(segment_id, category)` — **sans la sévérité** : un
-    défaut que deux passes notent différemment (`major` puis `critical`) vote
-    une seule fois par passe, pour la même clé, et la sévérité retenue est le
-    **max** des passes signalantes (un défaut grave jamais « dilué » par une
-    passe indulgente). Chaque passe ne vote qu'une fois par clé : une passe qui
-    émet la même issue en double ne pèse pas plus qu'une passe qui la signale
-    une fois. La description retenue est celle de la première passe signante
-    (déterministe).
+    The vote key is `(segment_id, category)` - **without severity**: a defect that
+    two passes score differently (`major` then `critical`) votes once per pass,
+    for the same key, and the retained severity is the **max** of the flagging
+    passes (a severe defect never "diluted" by an indulgent pass). Each pass votes
+    only once per key: a pass that emits the same issue twice does not weigh more
+    than a pass that flags it once. The retained description is that of the first
+    flagging pass (deterministic).
 
-    Survie : une **majorité stricte** des passes, ou — plancher de conservation
-    (Q5) — un `critical` vu par au moins `_confirmation_floor(n)` passes, qui
-    survit marqué `needs_confirmation` pour la passe de confirmation dédiée
-    (jamais réparé sans arbitrage). `minor`/`cosmetic` à minorité tombent. La
-    confiance agrégée est la médiane des confiances ; `notes` conserve les
-    notes uniques des passes, dans l'ordre.
+    Survival: a **strict majority** of passes, or - conservation floor (Q5) - a
+    `critical` seen by at least `_confirmation_floor(n)` passes, which survives
+    marked `needs_confirmation` for the dedicated confirmation pass (never
+    repaired without arbitration). `minor`/`cosmetic` in minority fall. The
+    aggregated confidence is the median of confidences; `notes` keeps the unique
+    notes of the passes, in order.
 
-    Arbitrage (revue locale) : une sévérité retenue `critical`/`major` portée
-    par une **minorité de passes** (la clé survit à la majorité, mais le
-    niveau maximal ne l'est pas — ex. deux `minor` et un `critical`) est
-    marquée `needs_confirmation` même sur une clé majoritaire : un seul juge
-    bruyant ne fait jamais réécrire du texte de son seul avis (§9 :
-    « confirmation limitée aux critical/major à minorité de passes »).
+    Arbitration (local review): a retained severity `critical`/`major` carried by
+    a **minority of passes** (the key survives the majority, but the maximum level
+    does not - e.g. two `minor` and one `critical`) is marked
+    `needs_confirmation` even on a majority key: a single noisy judge never makes
+    text be rewritten on its sole opinion (section 9: "confirmation limited to
+    critical/major with minority of passes").
     """
     if not results:
         return JudgeResult()
@@ -498,15 +489,15 @@ def aggregate_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
 
 
 def merge_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
-    """Fusionne les résultats (déjà agrégés) de chaque lot d'une fenêtre lotie.
+    """Merge the (already aggregated) results of each batch of a batched window.
 
-    Chaque lot a été jugé indépendamment (mêmes amorces, même majorité) et
-    agrégé pour lui-même par `aggregate_judge_results` : ici on **concatène**
-    les issues survivantes (dédoublonnées par clé de vote `(segment_id,
-    category)` — un segment n'appartient qu'à un lot, mais on reste prudent ;
-    la sévérité retenue reste le max) et on recombine la confiance (médiane des
-    confiances de lot) et les notes, dans l'ordre des lots. Une fenêtre d'un
-    seul lot donne donc un résultat identique à l'agrégation historique.
+    Each batch was judged independently (same seeds, same majority) and aggregated
+    for itself by `aggregate_judge_results`: here the surviving issues are
+    **concatenated** (deduplicated by vote key `(segment_id, category)` - a
+    segment belongs to only one batch, but we stay cautious; the retained severity
+    remains the max) and confidence (median of batch confidences) and notes are
+    recombined, in batch order. A single-batch window therefore gives a result
+    identical to the historical aggregation.
     """
     if not results:
         return JudgeResult()
@@ -530,31 +521,31 @@ def merge_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
     )
 
 
-#: Garde-fou anti-boucle sur la sortie d'une passe de juge (invariant 5).
+#: Anti-loop guard on the output of a judge pass (invariant 5).
 #:
-#: Une passe qui répète la même issue des dizaines de fois est un artefact de
-#: génération, pas un signal de QA : mesuré sur le rôle `judge`, une génération
-#: dégénérée émet le même bloc JSON en boucle jusqu'à saturer le contexte du
-#: backend. Sans garde-fou, la sortie tronquée est « salvage » par
-#: `adapter.extract_json` et le pipeline accepte un **verdict faux** (0 défaut,
-#: confiance 1.0) — plus coûteux qu'un plantage, car invisible.
+#: A pass that repeats the same issue dozens of times is a generation artifact,
+#: not a QA signal: measured on the `judge` role, a degenerate generation emits
+#: the same JSON block in a loop until it saturates the backend context. Without
+#: the guard, the truncated output is "salvaged" by `adapter.extract_json` and the
+#: pipeline accepts a **false verdict** (0 defects, confidence 1.0) - costlier
+#: than a crash, because invisible.
 #:
-#: La déduplication est sans perte pour l'agrégation : la clé de vote est
-#: `(segment_id, category)` et une répétition dans une passe ne compte déjà
-#: qu'un vote (`aggregate_judge_results`) — la sévérité du doublon la plus
-#: grave est conservée (max), jamais écrasée par la première occurrence.
+#: Deduplication is lossless for aggregation: the vote key is
+#: `(segment_id, category)` and a repetition within a pass already counts only one
+#: vote (`aggregate_judge_results`) - the severity of the most severe duplicate is
+#: kept (max), never overwritten by the first occurrence.
 MAX_ISSUES_PER_PASS = 200
 
 
 def sanitize_judge_result(result: JudgeResult) -> tuple[JudgeResult, int]:
-    """Borne la sortie d'une passe de juge (garde-fou anti-boucle).
+    """Bound the output of a judge pass (anti-loop guard).
 
-    Dédoublonne les issues par clé de vote `(segment_id, category)` — la
-    première description est conservée, comme le fait l'agrégation, et la
-    sévérité retenue est le **max** des doublons (harmonisation B-4 : la clé
-    de vote n'a plus de sévérité, un écrasement perdrait un signal `critical`)
-    — puis plafonne le nombre d'issues. Retourne `(résultat borné, issues
-    retirées)` ; un nombre retiré > 0 signale une passe dégénérée.
+    Deduplicates issues by vote key `(segment_id, category)` - the first
+    description is kept, as aggregation does, and the retained severity is the
+    **max** of duplicates (B-4 harmonization: the vote key no longer has a
+    severity, an overwrite would lose a `critical` signal) - then caps the number
+    of issues. Returns `(bounded result, removed issues)`; a removed count > 0
+    signals a degenerate pass.
     """
     seen: dict[tuple[str, QaCategory], int] = {}
     kept: list[QaIssue] = []
@@ -577,33 +568,33 @@ def sanitize_judge_result(result: JudgeResult) -> tuple[JudgeResult, int]:
 
 @dataclass(frozen=True)
 class JudgePass:
-    """Provenance d'une passe de juge : spec épinglé, clé, confiance, issues."""
+    """Provenance of a judge pass: pinned spec, key, confidence, issues."""
 
     index: int
     judge_model: str
     idempotency_key: str
     confidence: float
     issue_count: int
-    #: Issues retirées par le garde-fou anti-boucle (> 0 = passe dégénérée).
+    #: Issues removed by the anti-loop guard (> 0 = degenerate pass).
     dropped_issues: int = 0
-    #: Index du lot de segments jugé (0 = fenêtre entière, sans lotissement).
+    #: Index of the judged segment batch (0 = whole window, no batching).
     batch_index: int = 0
-    #: Composition effective du lot, y compris après une division sur troncature.
+    #: Effective composition of the batch, including after a truncation split.
     segment_ids: tuple[str, ...] = ()
-    #: Provenance du fenêtrage dynamique ; absents en mode fixe historique.
+    #: Provenance of dynamic windowing; absent in historical fixed mode.
     batching_version: int | None = None
     batching_key: str | None = None
-    #: Clés d'issues **de cette passe** `(segment_id, category, severity)` (V-8a) :
-    #: triées, dédupliquées, **sans description** (volume borné). `None` = ligne
-    #: écrite avant V-8a (inconnu) ; `()` = la passe n'a signalé aucun défaut.
-    #: Trace de provenance des votes par passe (B-4 : `needs_confirmation` se
-    #: décide sur les votes de niveau) et matière de la sonde `judge_agreement`.
+    #: Issue keys **of this pass** `(segment_id, category, severity)` (V-8a):
+    #: sorted, deduplicated, **without description** (bounded volume). `None` =
+    #: row written before V-8a (unknown); `()` = the pass flagged no defect.
+    #: Provenance trace of the per-pass votes (B-4: `needs_confirmation` is
+    #: decided on the level votes) and material of the `judge_agreement` probe.
     issue_keys: tuple[tuple[str, str, str], ...] | None = None
-    #: Code borné d'indisponibilité **de la passe** (`empty`), ou `None` pour une
-    #: passe exploitable. Une passe sans issue et de confiance 0.0 est un échec
-    #: de génération, pas un verdict propre : elle ne vote pas et ne tire pas la
-    #: confiance agrégée vers le bas (jamais de score fabriqué). `None` est omis
-    #: de `to_dict` pour ne pas changer la provenance des lignes antérieures.
+    #: Bounded unavailability code **of the pass** (`empty`), or `None` for a
+    #: usable pass. A pass without issue and with confidence 0.0 is a generation
+    #: failure, not a clean verdict: it does not vote and does not drag the
+    #: aggregated confidence down (never a fabricated score). `None` is omitted
+    #: from `to_dict` so as not to change the provenance of earlier rows.
     unavailable: str | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -621,20 +612,20 @@ class JudgePass:
         return data
 
 
-#: Code borné d'une passe **vide** (aucune issue, confiance 0.0) : le modèle
-#: n'a pas répondu, ce n'est pas un « zéro défaut » confiant. Un tel résultat
-#: est écarté de l'agrégation ; si toutes les passes d'un lot sont vides, le
-#: lot est déclaré indisponible (`JudgeUnavailableError`) sans score inventé.
+#: Bounded code of an **empty** pass (no issue, confidence 0.0): the model did
+#: not answer, it is not a confident "zero defect". Such a result is excluded from
+#: aggregation; if all passes of a batch are empty, the batch is declared
+#: unavailable (`JudgeUnavailableError`) without an invented score.
 EMPTY_PASS_REASON = "empty"
 
 
 def unavailable_reason(result: JudgeResult) -> str | None:
-    """Code borné d'indisponibilité d'une passe de juge, ou `None`.
+    """Bounded unavailability code of a judge pass, or `None`.
 
-    Test **structurel** et agnostique à la langue : une passe qui ne signale
-    aucune issue *et* déclare `confidence == 0.0` est un échec de génération
-    (sortie vide acceptée par le schéma), jamais un verdict propre. Une passe
-    vide de confiance positive reste un « aucun défaut » légitime.
+    **Structural** and language-agnostic test: a pass that flags no issue *and*
+    declares `confidence == 0.0` is a generation failure (empty output accepted by
+    the schema), never a clean verdict. An empty pass with positive confidence
+    remains a legitimate "no defect".
     """
     if not result.issues and result.confidence <= 0.0:
         return EMPTY_PASS_REASON
@@ -642,42 +633,41 @@ def unavailable_reason(result: JudgeResult) -> str | None:
 
 
 def pass_issue_keys(issues: Sequence[QaIssue]) -> tuple[tuple[str, str, str], ...]:
-    """Clés `(segment_id, category, severity)` d'une passe, triées et dédupliquées."""
+    """`(segment_id, category, severity)` keys of a pass, sorted and deduplicated."""
     return tuple(
         sorted({(i.segment_id, i.category.value, i.severity.value) for i in issues})
     )
 
 
-#: Sévérités « défaut `major+` » pour le désaccord inter-passes (B-6).
+#: "`major+` defect" severities for inter-pass disagreement (B-6).
 _MAJOR_PLUS: frozenset[str] = frozenset(
     {QaSeverity.MAJOR.value, QaSeverity.CRITICAL.value}
 )
 
-#: Seuil de désaccord inter-passes déclenchant le re-juge renforcé (B-6),
-#: **fixé avant mesure le 29/10/2026** (plan §6.3) : un verdict `flagged` dont
-#: au moins cette fraction de passes est en désaccord sur la présence d'un
-#: défaut `major+` n'est publié qu'après re-juge en mode renforcé. Avec
-#: `JUDGE_PASSES_DEFAULT = 3`, toute clé `major+` non unanime (dissidence 1/3)
-#: l'atteint — une seule passe sur trois est déjà un signal instable. Source
-#: unique du défaut : `config.Settings.judge_disagreement_rejudge`.
+#: Inter-pass disagreement threshold triggering the reinforced re-judge (B-6),
+#: **fixed before measurement on 29/10/2026** (plan section 6.3): a `flagged`
+#: verdict of which at least this fraction of passes disagree on the presence of a
+#: `major+` defect is only published after a reinforced re-judge. With
+#: `JUDGE_PASSES_DEFAULT = 3`, any non-unanimous `major+` key (1/3 dissent)
+#: reaches it - a single pass out of three is already an unstable signal. Single
+#: source of the default: `config.Settings.judge_disagreement_rejudge`.
 JUDGE_DISAGREEMENT_REJUDGE_DEFAULT = 1.0 / 3.0
 
 
 def interpass_disagreement(passes: Sequence[JudgePass]) -> float:
-    """Fraction maximale de passes en désaccord sur la présence d'un défaut `major+` (B-6).
+    """Maximum fraction of passes disagreeing on the presence of a `major+` defect (B-6).
 
-    Pour chaque clé `(segment_id, category)` signalée `major+` par au moins une
-    passe, la dissidence est `min(v, n − v) / n` où `v` = passes **du même lot**
-    ayant signalé la clé à `major+` et `n` = passes du lot — un segment
-    n'appartient qu'à un lot, les passes des autres lots ne peuvent ni voir ni
-    ignorer la clé (même règle de majorité que `aggregate_judge_results`). La
-    fenêtre rend le **max** des clés, `0.0` sans clé `major+` (absence unanime).
-    Matière première : `JudgePass.issue_keys` (V-8a) — jamais la confiance
-    auto-déclarée (H9 non tranchée). Un lot dont une passe est antérieure à
-    V-8a (`issue_keys is None`) rend `0.0` pour ce lot : désaccord non
-    calculable, jamais supposé. Une passe **indisponible** (`unavailable`) ne
-    vote ni pour ni contre un défaut : elle est exclue du lot pour ce calcul,
-    comme elle l'est de l'agrégation.
+    For each key `(segment_id, category)` flagged `major+` by at least one pass,
+    the dissent is `min(v, n - v) / n` where `v` = passes **of the same batch**
+    having flagged the key at `major+` and `n` = passes of the batch - a segment
+    belongs to only one batch, passes of other batches can neither see nor ignore
+    the key (same majority rule as `aggregate_judge_results`). The window returns
+    the **max** of keys, `0.0` without a `major+` key (unanimous absence). Raw
+    material: `JudgePass.issue_keys` (V-8a) - never the self-declared confidence
+    (H9 undecided). A batch with a pass prior to V-8a (`issue_keys is None`)
+    returns `0.0` for that batch: disagreement not computable, never assumed. An
+    **unavailable** pass (`unavailable`) votes neither for nor against a defect: it
+    is excluded from the batch for this computation, as it is from aggregation.
     """
     by_batch: dict[int, list[JudgePass]] = {}
     for p in passes:
@@ -704,104 +694,104 @@ def interpass_disagreement(passes: Sequence[JudgePass]) -> float:
 
 @dataclass(frozen=True)
 class JudgeOutcome:
-    """Résultat agrégé + provenance des passes (invariant 9)."""
+    """Aggregated result + provenance of the passes (invariant 9)."""
 
     result: JudgeResult
     passes: list[JudgePass]
 
 
-#: Taille fixe historique, encore disponible pour les appels explicites et les
-#: tests de compatibilité. Le chemin par défaut utilise `plan_judge_batches`.
+#: Historical fixed size, still available for explicit calls and compatibility
+#: tests. The default path uses `plan_judge_batches`.
 JUDGE_BATCH_SIZE = 25
 
-#: Version du plan dynamique : tout changement d'estimation ou de borne doit la
-#: faire avancer, car elle entre dans les clés et la provenance des passes.
+#: Version of the dynamic plan: any change of estimate or bound must advance it,
+#: because it enters the keys and the provenance of the passes.
 JUDGE_WINDOWING_VERSION = 1
 
-#: Les estimations sont volontairement conservatrices. Deux octets UTF-8 par
-#: token surestiment le latin courant et couvrent mieux le CJK qu'un ratio en
-#: caractères ; la marge de 20 % absorbe les différences de tokenizer.
+#: The estimates are deliberately conservative. Two UTF-8 bytes per token
+#: overestimates current Latin and covers CJK better than a character ratio; the
+#: 20% margin absorbs tokenizer differences.
 JUDGE_UTF8_BYTES_PER_TOKEN = 2
 JUDGE_CONTEXT_SAFETY_RATIO = 0.8
 JUDGE_OUTPUT_SAFETY_RATIO = 0.8
 JUDGE_STRUCTURED_REQUEST_TOKENS = 1024
 
-#: Défauts quand le modèle ne publie rien : ils reproduisent à peu près la
-#: taille historique de 25 segments au lieu de supposer une capacité infinie.
+#: Defaults when the model publishes nothing: they roughly reproduce the
+#: historical size of 25 segments instead of assuming infinite capacity.
 JUDGE_DEFAULT_CONTEXT_WINDOW = 32_768
 JUDGE_DEFAULT_OUTPUT_CAP = 16_384
 
-#: Bornes qualité, indépendantes des maxima matériels : une fenêtre annoncée
-#: n'est pas une fenêtre effectivement bien exploitée par le modèle. La charge
-#: variable correspond au source + candidat, hors bible/guide/résumés.
+#: Quality bounds, independent of hardware maxima: an announced window is not a
+#: window actually well exploited by the model. The variable load corresponds to
+#: source + candidate, excluding bible/guide/summaries.
 JUDGE_QUALITY_INPUT_TOKENS = 12_000
 JUDGE_QUALITY_OUTPUT_CAP = 32_768
 
-#: Mesure F11 : 88 segments ont produit jusqu'à 39 000 tokens et 645 issues.
-#: 512 tokens/segment arrondit cette observation à la hausse ; le socle couvre
-#: confiance, notes et enveloppe JSON. Le repli par division reste nécessaire :
-#: aucune estimation ne borne mathématiquement la verbosité d'un modèle.
+#: Measurement F11: 88 segments produced up to 39,000 tokens and 645 issues.
+#: 512 tokens/segment rounds this observation up; the base covers confidence,
+#: notes and JSON envelope. The division fallback remains necessary: no estimate
+#: mathematically bounds a model's verbosity.
 JUDGE_OUTPUT_BASE_TOKENS = 512
 JUDGE_OUTPUT_TOKENS_PER_SEGMENT = 512
 JUDGE_REASONING_RESERVE_MAX = 4096
 
 
 class JudgeWindowingError(ValueError):
-    """Un paragraphe indivisible ne respecte pas les budgets techniques."""
+    """An indivisible paragraph does not respect the technical budgets."""
 
 
 @dataclass(frozen=True)
 class JudgeBatchPlan:
-    """Paramètres dynamiques déterministes + lots de paragraphes stables."""
+    """Deterministic dynamic parameters + stable paragraph batches."""
 
     batches: tuple[tuple[str, ...], ...]
-    #: Empreinte des paramètres du planificateur, pas de la partition globale : un
-    #: lot inchangé garde sa clé quand une réparation modifie les lots voisins.
+    #: Fingerprint of the planner parameters, not of the global partition: an
+    #: unchanged batch keeps its key when a repair modifies neighboring batches.
     key: str
     context_window: int
     output_cap: int
-    #: Réserve de raisonnement retenue (budget effectif ou heuristique de profil) :
-    #: exposée pour la provenance et les tests, elle entre dans `key`.
+    #: Retained reasoning reserve (effective budget or profile heuristic):
+    #: exposed for provenance and tests, it enters `key`.
     reasoning_reserve: int = 0
 
     def batch_key(self, batch: Sequence[str]) -> str:
-        """Empreinte du plan + composition ordonnée réelle du lot (IDs seulement)."""
+        """Fingerprint of the plan + real ordered composition of the batch (IDs only)."""
         membership = json.dumps(list(batch), ensure_ascii=False, separators=(",", ":"))
         return idempotency_key(self.key, membership)
 
 
 @dataclass(frozen=True)
 class _TruncatedUnit:
-    """Marque un lot divisible à diviser pour une **dégradation de schéma**
-    (`LlmSchemaError`) — la troncature, elle, n'est plus divisée : elle reçoit un
-    unique repli « pensée coupée » borné (voir `_one`)."""
+    """Marks a divisible batch to split for a **schema degradation**
+    (`LlmSchemaError`) - truncation, for its part, is no longer split: it gets a
+    single bounded "cut thought" fallback (see `_one`)."""
 
     batch_index: int
 
 
-#: Classes re-levées depuis le mémo de défaillance de longueur, par
-#: `error_type` journalisé : la reprise re-lève la **bonne** classe (jamais une
-#: troncature pour une dégradation). La troncature mène au repli borné, la
-#: dégradation de schéma à la division d'un lot divisible.
+#: Classes re-raised from the length failure memo, by logged `error_type`: the
+#: resume re-raises the **right** class (never a truncation for a degradation).
+#: Truncation leads to the bounded fallback, schema degradation to the split of a
+#: divisible batch.
 _KNOWN_FAILURE_CLASSES: dict[str, type[LlmResponseError]] = {
     "LlmTruncatedError": LlmTruncatedError,
     "LlmSchemaError": LlmSchemaError,
 }
 
-#: Namespace de la clé du repli « pensée coupée » (troncature) : le repli est un
-#: **appel différent** (invariant 6) et sa clé dérivée est mémorisée avec lui —
-#: un second run ne refacture ni ne rejoue la tentative déjà consignée.
+#: Key namespace of the "cut thought" fallback (truncation): the fallback is a
+#: **different** call (invariant 6) and its derived key is memoized with it - a
+#: second run neither re-bills nor replays the attempt already recorded.
 _JUDGE_TRUNCATION_RETRY_NAMESPACE = "sans-pensée"
 
 
 class JudgeUnavailableError(RuntimeError):
-    """Le juge n'a produit aucun verdict exploitable (dégradation bornée).
+    """The judge produced no usable verdict (bounded degradation).
 
-    Le juge est **consultatif** (D-J30/D-J33) : son indisponibilité ne bloque ni
-    la traduction ni la publication. `reason` est un code borné — `truncated`,
-    `schema`, `response` ou `empty` (passe vide, confiance 0.0 sans issue) —
-    jamais le texte brut du modèle (invariant 9 : aucune donnée narrative hors
-    des artefacts contrôlés).
+    The judge is **advisory** (D-J30/D-J33): its unavailability blocks neither
+    translation nor publication. `reason` is a bounded code - `truncated`,
+    `schema`, `response` or `empty` (empty pass, confidence 0.0 without issue) -
+    never the model's raw text (invariant 9: no narrative data outside controlled
+    artifacts).
     """
 
     def __init__(self, reason: str) -> None:
@@ -810,7 +800,7 @@ class JudgeUnavailableError(RuntimeError):
 
 
 def _unavailable_reason(error: BaseException) -> str:
-    """Code borné d'indisponibilité pour une défaillance de réponse du juge."""
+    """Bounded unavailability code for a judge response failure."""
     if isinstance(error, LlmTruncatedError):
         return "truncated"
     if isinstance(error, LlmSchemaError):
@@ -819,7 +809,7 @@ def _unavailable_reason(error: BaseException) -> str:
 
 
 def _unavailable_reason_for_class(error_cls: type[BaseException]) -> str:
-    """Comme `_unavailable_reason`, depuis une classe journalisée (mémo d'échec)."""
+    """Like `_unavailable_reason`, from a logged class (failure memo)."""
     if issubclass(error_cls, LlmTruncatedError):
         return "truncated"
     if issubclass(error_cls, LlmSchemaError):
@@ -830,14 +820,14 @@ def _unavailable_reason_for_class(error_cls: type[BaseException]) -> str:
 async def _known_truncation(
     gateway: LlmGateway, session: AsyncSession, key: str
 ) -> tuple[type[LlmResponseError], str] | None:
-    """Défaillance de longueur déjà journalisée pour cette requête exacte.
+    """Length failure already logged for this exact request.
 
-    Les erreurs ne sont pas un cache de succès : cette preuve déterministe
-    (troncature ou sortie dégradée) sert à **ne pas rejouer** l'appel parent à
-    l'identique — la troncature passe directement au repli « pensée coupée »
-    borné, la dégradation de schéma divise le lot. Sa classe d'origine est
-    conservée pour ne jamais confondre les deux. Une panne, un artefact absent
-    ou un autre type d'erreur suit le chemin normal de la passerelle.
+    Errors are not a success cache: this deterministic proof (truncation or
+    degraded output) serves to **not replay** the parent call identically - the
+    truncation goes directly to the bounded "cut thought" fallback, schema
+    degradation splits the batch. Its original class is kept so as never to
+    confuse the two. An outage, an absent artifact or another error type follows
+    the gateway's normal path.
     """
     existing = await find_llm_call(session, key)
     if existing is None or existing.status == "ok":
@@ -862,7 +852,7 @@ async def _known_truncation(
 
 
 def judge_batches(segment_ids: Sequence[str], batch_size: int = JUDGE_BATCH_SIZE) -> list[list[str]]:
-    """Découpe fixe historique (ordre conservé), disponible via `batch_size`."""
+    """Historical fixed split (order preserved), available via `batch_size`."""
     if batch_size < 1:
         raise ValueError("batch_size doit être >= 1")
     ids = list(segment_ids)
@@ -877,7 +867,7 @@ def _estimated_tokens(text: str) -> int:
 
 
 def _request_tokens(messages: list[dict[str, str]]) -> int:
-    # Le schéma strict/outil n'est pas dans `messages` : sa réserve est comptée ici.
+    # The strict/tool schema is not in `messages`: its reserve is counted here.
     return JUDGE_STRUCTURED_REQUEST_TOKENS + sum(
         4 + _estimated_tokens(message.get("content", "")) for message in messages
     )
@@ -898,20 +888,20 @@ def plan_judge_batches(
     limits: ModelWindowLimits,
     scene: SceneAnalysis | None = None,
 ) -> JudgeBatchPlan:
-    """Emballe des paragraphes entiers selon les budgets d'entrée et de sortie.
+    """Pack whole paragraphs according to the input and output budgets.
 
-    Le lot doit satisfaire simultanément : contexte (prompt + sortie estimée +
-    raisonnement), plafond de sortie effectif et bornes qualité. Un paragraphe
-    seul peut dépasser les bornes **qualité** (il reste indivisible), jamais les
-    limites techniques estimées. Le dernier lot isolé est rééquilibré quand les
-    budgets le permettent. Aucun texte brut n'entre dans la clé du plan.
+    The batch must simultaneously satisfy: context (prompt + estimated output +
+    reasoning), effective output cap and quality bounds. A single paragraph can
+    exceed the **quality** bounds (it remains indivisible), never the estimated
+    technical limits. The last isolated batch is rebalanced when budgets allow.
+    No raw text enters the plan key.
 
-    B-7 : le contexte étendu compte au budget — l'arc et la continuité via le
-    contexte vide (`base_input` les porte, ils ne dépendent pas du lot), la
-    scène par son **registre** dans `base_input` et ses **locuteurs** dans le
-    poids de chaque segment (`_speaker_line`) ; l'empreinte du bloc de fenêtre
-    entière entre dans la clé du plan (provenance : deux scènes différentes ne
-    partagent jamais un plan).
+    B-7: the extended context counts toward the budget - the arc and continuity
+    via the empty context (`base_input` carries them, they do not depend on the
+    batch), the scene by its **register** in `base_input` and its **speakers** in
+    the weight of each segment (`_speaker_line`); the fingerprint of the whole
+    window block enters the plan key (provenance: two different scenes never share
+    a plan).
     """
     if passes < 1:
         raise ValueError("passes doit être >= 1")
@@ -933,12 +923,12 @@ def plan_judge_batches(
         or limits.default_reasoning_effort is not None
     )
     if effective_budget is not None:
-        # Budget effectif (explicite ou defaut resolu, profil `budget_tokens`) :
-        # c'est exactement ce que la requete envoie (`thinking_params`).
+        # Effective budget (explicit or resolved default, `budget_tokens` profile):
+        # this is exactly what the request sends (`thinking_params`).
         reasoning_reserve = effective_budget
     elif reasoning_enabled:
-        # Profils sans budget de tokens (`effort`/`toggle`) : reserve
-        # heuristique bornee, faute de montant publie.
+        # Profiles without a token budget (`effort`/`toggle`): bounded heuristic
+        # reserve, for lack of a published amount.
         reasoning_reserve = min(JUDGE_REASONING_RESERVE_MAX, quality_output_cap // 4)
     else:
         reasoning_reserve = 0
@@ -948,7 +938,7 @@ def plan_judge_batches(
     quality_output_budget = int(quality_output_cap * JUDGE_OUTPUT_SAFETY_RATIO) - reasoning_reserve
 
     empty_context = slice_context(context, [])
-    # Les amorces ont des longueurs différentes : retenir le pire cas des passes.
+    # The seeds have different lengths: retain the worst case of the passes.
     base_input = max(
         _request_tokens(
             build_judge_messages(
@@ -963,8 +953,8 @@ def plan_judge_batches(
         )
         for pass_index in range(passes)
     )
-    # Locuteurs de la scène : une ligne par locuteur, au segment qui la porte
-    # (B-7 : le poids du lot suit ce que le message rend réellement).
+    # Scene speakers: one line per speaker, at the segment that carries it
+    # (B-7: the batch weight follows what the message actually renders).
     scene_speaker_tokens: dict[str, int] = {}
     if scene is not None:
         for speaker in scene.speakers:
@@ -1025,8 +1015,8 @@ def plan_judge_batches(
             )
         indexed_batches.append([])
 
-    # Évite un reliquat d'un seul paragraphe quand le lot précédent peut en céder
-    # un sans enfreindre les bornes qualité. Les IDs restent contigus et ordonnés.
+    # Avoid a single-paragraph remainder when the previous batch can yield one
+    # without violating the quality bounds. IDs remain contiguous and ordered.
     if len(indexed_batches) >= 2 and len(indexed_batches[-1]) == 1 and len(indexed_batches[-2]) > 1:
         previous, last = indexed_batches[-2], indexed_batches[-1]
         candidate = [previous[-1], last[0]]
@@ -1076,19 +1066,18 @@ async def _confirm_pending(
     concurrency: int,
     call_context: CallContext | None = None,
 ) -> JudgeResult:
-    """Passe de confirmation dédiée (B-4) : tranche avant toute réparation.
+    """Dedicated confirmation pass (B-4): decides before any repair.
 
-    Chaque défaut marqué `needs_confirmation` (conservé hors majorité par le
-    plancher `critical`, ou escaladé `critical`/`major` par une minorité de
-    passes) est vérifié par le même rôle `judge` avec le prompt
-    « vérifie ce défaut précis : confirme ou infirme avec citation ». Confirmé
-    → conservé, la marque reste (provenance : conservé hors majorité, validé
-    par la passe dédiée). Infirmé → **repli** sur `fallback_severity` (la
-    sévérité qu'une majorité de passes soutenait) quand elle existe — jamais
-    de perte d'un défaut que la majorité a vu — sinon écarté (survie par le
-    plancher seul). Sans prompt de confirmation (prompts antérieurs à son
-    apparition), les défauts marqués sont conservés sans arbitrage — jamais
-    écartés par défaut.
+    Each defect marked `needs_confirmation` (kept outside the majority by the
+    `critical` floor, or escalated `critical`/`major` by a minority of passes) is
+    verified by the same `judge` role with the prompt
+    "check this specific defect: confirm or infirm with citation". Confirmed
+    -> kept, the mark remains (provenance: kept outside majority, validated by the
+    dedicated pass). Infirmed -> **fallback** on `fallback_severity` (the severity
+    a majority of passes supported) when it exists - never a loss of a defect the
+    majority saw - otherwise discarded (survival by the floor alone). Without a
+    confirmation prompt (prompts prior to its appearance), the marked defects are
+    kept without arbitration - never discarded by default.
     """
     pending = [issue for issue in merged.issues if issue.needs_confirmation]
     if not pending or confirm_prompt is None:
@@ -1113,10 +1102,10 @@ async def _confirm_pending(
             if known_failure is not None:
                 error_cls, _ = known_failure
                 if not issubclass(error_cls, LlmTruncatedError):
-                    # Dégradation de schéma déjà consignée : défaut conservé,
-                    # jamais bloquant (le juge est consultatif).
+                    # Schema degradation already recorded: defect kept, never
+                    # blocking (the judge is advisory).
                     return True
-                # Troncature déjà consignée : passer directement au repli.
+                # Truncation already recorded: go directly to the fallback.
             else:
                 try:
                     verdict, _call = await gateway.complete(
@@ -1132,13 +1121,13 @@ async def _confirm_pending(
                 except LlmTruncatedError:
                     verdict = None
                 except LlmResponseError:
-                    # Schéma/réponse vide : le défaut est conservé, jamais bloquant.
+                    # Schema/empty response: the defect is kept, never blocking.
                     return True
             if verdict is None:
-                # Même remède borné que `_one` : une seule tentative « pensée
-                # coupée ». Si elle est déjà consignée en échec, ne pas la
-                # refacturer ; si elle échoue encore, conserver le défaut
-                # (jamais écarté ni bloquant) — le juge reste consultatif.
+                # Same bounded remedy as `_one`: a single "cut thought" attempt.
+                # If it is already recorded as failed, do not re-bill it; if it
+                # fails again, keep the defect (never discarded nor blocking) - the
+                # judge remains advisory.
                 retry_failure = await _known_truncation(gateway, s, retry_key)
                 if retry_failure is not None:
                     return True
@@ -1203,36 +1192,34 @@ async def judge_window(
     scene: SceneAnalysis | None = None,
     call_context: CallContext | None = None,
 ) -> JudgeOutcome:
-    """Juge la fenêtre en N passes indépendantes agrégées (C2.1, sans perte B-4).
+    """Judge the window in N independent aggregated passes (C2.1, lossless B-4).
 
-    Par défaut, les lots sont dimensionnés dynamiquement sur les limites du
-    modèle, `max_token` du rôle, les prompts réels et une estimation prudente du
-    source + candidat. `batch_size` conserve le découpage fixe historique pour
-    les appels de compatibilité. Chaque lot est jugé indépendamment (mêmes
-    amorces, même majorité), puis les résultats sont concaténés. Les défauts
-    conservés hors majorité par le plancher `critical` sont arbitrés par la
-    passe de confirmation dédiée (`confirm_prompt`) **avant** toute réparation.
+    By default, batches are sized dynamically on the model limits, the role
+    `max_token`, the real prompts and a prudent estimate of the source + candidate.
+    `batch_size` keeps the historical fixed split for compatibility calls. Each
+    batch is judged independently (same seeds, same majority), then results are
+    concatenated. Defects kept outside the majority by the `critical` floor are
+    arbitrated by the dedicated confirmation pass (`confirm_prompt`) **before** any
+    repair.
 
-    Une **troncature** ne divise plus le lot : elle reçoit un unique repli
-    « pensée coupée » (même requête, clé dérivée) ; s'il échoue, le juge est
-    déclaré indisponible (`JudgeUnavailableError`, borné) et le pipeline continue
-    avec un verdict consultatif absent. Une **dégradation de schéma**
-    (`LlmSchemaError`) divise encore les lots de plus d'un segment (sortie plus
-    courte) ; un singleton qui la reproduit est lui aussi indisponible, jamais
-    bloquant. Les succès du balayage courant sont conservés par le cache
-    d'idempotence, sans relancer les lots inchangés.
+    A **truncation** no longer splits the batch: it gets a single "cut thought"
+    fallback (same request, derived key); if it fails, the judge is declared
+    unavailable (`JudgeUnavailableError`, bounded) and the pipeline continues with
+    an absent advisory verdict. A **schema degradation** (`LlmSchemaError`) still
+    splits batches of more than one segment (shorter output); a singleton that
+    reproduces it is also unavailable, never blocking. The successes of the
+    current sweep are kept by the idempotency cache, without re-running unchanged
+    batches.
 
-    Une passe **vide** (aucune issue, `confidence == 0.0`) est un échec de
-    génération : elle est écartée de l'agrégation (elle ne vote pas, ne tire pas
-    la confiance) et sa provenance porte `unavailable="empty"`. Si toutes les
-    passes d'un lot sont vides, le lot est indisponible (`empty`) — jamais un
-    score `1.0` fabriqué.
+    An **empty** pass (no issue, `confidence == 0.0`) is a generation failure: it
+    is excluded from aggregation (it does not vote, does not drag the confidence)
+    and its provenance carries `unavailable="empty"`. If all passes of a batch are
+    empty, the batch is unavailable (`empty`) - never a fabricated `1.0` score.
 
-    `scene` (B-7) : analyse de scène de la fenêtre — le juge la reçoit en
-    version **compacte** (locuteurs du lot, registre) dans chaque passe ; `None`
-    (ou une scène muette) n'ajoute aucun bloc. L'empreinte du bloc entre dans
-    les clés : changer de scène re-juge, jamais de verdict servi sous une
-    autre scène (invariant 6).
+    `scene` (B-7): scene analysis of the window - the judge receives it in
+    **compact** version (batch speakers, register) in each pass; `None` (or a
+    silent scene) adds no block. The block fingerprint enters the keys: changing
+    scene re-judges, never a verdict served under another scene (invariant 6).
     """
     if passes < 1:
         raise ValueError("passes doit être >= 1")
@@ -1246,8 +1233,8 @@ async def judge_window(
         role_cfg = gateway.models.get("judge")
         limits = gateway.models.window_limits.get("judge")
         if limits is None:
-            # Configs construites manuellement (tests/outils) : résolution ponctuelle.
-            # La configuration chargée depuis la base épingle déjà ces métadonnées.
+            # Manually built configs (tests/tools): one-off resolution.
+            # The configuration loaded from the database already pins these metadata.
             from factory.llm.config_store import resolve_model_window_limits
 
             limits = await resolve_model_window_limits(session, role_cfg)
@@ -1268,9 +1255,9 @@ async def judge_window(
     async def _one(
         pass_index: int, batch_index: int, batch: Sequence[str]
     ) -> tuple[JudgeResult, JudgePass] | _TruncatedUnit:
-        # Contexte et traductions restreints au lot : le juge ne voit que les
-        # segments du lot (source + candidat), comme avant pour la fenêtre
-        # entière quand elle tient dans un lot.
+        # Context and translations restricted to the batch: the judge only sees the
+        # segments of the batch (source + candidate), as before for the whole
+        # window when it fits in one batch.
         batch_context = slice_context(context, batch)
         batch_translations = {sid: translations[sid] for sid in batch if sid in translations}
         batching_key = plan.batch_key(batch) if plan is not None else None
@@ -1284,9 +1271,9 @@ async def judge_window(
             judge_prompt=judge_prompt,
             scene=scene,
         )
-        # Provenance par passe : le contexte d'appel porte l'unite de travail
-        # (job, chapitre, fenetre) et la raison de fenetre difficile ; la passe
-        # et le lot sont derives ici, sans muter l'objet recu.
+        # Per-pass provenance: the call context carries the work unit
+        # (job, chapter, window) and the hard window reason; the pass
+        # and the batch are derived here, without mutating the received object.
         pass_context = replace(
             call_context if call_context is not None else CallContext(),
             pass_index=pass_index,
@@ -1302,8 +1289,8 @@ async def judge_window(
             target_language=target_language,
             scene=scene,
         )
-        # Le repli « pensée coupée » est un **appel différent** (invariant 6) :
-        # clé dérivée, mémorisée avec l'issue de l'appel (succès ou échec).
+        # The "cut thought" fallback is a **different** call (invariant 6):
+        # derived key, memoized with the call outcome (success or failure).
         retry_key = idempotency_key(key, _JUDGE_TRUNCATION_RETRY_NAMESPACE)
         pass_key = key
         pass_model = judge_model
@@ -1313,14 +1300,14 @@ async def judge_window(
             if known_failure is not None:
                 error_cls, _ = known_failure
                 if error_cls is LlmSchemaError:
-                    # D-J16 : une dégradation de schéma sur un lot divisible est
-                    # récupérée par division (sortie plus courte) ; un singleton
-                    # qui la reproduit rend le juge indisponible, jamais bloquant.
+                    # D-J16: a schema degradation on a divisible batch is
+                    # recovered by splitting (shorter output); a singleton that
+                    # reproduces it makes the judge unavailable, never blocking.
                     if len(batch) > 1:
                         return _TruncatedUnit(batch_index)
                     raise JudgeUnavailableError("schema")
-                # Troncature déjà journalisée : ne pas rejouer le parent à
-                # l'identique (coût inutile), passer directement au repli borné.
+                # Truncation already logged: do not replay the parent
+                # identically (useless cost), go directly to the bounded fallback.
             else:
                 try:
                     result, _call = await gateway.complete(
@@ -1333,20 +1320,20 @@ async def judge_window(
                         bible_version=bible_version,
                         call_context=pass_context,
                     )
-                    # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
+                    # Along the way: the pass (and its idempotent cache) survives a stop.
                     await s.commit()
                 except LlmTruncatedError:
-                    # Troncature (finish_reason=length, content=null) : **aucune**
-                    # division de lot. Un seul repli « pensée coupée », même
-                    # messages, même schéma, clé dérivée — puis indisponibilité.
+                    # Truncation (finish_reason=length, content=null): **no**
+                    # batch split. A single "cut thought" fallback, same
+                    # messages, same schema, derived key - then unavailability.
                     result = None
                 except LlmSchemaError as exc:
                     if len(batch) > 1:
                         return _TruncatedUnit(batch_index)
                     raise JudgeUnavailableError("schema") from exc
             if result is None:
-                # Une seule tentative de repli : si elle est déjà consignée en
-                # échec, ne pas refacturer un appel identique (reprise).
+                # A single fallback attempt: if it is already recorded as failed,
+                # do not re-bill an identical call (resume).
                 retry_failure = await _known_truncation(gateway, s, retry_key)
                 if retry_failure is not None:
                     raise JudgeUnavailableError(_unavailable_reason_for_class(retry_failure[0]))
@@ -1364,15 +1351,15 @@ async def judge_window(
                     )
                     await s.commit()
                 except LlmResponseError as exc:
-                    # Le repli borné a échoué : le juge est indisponible, le
-                    # pipeline continue (avis consultatif, D-J30/D-J33).
+                    # The bounded fallback failed: the judge is unavailable, the
+                    # pipeline continues (advisory opinion, D-J30/D-J33).
                     raise JudgeUnavailableError(_unavailable_reason(exc)) from exc
-                # Provenance : la passe a été obtenue par le spec « pensée coupée ».
+                # Provenance: the pass was obtained with the "cut thought" spec.
                 pass_key = retry_key
                 pass_model = without_thinking(gateway.models.get("judge")).spec
         assert result is not None, "un verdict ou une indisponibilité est toujours rendu"
-        # Garde-fou anti-boucle : une passe dégénérée (même issue répétée) est
-        # bornée avant d'entrer dans l'agrégation et la réparation.
+        # Anti-loop guard: a degenerate pass (same issue repeated) is
+        # bounded before entering aggregation and repair.
         bounded, dropped = sanitize_judge_result(result)
         return bounded, JudgePass(
             index=pass_index,
@@ -1389,10 +1376,10 @@ async def judge_window(
             unavailable=unavailable_reason(bounded),
         )
 
-    # Les succès du balayage courant sont conservés par (passe, composition) :
-    # une division ne relit ni ne relance les lots inchangés. Les dégradations
-    # de schéma divisibles sont collectées pour diviser tous les lots fautifs au
-    # même balayage (la troncature ne divise plus).
+    # The successes of the current sweep are kept by (pass, composition): a split
+    # neither re-reads nor re-runs unchanged batches. Divisible schema
+    # degradations are collected to split all faulty batches in the same sweep
+    # (truncation no longer splits).
     completed: dict[tuple[int, tuple[str, ...]], tuple[JudgeResult, JudgePass]] = {}
     while True:
         tasks = [
@@ -1419,13 +1406,13 @@ async def judge_window(
             for pass_index in range(passes):
                 completed.pop((pass_index, tuple(batch)), None)
             midpoint = len(batch) // 2
-            # `midpoint >= 1` : `_one` ne signale la division que si len > 1.
+            # `midpoint >= 1`: `_one` only signals the split if len > 1.
             batches[batch_index : batch_index + 1] = [
                 batch[:midpoint],
                 batch[midpoint:],
             ]
 
-    # Restaure l'ordre lot × passe et les index finaux après les divisions.
+    # Restore the batch x pass order and the final indices after splits.
     outcomes: list[tuple[JudgeResult, JudgePass]] = []
     for batch_index, batch in enumerate(batches):
         for pass_index in range(passes):
@@ -1433,16 +1420,16 @@ async def judge_window(
             outcomes.append((result, replace(pass_info, batch_index=batch_index)))
 
     provenance = [p for _result, p in outcomes]
-    # Agrégation **par lot** (C2.1) : la majorité d'une issue se décide sur les
-    # P passes du lot qui contient son segment. Aplatir les B×P résultats avant
-    # d'agréger gonflerait la majorité à (B×P)/2 et, dès B≥2, aucune issue ne
-    # pourrait plus l'atteindre (une issue n'est émise que par les passes de son
-    # propre lot) : le juge se tairait dès qu'il y aurait plusieurs lots et un
-    # segment défectueux serait accepté faute d'issue.
+    # Aggregation **per batch** (C2.1): the majority of an issue is decided on the
+    # P passes of the batch containing its segment. Flattening the B x P results
+    # before aggregating would inflate the majority to (B x P)/2 and, as soon as
+    # B >= 2, no issue could reach it anymore (an issue is emitted only by the
+    # passes of its own batch): the judge would fall silent as soon as there were
+    # several batches and a faulty segment would be accepted for lack of issue.
     by_batch: dict[int, list[JudgeResult]] = {}
     for result, p in outcomes:
-        # Une passe vide (confiance 0.0, aucune issue) est indisponible : elle ne
-        # vote ni ne tire la confiance agrégée. Elle reste dans la provenance.
+        # An empty pass (confidence 0.0, no issue) is unavailable: it neither
+        # votes nor drags the aggregated confidence. It remains in the provenance.
         if p.unavailable is not None:
             continue
         by_batch.setdefault(p.batch_index, []).append(result)
@@ -1450,8 +1437,8 @@ async def judge_window(
     for batch_index in range(len(batches)):
         available = by_batch.get(batch_index)
         if not available:
-            # Aucune passe exploitable pour ce lot : verdict absent, borné —
-            # jamais un « zéro défaut » fabriqué avec une confiance nulle.
+            # No usable pass for this batch: verdict absent, bounded -
+            # never a "zero defect" fabricated with zero confidence.
             raise JudgeUnavailableError(EMPTY_PASS_REASON)
         aggregated.append(aggregate_judge_results(available))
     merged = await _confirm_pending(

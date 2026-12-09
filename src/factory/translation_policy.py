@@ -1,43 +1,43 @@
-"""Politique de traduction, par oeuvre : noms propres et conventions d'unites.
+"""Translation policy, per work: proper names and unit conventions.
 
-Trois categories de noms propres (personnages, organisations, lieux) portent
-chacune une valeur :
+Three categories of proper names (characters, organizations, places) each carry
+a value:
 
-- ``auto`` : aucune contrainte globale, la bible et le ``namer`` decident
-  (comportement historique, valeur par defaut des oeuvres existantes) ;
-- ``translate`` : traduire le nom dans la langue cible ;
-- ``keep`` : conserver la forme source (choix explicite et trace, invariant 2) ;
-- ``meaningful`` : traduire seulement si le nom porte un sens (surnom, titre,
-  calembour), sinon conserver/transliterer.
+- ``auto``: no global constraint, the bible and the ``namer`` decide
+  (historical behavior, default value for existing works);
+- ``translate``: translate the name into the target language;
+- ``keep``: keep the source form (explicit and traced choice, invariant 2);
+- ``meaningful``: translate only if the name carries meaning (nickname, title,
+  pun), otherwise keep/transliterate.
 
-Six dimensions de mesures portent une convention de conversion :
+Six measurement dimensions carry a conversion convention:
 
-- ``distance`` (distance et longueur), ``weight``, ``volume``, ``area``,
-  ``speed`` : ``metric`` | ``imperial`` | ``original`` ;
-- ``temperature`` : ``celsius`` | ``fahrenheit`` | ``original``.
+- ``distance`` (distance and length), ``weight``, ``volume``, ``area``,
+  ``speed``: ``metric`` | ``imperial`` | ``original``;
+- ``temperature``: ``celsius`` | ``fahrenheit`` | ``original``.
 
-``original`` conserve l'unite source sans conversion (li, chi, cun, jin, liang,
-du...). Toutes les dimensions valent ``original`` par defaut : une oeuvre
-existante, ou une politique stockee sans ``measurements``, ne change ni de
-prefixe ni de ``context_hash`` tant qu'un choix explicite n'est pas pose.
+``original`` keeps the source unit without conversion (li, chi, cun, jin, liang,
+du...). All dimensions default to ``original``: an existing work, or a policy
+stored without ``measurements``, changes neither the prefix nor the
+``context_hash`` until an explicit choice is made.
 
-Une convention horaire unique porte le format des heures :
+A single time convention carries the time format:
 
-- ``auto`` (defaut) resout depuis le profil de la langue cible (anglais :
-  ``12h``, autres cibles enregistrees : ``24h``, repli sur ``24h``) ;
-- ``12h`` impose les chiffres avec AM/PM (par exemple ``2:30 PM``) ;
-- ``24h`` impose les chiffres avec deux-points (par exemple ``14:30``).
+- ``auto`` (default) resolves from the target language profile (English:
+  ``12h``, other registered targets: ``24h``, fallback to ``24h``);
+- ``12h`` forces digits with AM/PM (for example ``2:30 PM``);
+- ``24h`` forces digits with a colon (for example ``14:30``).
 
-Le bloc horaire est **toujours** injecte au traducteur (regle universelle : une
-heure s'ecrit toujours en chiffres, jamais en toutes lettres). Il change donc
-le prefixe stable et le ``context_hash`` de toute oeuvre - re-traduction
-deliberee, pas une regression. Le choix horaire est **local a l'oeuvre** et
-n'est jamais herite d'une serie.
+The time block is **always** injected into the translator (universal rule: a
+time is always written in digits, never spelled out). It therefore changes the
+stable prefix and the ``context_hash`` of every work - deliberate re-translation,
+not a regression. The time choice is **local to the work** and is never inherited
+from a series.
 
-La politique de noms guide les decisions **nouvelles** de la pre-passe : elle
-n'ecrase jamais une decision deja persistee (invariant 2/9). Une copie heritee
-de la serie ne remplace jamais un choix local (valeur non ``auto`` pour un nom,
-valeur non ``original`` pour une mesure, valeur non ``auto`` pour les heures).
+The name policy guides the **new** decisions of the pre-pass: it never overrides
+an already persisted decision (invariant 2/9). A copy inherited from the series
+never replaces a local choice (non-``auto`` value for a name, non-``original``
+value for a measurement, non-``auto`` value for times).
 """
 
 from __future__ import annotations
@@ -75,10 +75,10 @@ class MeasurementDimension(StrEnum):
 
 
 class TimeFormat(StrEnum):
-    """Convention horaire d'une oeuvre.
+    """Time convention of a work.
 
-    ``auto`` resout depuis le profil de la langue cible ; ``12h`` et ``24h``
-    fixent le format. Les heures s'ecrivent toujours en chiffres.
+    ``auto`` resolves from the target language profile; ``12h`` and ``24h``
+    fix the format. Times are always written in digits.
     """
 
     AUTO = "auto"
@@ -86,14 +86,14 @@ class TimeFormat(StrEnum):
     HOUR_24 = "24h"
 
 
-#: Ordre canonique des categories de noms (API, UI, empreinte).
+#: Canonical order of name categories (API, UI, fingerprint).
 DIMENSIONS: tuple[PolicyDimension, ...] = (
     PolicyDimension.CHARACTERS,
     PolicyDimension.ORGANIZATIONS,
     PolicyDimension.PLACES,
 )
 
-#: Ordre canonique des dimensions de mesures (API, UI, empreinte).
+#: Canonical order of measurement dimensions (API, UI, fingerprint).
 MEASUREMENT_DIMENSIONS: tuple[MeasurementDimension, ...] = (
     MeasurementDimension.DISTANCE,
     MeasurementDimension.WEIGHT,
@@ -103,17 +103,17 @@ MEASUREMENT_DIMENSIONS: tuple[MeasurementDimension, ...] = (
     MeasurementDimension.TEMPERATURE,
 )
 
-#: Valeurs admises pour la convention horaire (API, UI, validation).
+#: Accepted values for the time convention (API, UI, validation).
 TIME_FORMATS: tuple[TimeFormat, ...] = (
     TimeFormat.AUTO,
     TimeFormat.HOUR_12,
     TimeFormat.HOUR_24,
 )
 
-#: Valeur neutre d'une dimension de mesure : l'unite source est conservee.
+#: Neutral value of a measurement dimension: the source unit is kept.
 MEASUREMENT_ORIGINAL = "original"
 
-#: Valeurs admises par dimension (temperature n'accepte ni metric ni imperial).
+#: Accepted values per dimension (temperature accepts neither metric nor imperial).
 _MEASUREMENT_VALUES: dict[MeasurementDimension, tuple[str, ...]] = {
     MeasurementDimension.DISTANCE: ("metric", "imperial", MEASUREMENT_ORIGINAL),
     MeasurementDimension.WEIGHT: ("metric", "imperial", MEASUREMENT_ORIGINAL),
@@ -123,8 +123,8 @@ _MEASUREMENT_VALUES: dict[MeasurementDimension, tuple[str, ...]] = {
     MeasurementDimension.TEMPERATURE: ("celsius", "fahrenheit", MEASUREMENT_ORIGINAL),
 }
 
-#: Type d'entite de la bible -> categorie de politique. Les types hors de ces
-#: trois categories (objets, techniques, titres) restent sans contrainte.
+#: Bible entity type -> policy category. Types outside these three
+#: categories (objects, techniques, titles) remain unconstrained.
 _ENTITY_DIMENSION: dict[EntityType, PolicyDimension] = {
     EntityType.CHARACTER: PolicyDimension.CHARACTERS,
     EntityType.FACTION: PolicyDimension.ORGANIZATIONS,
@@ -132,60 +132,60 @@ _ENTITY_DIMENSION: dict[EntityType, PolicyDimension] = {
 }
 
 _VALUE_LABELS: dict[PolicyValue, str] = {
-    PolicyValue.AUTO: "automatique (aucune contrainte)",
-    PolicyValue.TRANSLATE: "traduire dans la langue cible",
-    PolicyValue.KEEP: "conserver la forme source (choix explicite et trace)",
+    PolicyValue.AUTO: "automatic (no constraint)",
+    PolicyValue.TRANSLATE: "translate into the target language",
+    PolicyValue.KEEP: "keep the source form (explicit and traced choice)",
     PolicyValue.MEANINGFUL: (
-        "traduire seulement si le nom porte un sens (surnom, titre, calembour), "
-        "sinon conserver ou transliterer"
+        "translate only if the name carries meaning (nickname, title, pun), "
+        "otherwise keep or transliterate"
     ),
 }
 
 _DIMENSION_LABELS: dict[PolicyDimension, str] = {
-    PolicyDimension.CHARACTERS: "personnages",
-    PolicyDimension.ORGANIZATIONS: "organisations",
-    PolicyDimension.PLACES: "lieux",
+    PolicyDimension.CHARACTERS: "characters",
+    PolicyDimension.ORGANIZATIONS: "organizations",
+    PolicyDimension.PLACES: "places",
 }
 
 _MEASUREMENT_LABELS: dict[MeasurementDimension, str] = {
-    MeasurementDimension.DISTANCE: "distance et longueur",
-    MeasurementDimension.WEIGHT: "poids",
+    MeasurementDimension.DISTANCE: "distance and length",
+    MeasurementDimension.WEIGHT: "weight",
     MeasurementDimension.VOLUME: "volume",
-    MeasurementDimension.AREA: "surface",
-    MeasurementDimension.SPEED: "vitesse",
+    MeasurementDimension.AREA: "area",
+    MeasurementDimension.SPEED: "speed",
     MeasurementDimension.TEMPERATURE: "temperature",
 }
 
 _MEASUREMENT_VALUE_LABELS: dict[str, str] = {
-    "metric": "systeme metrique (conversion requise)",
-    "imperial": "systeme imperial (conversion requise)",
-    MEASUREMENT_ORIGINAL: "conserver l'unite source, sans conversion",
-    "celsius": "degres Celsius (conversion requise)",
-    "fahrenheit": "degres Fahrenheit (conversion requise)",
+    "metric": "metric system (conversion required)",
+    "imperial": "imperial system (conversion required)",
+    MEASUREMENT_ORIGINAL: "keep the source unit, no conversion",
+    "celsius": "degrees Celsius (conversion required)",
+    "fahrenheit": "degrees Fahrenheit (conversion required)",
 }
 
 
 def default_policy() -> dict[str, str]:
-    """Politique de noms par defaut : ``auto`` sur les trois categories."""
+    """Default name policy: ``auto`` on the three categories."""
     return {dimension.value: PolicyValue.AUTO.value for dimension in DIMENSIONS}
 
 
 def default_measurements() -> dict[str, str]:
-    """Conventions de mesures par defaut : ``original`` sur les six dimensions."""
+    """Default measurement conventions: ``original`` on the six dimensions."""
     return {dimension.value: MEASUREMENT_ORIGINAL for dimension in MEASUREMENT_DIMENSIONS}
 
 
 def default_times() -> str:
-    """Convention horaire par defaut : ``auto`` (resolue par le profil cible)."""
+    """Default time convention: ``auto`` (resolved by the target profile)."""
     return TimeFormat.AUTO.value
 
 
 def normalize_times(raw: Any) -> str:
-    """Normalise la convention horaire en ``auto`` | ``12h`` | ``24h``.
+    """Normalize the time convention to ``auto`` | ``12h`` | ``24h``.
 
-    Accepte la forme stockee (chaine) et une eventuelle forme objet
-    ``{"format": ...}`` ; toute valeur absente ou inconnue retombe sur ``auto``
-    (degradation sure, jamais une convention inventee).
+    Accepts the stored form (string) and a possible object form
+    ``{"format": ...}``; any missing or unknown value falls back to ``auto``
+    (safe degradation, never an invented convention).
     """
     value: Any = raw.get("format") if isinstance(raw, Mapping) else raw
     if isinstance(value, TimeFormat):
@@ -199,10 +199,10 @@ def normalize_times(raw: Any) -> str:
 
 
 def normalize_measurements(raw: Mapping[str, Any] | None) -> dict[str, str]:
-    """Normalise les mesures : toutes les dimensions presentes, valeurs sures.
+    """Normalize measurements: all dimensions present, safe values.
 
-    Une dimension absente, une valeur inconnue ou une valeur hors de la liste
-    admise pour la dimension retombe sur ``original`` (aucune conversion).
+    A missing dimension, an unknown value, or a value outside the list accepted
+    for the dimension falls back to ``original`` (no conversion).
     """
     normalized = default_measurements()
     if not isinstance(raw, Mapping):
@@ -215,16 +215,16 @@ def normalize_measurements(raw: Mapping[str, Any] | None) -> dict[str, str]:
 
 
 def normalize_policy(raw: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Normalise une politique stockee ou recue de l'API.
+    """Normalize a stored or API-received policy.
 
-    Retourne les trois categories de noms au premier niveau, un objet
-    ``measurements`` (six dimensions toujours presentes) et une convention
-    ``times`` (``auto`` | ``12h`` | ``24h``, ``auto`` par defaut). Une valeur de
-    nom absente ou inconnue retombe sur ``auto`` ; une mesure absente ou
-    inconnue retombe sur ``original`` ; une convention horaire absente ou
-    inconnue retombe sur ``auto`` (degradation sure : une politique illisible
-    ne contraint rien). Les cles inconnues sont ignorees. Une politique stockee
-    sans ``measurements`` normalise donc vers ``original`` partout.
+    Returns the three name categories at the top level, a ``measurements``
+    object (six dimensions always present) and a ``times`` convention
+    (``auto`` | ``12h`` | ``24h``, ``auto`` by default). A missing or unknown
+    name value falls back to ``auto``; a missing or unknown measurement falls
+    back to ``original``; a missing or unknown time convention falls back to
+    ``auto`` (safe degradation: an unreadable policy constrains nothing).
+    Unknown keys are ignored. A stored policy without ``measurements`` therefore
+    normalizes to ``original`` everywhere.
     """
     source: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
     policy: dict[str, Any] = default_policy()
@@ -241,22 +241,22 @@ def normalize_policy(raw: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def measurements_for(policy: Mapping[str, Any] | None) -> dict[str, str]:
-    """Conventions de mesures normalisees d'une politique."""
+    """Normalized measurement conventions of a policy."""
     return normalize_measurements(normalize_policy(policy).get("measurements"))
 
 
 def times_for(policy: Mapping[str, Any] | None) -> str:
-    """Convention horaire normalisee d'une politique (``auto`` par defaut)."""
+    """Normalized time convention of a policy (``auto`` by default)."""
     return normalize_times(normalize_policy(policy).get("times"))
 
 
 def resolve_time_format(policy: Mapping[str, Any] | None, target_language: str | None) -> str:
-    """Format horaire effectif : choix explicite, sinon profil de la cible.
+    """Effective time format: explicit choice, otherwise the target profile.
 
-    Le profil porte la convention par defaut de la langue cible (anglais :
-    ``12h``, autres profils enregistres : ``24h``). Une valeur de profil
-    inattendue, une langue cible absente/vide ou un profil inconnu retombe sur
-    ``24h`` (repli sur).
+    The profile carries the default convention of the target language (English:
+    ``12h``, other registered profiles: ``24h``). An unexpected profile value, a
+    missing/empty target language or an unknown profile falls back to
+    ``24h``.
     """
     setting = times_for(policy)
     if setting != TimeFormat.AUTO.value:
@@ -268,22 +268,22 @@ def resolve_time_format(policy: Mapping[str, Any] | None, target_language: str |
 
 
 def has_time_policy(policy: Mapping[str, Any] | None) -> bool:
-    """Vrai si la convention horaire est un choix explicite (non ``auto``)."""
+    """True if the time convention is an explicit choice (non-``auto``)."""
     return times_for(policy) != TimeFormat.AUTO.value
 
 
 def has_measurement_policy(policy: Mapping[str, Any] | None) -> bool:
-    """Vrai si au moins une dimension de mesure n'est pas ``original``."""
+    """True if at least one measurement dimension is not ``original``."""
     return any(value != MEASUREMENT_ORIGINAL for value in measurements_for(policy).values())
 
 
 def is_explicit(policy: Mapping[str, Any] | None) -> bool:
-    """Vrai si la politique porte un choix local (nom, mesure ou heures).
+    """True if the policy carries a local choice (name, measurement or times).
 
-    Un nom explicite est une categorie non ``auto`` ; une mesure explicite est
-    une dimension non ``original`` ; une convention horaire explicite est une
-    valeur non ``auto``. Sert a l'heritage de serie : un choix local, meme
-    uniquement sur les mesures ou les heures, n'est jamais ecrase.
+    An explicit name is a non-``auto`` category; an explicit measurement is a
+    non-``original`` dimension; an explicit time convention is a non-``auto``
+    value. Used for series inheritance: a local choice, even only on
+    measurements or times, is never overridden.
     """
     normalized = normalize_policy(policy)
     if any(normalized[dimension.value] != PolicyValue.AUTO.value for dimension in DIMENSIONS):
@@ -297,24 +297,23 @@ def is_explicit(policy: Mapping[str, Any] | None) -> bool:
 
 
 def policy_fingerprint(policy: Mapping[str, Any] | None) -> str:
-    """Empreinte stable de la politique complete, mesures et heures incluses.
+    """Stable fingerprint of the complete policy, measurements and times included.
 
-    Sert aux cles qui doivent suivre toute la politique (identite de
-    configuration). Pour la pre-passe, qui ne depend que des noms, utiliser
-    `name_policy_fingerprint` : une convention de mesure ou d'heures ne doit pas
-    rejouer le nommage.
+    Used by keys that must follow the whole policy (configuration identity). For
+    the pre-pass, which depends only on names, use `name_policy_fingerprint`: a
+    measurement or time convention must not replay naming.
     """
     payload = json.dumps(normalize_policy(policy), sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 
 def name_policy_fingerprint(policy: Mapping[str, Any] | None) -> str:
-    """Empreinte stable des seules categories de noms (pre-passe).
+    """Stable fingerprint of the name categories only (pre-pass).
 
-    Les mesures et la convention horaire n'entrent pas dans cette empreinte :
-    elles ne concernent que la traduction. Un changement de mesure ou d'heures
-    ne rejoue donc ni le nommage, ni la relecture, ni le conseil ; le
-    `context_hash` de traduction les couvre.
+    Measurements and the time convention do not enter this fingerprint: they
+    concern translation only. A measurement or time change therefore replays
+    neither naming, nor review, nor council; the translation `context_hash`
+    covers them.
     """
     normalized = normalize_policy(policy)
     payload = json.dumps(
@@ -326,14 +325,14 @@ def name_policy_fingerprint(policy: Mapping[str, Any] | None) -> str:
 
 
 def entity_dimension(entity_type: EntityType) -> PolicyDimension | None:
-    """Categorie de politique d'un type d'entite, ou ``None`` (sans contrainte)."""
+    """Policy category of an entity type, or ``None`` (unconstrained)."""
     return _ENTITY_DIMENSION.get(entity_type)
 
 
 def value_for_entity(
     policy: Mapping[str, Any] | None, entity_type: EntityType
 ) -> PolicyValue:
-    """Valeur de politique applicable a un type d'entite (``auto`` par defaut)."""
+    """Policy value applicable to an entity type (``auto`` by default)."""
     dimension = entity_dimension(entity_type)
     if dimension is None:
         return PolicyValue.AUTO
@@ -341,73 +340,73 @@ def value_for_entity(
 
 
 def policy_block(policy: Mapping[str, Any] | None) -> str:
-    """Bloc textuel explicite injecte dans le contexte du namer/relecteur.
+    """Explicit textual block injected into the namer/reviewer context.
 
-    Les mesures n'y entrent jamais : elles concernent le traducteur, pas les
-    decisions de nommage.
+    Measurements never enter it: they concern the translator, not naming
+    decisions.
     """
     normalized = normalize_policy(policy)
     lines = [
-        "Politique de traduction des noms de cette oeuvre (choix du travail, "
-        "contraignante pour les nouvelles decisions) :"
+        "Name translation policy for this work (per-work choice, "
+        "binding for new decisions):"
     ]
     for dimension in DIMENSIONS:
         value = PolicyValue(normalized[dimension.value])
-        lines.append(f"- {_DIMENSION_LABELS[dimension]} : {_VALUE_LABELS[value]}")
+        lines.append(f"- {_DIMENSION_LABELS[dimension]}: {_VALUE_LABELS[value]}")
     lines.extend(
         [
-            "Regles :",
-            "1. `auto` ne contraint rien : applique le jugement editorial habituel.",
-            "2. `conserver` est un choix explicite et trace : ne le retiens que si la "
-            "forme source est la bonne forme cible (sigle, nom deja dans la langue "
-            "cible, usage etabli) et justifie-le.",
-            "3. `traduire` impose une forme cible traduite, pas une transcription.",
-            "4. `traduire si significatif` exige une justification fondee sur le sens "
-            "du nom (surnom, titre, calembour) ; sans sens, conserve ou translitere.",
-            "5. Ces regles ne re-tranchent jamais une decision deja persistee : la "
-            "pre-passe ne traite que les entites encore non decidees.",
+            "Rules:",
+            "1. `auto` constrains nothing: apply the usual editorial judgment.",
+            "2. `keep` is an explicit and traced choice: retain it only if the "
+            "source form is the right target form (acronym, name already in the target "
+            "language, established usage) and justify it.",
+            "3. `translate` imposes a translated target form, not a transcription.",
+            "4. `translate if meaningful` requires a justification based on the meaning "
+            "of the name (nickname, title, pun); without meaning, keep or transliterate.",
+            "5. These rules never re-decide an already persisted decision: the "
+            "pre-pass only handles entities still undecided.",
         ]
     )
     return "\n".join(lines)
 
 
 def measurement_policy_block(policy: Mapping[str, Any] | None) -> str:
-    """Bloc de conventions d'unites, contraignant, injecte au traducteur.
+    """Binding unit conventions block, injected into the translator.
 
-    Chaque dimension est listee avec sa convention choisie. ``original``
-    conserve l'unite source sans conversion ; ``metric``/``imperial`` et
-    ``celsius``/``fahrenheit`` exigent une conversion explicite.
+    Each dimension is listed with its chosen convention. ``original`` keeps the
+    source unit without conversion; ``metric``/``imperial`` and
+    ``celsius``/``fahrenheit`` require an explicit conversion.
     """
     measurements = measurements_for(policy)
     lines = [
-        "== CONVENTIONS D'UNITES (contraignantes pour cette oeuvre) ==",
-        "Applique ces conventions a toute mesure du texte source :",
+        "== UNIT CONVENTIONS (binding for this work) ==",
+        "Apply these conventions to every measurement in the source text:",
     ]
     for dimension in MEASUREMENT_DIMENSIONS:
         value = measurements[dimension.value]
         lines.append(
-            f"- {_MEASUREMENT_LABELS[dimension]} : {_MEASUREMENT_VALUE_LABELS[value]}"
+            f"- {_MEASUREMENT_LABELS[dimension]}: {_MEASUREMENT_VALUE_LABELS[value]}"
         )
     lines.extend(
         [
-            "Regles :",
-            "1. `original` conserve l'unite source telle quelle, sans conversion "
-            "(par exemple li, chi, cun, jin, liang, du).",
-            "2. `metric`, `imperial`, `celsius` et `fahrenheit` exigent une conversion "
-            "explicite de la valeur vers la convention choisie ; ne laisse aucune "
-            "unite source dans la traduction pour ces dimensions.",
-            "3. Une conversion doit rester exacte et coherente dans toute l'oeuvre.",
+            "Rules:",
+            "1. `original` keeps the source unit as-is, without conversion "
+            "(for example li, chi, cun, jin, liang, du).",
+            "2. `metric`, `imperial`, `celsius` and `fahrenheit` require an explicit "
+            "conversion of the value to the chosen convention; leave no "
+            "source unit in the translation for these dimensions.",
+            "3. A conversion must remain exact and consistent throughout the work.",
         ]
     )
     return "\n".join(lines)
 
 
 def policy_payload(policy: Mapping[str, Any] | None) -> dict[str, str]:
-    """Forme serialisable de la politique de noms (trois categories presentes).
+    """Serializable form of the name policy (three categories present).
 
-    Les mesures et les heures sont volontairement exclues : ce payload alimente
-    le prompt du namer, qui ne doit jamais recevoir de conventions de conversion
-    ni de format horaire.
+    Measurements and times are deliberately excluded: this payload feeds the
+    namer prompt, which must never receive conversion conventions nor a time
+    format.
     """
     normalized = normalize_policy(policy)
     return {dimension.value: normalized[dimension.value] for dimension in DIMENSIONS}
@@ -416,32 +415,32 @@ def policy_payload(policy: Mapping[str, Any] | None) -> dict[str, str]:
 def time_policy_block(
     policy: Mapping[str, Any] | None, target_language: str | None
 ) -> str:
-    """Bloc de convention horaire, contraignant, injecte au traducteur.
+    """Binding time convention block, injected into the translator.
 
-    Toujours non vide : la regle "une heure s'ecrit toujours en chiffres" est
-    universelle, meme quand la convention vaut ``auto``. Le format effectif
-    (``12h`` ou ``24h``) est resolu depuis le profil de la langue cible.
+    Always non-empty: the rule "a time is always written in digits" is
+    universal, even when the convention is ``auto``. The effective format
+    (``12h`` or ``24h``) is resolved from the target language profile.
     """
     setting = times_for(policy)
     resolved = resolve_time_format(policy, target_language)
     if resolved == TimeFormat.HOUR_12.value:
-        format_line = "12 heures, chiffres avec AM/PM (par exemple 2:30 PM)"
+        format_line = "12-hour, digits with AM/PM (for example 2:30 PM)"
     else:
-        format_line = "24 heures, chiffres avec deux-points (par exemple 14:30)"
+        format_line = "24-hour, digits with a colon (for example 14:30)"
     origin = (
-        "automatique, deduite du profil de la langue cible"
+        "automatic, inferred from the target language profile"
         if setting == TimeFormat.AUTO.value
-        else "choix explicite de l'oeuvre"
+        else "explicit choice of the work"
     )
     return "\n".join(
         [
-            "== CONVENTIONS HORAIRES (contraignantes pour cette oeuvre) ==",
-            f"Format effectif : {format_line} ({origin}).",
-            "Regles :",
-            "1. Ecris toujours une heure avec des chiffres, jamais en toutes lettres.",
-            "2. Une heure du texte source ecrite en mots (par exemple deux heures et "
-            "demie, midi) doit etre rendue en chiffres.",
-            "3. Le guide de style et la typographie peuvent ajuster les espaces, "
-            "mais les chiffres sont obligatoires.",
+            "== TIME CONVENTIONS (binding for this work) ==",
+            f"Effective format: {format_line} ({origin}).",
+            "Rules:",
+            "1. Always write a time with digits, never spelled out.",
+            "2. A time in the source text written in words (for example two thirty, "
+            "noon) must be rendered in digits.",
+            "3. The style guide and typography may adjust spacing, "
+            "but digits are mandatory.",
         ]
     )

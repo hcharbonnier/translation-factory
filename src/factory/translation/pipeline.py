@@ -1,9 +1,9 @@
-﻿"""Pipeline de traduction (M2) : contexte → scène → traduction → QA → réparation.
+"""Translation pipeline (M2): context -> scene -> translation -> QA -> repair.
 
-Orchestration par chapitre (fenêtre = chapitre), séquentielle pour la continuité.
-Idempotente : un chapitre déjà finalisé avec le même `context_hash` est sauté.
-Chaque appel LLM passe par la passerelle (journalisé) ; la clé d'idempotence est
-consultée avant tout appel (invariant 6 : invalidation comme dans un build).
+Per-chapter orchestration (window = chapter), sequential for continuity.
+Idempotent: a chapter already finalized with the same `context_hash` is skipped.
+Each LLM call goes through the gateway (logged); the idempotency key is
+consulted before any call (invariant 6: invalidation as in a build).
 """
 
 from __future__ import annotations
@@ -74,19 +74,19 @@ from factory.translation import repair as repair_mod
 from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
 
-#: Statuts ouverts/finaux : ensemble unique défini par la persistance
-#: (`persist.OPEN_STATUSES`) — jamais réécrit ici (invariant 9).
+#: Open/final statuses: single set defined by persistence
+#: (`persist.OPEN_STATUSES`) - never rewritten here (invariant 9).
 FINAL_STATUSES = persist.FINAL_STATUSES
 OPEN_STATUSES = persist.OPEN_STATUSES
-#: Index de tentative du **second appel ciblé** des segments à risque de scène
-#: (F-9) : c'est le premier texte publié pour ces segments (la passe initiale
-#: n'a pas persisté de ligne), donc tentative 1 — son namespace de clé le
-#: distingue de la passe basse et des rondes de réparation.
+#: Attempt index of the **second targeted call** for scene at-risk segments
+#: (F-9): it is the first text published for these segments (the initial pass
+#: persisted no row), hence attempt 1 - its key namespace
+#: distinguishes it from the low pass and from the repair rounds.
 SCENE_RISK_ATTEMPT = 1
 
-# Sous-evenements de progression intra-chapitre (W6 fine) : `(phase, message,
-# task)`. L'echelle `current`/`total` reste celle de l'etape appelante
-# (chapitres) ; `task` decrit la fenetre courante.
+# Intra-chapter progress sub-events (W6 fine): `(phase, message,
+# task)`. The `current`/`total` scale remains that of the calling step
+# (chapters); `task` describes the current window.
 ChapterSubProgress = Callable[[str, str, dict[str, Any] | None], Awaitable[None]]
 
 
@@ -101,11 +101,11 @@ async def _sub_emit(
 
 
 def _window_id(window: Window) -> str:
-    """Identifiant stable d'une fenetre pour la provenance (`llm_calls`).
+    """Stable identifier of a window for provenance (`llm_calls`).
 
-    Construit sur l'ID de chapitre et les index de segment couverts : aucun
-    texte brut, deterministe et lisible dans un journal. Une fenetre vide reste
-    identifiee par son chapitre.
+    Built on the chapter ID and the covered segment indices: no
+    raw text, deterministic and readable in a log. An empty window remains
+    identified by its chapter.
     """
     chapter_id = f"{window.work_id}.c{window.chapter_index:04d}"
     segments = window.segments
@@ -120,7 +120,7 @@ def _call_context(
     job_id: int | None = None,
     hard_window_reason: str | None = None,
 ) -> CallContext:
-    """Contexte de provenance immuable d'une fenetre (job, chapitre, fenetre)."""
+    """Immutable provenance context of a window (job, chapter, window)."""
     return CallContext(
         job_id=job_id,
         chapter_id=f"{window.work_id}.c{window.chapter_index:04d}",
@@ -132,10 +132,10 @@ def _call_context(
 def _hard_window_reason(
     window: Window, bible: Bible, scene: SceneAnalysis | None
 ) -> str | None:
-    """Raison du mode renforce, sans changer la decision de passes.
+    """Reason for reinforced mode, without changing the pass decision.
 
-    Reproduit exactement la condition historique (`is_hard_window` ou risque de
-    scene) ; la chaine n'est qu'une trace de provenance.
+    Reproduces exactly the historical condition (`is_hard_window` or scene
+    risk); the string is only a provenance trace.
     """
     reasons: list[str] = []
     if is_hard_window(window, bible):
@@ -146,7 +146,7 @@ def _hard_window_reason(
 
 
 def _generic_thresholds(settings: Settings) -> GenericThresholds:
-    """Seuils des contrôles génériques (B-5) depuis `Settings` — fixés avant mesure."""
+    """Thresholds of the generic checks (B-5) from `Settings` - fixed before measurement."""
     return GenericThresholds(
         copy_of_source_ratio=settings.generic_copy_of_source_ratio,
         ngram_min_repeats=settings.generic_ngram_min_repeats,
@@ -156,37 +156,37 @@ def _generic_thresholds(settings: Settings) -> GenericThresholds:
 
 
 def _politeness_rules_block(target_language: str) -> str:
-    """Bloc « MATRICE D'APPEL » du prompt traducteur, selon le profil cible.
+    """Block "ADDRESS MATRIX" of the translator prompt, per target profile.
 
-    Injecté seulement si le profil de langue cible définit une distinction T-V
-    (`PolitenessRules`) ; chaîne vide sinon (le placeholder est supprimé). Les
-    rôles et les formes affichées sont lus du profil — aucune paire de formes
-    n'est codée en dur ici. Quand la forme affichée diffère de l'étiquette
-    canonique (`de` : ``du`` / ``Sie``), l'étiquette est rappelée entre
-    parenthèses pour que le traducteur la relie à la matrice fournie.
+    Injected only if the target language profile defines a T-V distinction
+    (`PolitenessRules`); empty string otherwise (the placeholder is removed). The
+    roles and displayed forms are read from the profile - no pair of forms
+    is hardcoded here. When the displayed form differs from the canonical
+    label (`de`: ``du`` / ``Sie``), the label is recalled in
+    parentheses so that the translator links it to the provided matrix.
     """
     profile = get_profile(target_language)
     if profile.politeness is None:
         return ""
     rules = profile.politeness
-    forms = " ou ".join(
+    forms = " or ".join(
         f"« {rules.forms.get(role, role)} »"
         + ("" if rules.forms.get(role, role) == role else f" ({role})")
         for role in sorted(rules.markers)
     )
     return (
-        f"# - MATRICE D'APPEL ({profile.name}) : appliquer strictement la forme de "
-        f"chaque couple de personnages — {forms} ; ne jamais mélanger les formes "
-        "à l'intérieur d'un même couple."
+        f"# - ADDRESS MATRIX ({profile.name}): strictly apply the form of "
+        f"each character pair - {forms}; never mix the forms "
+        "within the same pair."
     )
 
 
 def _format_prompt_text(prompt: str, source_language: str, target_language: str) -> str:
-    """Remplace les placeholders de langue et de règles d'un template de prompt.
+    """Replace the language and rule placeholders of a prompt template.
 
-    F-1 : les blocs de règles (`__…_RULES__`, `__NARRATIVE_TENSE__`) sont
-    renseignés par le profil **cible** (`translate_rule_blocks`) — dialogues et
-    genre dérivés du profil, sujets écrits portés par `TranslateRules`.
+    F-1: the rule blocks (`__..._RULES__`, `__NARRATIVE_TENSE__`) are
+    filled by the **target** profile (`translate_rule_blocks`) - dialogues and
+    gender derived from the profile, written subjects carried by `TranslateRules`.
     """
     src = get_profile(source_language).name
     target = get_profile(target_language)
@@ -207,13 +207,13 @@ def production_prompt_fingerprints(
     source_language: str,
     target_language: str,
 ) -> set[str]:
-    """Empreintes des prompts **effectifs** qui produisent les lignes de traduction.
+    """Fingerprints of the **effective** prompts that produce the translation rows.
 
-    Une ligne est produite par le prompt de traduction ou par celui de réparation
-    (réparation ciblée, seconde chance) ; son empreinte stockée compare à cet
-    ensemble — un écart signale « produit par une version antérieure du prompt »
-    (écran de relecture, plan §2.3, J4). Un prompt absent de la version ne
-    contribue pas (prompts antérieurs à son fichier).
+    A row is produced by the translation prompt or by the repair prompt
+    (targeted repair, second chance); its stored fingerprint compares to this
+    set - a mismatch signals "produced by an earlier version of the prompt"
+    (review screen, plan section 2.3, J4). A prompt absent from the version does
+    not contribute (prompts prior to its file).
     """
     from factory.translation.repair import load_repair_prompt
     from factory.translation.translator import load_translate_prompt
@@ -237,11 +237,11 @@ def _format_prompts(
     source_language: str,
     target_language: str,
 ) -> tuple[str, str, str, str, str | None]:
-    """Remplace les placeholders de langue dans les templates de prompt.
+    """Replace the language placeholders in the prompt templates.
 
-    `judge_confirm_prompt` est optionnel (prompts antérieurs à `judge_confirm.md`) :
-    `None` traverse tel quel — aucune confirmation sans prompt (jamais d'appel
-    avec un template vide).
+    `judge_confirm_prompt` is optional (prompts prior to `judge_confirm.md`):
+    `None` passes through as-is - no confirmation without a prompt (never a call
+    with an empty template).
     """
 
     def _fmt(p: str) -> str:
@@ -263,49 +263,49 @@ class ChapterResult:
     accepted: int = 0
     flagged: int = 0
     repair_attempts: int = 0
-    # Seconde chance (segments flaggés) : `second_chance_used` = segments dont le
-    # texte publié vient de la tentative de seconde chance ; `second_chance_attempts`
-    # = nombre de tentatives exécutées (bornage : 0 ou 1 par fenêtre).
+    # Second chance (flagged segments): `second_chance_used` = segments whose
+    # published text comes from the second chance attempt; `second_chance_attempts`
+    # = number of attempts executed (bound: 0 or 1 per window).
     second_chance_used: int = 0
     second_chance_attempts: int = 0
     context_hash: str = ""
     skipped: bool = False
-    # D-9 : formes de locuteurs de l'analyse de scène non triviales (hors
-    # « unknown »), collectées pour la découverte delta en frontière de lot.
-    # Le diff contre les formes connues est fait par `prepass.delta`.
+    # D-9: non-trivial speaker forms of the scene analysis (outside
+    # "unknown"), collected for delta discovery at batch boundary.
+    # The diff against known forms is done by `prepass.delta`.
     delta_speakers: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class _AttemptRecord:
-    """Provenance d'une tentative guidée : clé de ligne, tentative, spec, texte produit.
+    """Provenance of a guided attempt: row key, attempt, spec, produced text.
 
-    Couvre la réparation ciblée et la seconde chance. La clé est calculée sur le
-    matériel **pré-réparation** de la ronde (comme la clé d'appel `repair_key` /
-    `second_chance_key`, plus l'ID du segment — invariant 6) et le modèle est
-    celui qui a réellement produit le texte (invariant 9).
+    Covers targeted repair and second chance. The key is computed on the
+    **pre-repair** material of the round (like the call key `repair_key` /
+    `second_chance_key`, plus the segment ID - invariant 6) and the model is
+    the one that actually produced the text (invariant 9).
     """
 
     idempotency_key: str
     attempt: int
     model: str
     texte: str
-    #: Empreinte de contenu du prompt de production (J4, invariant 6) — portée
-    #: jusqu'à la ligne persistée pour l'indicateur de relecture.
+    #: Content fingerprint of the production prompt (J4, invariant 6) - carried
+    #: down to the persisted row for the review indicator.
     prompt_fingerprint: str = ""
 
 
 @dataclass
 class _SecondChanceCandidate:
-    """Candidat de seconde chance différée, collecté en fin de `_translate_chapter`.
+    """Deferred second chance candidate, collected at the end of `_translate_chapter`.
 
-    Matériel figé au moment de la traduction (contexte, fenêtre, QA pré-réparation)
-    pour être rejoué tel quel par `_run_second_chance_phase` en fin de run :
-    une tentative par fenêtre, clés `second_chance_key` / `second_chance_row_key`
-    calculées sur ce matériel (invariant 6). `initial_rows` couvre tous les
-    segments de la fenêtre (lignes publiées par l'étape 5) et `published_row_ids`
-    épingle leurs IDs de ligne — le garde anti-écrasement de la phase les
-    re-vérifie avant toute écriture (invariant 9).
+    Material frozen at translation time (context, window, pre-repair QA)
+    to be replayed as-is by `_run_second_chance_phase` at the end of the run:
+    one attempt per window, keys `second_chance_key` / `second_chance_row_key`
+    computed on this material (invariant 6). `initial_rows` covers all the
+    segments of the window (rows published by step 5) and `published_row_ids`
+    pins their row IDs - the anti-overwrite guard of the phase
+    re-checks them before any write (invariant 9).
     """
 
     chapter_result: ChapterResult
@@ -319,22 +319,22 @@ class _SecondChanceCandidate:
     translations: dict[str, str]
     initial_rows: dict[str, _AttemptRecord]
     published_row_ids: dict[str, int]
-    #: Statuts **épinglés** au moment de la collecte (B-3 : le statut est par
-    #: segment) : le garde anti-écrasement n'accepte qu'une ligne dont le statut
-    #: est **inchangé** — un marquage humain (`accepted` ↔ `flagged`) rend le
-    #: segment inéligible, même sans nouvelle ligne.
+    #: Statuses **pinned** at collection time (B-3: the status is per
+    #: segment): the anti-overwrite guard accepts only a row whose status
+    #: is **unchanged** - a human mark (`accepted` <-> `flagged`) makes the
+    #: segment ineligible, even without a new row.
     published_statuses: dict[str, str]
     baseline_decision: RoutingDecision
-    #: `None` = juge indisponible à la collecte : aucun score fabriqué.
+    #: `None` = judge unavailable at collection: no fabricated score.
     baseline_score: float | None
-    # Segments `accepted` de la référence (B-3 §6, constat T8) : départage
-    # deux candidats de même verdict avant les scores.
+    # Segments `accepted` of the reference (B-3 section 6, finding T8): breaks
+    # ties between two candidates of the same verdict before the scores.
     baseline_accepted: int
     judge_passes: int
     repair_round: int
     sc_model: str
     sc_reasoning_effort: str | None
-    #: Job d'origine (provenance `llm_calls`) ; `None` hors orchestration.
+    #: Originating job (provenance `llm_calls`); `None` outside orchestration.
     job_id: int | None = None
 
 
@@ -342,25 +342,25 @@ class _SecondChanceCandidate:
 class TranslationResult:
     work_id: str
     chapters: list[ChapterResult] = field(default_factory=list)
-    # Dégradations visibles (D-Q9, A-8) : la passe de couture (stabilisation
-    # M4) ne s'exécute que sur les œuvres multi-arcs — le saut est porté par le
-    # bilan du job, jamais silencieux ; `profile_fallbacks` signale les langues
-    # servies par le profil de repli `other` (typographie identité, QA dégradée).
+    # Visible degradations (D-Q9, A-8): the seam pass (M4 stabilization)
+    # only runs on multi-arc works - the skip is carried by the
+    # job report, never silent; `profile_fallbacks` signals the languages
+    # served by the fallback profile `other` (identity typography, degraded QA).
     seam_skipped: bool = False
     profile_fallbacks: dict[str, str] = field(default_factory=dict)
-    # D-9 : entités découvertes par la phase delta de fin de run (append-only,
-    # non décidées jusqu'au namer) — annoncées dans le bilan, jamais silencieux.
+    # D-9: entities discovered by the end-of-run delta phase (append-only,
+    # undecided until the namer) - announced in the report, never silent.
     delta_new_entities: list[str] = field(default_factory=list)
-    #: Échecs du balayage delta par chapitre (`(index, cause)`) et canal 2
-    #: inactif (prompt absent ou opt-out) : dégradation visible (A-8).
+    #: Delta sweep failures per chapter (`(index, cause)`) and channel 2
+    #: inactive (prompt absent or opt-out): visible degradation (A-8).
     delta_sweep_failures: list[tuple[int, str]] = field(default_factory=list)
     delta_sweep_skipped: bool = False
     delta_invalidated_chapters: list[int] = field(default_factory=list)
-    #: Chapitres du run re-traduits **une fois** apres l'invalidation delta, dans
-    #: l'ordre canonique, et nombre de segments couverts par cette passe. Les
-    #: totaux `total_accepted` / `total_flagged` portent les lignes finales
-    #: (premiere passe comprise pour les chapitres non re-traduits), jamais le
-    #: cumul des deux passes.
+    #: Chapters of the run re-translated **once** after the delta invalidation, in
+    #: canonical order, and number of segments covered by this pass. The
+    #: totals `total_accepted` / `total_flagged` carry the final rows
+    #: (first pass included for non-re-translated chapters), never the
+    #: sum of both passes.
     delta_retranslated_chapters: list[int] = field(default_factory=list)
     delta_retranslation_segments: int = 0
 
@@ -382,12 +382,12 @@ class TranslationResult:
 
     @property
     def total_second_chance(self) -> int:
-        """Segments dont le texte publié vient de la seconde chance."""
+        """Segments whose published text comes from the second chance."""
         return sum(c.second_chance_used for c in self.chapters)
 
     @property
     def total_second_chance_attempts(self) -> int:
-        """Tentatives de seconde chance exécutées (au plus une par fenêtre)."""
+        """Second chance attempts executed (at most one per window)."""
         return sum(c.second_chance_attempts for c in self.chapters)
 
 
@@ -399,16 +399,16 @@ def _arc_for(work: Work, chapter_index: int) -> Arc | None:
 
 
 def _arc_groups(work: Work, chapters: list[Chapter]) -> list[list[Chapter]]:
-    """Groupes de chapitres par arc : séquentiels à l'intérieur, parallèles entre.
+    """Chapter groups per arc: sequential within, parallel between.
 
-    Contrainte de continuité (invariant 3) : le chapitre N dépend des
-    traductions de N-1 — la chaîne reste séquentielle PAR ARC. Entre arcs,
-    l'indépendance est celle de l'invariant 8 (chacun part de ses résumés de
-    pré-passe). Les chapitres de couture (premier chapitre d'un arc, dont le
-    prédécesseur est le dernier chapitre de l'arc précédent) sont **exclus** du
-    fan-out parallèle : ils ne sont traduits que dans la passe séquentielle
-    ordonnée (M4 local, `_seam_arc`/stabilisation Temporal). La dépendance
-    inter-arcs n'est donc jamais exécutée dans le bloc concurrent.
+    Continuity constraint (invariant 3): chapter N depends on the
+    translations of N-1 - the chain remains sequential PER ARC. Between arcs,
+    independence is that of invariant 8 (each starts from its pre-pass
+    summaries). Seam chapters (first chapter of an arc, whose
+    predecessor is the last chapter of the previous arc) are **excluded** from
+    the parallel fan-out: they are translated only in the ordered sequential
+    pass (local M4, `_seam_arc`/Temporal stabilization). The inter-arc
+    dependency is therefore never executed in the concurrent block.
     """
     groups: dict[str, list[Chapter]] = {}
     order: list[str] = []
@@ -425,11 +425,11 @@ def _arc_groups(work: Work, chapters: list[Chapter]) -> list[list[Chapter]]:
 def _seam_chapter_indices(
     groups: Sequence[Sequence[Chapter]],
 ) -> set[int]:
-    """Indices des chapitres de couture : premier chapitre d'un arc non initial
-    dont le prédécesseur appartient à un groupe précédent (dépendance réelle).
+    """Indices of seam chapters: first chapter of a non-initial arc
+    whose predecessor belongs to a previous group (real dependency).
 
-    Fonction pure et déterministe ; partagée par le run local et par les tests.
-    Un groupe vide (arc sans chapitre restant) est ignoré proprement.
+    Pure and deterministic function; shared by the local run and the tests.
+    An empty group (arc without remaining chapter) is ignored cleanly.
     """
     seams: set[int] = set()
     seen: set[int] = set()
@@ -444,7 +444,7 @@ def _seam_chapter_indices(
 def _parallel_arc_groups(
     groups: Sequence[Sequence[Chapter]], seams: set[int]
 ) -> list[list[Chapter]]:
-    """Groupes du fan-out parallèle : coutures retirées, groupes vides ignorés."""
+    """Parallel fan-out groups: seams removed, empty groups ignored."""
     parallel: list[list[Chapter]] = []
     for group in groups:
         remaining = [chapter for chapter in group if chapter.index not in seams]
@@ -454,20 +454,20 @@ def _parallel_arc_groups(
 
 
 def resume_stabilization_order(chapter_indices: Iterable[int]) -> list[int]:
-    """Plan de stabilisation de reprise, partage par le CLI et Temporal.
+    """Resume stabilization plan, shared by the CLI and Temporal.
 
-    Un segment `stale` peut se trouver hors des coutures, et une couture
-    re-traduite change le `context_hash` du chapitre suivant (cascade N-1 -> N,
-    invariant 6). La regle commune est donc la vue complete des chapitres dans
-    l'ordre de dependance : `_is_finalized` saute sans appel LLM tout chapitre
-    a jour, donc le plan ne coute rien en regime stable et ne laisse jamais un
-    texte stale hors du perimetre. Idempotent : meme entree, meme plan.
+    A `stale` segment can be outside the seams, and a re-translated seam
+    changes the `context_hash` of the next chapter (cascade N-1 -> N,
+    invariant 6). The common rule is therefore the complete view of chapters in
+    dependency order: `_is_finalized` skips without an LLM call any up-to-date
+    chapter, so the plan costs nothing in steady state and never leaves a
+    stale text outside the perimeter. Idempotent: same input, same plan.
     """
     return sorted({int(index) for index in chapter_indices})
 
 
 async def _is_finalized(session: AsyncSession, context_hash: str, segment_count: int) -> bool:
-    """Vrai si tous les segments ont une traduction finale pour ce `context_hash`."""
+    """True if all segments have a final translation for this `context_hash`."""
     count = (
         (
             await session.execute(
@@ -537,15 +537,15 @@ async def _build_window_context(
     prompt_version: str,
     effort_window: Window | None = None,
 ) -> tuple[AssembledContext, RoleConfig, str | None]:
-    """Assemble le contexte d'une fenêtre (continuité, arc, modèle effectif).
+    """Assemble the context of a window (continuity, arc, effective model).
 
-    Assemblage unique partagé par la traduction et l'évaluation d'une
-    proposition manuelle — délégué à `rebuild_window_context` (production et
-    replay d'invalidation : même implémentation, sinon les hash deviennent
-    irreproductibles, invariant 6). `effort_window` porte le calcul de
-    difficulté (C2.2) quand la fenêtre jugée diffère de la fenêtre réellement
-    traduite : la difficulté se décide sur le chapitre entier, jamais sur le seul
-    segment candidat (le spec effectif entre dans `context_hash`, invariant 6).
+    Single assembly shared by translation and the evaluation of a
+    manual proposal - delegated to `rebuild_window_context` (production and
+    invalidation replay: same implementation, otherwise the hashes become
+    irreproducible, invariant 6). `effort_window` carries the difficulty
+    computation (C2.2) when the judged window differs from the window actually
+    translated: difficulty is decided on the whole chapter, never on the single
+    candidate segment (the effective spec enters `context_hash`, invariant 6).
     """
     chapter = next(c for c in work.chapters if c.index == window.chapter_index)
     return await rebuild_window_context(
@@ -562,10 +562,10 @@ async def _build_window_context(
 
 
 def _window_source_units(window: Window, source_language: str) -> int:
-    """Volume source de la fenêtre pour le score MQM normalisé (lot B-2).
+    """Source volume of the window for the normalized MQM score (batch B-2).
 
-    Unité par profil (`LanguageProfile.is_cjk`) : mots en alphabétique,
-    caractères en CJK — aucune règle par paire de langues.
+    Unit per profile (`LanguageProfile.is_cjk`): words in alphabetic,
+    characters in CJK - no per-language-pair rule.
     """
     return routing.count_source_units(
         "\n".join(seg.source_text for seg in window.segments),
@@ -585,16 +585,16 @@ async def evaluate_candidate(
     texte: str,
     translation_id: int,
 ) -> tuple[list[DeterministicCheck], JudgeResult | None, RoutingDecision]:
-    """Évalue une proposition de traduction (relecture humaine) **sans la finaliser** (W9).
+    """Evaluate a translation proposal (human review) **without finalizing it** (W9).
 
-    QA complet sur le seul segment proposé : contrôles déterministes + juge
-    multi-pass (rôle `judge`, famille différente du traducteur — invariant 5).
-    Le contexte est celui de la fenêtre réelle du chapitre (continuité, arc,
-    bible) ; les résultats sont journalisés sur la ligne `translations`
-    concernée (`qa_results`, issues du juge incluses). Le verdict est
-    consultatif : c'est l'humain qui accepte ou signale ensuite. Le score est
-    normalisé sur le **segment** (B-3, `routing.SEGMENT_SCORE_VERSION`) : il ne
-    se compare jamais à un score de fenêtre (§6.1).
+    Full QA on the proposed segment alone: deterministic checks + multi-pass
+    judge (`judge` role, family different from the translator - invariant 5).
+    The context is that of the real window of the chapter (continuity, arc,
+    bible); the results are logged on the concerned `translations` row
+    (`qa_results`, judge issues included). The verdict is
+    advisory: it is the human who accepts or flags next. The score is
+    normalized on the **segment** (B-3, `routing.SEGMENT_SCORE_VERSION`): it never
+    compares to a window score (section 6.1).
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -612,8 +612,8 @@ async def evaluate_candidate(
     chapter_window = Window(
         work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments)
     )
-    # Contexte de la fenêtre réelle du chapitre : continuité et arc partagés ;
-    # la difficulté (et l'escalade de modèle) se décide sur le chapitre entier.
+    # Context of the real window of the chapter: continuity and arc shared;
+    # difficulty (and model escalation) is decided on the whole chapter.
     context, _eff_cfg, _effort = await _build_window_context(
         session,
         work,
@@ -665,8 +665,8 @@ async def evaluate_candidate(
             call_context=_call_context(window),
         )
     except judge_mod.JudgeUnavailableError as exc:
-        # Avis consultatif (D-J30/D-J33) : le juge indisponible ne bloque pas
-        # l'évaluation déterministe ni la proposition.
+        # Advisory opinion (D-J30/D-J33): an unavailable judge does not block
+        # the deterministic evaluation nor the proposal.
         judge_unavailable = exc.reason
     judge_result = judge_outcome.result if judge_outcome is not None else None
     decision = routing.route(checks, judge_result, settings=settings)
@@ -711,13 +711,13 @@ async def evaluate_candidate(
 
 @dataclass(frozen=True)
 class SegmentProposal:
-    """Proposition IA d'un segment : texte et provenance de l'appel, non persistée.
+    """AI proposal of a segment: text and call provenance, not persisted.
 
-    `cached` est vrai quand la clé d'idempotence était déjà servie (aucune
-    nouvelle requête LLM). `reasoning_fallback` est vrai quand un levier de
-    raisonnement du rôle traducteur n'était pas compatible avec le profil publié
-    du modèle choisi : l'appel est alors parti **sans** raisonnement, jamais avec
-    un levier incompatible (les paramètres stockés du rôle ne sont pas modifiés).
+    `cached` is true when the idempotency key was already served (no
+    new LLM request). `reasoning_fallback` is true when a reasoning lever of the
+    translator role was not compatible with the published profile
+    of the chosen model: the call then left **without** reasoning, never with
+    an incompatible lever (the stored role parameters are not modified).
     """
 
     text: str
@@ -743,13 +743,13 @@ def proposal_idempotency_key(
     analyst_model: str,
     reasoning_effort: str | None,
 ) -> str:
-    """Clé stable d'une proposition IA (invariant 1/4/6/9).
+    """Stable key of an AI proposal (invariant 1/4/6/9).
 
-    Elle porte uniquement des IDs, versions et empreintes de contenu : segment,
-    `context_hash` (source + continuité + bible + prompt + modèle), version de
-    bible, version de prompt, ID du modèle choisi, modèle analyste, spec effectif
-    du traducteur (modèle + leviers) et empreinte du prompt de traduction. Jamais
-    de texte brut et jamais de clé aléatoire : une demande répétée repart du cache.
+    It carries only IDs, versions and content fingerprints: segment,
+    `context_hash` (source + continuity + bible + prompt + model), bible
+    version, prompt version, chosen model ID, analyst model, effective translator
+    spec (model + levers) and fingerprint of the translation prompt. Never
+    raw text and never a random key: a repeated request starts from the cache.
     """
     return (
         "ai-proposal:"
@@ -785,17 +785,17 @@ async def propose_segment(
     reasoning_fallback: bool = False,
     reasoning_note: str | None = None,
 ) -> SegmentProposal:
-    """Traduit **un** segment avec le contexte de production, sans rien persister.
+    """Translate **one** segment with the production context, persisting nothing.
 
-    Même assemblage que la traduction réelle (`_build_window_context` : bible,
-    résumés, continuité intra-chapitre, arc, analyse de scène), même prompt de
-    traduction, même gateway/journalisation. Seuls le modèle et le backend du
-    rôle traducteur sont remplacés, en mémoire, pour cet appel : la config
-    stockée n'est jamais modifiée. Aucune ligne `translations`, aucun brouillon,
-    aucun statut de segment, aucun appel au juge.
+    Same assembly as the real translation (`_build_window_context`: bible,
+    summaries, intra-chapter continuity, arc, scene analysis), same translation
+    prompt, same gateway/logging. Only the model and backend of the
+    translator role are replaced, in memory, for this call: the stored config
+    is never modified. No `translations` row, no draft,
+    no segment status, no judge call.
     """
     window = Window(work_id=work.id, chapter_index=chapter.index, segments=(segment,))
-    # Difficulté (C2.2) évaluée sur le chapitre entier, comme la production.
+    # Difficulty (C2.2) evaluated on the whole chapter, as in production.
     effort_window = Window(
         work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments)
     )
@@ -821,8 +821,8 @@ async def propose_segment(
     analyst_cfg = gateway.models.get("analyst")
     analyst_model = analyst_cfg.spec
     analyst_model_plain = without_thinking(analyst_cfg).spec
-    # Frontière de transaction : l'analyse de scène et la traduction sont des
-    # appels hors requête ; aucune écriture du endpoint ne reste ouverte.
+    # Transaction boundary: the scene analysis and the translation are
+    # out-of-request calls; no endpoint write remains open.
     await session.commit()
     scene = await scene_mod.analyze_scene(
         gateway,
@@ -836,8 +836,8 @@ async def propose_segment(
     )
     await session.commit()
 
-    # Le gateway résout le rôle à chaque appel : on lui donne la variante
-    # effective (modèle choisi + leviers compatibles), en mémoire seulement.
+    # The gateway resolves the role at each call: we give it the effective
+    # variant (chosen model + compatible levers), in memory only.
     gateway.models = replace(
         gateway.models,
         roles={**gateway.models.roles, "translator": eff_cfg},
@@ -910,20 +910,20 @@ async def rejudge_windows(
     *,
     chapter_indices: set[int] | None = None,
 ) -> dict[str, int]:
-    """Re-juge les fenêtres publiées avec le rôle `judge` courant — sans réparation (D-J1).
+    """Re-judge the published windows with the current `judge` role - without repair (D-J1).
 
-    Remplace la paire QA de chaque fenêtre : les lignes `qa_results`
-    (`deterministic` + `judge`) des lignes **publiées machine** du chapitre
-    sont supprimées, puis chaque paire est ré-écrite sur la première ligne
-    publiée machine de sa fenêtre — les fenêtres sont les groupes de
-    `context_hash` réellement produits (F-7) : la convention « une paire par
-    fenêtre » (29/10) tient, jamais deux verdicts coexistants. Les traductions
-    publiées ne sont **jamais**
-    touchées (pas de réparation, pas de re-traduction) : le verdict reste
-    consultatif (W9). Les textes jugés sont ceux **publiés** (éditions humaines
-    comprises) ; la scène (B-7) passe par `analyze_scene` — rejouée du cache
-    d'idempotence quand la fenêtre l'a déjà produite. Retourne les compteurs :
-    `windows`, `skipped`, `judge_calls` (0 en intégralité cache).
+    Replaces the QA pair of each window: the `qa_results` rows
+    (`deterministic` + `judge`) of the **published machine** rows of the chapter
+    are deleted, then each pair is re-written on the first published
+    machine row of its window - the windows are the groups of
+    `context_hash` actually produced (F-7): the convention "one pair per
+    window" (29/10) holds, never two coexisting verdicts. The published
+    translations are **never**
+    touched (no repair, no re-translation): the verdict remains
+    advisory (W9). The judged texts are those **published** (human editions
+    included); the scene (B-7) goes through `analyze_scene` - replayed from the
+    idempotency cache when the window already produced it. Returns the counters:
+    `windows`, `skipped`, `judge_calls` (0 fully cached).
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -965,14 +965,14 @@ async def rejudge_windows(
         if not published:
             counts["skipped"] += 1
             continue
-        # Fenêtres F-7 : les groupes de `context_hash` des lignes courantes —
-        # chaque fenêtre de traduction réellement produite est re-jugée pour
-        # elle-même.
+        # F-7 windows: the groups of `context_hash` of the current rows -
+        # each translation window actually produced is re-judged for
+        # itself.
         groups = window_groups(chapter.segments, published)
-        # Une paire par fenetre : l'ancienne paire est remplacee dans la meme
-        # transaction que la nouvelle, apres les appels de juge. Un echec laisse
-        # donc les paires precedentes intactes (atomicite du chapitre) ; seules
-        # les lignes machine portent une paire (BF-10).
+        # One pair per window: the old pair is replaced in the same
+        # transaction as the new one, after the judge calls. A failure therefore
+        # leaves the previous pairs intact (chapter atomicity); only
+        # the machine rows carry a pair (BF-10).
         machine_row_ids = [
             row.id for row in rows if not persist.is_human_model(row.model)
         ]
@@ -987,9 +987,9 @@ async def rejudge_windows(
             ]
         ] = []
         for group_segments in groups.values():
-            # Le groupe `None` (sans provenance) reste jugeable : la clé ne
-            # sert qu'à délimiter la fenêtre. Les segments sans ligne finale
-            # n'ont pas de texte publié — hors fenêtre.
+            # The `None` group (without provenance) remains judgeable: the key only
+            # serves to delimit the window. Segments without a final row
+            # have no published text - out of window.
             group_segments = [seg for seg in group_segments if seg.id in published]
             if not group_segments:
                 continue
@@ -1020,9 +1020,9 @@ async def rejudge_windows(
                 analyst_model_plain=analyst_model_plain,
                 bible_version=bible.version,
             )
-            # La scene peut ecrire sa ligne `llm_calls` dans cette session ; la
-            # valider avant le juge libere le verrou SQLite (les paires ne sont
-            # remplacees qu'apres tous les appels du chapitre).
+            # The scene can write its `llm_calls` row in this session; validating it
+            # before the judge releases the SQLite lock (the pairs are only
+            # replaced after all the calls of the chapter).
             await session.commit()
             checks = deterministic.run_deterministic_checks(
                 window,
@@ -1051,9 +1051,9 @@ async def rejudge_windows(
                 judge_unavailable = exc.reason
             judge_result = judge_outcome.result if judge_outcome is not None else None
             decision = routing.route(checks, judge_result, settings=settings)
-            # Ancre : première ligne publiée **machine** (les lignes humaines gardent
-            # leur propre QA — convention BF-10) ; une fenêtre entièrement humaine
-            # n'a pas de paire machine à remplacer.
+            # Anchor: first published **machine** row (human rows keep
+            # their own QA - BF-10 convention); a fully human window
+            # has no machine pair to replace.
             anchor = next(
                 (
                     published[seg.id]
@@ -1078,9 +1078,9 @@ async def rejudge_windows(
             counts["windows"] += 1
             counts["judge_calls"] += len(judge_outcome.passes) if judge_outcome else 0
         if pending:
-            # Remplacement atomique des paires du chapitre : les lignes
-            # `llm_calls` des appels ci-dessus sont deja validees (session du
-            # juge), la transaction locale ne porte que les `qa_results`.
+            # Atomic replacement of the chapter pairs: the rows
+            # `llm_calls` of the calls above are already validated (judge
+            # session), the local transaction only carries the `qa_results`.
             for translation_id in machine_row_ids:
                 for qa in (
                     await session.execute(
@@ -1147,26 +1147,26 @@ async def _persist_qa(
     score_version: str | None = None,
     threshold_set: str | None = None,
 ) -> None:
-    """Journalise le résultat QA ; côté juge, `judge_passes` épingle la provenance
-    de chaque passe (spec du modèle + clé + confiance — invariant 9).
+    """Log the QA result; on the judge side, `judge_passes` pins the provenance
+    of each pass (model spec + key + confidence - invariant 9).
 
-    `judge_result` (relecture) enrichit la charge avec les issues agrégées du
-    juge : sans elles, l'humain ne peut pas évaluer la qualité d'une proposition.
-    `judge_unavailable` (code borné `truncated`/`schema`/`response`/`empty`)
-    marque une évaluation **indisponible** — distincte d'un verdict propre : le
-    score reste `None`, jamais un `1.0` fabriqué. `empty` = passe vide (aucune
-    issue, confiance 0.0), écartée de l'agrégation.
-    `score_version` (`qa/routing.SCORE_VERSION`, migration `0021`) marque le
-    protocole du `score` : jamais de comparaison entre deux versions.
-    `threshold_set` (`qa/thresholds.ThresholdSet.id`, migration `0022`) marque
-    le jeu de seuils appliqué : jamais de comparaison entre deux jeux (§2.1).
+    `judge_result` (review) enriches the payload with the aggregated issues of the
+    judge: without them, the human cannot evaluate the quality of a proposal.
+    `judge_unavailable` (bounded code `truncated`/`schema`/`response`/`empty`)
+    marks an **unavailable** evaluation - distinct from a clean verdict: the
+    score remains `None`, never a fabricated `1.0`. `empty` = empty pass (no
+    issue, confidence 0.0), discarded from aggregation.
+    `score_version` (`qa/routing.SCORE_VERSION`, migration `0021`) marks the
+    protocol of the `score`: never a comparison between two versions.
+    `threshold_set` (`qa/thresholds.ThresholdSet.id`, migration `0022`) marks
+    the applied threshold set: never a comparison between two sets (section 2.1).
     """
     if checks is not None:
         payload: Any = [c.model_dump() for c in checks]
     elif judge_passes is not None or judge_result is not None or judge_unavailable is not None:
-        # Enveloppe unique pour le juge : passes + issues agrégées + confiance —
-        # un seul schéma pour les lecteurs de provenance et l'écran de relecture.
-        # `unavailable` est un code borné, jamais le texte brut du modèle.
+        # Single envelope for the judge: passes + aggregated issues + confidence -
+        # a single schema for provenance readers and the review screen.
+        # `unavailable` is a bounded code, never the raw text of the model.
         payload = {
             "passes": judge_passes or [],
             "issues": [i.model_dump() for i in judge_result.issues] if judge_result else [],
@@ -1193,11 +1193,11 @@ async def _persist_qa(
 
 
 async def sync_chapter_status(session: AsyncSession, work_id: str, chapter_index: int) -> str:
-    """Refixe `chapters.status` sur l'état réel des traductions du chapitre (W6).
+    """Reset `chapters.status` to the real state of the chapter translations (W6).
 
-    Valeurs : `ingested` (aucune traduction finale) → `translated` / `flagged`
-    (verdict QA de la fenêtre) → `stale` (invalidation bible, à re-traduire).
-    Idempotent : appelé en fin de chapitre et sur les chapitres sautés.
+    Values: `ingested` (no final translation) -> `translated` / `flagged`
+    (QA verdict of the window) -> `stale` (bible invalidation, to re-translate).
+    Idempotent: called at the end of a chapter and on skipped chapters.
     """
     chapter_id = f"{work_id}.c{chapter_index:04d}"
     statuses = (
@@ -1231,7 +1231,7 @@ async def _persist_segment_terms(
     alias_index: AliasIndex,
     decisions: dict[str, TermDecision],
 ) -> None:
-    """Persiste les dépendances segment↔entité (invariant 6 : alimente l'invalidation)."""
+    """Persist the segment<->entity dependencies (invariant 6: feeds invalidation)."""
     for seg in segments:
         counts = alias_index.counts_by_entity(seg.source_text)
         for entity_id, count in counts.items():
@@ -1265,12 +1265,12 @@ async def _persist_segment_terms(
 
 
 def _second_chance_cfg(models: ModelsConfig, settings: Settings) -> RoleConfig | None:
-    """Rôle de seconde chance, ou `None` si le gate est fermé (pas de défaut).
+    """Second chance role, or `None` if the gate is closed (no default).
 
-    Le mécanisme ne s'active que si le réglage `settings.second_chance` est posé
-    (`FACTORY_SECOND_CHANCE=1`) **et** que le rôle `SECOND_CHANCE_ROLE` est
-    configuré dans la webui — gate, jamais un défaut : objectif A/B mesurable
-    (ablation) avant toute activation par défaut.
+    The mechanism activates only if the setting `settings.second_chance` is set
+    (`FACTORY_SECOND_CHANCE=1`) **and** the `SECOND_CHANCE_ROLE` role is
+    configured in the webui - gate, never a default: measurable A/B objective
+    (ablation) before any default activation.
     """
     if not settings.second_chance:
         return None
@@ -1303,19 +1303,19 @@ async def _translate_chapter(
     translator_limits: ModelWindowLimits | None = None,
     job_id: int | None = None,
 ) -> ChapterResult:
-    """Traduit un chapitre par sous-fenêtres adaptatives (F-7).
+    """Translate a chapter by adaptive sub-windows (F-7).
 
-    Découpage a priori (`plan_translation_windows`) au-delà du seuil estimé de
-    tokens de sortie, repli par division sur `LlmTruncatedError` (dans
-    `translate_window`), chevauchement de continuité intra-chapitre
-    (`window_tail`), `context_hash` par sous-fenêtre. Un chapitre long ne
-    échoue plus entièrement : la plus petite unité non traduite porte la seule
-    défaillance. La difficulté (C2.2) se décide sur le chapitre entier — même
-    spec effectif pour toutes les sous-fenêtres (replay d'invalidation).
+    A priori split (`plan_translation_windows`) beyond the estimated output
+    token threshold, division fallback on `LlmTruncatedError` (in
+    `translate_window`), intra-chapter continuity overlap
+    (`window_tail`), `context_hash` per sub-window. A long chapter no longer
+    fails entirely: the smallest untranslated unit carries the single
+    failure. Difficulty (C2.2) is decided on the whole chapter - same
+    effective spec for all sub-windows (invalidation replay).
 
-    `translator_limits` est résolu une seule fois par run (avant le fan-out des
-    arcs) et passé en valeur immuable : aucun chapitre concurrent n'écrit dans
-    l'état partagé de la passerelle (`gateway.models.window_limits`).
+    `translator_limits` is resolved once per run (before the fan-out of
+    arcs) and passed as an immutable value: no concurrent chapter writes into
+    the shared state of the gateway (`gateway.models.window_limits`).
     """
     chapter_window = Window(
         work_id=work.id,
@@ -1390,11 +1390,11 @@ async def _translate_chapter(
 async def _translator_window_limits(
     session: AsyncSession, gateway: LlmGateway, translator_cfg: RoleConfig
 ) -> ModelWindowLimits:
-    """Limites de fenêtre du modèle traducteur (épinglées, jamais « illimitées »).
+    """Window limits of the translator model (pinned, never "unlimited").
 
-    Lecture seule : la valeur deja epinglee par la configuration est preferee ;
-    sinon elle est resolue sans etre ecrite dans l'etat partage de la passerelle.
-    L'appelant resout une fois par run et passe la valeur immuable aux chapitres.
+    Read-only: the value already pinned by the configuration is preferred;
+    otherwise it is resolved without being written into the shared state of the gateway.
+    The caller resolves once per run and passes the immutable value to the chapters.
     """
     limits = gateway.models.window_limits.get("translator")
     if limits is None:
@@ -1431,18 +1431,18 @@ async def _translate_window_unit(
     chapter_result: ChapterResult,
     job_id: int | None = None,
 ) -> bool:
-    """Traduit une sous-fenêtre ; accumule dans `chapter_result` (F-7).
+    """Translate a sub-window; accumulate into `chapter_result` (F-7).
 
-    Retourne True si la fenêtre était déjà finalisée (saut, zéro appel LLM).
+    Returns True if the window was already finalized (skip, zero LLM call).
     """
     window = Window(
         work_id=work.id,
         chapter_index=chapter.index,
         segments=tuple(unit_segments),
     )
-    # Provenance commune aux appels de cette fenetre (job, chapitre, fenetre).
+    # Provenance common to the calls of this window (job, chapter, window).
     base_context = _call_context(window, job_id=job_id)
-    # C2.2 : difficulté sur le chapitre entier, jamais sur la seule sous-fenêtre.
+    # C2.2: difficulty on the whole chapter, never on the single sub-window.
     effort_window = Window(
         work_id=work.id,
         chapter_index=chapter.index,
@@ -1460,12 +1460,12 @@ async def _translate_window_unit(
     )
     translator_model = eff_cfg.spec
 
-    # M4 : persiste les dépendances segment↔entité (invariant 6 : invalidation).
+    # M4: persist the segment<->entity dependencies (invariant 6: invalidation).
     decisions_map: dict[str, TermDecision] = {d.entity_id: d for d in bible.decisions}
     await _persist_segment_terms(session, list(window.segments), alias_index, decisions_map)
-    # Commit aux frontières d'étape : aucune transaction d'écriture ne reste
-    # ouverte pendant les appels LLM ni pendant les fan-out parallèles (passes du
-    # juge, sessions dédiées) — sinon verrou SQLite partagé = deadlock.
+    # Commit at step boundaries: no write transaction remains
+    # open during LLM calls nor during parallel fan-outs (judge passes,
+    # dedicated sessions) - otherwise shared SQLite lock = deadlock.
     await session.commit()
 
     if not chapter_result.context_hash:
@@ -1473,9 +1473,9 @@ async def _translate_window_unit(
     if await _is_finalized(session, context.context_hash, len(window.segments)):
         await _sub_emit(sub, "traduction", "déjà finalisé (saut)")
         await sync_chapter_status(session, work.id, chapter.index)
-        # Reprise : la fenêtre finalisée `flagged` sans tentative persistée reste
-        # due (la file d'un run interrompu est perdue avec lui) — re-collecte si
-        # le gate est ouvert (invariant 6 : une tentative par fenêtre, jamais deux).
+        # Resume: the finalized `flagged` window without a persisted attempt remains
+        # due (the queue of an interrupted run is lost with it) - re-collect if
+        # the gate is open (invariant 6: one attempt per window, never two).
         if sc_queue is not None and second_chance_cfg is not None:
             await _recover_sc_candidate(
                 session, window, context,
@@ -1494,7 +1494,7 @@ async def _translate_window_unit(
             )
         return True
 
-    # 1. Analyse de scène.
+    # 1. Scene analysis.
     await _sub_emit(sub, "traduction", "analyse de scène")
     scene: SceneAnalysis = await scene_mod.analyze_scene(
         gateway, session, context,
@@ -1504,9 +1504,9 @@ async def _translate_window_unit(
     )
     await session.commit()
 
-    # D-9 : canal « locuteurs de la scène » — les formes non triviales voyagent
-    # avec le résultat du chapitre jusqu'à la phase delta (frontière de lot).
-    # Garde source : seules les surfaces verbatim du chapitre sont retenues.
+    # D-9: "scene speakers" channel - non-trivial forms travel
+    # with the chapter result up to the delta phase (batch boundary).
+    # Source guard: only verbatim surfaces of the chapter are kept.
     chapter_source = "\n".join(seg.source_text for seg in chapter.segments)
     chapter_result.delta_speakers.extend(
         obs.form
@@ -1518,15 +1518,15 @@ async def _translate_window_unit(
         )
     )
 
-    # C2.2 : `scene.risk_segments` arrive après l'assemblage — ses risques ne
-    # peuvent escalader que la réparation (le spec effectif entre dans
+    # C2.2: `scene.risk_segments` arrives after assembly - its risks can
+    # only escalate the repair (the effective spec enters
     # `repair_key`).
     repair_cfg, repair_effort = (
         escalate_effort(eff_cfg) if scene.risk_segments else (eff_cfg, translator_effort)
     )
     repair_model = repair_cfg.spec
 
-    # 2. Passe de traduction.
+    # 2. Translation pass.
     await _sub_emit(sub, "traduction", "passe de traduction")
     translations = await translator_mod.translate_window(
         gateway, session, context, scene,
@@ -1538,12 +1538,12 @@ async def _translate_window_unit(
     )
     await session.commit()
 
-    # 2 bis. F-9 : `scene.risk_segments` escalade la passe initiale par un
-    # **second appel ciblé**. L'analyse de scène arrive après l'assemblage du
-    # contexte : le spec escaladé ne peut pas entrer dans son `context_hash`,
-    # donc l'escalade est un appel distinct (namespace `scene_risk`,
-    # `goal="reformulate"`), uniquement sur les segments à risque de la fenêtre.
-    # `repaired_rows` porte la provenance des textes ainsi produits.
+    # 2 bis. F-9: `scene.risk_segments` escalates the initial pass by a
+    # **second targeted call**. The scene analysis arrives after the context
+    # assembly: the escalated spec cannot enter its `context_hash`,
+    # so the escalation is a distinct call (namespace `scene_risk`,
+    # `goal="reformulate"`), only on the at-risk segments of the window.
+    # `repaired_rows` carries the provenance of the texts thus produced.
     repaired_rows: dict[str, _AttemptRecord] = {}
     risk_targets = [
         seg_id for seg_id in window.segment_ids if seg_id in set(scene.risk_segments)
@@ -1583,10 +1583,10 @@ async def _translate_window_unit(
             )
         await session.commit()
 
-    # 3. QA déterministe + juge multi-pass, boucle de réparation (max
-    # `MAX_REPAIR_ATTEMPTS` rondes de réparation).
-    # C2.1 : mode renforcé sur les fenêtres à enjeu (difficulté C2.2 ou risques
-    # de scène) — les passes du juge sont agrégées (majorité, médiane).
+    # 3. Deterministic QA + multi-pass judge, repair loop (max
+    # `MAX_REPAIR_ATTEMPTS` repair rounds).
+    # C2.1: reinforced mode on the at-stake windows (difficulty C2.2 or scene
+    # risks) - the judge passes are aggregated (majority, median).
     judge_reason = _hard_window_reason(window, bible, scene)
     judge_passes = (
         settings.judge_passes_reinforced if judge_reason else settings.judge_passes
@@ -1598,8 +1598,8 @@ async def _translate_window_unit(
     judge_unavailable: str | None = None
     decision = RoutingDecision.ACCEPTED
     repair_round = 0
-    # Segments réellement réparés : clé + spec de la **dernière ronde** qui les
-    # a touchés, calculés sur son QA pré-réparation (invariant 6 et 9).
+    # Segments actually repaired: key + spec of the **last round** that touched
+    # them, computed on its pre-repair QA (invariant 6 and 9).
     while True:
         await _sub_emit(sub, "qa", f"vérifications déterministes + juge ({judge_passes} passe(s))")
         checks = deterministic.run_deterministic_checks(
@@ -1622,19 +1622,19 @@ async def _translate_window_unit(
                 call_context=judge_context,
             )
         except judge_mod.JudgeUnavailableError as exc:
-            # Avis consultatif (D-J30/D-J33) : juge indisponible -> le pipeline
-            # continue sur les seuls contrôles déterministes, sans score fabriqué.
+            # Advisory opinion (D-J30/D-J33): judge unavailable -> the pipeline
+            # continues on the deterministic checks alone, without a fabricated score.
             judge_unavailable = exc.reason
             await _sub_emit(sub, "qa", f"juge indisponible ({exc.reason}) : verdict omis")
         judge_result = judge_outcome.result if judge_outcome is not None else None
         decision = routing.route(checks, judge_result, settings=settings)
-        # B-6 : re-juge renforcé **avant** publication `flagged`, déclenché par le
-        # désaccord inter-passes sur la présence d'un défaut `major+` (jamais la
-        # confiance auto-déclarée tant que H9 n'est pas tranchée) ; seuil
-        # `judge_disagreement_rejudge` fixé avant mesure. Une seule bascule :
-        # après re-juge, `judge_passes` est déjà au mode renforcé. Le verdict
-        # `repair` (puis ses rondes, qui re-jugent) n'est pas concerné — « avant
-        # flagged » porte sur le verdict `flagged`.
+        # B-6: reinforced re-judge **before** `flagged` publication, triggered by
+        # inter-pass disagreement on the presence of a `major+` defect (never the
+        # self-declared confidence as long as H9 is undecided); threshold
+        # `judge_disagreement_rejudge` fixed before measurement. A single switch:
+        # after re-judge, `judge_passes` is already in reinforced mode. The verdict
+        # `repair` (then its rounds, which re-judge) is not concerned - "before
+        # flagged" applies to the `flagged` verdict.
         if (
             judge_outcome is not None
             and decision == RoutingDecision.FLAGGED
@@ -1652,13 +1652,13 @@ async def _translate_window_unit(
                 continue
         if decision != RoutingDecision.REPAIR or repair_round >= repair_mod.MAX_REPAIR_ATTEMPTS:
             break
-        # Reparation ciblee : seuls les **suspects des controles deterministes
-        # en echec** (`segment_ids`) peuvent cibler une reparation (D-J30) ; le
-        # juge est consultatif et ne declenche jamais de reparation.
-        # F-6 : reparation **locale** - un echec deterministe sans segment
-        # n'entraine plus la reparation de la fenetre entiere (T6) : il
-        # s'attribue aux locus probables (segments a risque de la scene) ou
-        # degrade en `warning` (`repair_targets`).
+        # Targeted repair: only the **suspects of the failed deterministic
+        # checks** (`segment_ids`) can target a repair (D-J30); the
+        # judge is advisory and never triggers a repair.
+        # F-6: **local** repair - a deterministic failure without a segment
+        # no longer entails the repair of the whole window (T6): it
+        # is attributed to the probable loci (at-risk segments of the scene) or
+        # degraded to `warning` (`repair_targets`).
         judge_issues = list(judge_result.issues) if judge_result is not None else []
         failed_ids = routing.repair_targets(
             window.segment_ids, judge_issues, checks,
@@ -1683,7 +1683,7 @@ async def _translate_window_unit(
         )
         for seg_id, texte in repaired.items():
             if seg_id not in failed_set:
-                continue  # la réparation ne touche que les segments signalés
+                continue  # repair only touches the flagged segments
             repaired_rows[seg_id] = _AttemptRecord(
                 idempotency_key=repair_mod.repair_row_key(
                     context, failed_ids, judge_issues, checks, repair_round, repair_model, seg_id,
@@ -1699,24 +1699,24 @@ async def _translate_window_unit(
             **translations,
             **{seg_id: rec.texte for seg_id, rec in repaired_rows.items()},
         }
-        # Frontière d'étape : libère les écritures avant la ronde de QA suivante
-        # (les passes du juge tournent sur leurs propres sessions).
+        # Step boundary: releases the writes before the next QA round
+        # (the judge passes run on their own sessions).
         await session.commit()
 
-    # 4. Seconde chance : mécanisme différé — le candidat éligible (sortie de
-    # boucle « flagged », gate ouvert) est collecté en fin de fonction et traité
-    # en fin de run par `_run_second_chance_phase` (lot continu du modèle dédié,
-    # invariant 8). Ici, le candidat initial **est** l'état publié.
+    # 4. Second chance: deferred mechanism - the eligible candidate (exit of the
+    # "flagged" loop, gate open) is collected at the end of the function and processed
+    # at the end of the run by `_run_second_chance_phase` (continuous batch of the dedicated
+    # model, invariant 8). Here, the initial candidate **is** the published state.
 
-    # 5. Finalisation : statut accepté / flaggé, persistance des traductions + QA.
-    # Invariant 9 : chaque ligne porte le spec qui l'a réellement produite — les
-    # segments ni réparés gardent leur ligne initiale (`translation_row_key`,
-    # modèle traducteur, tentative 1, écrite si absente) ; les segments réparés
-    # sont persistés sous la clé de la ronde qui a produit leur texte final
-    # (modèle de réparation, tentative de la ronde). Les lignes de seconde
-    # chance (retenues ou écartées) sont persistées par la phase différée.
+    # 5. Finalization: accepted / flagged status, persistence of translations + QA.
+    # Invariant 9: each row carries the spec that actually produced it - the
+    # non-repaired segments keep their initial row (`translation_row_key`,
+    # translator model, attempt 1, written if absent); the repaired segments
+    # are persisted under the key of the round that produced their final text
+    # (repair model, round attempt). The second chance rows (kept or discarded)
+    # are persisted by the deferred phase.
     final_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
-    # Juge indisponible : aucun score fabriqué (jamais le `1.0` de `score(None)`).
+    # Judge unavailable: no fabricated score (never the `1.0` of `score(None)`).
     final_score = (
         None
         if judge_result is None
@@ -1726,10 +1726,10 @@ async def _translate_window_unit(
             settings=settings,
         )
     )
-    # Verdict **par segment** (B-3) : chaque ligne publiée porte le statut de
-    # **ses** issues localisées + suspects déterministes — le verdict de fenêtre
-    # (`final_status`, agrégat) reste celui de la QA partagée et du routage de
-    # réparation (B-3 §4).
+    # **Per-segment** verdict (B-3): each published row carries the status of
+    # **its** localized issues + deterministic suspects - the window verdict
+    # (`final_status`, aggregate) remains that of the shared QA and of the repair
+    # routing (B-3 section 4).
     seg_statuses = routing.segment_statuses(
         window.segment_ids, checks, judge_result, settings=settings
     )
@@ -1737,15 +1737,15 @@ async def _translate_window_unit(
         sub, "qa", f"verdict {final_status} · {len(window.segments)} segment(s)"
     )
     await _sub_emit(sub, "traduction", "finalisation")
-    # Une seule ligne courante par segment (invariant 9) : finales **et**
-    # brouillons d'un contexte précédent (couture M4, invalidation, reprise,
-    # proposition humaine en attente) sont conservés mais supplantés. Leurs
-    # verdicts disparaissent avec le texte qu'ils décrivaient (règle unique).
+    # A single current row per segment (invariant 9): final **and**
+    # drafts of a previous context (M4 seam, invalidation, resume,
+    # pending human proposal) are kept but superseded. Their
+    # verdicts disappear with the text they described (single rule).
     await persist.supersede_open_translations_for_segments(session, window.segment_ids)
     published: dict[str, _AttemptRecord] = dict(repaired_rows)
-    # Provenance complète pour la phase de seconde chance différée : l'équivalent
-    # `_AttemptRecord` de chaque ligne persistée (clé, modèle, tentative, texte)
-    # et son ID de ligne (matériel du garde anti-écrasement).
+    # Complete provenance for the deferred second chance phase: the `_AttemptRecord`
+    # equivalent of each persisted row (key, model, attempt, text)
+    # and its row ID (material of the anti-overwrite guard).
     initial_rows: dict[str, _AttemptRecord] = {}
     published_row_ids: dict[str, int] = {}
     final_row_id = 0
@@ -1796,8 +1796,8 @@ async def _translate_window_unit(
         threshold_set=threshold_set_id,
     )
 
-    # Comptage par **segment** (B-3 §1) : plus un bloc `len(window.segment_ids)`.
-    # Accumulation dans l'agrégat du chapitre (F-7 : une fenêtre par sous-fenêtre).
+    # Count per **segment** (B-3 section 1): no longer a block `len(window.segment_ids)`.
+    # Accumulation into the chapter aggregate (F-7: one window per sub-window).
     chapter_result.accepted += sum(
         1 for st in seg_statuses.values() if st == RoutingDecision.ACCEPTED
     )
@@ -1807,18 +1807,18 @@ async def _translate_window_unit(
     await sync_chapter_status(session, work.id, chapter.index)
 
     flagged_segments = [sid for sid in window.segment_ids if seg_statuses[sid] == RoutingDecision.FLAGGED]
-    # B-3 §3 : la seconde chance se déclenche sur la présence d'au moins un
-    # segment douteux (`flagged` ou signalé) — le verdict de fenêtre en est
-    # l'agrégat (`final_status`) — et `sc_targets` focalise les segments
-    # douteux (jamais les segments propres).
+    # B-3 section 3: second chance triggers on the presence of at least one
+    # doubtful segment (`flagged` or signaled) - the window verdict is its
+    # aggregate (`final_status`) - and `sc_targets` focuses the doubtful
+    # segments (never the clean segments).
     if sc_queue is not None and second_chance_cfg is not None and (
         final_status == "flagged" or flagged_segments
     ):
-        # Collecte du candidat de seconde chance (B-3 §3) : cibles **limitées
-        # aux segments douteux** (`flagged` ou signalés) — jamais les segments
-        # propres (coût et risque de dégradation). Le reste du matériel est
-        # figé ici pour la phase différée (clés calculées sur ce QA
-        # pré-réparation).
+        # Collection of the second chance candidate (B-3 section 3): targets **limited
+        # to the doubtful segments** (`flagged` or signaled) - never the clean
+        # segments (cost and degradation risk). The rest of the material is
+        # frozen here for the deferred phase (keys computed on this pre-repair
+        # QA).
         sc_targets = _sc_targets(
             window,
             list(judge_result.issues) if judge_result else [],
@@ -1839,8 +1839,8 @@ async def _translate_window_unit(
                 initial_rows=dict(initial_rows),
                 published_row_ids=dict(published_row_ids),
                 published_statuses={seg: st.value for seg, st in seg_statuses.items()},
-                # La référence est le statut **publié** : après épuisement des
-                # réparations, une décision REPAIR est publiée comme FLAGGED.
+                # The reference is the **published** status: after exhaustion of the
+                # repairs, a REPAIR decision is published as FLAGGED.
                 baseline_decision=(
                     decision
                     if decision == RoutingDecision.ACCEPTED
@@ -1875,17 +1875,16 @@ def _sc_targets(
     *,
     settings: Settings,
 ) -> list[str]:
-    """Cibles d'une tentative de seconde chance : les segments **douteux** (B-3 §3).
+    """Targets of a second chance attempt: the **doubtful** segments (B-3 section 3).
 
-    Mecanisme distinct de la reparation (D-J30) : les issues du juge peuvent
-    participer au ciblage de cette re-traduction differee, mais jamais a une
-    reparation ; le routage de reparation ne lit que le deterministe.
+    Mechanism distinct from repair (D-J30): the judge issues can
+    participate in the targeting of this deferred re-translation, but never in a
+    repair; the repair routing reads only the deterministic part.
 
-    Segments signalés (issues localisées du juge ∪ suspects des contrôles
-    déterministes) ou `flagged` par leur verdict de segment — la fenêtre
-    entière seulement quand aucun signal ne se localise (doute non
-    localisable). Jamais les segments propres : la seconde chance ne dégrade
-    pas les segments `accepted`.
+    Signaled segments (localized judge issues UNION deterministic check
+    suspects) or `flagged` by their segment verdict - the whole window
+    only when no signal localizes (non-localizable doubt). Never the clean
+    segments: second chance does not degrade the `accepted` segments.
     """
     window_ids = set(window.segment_ids)
     signaled = {
@@ -1904,16 +1903,16 @@ def _sc_targets(
 async def _writable_segments(
     sc_session: AsyncSession, candidate: _SecondChanceCandidate
 ) -> list[str]:
-    """Garde anti-écrasement : segments dont la ligne publiée est **toujours** la
-    ligne épinglée, au **statut inchangé** depuis la collecte (B-3 : le statut
-    est par segment), sans aucune autre ligne ouverte (brouillon humain compris).
+    """Anti-overwrite guard: segments whose published row is **still** the
+    pinned row, at the **unchanged status** since collection (B-3: the status
+    is per segment), without any other open row (human draft included).
 
-    La ligne courante se vérifie par son **ID épinglé** (`published_row_ids`) et
-    son **statut épinglé** (`published_statuses`), jamais par la tentative la
-    plus haute : l'historique supplanté peut porter des tentatives plus hautes
-    (réparations, anciennes secondes chances) que la ligne publiée courante
-    (invariant 9), et un marquage humain (`accepted` ↔ `flagged`, sans nouvelle
-    ligne) change le statut — décision humaine, jamais écrasée.
+    The current row is verified by its **pinned ID** (`published_row_ids`) and
+    its **pinned status** (`published_statuses`), never by the highest
+    attempt: the superseded history can carry higher attempts
+    (repairs, old second chances) than the current published row
+    (invariant 9), and a human mark (`accepted` <-> `flagged`, without a new
+    row) changes the status - human decision, never overwritten.
     """
     writable: list[str] = []
     for seg_id in candidate.window.segment_ids:
@@ -1940,7 +1939,7 @@ async def _writable_segments(
             )
         ).first()
         if other is not None:
-            continue  # édition ou proposition humaine en attente
+            continue  # human edition or pending proposal
         writable.append(seg_id)
     return writable
 
@@ -1963,24 +1962,24 @@ async def _recover_sc_candidate(
     settings: Settings,
     job_id: int | None = None,
 ) -> bool:
-    """Re-collecte un candidat de seconde chance pour une fenêtre finalisée.
+    """Re-collect a second chance candidate for a finalized window.
 
-    Reprise après pause ou panne : la file en mémoire meurt avec le run, mais
-    une fenêtre `flagged` reste **due** tant qu'aucune tentative n'a été
-    persistée (ligne du modèle dédié) — une tentative par fenêtre, jamais deux
-    (invariant 9). Le matériel figé est relu depuis la base : lignes publiées
-    courantes, QA rattaché à la ligne d'ancrage (contrôles + issues du juge) ;
-    le contexte est celui assemblé pour le chapitre (identique à la passe de
-    traduction, invariant 6). Une édition ou un brouillon humain rend la
-    fenêtre inéligible (jamais contre une décision humaine).
+    Resume after pause or failure: the in-memory queue dies with the run, but
+    a `flagged` window remains **due** as long as no attempt has been
+    persisted (row of the dedicated model) - one attempt per window, never two
+    (invariant 9). The frozen material is re-read from the database: current published
+    rows, QA attached to the anchor row (checks + judge issues);
+    the context is the one assembled for the chapter (identical to the translation
+    pass, invariant 6). A human edition or draft makes the
+    window ineligible (never against a human decision).
 
-    F-5 : l'analyse de scène est reconstruite ici (rejouée du cache
-    `scene_key` quand la fenêtre a déjà été traduite — zéro appel LLM). Sans
-    elle, la tentative de seconde chance reprise divergerait du flux normal
-    (bloc scène vide, clé d'idempotence différente → jamais rejouée).
+    F-5: the scene analysis is rebuilt here (replayed from the `scene_key`
+    cache when the window has already been translated - zero LLM call). Without
+    it, the resumed second chance attempt would diverge from the normal flow
+    (empty scene block, different idempotency key -> never replayed).
     """
     if any(c.chapter_index == window.chapter_index for c in sc_queue):
-        return False  # déjà collecté par ce run (la couture re-voit les chapitres)
+        return False  # already collected by this run (the seam re-sees the chapters)
     rows = (
         (
             await session.execute(
@@ -1993,16 +1992,16 @@ async def _recover_sc_candidate(
     current: dict[str, Translation] = {}
     for row in rows:
         if row.model == second_chance_cfg.spec:
-            return False  # tentative déjà persistée pour cette fenêtre
+            return False  # attempt already persisted for this window
         if row.status in OPEN_STATUSES:
             if row.segment_id in current or row.status != "flagged":
-                return False  # ligne non flaggée ou édition/brouillon en attente
+                return False  # non-flagged row or pending edition/draft
             current[row.segment_id] = row
     if set(current) != set(window.segment_ids):
         return False
 
-    # Matériel QA figé relu depuis la paire rattachée à la ligne d'ancrage
-    # (`_persist_qa` : un paire par nature par fenêtre).
+    # Frozen QA material re-read from the pair attached to the anchor row
+    # (`_persist_qa`: one pair per nature per window).
     anchor_id = current[window.segment_ids[0]].id
     qa_rows = (
         (
@@ -2025,7 +2024,7 @@ async def _recover_sc_candidate(
             checks = [DeterministicCheck.model_validate(c) for c in payload]
         elif qa.kind == "judge" and payload:
             if isinstance(payload, dict) and payload.get("unavailable"):
-                # Juge indisponible à la publication : aucun score fabriqué.
+                # Judge unavailable at publication: no fabricated score.
                 judge_available = False
                 continue
             judge = JudgeResult(
@@ -2109,21 +2108,21 @@ async def _run_second_chance_phase(
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     overall: dict[str, Any] | None = None,
 ) -> None:
-    """Phase de seconde chance différée et groupée (invariant 8 : après la
-    traduction, avant l'audit de cohérence par arc).
+    """Deferred and grouped second chance phase (invariant 8: after
+    translation, before the per-arc consistency audit).
 
-    Un seul lot continu du modèle dédié (évite le ping-pong traducteur ↔
-    seconde chance) ; une — et une seule — tentative par fenêtre et par run ;
-    garde anti-écrasement : un segment n'est rééligible que si la ligne publiée
-    est toujours sa ligne courante `flagged`, sans brouillon en attente
-    (décision humaine ou nouvelle tentative = abandon silencieux) ; le contexte
-    est celui de la traduction (figé à la collecte). Sélection du meilleur
-    candidat par `routing.is_better`, jamais contre le verdict du juge — le
-    candidat de seconde chance écarté reste conservé `superseded` avec son
-    re-QA (provenance pour l'ablation, invariant 9).
+    A single continuous batch of the dedicated model (avoids translator <-> second
+    chance ping-pong); one - and only one - attempt per window and per run;
+    anti-overwrite guard: a segment is re-eligible only if the published row
+    is still its current `flagged` row, without a pending draft
+    (human decision or new attempt = silent abandonment); the context
+    is that of the translation (frozen at collection). Selection of the best
+    candidate by `routing.is_better`, never against the judge verdict - the
+    discarded second chance candidate is kept `superseded` with its
+    re-QA (provenance for ablation, invariant 9).
 
-    `session_factory` ouvre une session de travail par candidat ; sans factory,
-    la session d'appel `session` est reprise (repli mono-chapitre).
+    `session_factory` opens a work session per candidate; without a factory,
+    the calling session `session` is reused (single-chapter fallback).
     """
     threshold_set_id = build_threshold_set(settings).id
     ordered = sorted(candidates, key=lambda c: c.chapter_index)
@@ -2140,31 +2139,31 @@ async def _run_second_chance_phase(
             if sc_session is None:
                 raise ValueError("session_factory ou session requis pour la seconde chance")
 
-            # Garde anti-écrasement : la ligne publiée doit être toujours la
-            # ligne courante `flagged`, sans proposition humaine en attente —
-            # vérifiée avant **toute** écriture de la phase (invariant 9) : un
-            # segment édité (humain ou brouillon) est abandonné silencieusement.
-            # Re-vérifiée à l'écriture (voir plus bas) : les appels LLM sont
-            # longs, une édition peut survenir entre les deux.
+            # Anti-overwrite guard: the published row must still be the
+            # current `flagged` row, without a pending human proposal -
+            # verified before **any** write of the phase (invariant 9): an
+            # edited segment (human or draft) is silently abandoned.
+            # Re-verified at write time (see below): LLM calls are
+            # long, an edition can occur in between.
             writable = await _writable_segments(sc_session, candidate)
             writable_set = set(writable)
-            # Cibles éligibles : `sc_targets` ∩ segments réécrivables (dans
-            # l'ordre de `sc_targets`) — le même matériel filtré alimente la clé
-            # d'appel et les clés de ligne.
+            # Eligible targets: `sc_targets` INTERSECT rewritable segments (in
+            # the order of `sc_targets`) - the same filtered material feeds the call
+            # key and the row keys.
             eligible = [seg_id for seg_id in candidate.sc_targets if seg_id in writable_set]
 
             if eligible:
-                # Matériel de clé filtré aux segments éligibles : `failed_ids`
-                # et issues entrent dans `second_chance_key` (via le digest) ;
-                # les contrôles sont filtrés par `segment_ids`, leur digest
-                # n'utilisant que les noms des contrôles en échec.
+                # Key material filtered to the eligible segments: `failed_ids`
+                # and issues enter `second_chance_key` (via the digest);
+                # the checks are filtered by `segment_ids`, their digest
+                # using only the names of the failing checks.
                 eligible_set = set(eligible)
                 issues_f = [iss for iss in candidate.issues if iss.segment_id in eligible_set]
                 checks_f = [
                     c for c in candidate.checks if not c.segment_ids or set(c.segment_ids) & eligible_set
                 ]
-                # `attempt = max + 1` (règle `persist.next_attempt`, toutes
-                # lignes comprises) en intégrant les tentatives en vol de ce run.
+                # `attempt = max + 1` (rule `persist.next_attempt`, all
+                # rows included) integrating the in-flight attempts of this run.
                 sc_attempt = max(
                     await persist.next_attempt(sc_session, eligible),
                     max(1, candidate.repair_round) + 1,
@@ -2172,9 +2171,9 @@ async def _run_second_chance_phase(
                 base_context = _call_context(
                     candidate.window, job_id=candidate.job_id
                 )
-                # La raison n'est portee que si les passes ont effectivement ete
-                # renforcees : un appel a passes par defaut ne doit pas laisser
-                # croire a un surcout de passes.
+                # The reason is carried only if the passes were actually
+                # reinforced: a call with default passes must not suggest
+                # an extra pass cost.
                 judge_context = replace(
                     base_context,
                     hard_window_reason=(
@@ -2199,7 +2198,7 @@ async def _run_second_chance_phase(
                 sc_records: dict[str, _AttemptRecord] = {}
                 for seg_id, texte in sc_texts.items():
                     if seg_id not in eligible_set:
-                        continue  # la seconde chance ne touche que les segments concernés
+                        continue  # second chance only touches the concerned segments
                     sc_records[seg_id] = _AttemptRecord(
                         idempotency_key=repair_mod.second_chance_row_key(
                             candidate.context, eligible, issues_f, checks_f,
@@ -2212,8 +2211,8 @@ async def _run_second_chance_phase(
                         model=candidate.sc_model,
                         texte=texte,
                     )
-                # Frontière d'étape : libère les écritures de la tentative avant
-                # le re-QA (les passes du juge tournent sur leurs sessions).
+                # Step boundary: releases the writes of the attempt before
+                # the re-QA (the judge passes run on their sessions).
                 await sc_session.commit()
                 sc_translations = {
                     **candidate.translations,
@@ -2243,12 +2242,12 @@ async def _run_second_chance_phase(
                     sc_unavailable = exc.reason
                 sc_judge = sc_outcome.result if sc_outcome is not None else None
                 sc_decision = routing.route(sc_checks, sc_judge, settings=settings)
-                # B-6 : même porte de re-juge que la boucle QA principale — le
-                # verdict `flagged` qui va être comparé (et parfois publié) ici
-                # n'est pas laissé à un jugement en désaccord inter-passes.
-                # Une seule bascule (garde `candidate.judge_passes <
-                # judge_passes_reinforced`), jamais de boucle ; le verdict
-                # `repair` reste hors porte (règle du plan §5).
+                # B-6: same re-judge gate as the main QA loop - the
+                # `flagged` verdict that is about to be compared (and sometimes published) here
+                # is not left to a judgment with inter-pass disagreement.
+                # A single switch (guard `candidate.judge_passes <
+                # judge_passes_reinforced`), never a loop; the verdict
+                # `repair` remains outside the gate (plan section 5 rule).
                 if (
                     sc_outcome is not None
                     and sc_decision == RoutingDecision.FLAGGED
@@ -2300,23 +2299,23 @@ async def _run_second_chance_phase(
                     baseline_accepted=candidate.baseline_accepted,
                     min_gain=settings.second_chance_min_gain,
                 )
-                # Tentative exécutée, quelle que soit la sélection.
+                # Attempt executed, whatever the selection.
                 candidate.chapter_result.second_chance_attempts += 1
 
-                # Garde anti-écrasement **re-vérifiée à l'écriture** : depuis la
-                # première vérification, deux appels LLM longs se sont écoulés —
-                # une édition ou un brouillon humain survenu pendant l'appel
-                # exclut le segment de toute écriture (TOCTOU).
+                # Anti-overwrite guard **re-verified at write time**: since the
+                # first verification, two long LLM calls have elapsed -
+                # an edition or human draft occurring during the call
+                # excludes the segment from any write (TOCTOU).
                 writable = await _writable_segments(sc_session, candidate)
                 writable_set = set(writable)
 
                 if sc_selected:
-                    # Le candidat de seconde chance l'emporte : il devient le
-                    # candidat publié (statut, QA persistée, lignes de traduction).
-                    # La garde s'applique à toute écriture : un segment édité
-                    # n'est jamais supplanté ni réécrit (invariant 9) — et seule
-                    # la ligne **épinglée** est supplantée, jamais une ligne
-                    # humaine qui aurait été publiée entre-temps.
+                    # The second chance candidate wins: it becomes the
+                    # published candidate (status, persisted QA, translation rows).
+                    # The guard applies to any write: an edited segment
+                    # is never superseded nor rewritten (invariant 9) - and only
+                    # the **pinned** row is superseded, never a human row
+                    # that would have been published in the meantime.
                     published = dict(candidate.initial_rows)
                     published.update(sc_records)
                     final_status = (
@@ -2325,7 +2324,7 @@ async def _run_second_chance_phase(
                     final_row_id = 0
                     for seg_id in candidate.window.segment_ids:
                         if seg_id not in writable_set:
-                            continue  # garde : segment édité, jamais réécrit
+                            continue  # guard: edited segment, never rewritten
                         superseded = cast(
                             "CursorResult[Any]",
                             await sc_session.execute(
@@ -2339,9 +2338,9 @@ async def _run_second_chance_phase(
                             ),
                         )
                         if superseded.rowcount != 1:
-                            continue  # édition concurrente pendant la phase : abandon
-                        # La ligne épinglée est remplacée : son verdict ne décrit
-                        # plus le texte publié (règle unique de cycle de vie).
+                            continue  # concurrent edition during the phase: abandon
+                        # The pinned row is replaced: its verdict no longer
+                        # describes the published text (single lifecycle rule).
                         await persist.delete_qa_for_translations(
                             sc_session, [candidate.published_row_ids[seg_id]]
                         )
@@ -2362,10 +2361,10 @@ async def _run_second_chance_phase(
                         if final_row_id == 0:
                             final_row_id = row.id
                     if final_row_id:
-                        # Une seule paire QA par ligne et par nature : la ligne
-                        # re-publiée à l'identique portait déjà la paire pré-SC
-                        # (verdict contradictoire sur un même texte) — elle est
-                        # remplacée, le verdict décrit le texte courant.
+                        # A single QA pair per row and per nature: the row
+                        # re-published identically already carried the pre-SC pair
+                        # (contradictory verdict on the same text) - it is
+                        # replaced, the verdict describes the current text.
                         await sc_session.execute(
                             delete(QaResult).where(
                                 QaResult.translation_id == final_row_id,
@@ -2394,13 +2393,13 @@ async def _run_second_chance_phase(
                         1 for s in sc_records if s in writable_set
                     )
                 elif sc_records:
-                    # Tentative de seconde chance écartée : la ligne est conservée
-                    # (jamais publiée, `superseded`) et son re-QA lui est rattaché —
-                    # provenance complète pour l'ablation (invariant 9).
+                    # Second chance attempt discarded: the row is kept
+                    # (never published, `superseded`) and its re-QA is attached to it -
+                    # complete provenance for ablation (invariant 9).
                     sc_row_id = 0
                     for seg_id in sorted(sc_records):
                         if seg_id not in writable_set:
-                            continue  # garde : segment édité, aucune écriture
+                            continue  # guard: edited segment, no write
                         rec = sc_records[seg_id]
                         row = await _persist_translation(
                             sc_session,
@@ -2438,11 +2437,11 @@ async def _run_second_chance_phase(
                             score_version=routing.SCORE_VERSION,
                             threshold_set=threshold_set_id,
                         )
-                # Recomptage par segment de l'état final réellement laissé en
-                # base — sur **tout le chapitre** (F-7 : les sous-fenêtres
-                # partagent un agrégat) : verdict publié pour les lignes écrites
-                # par la phase, statut courant inchangé pour les segments gardés
-                # par la garde (jamais contre une édition humaine).
+                # Per-segment recount of the final state actually left in the
+                # database - on **the whole chapter** (F-7: the sub-windows
+                # share an aggregate): published verdict for the rows written
+                # by the phase, current status unchanged for the segments kept
+                # by the guard (never against a human edition).
                 chapter_segments = [
                     seg.id
                     for ch in work.chapters
@@ -2515,30 +2514,30 @@ async def _retranslate_delta_chapters(
     overall: Callable[[], dict[str, Any]],
     checkpoint: Callable[[], Awaitable[None]] | None,
 ) -> list[ChapterResult]:
-    """Re-traduit une seule fois les chapitres invalides par la phase delta.
+    """Re-translate once the chapters invalidated by the delta phase.
 
-    Passe **bornee** (aucune recursion, aucun nouveau delta, aucune nouvelle
-    invalidation) sur les seuls chapitres du run effectivement invalides, dans
-    l'ordre canonique. Le chemin est celui de la passe initiale
-    (`_translate_chapter` : memes modeles, prompts, budget et debit). La bible
-    est rechargee apres le delta : les entites et alias decouverts doivent
-    entrer dans le contexte, sinon la re-traduction rejouerait l'ancien hash et
-    n'appliquerait pas la decouverte.
+    **Bounded** pass (no recursion, no new delta, no new
+    invalidation) on the only chapters of the run actually invalidated, in
+    canonical order. The path is that of the initial pass
+    (`_translate_chapter`: same models, prompts, budget and throughput). The bible
+    is reloaded after the delta: the discovered entities and aliases must
+    enter the context, otherwise the re-translation would replay the old hash and
+    would not apply the discovery.
 
-    La seconde chance differee reste une phase pre-delta : cette passe ne
-    collecte aucun candidat (une seule passe, pas de ping-pong). Les lignes
-    `stale` restent dans l'historique (append-only) ; `sync_chapter_status`
-    refixe le chapitre sur ses lignes finales. Un echec de re-traduction
-    propage une erreur claire : le job ne doit jamais se terminer en succes
-    avec des chapitres `stale`. Budget et annulation sont re-leves tels quels.
+    The deferred second chance remains a pre-delta phase: this pass does not
+    collect any candidate (a single pass, no ping-pong). The `stale` rows
+    remain in the history (append-only); `sync_chapter_status`
+    resets the chapter to its final rows. A re-translation failure
+    propagates a clear error: the job must never end in success
+    with `stale` chapters. Budget and cancellation are re-raised as-is.
 
-    Cascade de continuite : re-traduire un chapitre change son verbatim final,
-    donc le `context_hash` du chapitre suivant peut ne plus etre reproductible.
-    Cette passe **bornee** ne poursuit pas cette cascade : un chapitre non
-    invalide par le delta n'est pas re-traduit ici (il reste `translated` /
-    `flagged`, donc visible de l'audit). Une invalidation ulterieure le
-    signalera ; c'est le compromis explicite entre correction immediate et
-    absence de boucle delta -> re-traduction -> delta.
+    Continuity cascade: re-translating a chapter changes its final verbatim,
+    so the `context_hash` of the next chapter may no longer be reproducible.
+    This **bounded** pass does not follow this cascade: a chapter not
+    invalidated by the delta is not re-translated here (it remains `translated` /
+    `flagged`, hence visible to the audit). A later invalidation will
+    flag it; this is the explicit trade-off between immediate correction and
+    absence of a delta -> re-translation -> delta loop.
     """
     by_index = {chapter.index: chapter for chapter in chapters}
     targets = sorted({int(index) for index in chapter_indices if int(index) in by_index})
@@ -2641,28 +2640,28 @@ async def run_translation(
     delta_sweep: bool = True,
     job_id: int | None = None,
 ) -> TranslationResult:
-    """Traduit l'œuvre chapitre par chapitre (M2).
+    """Translate the work chapter by chapter (M2).
 
-    `checkpoint` (pause coopérative, D-W3) est consulté avant chaque chapitre :
-    une pause n'interrompt jamais une fenêtre en cours, la reprise repart au
-    chapitre suivant non finalisé (idempotence par `context_hash` : zéro doublon).
-    `progress` (W6) : `{phase, current, total, message}` après chaque chapitre —
-    phases émises : `traduction` (un palier par chapitre traduit), puis
-    `couture` (stabilisation M4, un palier par chapitre vérifié, œuvres
-    multi-arcs uniquement), puis `qa` (seconde chance différée, un palier par
-    candidat traité), puis `delta` (D-9, un palier par chapitre balayé), puis
-    `re_translation` (une seule passe sur les chapitres invalides par le delta,
-    si le delta en a signalé).
-    Progression fine intra-chapitre : `traduction`
-    (scène, passe, finalisation) et `qa` (juge, réparation, verdict) — le
-    message porte le chapitre et la sous-étape, l'échelle reste les chapitres.
+    `checkpoint` (cooperative pause, D-W3) is consulted before each chapter:
+    a pause never interrupts an in-flight window, the resume restarts at the
+    next non-finalized chapter (idempotency by `context_hash`: zero duplicate).
+    `progress` (W6): `{phase, current, total, message}` after each chapter -
+    phases emitted: `traduction` (one step per translated chapter), then
+    `couture` (M4 stabilization, one step per verified chapter, multi-arc
+    works only), then `qa` (deferred second chance, one step per processed
+    candidate), then `delta` (D-9, one step per swept chapter), then
+    `re_translation` (a single pass on the chapters invalidated by the delta,
+    if the delta signaled some).
+    Fine intra-chapter progress: `traduction`
+    (scene, pass, finalization) and `qa` (judge, repair, verdict) - the
+    message carries the chapter and the sub-step, the scale remains the chapters.
 
-    Arcs en parallèle (invariant 8) ; avec plusieurs arcs, une **stabilisation
-    M4** séquentielle clôt le run sur un point fixe (voir ci-dessous). La
-    **seconde chance** est groupée en fin de run : un seul lot continu du modèle
-    dédié (pas de ping-pong traducteur ↔ seconde chance), une tentative par
-    fenêtre, contexte figé au moment de la traduction (le traducteur voit l'état
-    pré-seconde-chance du chapitre précédent — dérive assumée).
+    Arcs in parallel (invariant 8); with several arcs, a sequential **M4
+    stabilization** closes the run on a fixed point (see below). The
+    **second chance** is grouped at the end of the run: a single continuous batch of the
+    dedicated model (no translator <-> second chance ping-pong), one attempt per
+    window, context frozen at translation time (the translator sees the
+    pre-second-chance state of the previous chapter - assumed drift).
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -2681,10 +2680,10 @@ async def run_translation(
             work.target_language,
         )
     )
-    # Identifiants effectifs (modèle + raisonnement) : entrent dans `context_hash`
-    # et les clés d'idempotence — changer `thinking`/`reasoning_effort` re-traduit
-    # (invariant 6). Le rôle traducteur est passé en config : le spec effectif est
-    # escaladé par fenêtre (C2.2, `effective_translator`).
+    # Effective identifiers (model + reasoning): enter `context_hash`
+    # and the idempotency keys - changing `thinking`/`reasoning_effort` re-translates
+    # (invariant 6). The translator role is passed as config: the effective spec is
+    # escalated per window (C2.2, `effective_translator`).
     analyst_model = models.get("analyst").spec
     analyst_model_plain = without_thinking(models.get("analyst")).spec
     translator_cfg = models.get("translator")
@@ -2695,9 +2694,9 @@ async def run_translation(
     groups = _arc_groups(work, chapters)
     seams = _seam_chapter_indices(groups)
     parallel_groups = _parallel_arc_groups(groups, seams)
-    # F2 : limites de fenetre resolues une seule fois, avant tout fan-out.
-    # Elles sont passees en valeur immuable a `_translate_chapter` ; aucun
-    # chapitre concurrent ne mute `gateway.models.window_limits`.
+    # F2: window limits resolved once, before any fan-out.
+    # They are passed as an immutable value to `_translate_chapter`; no
+    # concurrent chapter mutates `gateway.models.window_limits`.
     translator_limits = await _translator_window_limits(session, gateway, translator_cfg)
     result = TranslationResult(work_id=work.id)
     result.profile_fallbacks = fallback_language_codes(
@@ -2707,13 +2706,13 @@ async def run_translation(
     done = 0
     total_segments = sum(len(chapter.segments) for chapter in chapters)
     done_segments = 0
-    # Chapitres deja comptes dans la jauge (les coutures ne passent que par M4).
+    # Chapters already counted in the gauge (seams only go through M4).
     counted_chapters: set[int] = set()
-    # Les arcs traduisent en parallele : la jauge globale ne recule jamais,
-    # meme si un evenement d'un arc demarre avant l'increment du precedent.
+    # Arcs translate in parallel: the global gauge never goes backward,
+    # even if an event from one arc starts before the increment of the previous one.
     reported_segments = 0
-    # Candidats de seconde chance collectés par les chapitres, traités en fin de
-    # run par `_run_second_chance_phase` (lot continu du modèle dédié).
+    # Second chance candidates collected by the chapters, processed at the end of
+    # the run by `_run_second_chance_phase` (continuous batch of the dedicated model).
     sc_queue: list[_SecondChanceCandidate] = []
 
     def _overall() -> dict[str, Any]:
@@ -2724,7 +2723,7 @@ async def run_translation(
     def _chapter_sub(
         chapter: Chapter, *, position: int | None = None, prefix: str = ""
     ) -> ChapterSubProgress:
-        """Sous-événements d'un chapitre : échelle globale (chapitres) + détail."""
+        """Sub-events of a chapter: global scale (chapters) + detail."""
 
         async def _sub(
             phase: str, message: str, task: dict[str, Any] | None = None
@@ -2787,26 +2786,26 @@ async def run_translation(
                 group_results.append(chapter_result)
         return group_results
 
-    # Arcs en parallele (invariant 8, comme `BookWorkflow`) : la continuite
-    # N-1 -> N reste sequentielle a l'interieur d'un arc. Les chapitres de
-    # couture (premier chapitre d'un arc non initial, dependant du dernier
-    # chapitre de l'arc precedent) sont **exclus** de ce fan-out : ils ne sont
-    # traduits que par la passe M4 ordonnee ci-dessous. Un groupe devenu vide
-    # (arc reduit a sa seule couture) est ignore proprement. La dependance
-    # inter-arcs n'est donc jamais executee dans le bloc concurrent.
+    # Arcs in parallel (invariant 8, like `BookWorkflow`): continuity
+    # N-1 -> N remains sequential within an arc. The seam chapters
+    # (first chapter of a non-initial arc, depending on the last
+    # chapter of the previous arc) are **excluded** from this fan-out: they are
+    # translated only by the ordered M4 pass below. A group that became empty
+    # (arc reduced to its sole seam) is ignored cleanly. The inter-arc
+    # dependency is therefore never executed in the concurrent block.
     for group_results in await fan_out(
         parallel_groups, _one, limit=max(1, settings.arc_concurrency)
     ):
         for chapter_result in group_results:
             by_index[chapter_result.chapter_index] = chapter_result
 
-    # M4 : stabilisation sequentielle sur un point fixe (oeuvres multi-arcs).
-    # Les coutures exclues du fan-out sont traduites ici, dans l'ordre de
-    # dependance N-1 -> N ; un chapitre non-couture deja finalise est saute
-    # sans appel LLM (`_is_finalized`). Toute re-traduction d'un chapitre rend
-    # le suivant perime (cascade, `context_hash` inclut la continuite verbatim) :
-    # le balayage complet converge vers un point fixe deterministe, identique a
-    # un run sequentiel, quel que soit l'ordonnancement des arcs (invariant 6).
+    # M4: sequential stabilization on a fixed point (multi-arc works).
+    # The seams excluded from the fan-out are translated here, in dependency
+    # order N-1 -> N; a non-seam chapter already finalized is skipped
+    # without an LLM call (`_is_finalized`). Any re-translation of a chapter makes
+    # the next one stale (cascade, `context_hash` includes the verbatim continuity):
+    # the complete sweep converges to a deterministic fixed point, identical to
+    # a sequential run, whatever the arc scheduling (invariant 6).
     if len(groups) > 1:
         chapters_by_index = {chapter.index: chapter for chapter in chapters}
         for stab_done, chapter_index in enumerate(
@@ -2833,21 +2832,21 @@ async def run_translation(
                 )
                 await session.commit()
             if chapter.index not in counted_chapters:
-                # Couture traduite uniquement ici : elle alimente la jauge
-                # globale une seule fois, comme un chapitre de la passe arc.
+                # Seam translated only here: it feeds the global
+                # gauge once, like a chapter of the arc pass.
                 done_segments += chapter_result.segment_count
                 counted_chapters.add(chapter.index)
             if not chapter_result.skipped:
                 previous = by_index.get(chapter_result.chapter_index)
                 if previous is not None:
-                    # La couture re-traduit le chapitre : `used` décrit la
-                    # publication finale (d'où le remplacement), mais les
-                    # tentatives de seconde chance déjà exécutées par la passe
-                    # arc restent dues pour l'ablation (et leur coût est dans
+                    # The seam re-translates the chapter: `used` describes the
+                    # final publication (hence the replacement), but the
+                    # second chance attempts already executed by the arc pass
+                    # remain due for ablation (and their cost is in
                     # `llm_calls`).
                     chapter_result.second_chance_attempts += previous.second_chance_attempts
-                    # D-9 : les locuteurs vus par la passe de couture s'ajoutent
-                    # à ceux de la passe arc (fenêtres sautées = non re-vues).
+                    # D-9: the speakers seen by the seam pass are added
+                    # to those of the arc pass (skipped windows = not re-seen).
                     chapter_result.delta_speakers = list(
                         dict.fromkeys([*chapter_result.delta_speakers, *previous.delta_speakers])
                     )
@@ -2864,16 +2863,16 @@ async def run_translation(
                     )
                 )
     else:
-        # A-8 (D-Q9) : œuvre à arc unique — la continuité séquentielle
-        # intra-arc suffit, la passe de couture est inutile. Le saut est
-        # porté par le bilan du job, jamais silencieux.
+        # A-8 (D-Q9): single-arc work - the sequential intra-arc continuity
+        # suffices, the seam pass is useless. The skip is
+        # carried by the job report, never silent.
         result.seam_skipped = True
 
-    # Seconde chance différée : un seul lot continu du modèle dédié, en fin de
-    # run (invariant 8 : après la traduction, avant l'audit de cohérence par
-    # arc). Les candidats portent leur propre `ChapterResult` : un candidat
-    # périmé par la couture ne mute jamais le résultat remplacé, et le garde
-    # anti-écrasement le saute (ses `published_row_ids` ne correspondent plus).
+    # Deferred second chance: a single continuous batch of the dedicated model, at the end of the
+    # run (invariant 8: after translation, before the per-arc consistency
+    # audit). The candidates carry their own `ChapterResult`: a candidate
+    # stale by the seam never mutates the replaced result, and the anti-overwrite
+    # guard skips it (its `published_row_ids` no longer match).
     await _run_second_chance_phase(
         sc_queue,
         session_factory=session_factory,
@@ -2892,15 +2891,15 @@ async def run_translation(
         overall=_overall(),
     )
 
-    # D-9 : phase delta en fin de run — le run local est un **seul** lot d'arcs
-    # (`fan_out` parallèle, tous les arcs partent de la même version de bible) ;
-    # le chemin Temporal, découpé en lots (`arc_concurrency`), exécute la même
-    # phase à chaque frontière de lot. Le balayage couvre les chapitres du run
-    # (idempotent, cache par clé) et les locuteurs collectés par les passes
-    # arc et couture ; les découvertes sont append-only et non décidées.
-    # `delta_work` est l'œuvre **complète** : un run borné (`only_chapters`,
-    # échantillon pilote) daterait sinon les alias de la seule fenêtre traduite,
-    # dates permanentes qui masqueraient l'entité hors fenêtre.
+    # D-9: delta phase at the end of the run - the local run is a **single** batch of arcs
+    # (`fan_out` parallel, all arcs start from the same bible version);
+    # the Temporal path, split into batches (`arc_concurrency`), executes the same
+    # phase at each batch boundary. The sweep covers the chapters of the run
+    # (idempotent, cache by key) and the speakers collected by the arc and seam
+    # passes; the discoveries are append-only and undecided.
+    # `delta_work` is the **complete** work: a bounded run (`only_chapters`,
+    # pilot sample) would otherwise date the aliases of the only translated window,
+    # permanent dates that would hide the entity outside the window.
     delta_observations = [
         DeltaObservation(form=form, chapter=by_index[index].chapter_index)
         for index in sorted(by_index)
@@ -2941,12 +2940,12 @@ async def run_translation(
     else:
         result.delta_sweep_skipped = True
 
-    # D-9 : une invalidation delta laisse des chapitres `stale` alors que la
-    # passe initiale les avait finalises. Le job doit se terminer sur des lignes
-    # finales (`accepted` / `flagged`), sinon l'audit n'a aucune entree. Une
-    # seule passe bornee, sur les chapitres du run invalides, dans l'ordre
-    # canonique ; la phase delta n'est jamais rejouee. Un echec echoue le job
-    # (jamais un succes silencieux avec des chapitres `stale`).
+    # D-9: a delta invalidation leaves `stale` chapters while the
+    # initial pass had finalized them. The job must end on final rows
+    # (`accepted` / `flagged`), otherwise the audit has no entry. A
+    # single bounded pass, on the invalidated chapters of the run, in canonical
+    # order; the delta phase is never replayed. A failure fails the job
+    # (never a silent success with `stale` chapters).
     if result.delta_invalidated_chapters:
         retranslated = await _retranslate_delta_chapters(
             session_factory,
@@ -2973,15 +2972,15 @@ async def run_translation(
         )
         for chapter_result in retranslated:
             previous = by_index.get(chapter_result.chapter_index)
-            # Reprise idempotente : une fenetre deja finalisee sous le nouveau
-            # contexte (saut, zero appel) ne remplace pas les compteurs de la
-            # passe initiale (elle ne doit pas les remettre a zero).
+            # Idempotent resume: a window already finalized under the new
+            # context (skip, zero call) does not replace the counters of the
+            # initial pass (it must not reset them).
             if previous is not None and chapter_result.skipped:
                 continue
             if previous is not None:
-                # Les tentatives de seconde chance de la passe pre-delta restent
-                # comptees pour l'ablation ; `second_chance_used` decrit le texte
-                # publie, qui vient desormais de cette re-traduction.
+                # The second chance attempts of the pre-delta pass remain
+                # counted for ablation; `second_chance_used` describes the text
+                # published, which now comes from this re-translation.
                 chapter_result.second_chance_attempts += previous.second_chance_attempts
             by_index[chapter_result.chapter_index] = chapter_result
             result.delta_retranslated_chapters.append(chapter_result.chapter_index)
@@ -3002,15 +3001,15 @@ async def _repair_window_context(
     translator_cfg: RoleConfig,
     prompt_version: str,
 ) -> tuple[AssembledContext, RoleConfig, str | None]:
-    """Contexte de réparation d'un groupe ciblé : la forme de fenêtre **rejouable**.
+    """Repair context of a targeted group: the **replayable** window form.
 
-    (F-7) Même jeu de formes que le replay d'invalidation
-    (`window_form_candidates`) : la première forme qui reproduit le hash stocké
-    est utilisée — la ligne publiée porte le hash de la fenêtre réellement
-    traduite, comme ses lignes sœurs (jamais de stale fantôme). Sans provenance
-    (`stored_hash is None`), repli chapitre entier (ancien comportement) ; si
-    aucune forme ne reproduit le hash stocké (contexte réellement changé), le
-    formulaire du groupe : le chapitre est légitimement périmé.
+    (F-7) Same set of forms as the invalidation replay
+    (`window_form_candidates`): the first form that reproduces the stored hash
+    is used - the published row carries the hash of the window actually
+    translated, like its sibling rows (never a phantom stale). Without provenance
+    (`stored_hash is None`), whole-chapter fallback (old behavior); if
+    no form reproduces the stored hash (context actually changed), the
+    group form: the chapter is legitimately stale.
     """
     built: list[tuple[AssembledContext, RoleConfig, str | None]] = []
     for window_segments in window_form_candidates(chapter, group_segments):
@@ -3029,7 +3028,7 @@ def _term_constraints_satisfied(
     constraints: Sequence[repair_mod.TermConstraint],
     target_language: str,
 ) -> bool:
-    """Toutes les formes cibles décidées sont présentes (même matcher que l'audit)."""
+    """All decided target forms are present (same matcher as the audit)."""
     return all(
         term_check.term_present(
             constraint.target_form,
@@ -3059,32 +3058,32 @@ async def retranslate_segments(
         Mapping[str, Sequence[repair_mod.TermConstraint]] | None
     ) = None,
 ) -> dict[str, Any]:
-    """Re-traduction ciblée (webui W4) : **nouvelles tentatives** pour les segments donnés.
+    """Targeted re-translation (webui W4): **new attempts** for the given segments.
 
-    Réutilise la mécanique de réparation ciblée (`repair_window`) en but
-    `reformulate` (F-5 : « autre formulation, même fidélité » — pas de défaut à
-    corriger, une reformulation à demander) : une clé d'idempotence par
-    tentative → nouvelle ligne `translations` (`attempt = max + 1`), les lignes
-    précédentes restent consultables (provenance intacte, invariant 9). Groupé
-    par chapitre pour ne reconstruire le contexte qu'une fois par fenêtre.
-    `progress` (W6) : un événement par chapitre traité.
-    `invalidate` (G-1) : marque `stale` les lignes finales **des seuls segments
-    ciblés** juste avant leur remplacement. L'invalidation intervient après la
-    reconstruction de la fenêtre (`F-7`) : le groupe garde son hash et ses
-    lignes sœurs restent intactes — une invalidation préalable ferait tomber le
-    chapitre entier dans le repli « chapitre » et élargirait la re-traduction.
+    Reuses the targeted repair mechanics (`repair_window`) with goal
+    `reformulate` (F-5: "another formulation, same fidelity" - no defect to
+    fix, a reformulation to request): an idempotency key per
+    attempt -> new `translations` row (`attempt = max + 1`), the previous
+    rows remain consultable (intact provenance, invariant 9). Grouped
+    by chapter to rebuild the context only once per window.
+    `progress` (W6): one event per processed chapter.
+    `invalidate` (G-1): marks `stale` the final rows **of the only targeted
+    segments** just before their replacement. The invalidation occurs after the
+    window reconstruction (`F-7`): the group keeps its hash and its
+    sibling rows remain intact - a prior invalidation would make the
+    whole chapter fall into the "chapter" fallback and widen the re-translation.
 
-    `issues_by_segment` (boucle d'audit, G-1) : défauts déterministes connus par
-    segment. Le but devient `repair` et le prompt nomme chaque défaut, au lieu
-    d'une reformulation aveugle qui ne corrige pas un terme imposé (constat
-    w002 : 95 re-traductions pour 1 écart fermé).
+    `issues_by_segment` (audit loop, G-1): deterministic defects known per
+    segment. The goal becomes `repair` and the prompt names each defect, instead
+    of a blind reformulation that does not fix an imposed term (finding
+    w002: 95 re-translations for 1 closed gap).
 
-    `term_constraints_by_segment` (constat w005) : décisions exactes des écarts
-    de terme. Chaque tentative les rend (`source -> cible`, forme littérale
-    obligatoire), puis vérifie leur présence dans le texte produit. Une reprise
-    **stricte unique** (index de tentative suivant, clé distincte) est lancée si
-    le terme manque ; si elle échoue encore, le texte est publié et le
-    `blocking` est conservé par l'audit suivant — jamais de boucle.
+    `term_constraints_by_segment` (finding w005): exact decisions of the term
+    gaps. Each attempt renders them (`source -> target`, literal form
+    mandatory), then verifies their presence in the produced text. A
+    **single strict** reprise (next attempt index, distinct key) is launched if
+    the term is missing; if it fails again, the text is published and the
+    `blocking` is kept by the next audit - never a loop.
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -3110,10 +3109,10 @@ async def retranslate_segments(
     targets = set(segment_ids)
     chapters = sorted(work.chapters, key=lambda c: c.index)
     target_chapters = [c for c in chapters if any(s.id in targets for s in c.segments)]
-    # Continuité N-1 → N : deux chapitres cibles adjacents ne peuvent pas être
-    # réparés en parallèle (le second lit les traductions du premier, invariant 3).
-    # Vagues de chaînes disjointes : une vague ne contient jamais deux chapitres
-    # consécutifs, les chaînes parallèles sont indépendantes.
+    # Continuity N-1 -> N: two adjacent target chapters cannot be
+    # repaired in parallel (the second reads the translations of the first, invariant 3).
+    # Waves of disjoint chains: a wave never contains two consecutive chapters,
+    # the parallel chains are independent.
     waves: list[list[Chapter]] = []
     wave_of: dict[int, int] = {}
     for chapter in target_chapters:
@@ -3130,12 +3129,12 @@ async def retranslate_segments(
     async def _one(chapter: Chapter) -> None:
         nonlocal completed_chapters
         async with session_factory() as session:
-            # Fenêtres = groupes de `context_hash` des lignes publiées (F-7) :
-            # la re-traduction ciblée publie sous le hash de sa fenêtre, comme
-            # ses lignes sœurs — jamais de mélange qui rendrait le chapitre
-            # périmé (invalidation par groupes). Le groupe `None` (sans
-            # provenance : ligne finale absente ou hash vide) retombe sur le
-            # chapitre entier (ancien comportement).
+            # Windows = groups of `context_hash` of the published rows (F-7):
+            # the targeted re-translation publishes under the hash of its window, like
+            # its sibling rows - never a mix that would make the chapter
+            # stale (invalidation by groups). The `None` group (without
+            # provenance: absent final row or empty hash) falls back on the
+            # whole chapter (old behavior).
             current = await current_final_rows(session, chapter.segments)
             groups = window_groups(chapter.segments, current)
         for stored_hash, group_segments in groups.items():
@@ -3165,9 +3164,9 @@ async def retranslate_segments(
         chapter_targets = sorted(s.id for s in group_segments if s.id in targets)
         if not chapter_targets:
             return
-        # Défauts connus (audit fermé) : la re-traduction doit les corriger,
-        # pas reformuler à l'aveugle. Sans défaut fourni (W4, delta), le but
-        # reste `reformulate` — comportement historique.
+        # Known defects (closed audit): the re-translation must fix them,
+        # not reformulate blindly. Without a supplied defect (W4, delta), the goal
+        # remains `reformulate` - historical behavior.
         group_issues = [
             issue
             for seg_id in chapter_targets
@@ -3195,12 +3194,12 @@ async def retranslate_segments(
         if checkpoint is not None:
             await checkpoint()
         async with session_factory() as session:
-            # Fenêtre = la forme rejouable (F-7) : le groupe de `context_hash`
-            # tel qu'il est arrivé en base, sinon le chapitre entier (anciennes
-            # lignes d'un seul bloc, cibles sans provenance). La ligne publiée
-            # porte le hash de la fenêtre **réellement traduite**, comme ses
-            # lignes sœurs : après re-traduction partielle, le groupe reformé
-            # rejoue exactement son hash (jamais de stale fantôme).
+            # Window = the replayable form (F-7): the group of `context_hash`
+            # as it arrived in the database, otherwise the whole chapter (old
+            # rows of a single block, targets without provenance). The published row
+            # carries the hash of the **actually translated** window, like its
+            # sibling rows: after partial re-translation, the reformed group
+            # replays exactly its hash (never a phantom stale).
             context, eff_cfg, translator_effort = await _repair_window_context(
                 session,
                 work,
@@ -3220,8 +3219,8 @@ async def retranslate_segments(
             for seg in window.segments:
                 row = current.get(seg.id)
                 translations[seg.id] = row.texte if row is not None else seg.source_text
-            # Numérotation sur **toutes** les lignes (brouillons compris) : règle
-            # unique partagée avec l'édition humaine (`persist.next_attempt`).
+            # Numbering on **all** rows (drafts included): single rule
+            # shared with human editing (`persist.next_attempt`).
             attempt = await persist.next_attempt(session, chapter_targets)
 
             if progress is not None:
@@ -3245,9 +3244,9 @@ async def retranslate_segments(
                         ),
                     )
                 )
-            # F-5 : l'analyse de scène alimente le cadre de la tentative (le
-            # même bloc que la passe de traduction) — rejouée du cache
-            # d'idempotence quand la fenêtre l'a déjà produite (zéro appel LLM).
+            # F-5: the scene analysis feeds the frame of the attempt (the
+            # same block as the translation pass) - replayed from the idempotency
+            # cache when the window already produced it (zero LLM call).
             scene = await scene_mod.analyze_scene(
                 gateway,
                 session,
@@ -3258,18 +3257,18 @@ async def retranslate_segments(
                 analyst_model_plain=analyst_model_plain,
                 bible_version=bible.version,
             )
-            # Frontiere d'etape : l'appel de scene a flushe sa ligne
-            # `llm_calls`. On la commit avant que `repair_window` ne lance son
-            # propre appel LLM, sinon le verrou d'ecriture SQLite est tenu
-            # pendant cet appel. Seule la provenance du journal est commitee
-            # ici ; l'unite de re-traduction (lignes publiees + QA) reste
-            # persistee et commitee d'un bloc plus bas, donc un echec ulterieur
-            # ne laisse jamais d'unite a moitie ecrite. L'appel de scene est
-            # idempotent : un commit precoce est favorable a la reprise.
+            # Step boundary: the scene call flushed its row
+            # `llm_calls`. It is committed before `repair_window` launches its
+            # own LLM call, otherwise the SQLite write lock is held
+            # during that call. Only the log provenance is committed
+            # here; the re-translation unit (published rows + QA) remains
+            # persisted and committed as a block below, so a later failure
+            # never leaves a half-written unit. The scene call is
+            # idempotent: an early commit is favorable to resume.
             await session.commit()
-            # C2.2 : mêmes leviers que la passe normale — un risque de scène
-            # escalade la reformulation (spec effectif dans la clé) ; le QA de
-            # publication reprend aussi le mode renforcé (voir plus bas).
+            # C2.2: same levers as the normal pass - a scene risk
+            # escalates the reformulation (effective spec in the key); the publication
+            # QA also resumes reinforced mode (see below).
             repair_cfg, repair_effort = (
                 escalate_effort(eff_cfg) if scene.risk_segments else (eff_cfg, translator_effort)
             )
@@ -3295,15 +3294,15 @@ async def retranslate_segments(
                 call_context=base_context,
                 term_constraints_by_segment=group_constraints or None,
             )
-            # Frontière d'étape : libère les écritures avant une éventuelle
-            # reprise stricte ou la ronde de QA (les passes du juge tournent sur
-            # leurs propres sessions).
+            # Step boundary: releases the writes before a possible
+            # strict reprise or the QA round (the judge passes run on
+            # their own sessions).
             await session.commit()
-            # Enforcement des termes (constat w005) : la réparation doit insérer
-            # la forme cible **exacte**. Vérification après coup ; une seule
-            # reprise plus stricte, jamais de boucle. Si le terme reste absent,
-            # le texte est publié tel quel et l'audit suivant conserve le
-            # `blocking` (échec explicite).
+            # Term enforcement (finding w005): the repair must insert
+            # the **exact** target form. Verification afterward; a single
+            # stricter reprise, never a loop. If the term remains absent,
+            # the text is published as-is and the next audit keeps the
+            # `blocking` (explicit failure).
             strict_attempts: dict[str, int] = {}
             strict_failed_ids: dict[str, list[str]] = {}
             strict_issues: dict[str, list[QaIssue]] = {}
@@ -3366,12 +3365,12 @@ async def retranslate_segments(
                     strict_issues[seg_id] = strict_issue_set
                     strict_failures[seg_id] = strict_failure_set
                     strict_constraints_for[seg_id] = strict_constraints
-            # QA de publication (BF-04) : **toute** nouvelle traduction machine
-            # traverse les contrôles déterministes et le juge de la passe normale,
-            # avec le même routage — jamais un `accepted` automatique. La
-            # fenêtre entière est évaluée (les segments non ciblés portent leur
-            # texte courant) ; verdict `REPAIR` publié `flagged` : la reprise
-            # ciblée est déjà une réparation, la retouche revient à l'humain.
+            # Publication QA (BF-04): **every** new machine translation
+            # goes through the deterministic checks and the judge of the normal pass,
+            # with the same routing - never an automatic `accepted`. The
+            # whole window is evaluated (non-targeted segments carry their
+            # current text); verdict `REPAIR` published `flagged`: the targeted
+            # reprise is already a repair, the touch-up is left to the human.
             window_texts = dict(translations)
             for seg_id in chapter_targets:
                 window_texts[seg_id] = repaired.get(seg_id, translations[seg_id])
@@ -3403,11 +3402,11 @@ async def retranslate_segments(
                 judge_unavailable = exc.reason
             judge_result = judge_outcome.result if judge_outcome is not None else None
             decision = routing.route(checks, judge_result, settings=settings)
-            # B-6 : même porte de re-juge que la boucle QA principale — un
-            # verdict `flagged` n'est publié qu'après re-juge renforcé si le
-            # désaccord inter-passes atteint le seuil. Une seule bascule, jamais
-            # de boucle ; le verdict `repair` (publié `flagged` ici) reste hors
-            # porte (règle du plan §5).
+            # B-6: same re-judge gate as the main QA loop - a
+            # `flagged` verdict is published only after reinforced re-judge if the
+            # inter-pass disagreement reaches the threshold. A single switch, never
+            # a loop; the verdict `repair` (published `flagged` here) remains outside
+            # the gate (plan section 5 rule).
             if (
                 judge_outcome is not None
                 and decision == RoutingDecision.FLAGGED
@@ -3444,22 +3443,22 @@ async def retranslate_segments(
                 )
             )
             published_rows: list[int] = []
-            # G-1 : invalidation ciblée, au moment de la publication (la
-            # fenêtre est déjà reconstruite, son hash ne bouge pas). Une
-            # tentative qui échoue avant ce point ne laisse donc jamais un
-            # segment `stale` sans texte final : l'ancienne ligne reste
-            # courante et sera ré-auditée.
+            # G-1: targeted invalidation, at publication time (the
+            # window is already rebuilt, its hash does not move). An
+            # attempt that fails before this point therefore never leaves a
+            # segment `stale` without final text: the old row remains
+            # current and will be re-audited.
             if invalidate:
                 await mark_segments_stale(
                     session, work.id, chapter.index, chapter_targets
                 )
-            # La fenêtre republiée remplace sa publication précédente : les QA
-            # de l'ancienne ancre et de ses lignes sœurs (même contexte) ne
-            # décrivent plus le texte final. Les cibles invalidées ont déjà
-            # perdu les leurs ; on purge aussi les lignes sœurs non re-traduites
-            # pour qu'aucune lecture n'agrège un verdict périmé (constat w007).
-            # Sans provenance (`stored_hash is None`), il n'existe pas d'ancienne
-            # publication à purger : les cibles restent couvertes par
+            # The republished window replaces its previous publication: the QA
+            # of the old anchor and its sibling rows (same context) no longer
+            # describe the final text. The invalidated targets have already
+            # lost theirs; we also purge the non-re-translated sibling rows
+            # so that no read aggregates a stale verdict (finding w007).
+            # Without provenance (`stored_hash is None`), there is no old
+            # publication to purge: the targets remain covered by
             # `mark_segments_stale` / `supersede_open_translations`.
             old_window_ids = (
                 (
@@ -3482,9 +3481,9 @@ async def retranslate_segments(
             for seg_id in chapter_targets:
                 texte = window_texts[seg_id]
                 row_model = repair_model if seg_id in repaired else translator_model
-                # Provenance exacte de l'appel qui a produit le texte publié :
-                # une reprise stricte a son propre index de tentative, son
-                # sous-ensemble de défauts et sa marque `strict` (invariant 6/9).
+                # Exact provenance of the call that produced the published text:
+                # a strict reprise has its own attempt index, its
+                # subset of defects and its `strict` mark (invariant 6/9).
                 row_attempt = strict_attempts.get(seg_id, attempt)
                 row_failed_ids = strict_failed_ids.get(seg_id, chapter_targets)
                 row_issues = strict_issues.get(seg_id, group_issues)
@@ -3500,8 +3499,8 @@ async def retranslate_segments(
                     term_constraints_by_segment=row_constraints,
                     strict=seg_id in strict_attempts,
                 )
-                # Une seule ligne courante par segment : finales **et** brouillons
-                # précédents restent consultables mais sont supplantés (invariant 9).
+                # A single current row per segment: final **and** previous
+                # drafts remain consultable but are superseded (invariant 9).
                 await persist.supersede_open_translations(session, seg_id)
                 if seg_id in repaired:
                     seg_fingerprint: str | None = prompt_fingerprint(repair_prompt)
@@ -3527,9 +3526,9 @@ async def retranslate_segments(
                     accepted_count += 1
                 else:
                     flagged_count += 1
-            # QA ancrée sur la première ligne publiée (même convention que la
-            # passe normale : une paire par nature et par publication de fenêtre ;
-            # la relecture résout la QA partagée par hash de contexte).
+            # QA anchored on the first published row (same convention as the
+            # normal pass: one pair per nature and per window publication;
+            # review resolves the QA shared by context hash).
             if published_rows:
                 await _persist_qa(
                     session, translation_id=published_rows[0], kind="deterministic",
@@ -3575,21 +3574,21 @@ async def translate_chapter(
     models: ModelsConfig,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> ChapterResult:
-    """Traduit un chapitre (M3, unité d'activité Temporal).
+    """Translate a chapter (M3, Temporal activity unit).
 
-    Idempotent : un chapitre déjà finalisé avec le même `context_hash` est sauté,
-    et chaque appel LLM est dédupliqué par clé d'idempotence (invariant 6).
-    Charge l'œuvre et la bible par appel (activité sans état) ; commit « au fil
-    de l'eau » aux frontières d'étape (termes de segment, scène, traduction,
-    réparation, finalisation) — aucune transaction d'écriture ne reste ouverte
-    pendant un appel LLM ni un fan-out parallèle (verrous SQLite).
-    `session_factory` (optionnel) ouvre les sessions parallèles des passes du
-    juge. La seconde
-    chance est différée puis traitée juste après le chapitre (≤ 1 candidat) :
-    équivalent temporel de l'ancien comportement en ligne pour un appel
-    mono-chapitre — la finalisation est **engagée** avant la phase différée,
-    dont les sessions ne voient pas les écritures non committées (garde
-    anti-écrasement comprise).
+    Idempotent: a chapter already finalized with the same `context_hash` is skipped,
+    and each LLM call is deduplicated by idempotency key (invariant 6).
+    Loads the work and the bible per call (stateless activity); commits "as it
+    goes" at step boundaries (segment terms, scene, translation,
+    repair, finalization) - no write transaction remains open
+    during an LLM call nor a parallel fan-out (SQLite locks).
+    `session_factory` (optional) opens the parallel sessions of the judge
+    passes. The second
+    chance is deferred then processed just after the chapter (<= 1 candidate):
+    temporal equivalent of the old inline behavior for a single-chapter
+    call - finalization is **committed** before the deferred phase,
+    whose sessions do not see the uncommitted writes (anti-overwrite guard
+    included).
     """
     work = await persist.load_work(session, work_id)
     if work is None:
@@ -3633,11 +3632,11 @@ async def translate_chapter(
         session_factory=session_factory,
         translator_limits=translator_limits,
     )
-    # Frontière d'étape : la finalisation doit être engagée avant la phase
-    # différée — ses sessions ne voient pas les écritures non committées de la
-    # session appelante (la garde anti-écrasement lirait un état périmé et
-    # abandonnerait tout), et un verrou SQLite ouvert pendant ses appels LLM
-    # est un deadlock (cf. la discipline de commit plus haut).
+    # Step boundary: finalization must be committed before the deferred
+    # phase - its sessions do not see the uncommitted writes of the
+    # calling session (the anti-overwrite guard would read a stale state and
+    # abandon everything), and an SQLite lock open during its LLM calls
+    # is a deadlock (see the commit discipline above).
     await session.commit()
     await _run_second_chance_phase(
         sc_queue,

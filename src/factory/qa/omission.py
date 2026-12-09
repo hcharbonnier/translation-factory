@@ -1,27 +1,27 @@
-"""Détection d'omission par ratio de longueur (rapport d'audit SOTA, C2.3).
+"""Omission detection by length ratio (SOTA audit report, C2.3).
 
-Principe (SEGALE, EMNLP 2025) : le ratio `longueur cible / longueur source` d'un
-segment traduit est comparé à la **médiane de sa strate de type de segment**
-(poème, système, dialogue, narration n'ont pas le même profil d'expansion) — une
-omission laisse une cible nettement plus courte que le rythme observé ailleurs
-dans la même fenêtre, même strate.
+Principle (SEGALE, EMNLP 2025): the `target length / source length` ratio of a
+translated segment is compared to the **median of its segment-type stratum**
+(poem, system, dialogue, narration do not have the same expansion profile) - an
+omission leaves a target markedly shorter than the rhythm observed elsewhere
+in the same window, same stratum.
 
-Avantage multilingue : la baseline est **auto-calibrée** par la fenêtre elle-même,
-aucune table par paire de langues n'est nécessaire (contrairement à
-`check_ratio`, qui garde des bornes absolues pour les extrêmes).
+Multilingual advantage: the baseline is **self-calibrated** by the window itself,
+no per-language-pair table is necessary (unlike
+`check_ratio`, which keeps absolute bounds for the extremes).
 
-Garde-fous contre le bruit :
-- les segments source trop courts sont ignorés (un ratio y est volatile) — seuil
-  par profil de **langue source** (`LanguageProfile.min_omission_chars`) ;
-- les cibles vides sont exclues du calcul de médiane et signalées **directement**
-  (une cible vide est une omission certaine : elle ne doit pas déprimer la
-  baseline ni faire passer la fenêtre en silence) ;
-- une strate de moins de `MIN_STRATUM_SIZE` segments exploitables retombe sur la
-  médiane globale (documenté : strate trop petite, médiane non fiable) ;
-- un écart relatif **et** absolu est exigé (« nettement plus court »).
+Guards against noise:
+- too-short source segments are ignored (a ratio is volatile there) - threshold
+  per **source language** profile (`LanguageProfile.min_omission_chars`);
+- empty targets are excluded from the median computation and signaled **directly**
+  (an empty target is a certain omission: it must not depress the
+  baseline nor let the window pass silently);
+- a stratum with fewer than `MIN_STRATUM_SIZE` usable segments falls back on the
+  global median (documented: stratum too small, unreliable median);
+- a relative **and** absolute gap is required ("markedly shorter").
 
-`segment_ids` porte les IDs stables des segments suspects (invariant 1) : la
-réparation ciblée les re-traduit ; `details` reste lisible.
+`segment_ids` carries the stable IDs of the suspected segments (invariant 1): the
+targeted repair re-translates them; `details` remains readable.
 """
 
 from __future__ import annotations
@@ -32,12 +32,12 @@ from factory.context.assembler import Window
 from factory.languages import get_profile
 from factory.models.qa import CheckSeverity, DeterministicCheck
 
-# Ratio en deçà de `SUSPECT_FACTOR × médiane` → omission suspecte.
+# Ratio below `SUSPECT_FACTOR x median` -> suspected omission.
 SUSPECT_FACTOR = 0.35
-# Écart absolu minimal (cible plus courte que la médiane attendue de ce seuil).
+# Minimum absolute gap (target shorter than the expected median by this threshold).
 MIN_SHORTFALL_CHARS = 15
-# Taille minimale d'une strate de type de segment pour servir de baseline ;
-# en deçà, repli sur la médiane globale de la fenêtre.
+# Minimum size of a segment-type stratum to serve as baseline;
+# below it, fall back on the global median of the window.
 MIN_STRATUM_SIZE = 3
 
 TRANSLATED_TYPES = ("dialogue", "narration", "poem", "system", "title")
@@ -49,7 +49,7 @@ def _check(
     details: str | None = None,
     segment_ids: list[str] | None = None,
 ) -> DeterministicCheck:
-    # Contrôle non calibré (lot B-6) : `warning` — visible, jamais réparé seul.
+    # Uncalibrated check (batch B-6): `warning` - visible, never repaired alone.
     return DeterministicCheck(
         name=name,
         passed=passed,
@@ -62,13 +62,13 @@ def _check(
 def check_omission(
     window: Window, translations: dict[str, str], source_language: str = "zh-s"
 ) -> DeterministicCheck:
-    """Signale les segments dont la cible est anormalement courte vs la fenêtre.
+    """Flag segments whose target is abnormally short vs the window.
 
-    Baseline par strate de type de segment (médiane de la strate si elle compte
-    au moins `MIN_STRATUM_SIZE` segments exploitables, médiane globale sinon).
-    Les cibles vides sont suspectes d'emblée. Retourne un contrôle `omission` :
-    `passed=False` liste les segments suspects dans `segment_ids` (IDs stables —
-    réparation ciblée) et dans `details` (lisible).
+    Baseline per segment-type stratum (median of the stratum if it has
+    at least `MIN_STRATUM_SIZE` usable segments, global median otherwise).
+    Empty targets are suspected outright. Returns an `omission` check:
+    `passed=False` lists the suspected segments in `segment_ids` (stable IDs -
+    targeted repair) and in `details` (readable).
     """
     min_source_chars = get_profile(source_language).min_omission_chars
     strata: dict[str, list[tuple[str, float, int, int]]] = {}
@@ -99,8 +99,8 @@ def check_omission(
     }
     effective = {stype: baselines.get(stype, global_med) for stype in strata}
     if any(med <= 0 for med in effective.values()):
-        # Jamais de passage silencieux : une baseline inexploitable est un échec
-        # déterministe, pas une acceptation (segments vides majoritaires, etc.).
+        # Never a silent pass: an unusable baseline is a deterministic
+        # failure, not an acceptance (mostly empty segments, etc.).
         return _check("omission", False, "omission : médiane de ratio non exploitable (<= 0)")
 
     suspects: dict[str, str] = {}

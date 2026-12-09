@@ -1,27 +1,28 @@
-"""Adaptateur QA agnostique en langue (lecture seule de `factory.languages`).
+"""Language-agnostic QA adapter (read-only of `factory.languages`).
 
-`factory/languages.py` reste la source unique des profils : ce module ne fait que
-**composer** ses données pour les contrôles déterministes, quand la seule paire
-(source, cible) demande une décision que le profil isolé ne porte pas. Aucune
-règle n'est codée par paire de langues ; tout vient de `get_profile` et de
-`TYPOGRAPHY_REGISTRY`, lus en lecture seule.
+`factory/languages.py` remains the single source of profiles: this module only
+**composes** its data for the deterministic checks, when the single pair
+(source, target) requires a decision that the isolated profile does not carry.
+No rule is hardcoded per language pair; everything comes from `get_profile` and
+`TYPOGRAPHY_REGISTRY`, read read-only.
 
-Trois décisions transverses vivent ici (B-9, audit multilingue) :
+Three cross-cutting decisions live here (B-9, multilingual audit):
 
-- **résiduel de script ciblé** : un caractère du script source n'est un résidu
-  que s'il n'appartient pas aussi au script accepté par la cible. `zh->ja` ne
-  signale donc pas les kanji légitimes, `ja->zh` ne signale que les kana, et une
-  cible de script inconnu (profil `other`) rend le contrôle inerte — jamais un
-  faux positif sur une paire non couverte ;
-- **guillemets source** : le jeu du profil source est élargi aux guillemets
-  déclarés par son `TypographyProfile` (`es`/`ru` « », `en` “ ”, `de` „ “) ; la
-  branche `zh` garde son jeu historique pour ne pas changer `zh->fr` ;
-- **nombres** : romains acceptés dès que la cible est de script latin (le
-  contrôle ne dépend plus de la présence d'une table « nombre en lettres ») et
-  séparateur de milliers arabe U+066C reconnu comme groupement universel.
+- **targeted script residual**: a character of the source script is a residual
+  only if it does not also belong to the script accepted by the target. `zh->ja`
+  therefore does not flag legitimate kanji, `ja->zh` flags only kana, and a
+  target of unknown script (`other` profile) makes the check inert - never a
+  false positive on an uncovered pair;
+- **source quotes**: the source profile set is widened to the quotes
+  declared by its `TypographyProfile` (`es`/`ru` guillemets, `en` curly quotes,
+  `de` low quotes); the `zh` branch keeps its historical set so as not to change
+  `zh->fr`;
+- **numbers**: Roman numerals accepted as soon as the target is of Latin script (the
+  check no longer depends on the presence of a "number in words" table) and
+  Arabic thousands separator U+066C recognized as universal grouping.
 
-`DeterministicCheck` reste pur et déterministe : ces helpers ne lisent que des
-profils immuables.
+`DeterministicCheck` remains pure and deterministic: these helpers only read
+immutable profiles.
 """
 
 from __future__ import annotations
@@ -37,14 +38,14 @@ from factory.languages import (
 )
 from factory.qa.generic import SCRIPT_FAMILIES, letter_script_family
 
-#: Séparateurs de groupement sans ambiguïté décimale, valables pour tout profil :
-#: U+066C (ARABIC THOUSANDS SEPARATOR). Les autres séparateurs (espace fine,
-#: virgule, point) restent pilotés par le profil de langue.
+#: Unambiguous grouping separators (no decimal ambiguity), valid for any profile:
+#: U+066C (ARABIC THOUSANDS SEPARATOR). The other separators (thin space,
+#: comma, dot) remain driven by the language profile.
 UNIVERSAL_NUMBER_SEPARATORS: tuple[str, ...] = ("\u066c",)
 
-#: Jeu de guillemets historiquement reconnu pour un source chinois (B-9) :
-#: guillemets courbes et crochets CJK, **sans** le guillemet droit (comportement
-#: `zh->fr` inchangé).
+#: Quote set historically recognized for a Chinese source (B-9):
+#: curly quotes and CJK brackets, **without** the straight quote (behavior
+#: `zh->fr` unchanged).
 _ZH_SOURCE_QUOTES: tuple[str, ...] = (
     "\u201c",
     "\u201d",
@@ -56,27 +57,27 @@ _ZH_SOURCE_QUOTES: tuple[str, ...] = (
 
 
 def _dedup(values: Iterable[str]) -> tuple[str, ...]:
-    """Ordre d'apparition conservé, doublons retirés (déterminisme)."""
+    """Appearance order preserved, duplicates removed (determinism)."""
     return tuple(dict.fromkeys(value for value in values if value))
 
 
 def is_chinese_language(language: str) -> bool:
-    """Vrai pour un code chinois normalisé (`zh-s`, `zh-t`, `zh-Hans`, `ZH-S`).
+    """True for a normalized Chinese code (`zh-s`, `zh-t`, `zh-Hans`, `ZH-S`).
 
-    Le test porte sur le code **normalisé** : `startswith` brut laissait passer
-    une casse ou une sous-étiquette et changeait le jeu de guillemets.
+    The test uses the **normalized** code: raw `startswith` let through
+    a case or a subtag and changed the quote set.
     """
     normalized = normalize_language_code(language)
     return normalized is not None and normalized.startswith("zh")
 
 
 def source_dialogue_quotes(source_language: str) -> tuple[str, ...]:
-    """Guillemets à reconnaître dans le **source** d'un segment de dialogue.
+    """Quotes to recognize in the **source** of a dialogue segment.
 
-    Le profil source porte son jeu (`dialog_quotes`) ; son `TypographyProfile`
-    en déclare un plus large pour la typographie de la langue. On réunit les
-    deux pour ne pas manquer un dialogue `« … »` espagnol ou `“ … ”` anglais.
-    La branche chinoise reste le jeu historique (non-régression `zh->fr`).
+    The source profile carries its set (`dialog_quotes`); its `TypographyProfile`
+    declares a wider one for the language typography. We unite the
+    two so as not to miss a Spanish or English dialogue.
+    The Chinese branch remains the historical set (non-regression `zh->fr`).
     """
     if is_chinese_language(source_language):
         return _ZH_SOURCE_QUOTES
@@ -93,13 +94,13 @@ def residual_matches(
     text: str,
     target_language: str,
 ) -> list[str]:
-    """Caractères du script source réellement résiduels dans la cible.
+    """Characters of the source script actually residual in the target.
 
-    Un match du motif de résiduel source est écarté quand son script est aussi
-    accepté par la cible (`SCRIPT_FAMILIES` du profil cible) : le kanji de
-    `zh->ja` est légitime, seul le kana de `ja->zh` reste un résidu. Cible de
-    script inconnu (`other`) : contrôle inerte, aucun caractère ne peut être
-    déclaré résiduel sans connaître le script attendu.
+    A match of the source residual pattern is discarded when its script is also
+    accepted by the target (`SCRIPT_FAMILIES` of the target profile): the kanji of
+    `zh->ja` is legitimate, only the kana of `ja->zh` remains a residual. Target of
+    unknown script (`other`): inert check, no character can be
+    declared residual without knowing the expected script.
     """
     accepted = SCRIPT_FAMILIES.get(get_profile(target_language).script or "")
     if accepted is None:
@@ -113,14 +114,14 @@ def residual_matches(
 
 
 def augment_number_separators(profile: LanguageProfile) -> tuple[str, ...]:
-    """Séparateurs de groupement du profil, complétés des universels (U+066C)."""
+    """Grouping separators of the profile, completed with the universals (U+066C)."""
     return _dedup((*profile.number_separators, *UNIVERSAL_NUMBER_SEPARATORS))
 
 
 def roman_numerals_for_target(target_language: str) -> bool:
-    """Vrai si la cible est de script latin (romains canoniques acceptés).
+    """True if the target is of Latin script (canonical Roman numerals accepted).
 
-    Les cibles CJK ou de script inconnu ne reçoivent pas cette tolérance : un
-    « XII » isolé n'y est pas une convention de numérotation.
+    CJK targets or of unknown script do not receive this tolerance: an
+    isolated "XII" is not a numbering convention there.
     """
     return get_profile(target_language).script == "latin"

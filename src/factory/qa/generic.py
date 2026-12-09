@@ -1,35 +1,34 @@
-"""Contrôles QA génériques sans LLM (lot B-5) — déterministes, purs, gradués.
+"""Generic QA checks without LLM (batch B-5) - deterministic, pure, graduated.
 
-Contrôles transverses, sans paire de langues ni appel LLM (invariant 5) :
+Cross-cutting checks, without language pair nor LLM call (invariant 5):
 
-- `copy_of_source` — la traduction est une copie de la source (rapidfuzz
-  épinglé, normalisation lettres/chiffres) → `blocking` **depuis le verdict
-  V-13 `ok` avec données (30/10 : 20 chapitres zh↔en réels de ``example/``,
-  0 FP, 0 FN, témoin sain — promotion pré-enregistrée par la doctrine §2.2)**.
-- `target_script` — la traduction est dans le script de la langue cible
-  (`LanguageProfile.script`) → `blocking` (objectif : script de sortie
-  majoritairement faux).
-- `target_language_id` — la traduction est dans la langue cible (identification
-  `lingua`, **optionnelle derrière le drapeau** `generic_lingua_enabled`) →
-  `warning` **quand il est inactif** (drapeau fermé par défaut, ou `lingua`
-  absent) ; `blocking` **quand il est actif** : promotion par la mesure V-13
-  combinée du 2026-12-08 (1 FP / 1010, 0 FN / 935, témoin sain ;
+- `copy_of_source` - the translation is a copy of the source (pinned rapidfuzz,
+  letter/digit normalization) -> `blocking` **since the V-13 `ok` verdict
+  with data (30/10: 20 real zh<->en chapters of ``example/``,
+  0 FP, 0 FN, healthy control - promotion pre-registered by doctrine section 2.2)**.
+- `target_script` - the translation is in the target language script
+  (`LanguageProfile.script`) -> `blocking` (goal: mostly wrong output script).
+- `target_language_id` - the translation is in the target language (identification
+  `lingua`, **optional behind the flag** `generic_lingua_enabled`) ->
+  `warning` **when it is inactive** (flag closed by default, or `lingua`
+  absent); `blocking` **when it is active**: promotion by the combined V-13
+  measurement of 2026-12-08 (1 FP / 1010, 0 FN / 935, healthy control;
   `docs/decisions/2026-12-08-target-language-id-blocking.md`).
-- `encoding` — mojibake (remplacement U+FFFD, contrôles C1, séquences
-  UTF-8 lues en latin-1) → `blocking`.
-- `meta_text` — marqueurs d'auteur/éditeur (« Translator: », « Note du
-  traducteur »…) → `warning`.
-- `balanced_delimiters` — appariement des délimiteurs par segment → `warning`.
-- `ngram_repetition` — boucles dégénérées (motif répété de suite) → `warning`.
+- `encoding` - mojibake (replacement U+FFFD, C1 controls, UTF-8 sequences
+  read as latin-1) -> `blocking`.
+- `meta_text` - author/editor markers ("Translator:", "Note du
+  traducteur"...) -> `warning`.
+- `balanced_delimiters` - delimiter pairing per segment -> `warning`.
+- `ngram_repetition` - degenerate loops (pattern repeated in a row) -> `warning`.
 
-Graduation (B-6, plan §2.2) : un contrôle non calibré ne fait jamais réécrire
-du texte ; les `warning` signalent (verdict `flagged`) sans réparation.
-La promotion en `blocking` d'un contrôle `warning` exige un verdict de sonde
-`ok` **avec données** — `copy_of_source` l'a obtenu (V-13, 30/10) et
-`target_language_id` l'a obtenu le 2026-12-08 (mesure combinée, conditionnée
-à l'activation du contrôle : inactif, il reste `warning`). Les seuils (`GenericThresholds`) vivent dans
-`Settings` et sont **fixés avant mesure** (calibration B-8) — ce module reste
-pur : les valeurs lui sont passées.
+Graduation (B-6, plan section 2.2): an uncalibrated check never makes text
+be rewritten; `warning` checks signal (verdict `flagged`) without repair.
+The promotion to `blocking` of a `warning` check requires a probe verdict
+`ok` **with data** - `copy_of_source` obtained it (V-13, 30/10) and
+`target_language_id` obtained it on 2026-12-08 (combined measurement, conditioned
+on the activation of the check: inactive, it remains `warning`). The thresholds (`GenericThresholds`) live in
+`Settings` and are **fixed before measurement** (calibration B-8) - this module remains
+pure: the values are passed to it.
 """
 
 from __future__ import annotations
@@ -48,30 +47,30 @@ from factory.languages import LanguageProfile, get_profile
 from factory.models.bible import Bible
 from factory.models.qa import CheckSeverity, DeterministicCheck
 
-# Types de segments traduits (author_note est conservé tel quel, non traduit) —
-# même périmètre que `qa.deterministic` (déclaré ici pour rester sans dépendance
-# amont ; précedent : `qa.omission`).
+# Translated segment types (author_note is kept as-is, not translated) -
+# same perimeter as `qa.deterministic` (declared here to stay without upstream
+# dependency; precedent: `qa.omission`).
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
 
-#: Seuil par défaut de `copy_of_source` (rapidfuzz `fuzz.ratio`, 0–100) : une
-#: vraie traduction partage rarement plus de 90 % des caractères normalisés
-#: avec sa source ; une copie non traduite est à 100.
+#: Default threshold of `copy_of_source` (rapidfuzz `fuzz.ratio`, 0-100): a
+#: real translation rarely shares more than 90% of the normalized characters
+#: with its source; an untranslated copy is at 100.
 DEFAULT_COPY_OF_SOURCE_RATIO = 90.0
 
-#: Longueur minimale (caractères normalisés) pour juger une similarité ou un
-#: script : en dessous (noms, nombres seuls), le signal est trop bruité.
+#: Minimum length (normalized characters) to judge a similarity or a
+#: script: below it (names, standalone numbers), the signal is too noisy.
 MIN_COMPARE_CHARS = 10
 
-#: Part minimale de lettres dans le script attendu pour valider un segment
-#: (`target_script`) : majorité stricte.
+#: Minimum share of letters in the expected script to validate a segment
+#: (`target_script`): strict majority.
 SCRIPT_MAJORITY = 0.5
 
-#: Longueur minimale (jetons) pour la détection de boucles (`ngram_repetition`).
+#: Minimum length (tokens) for loop detection (`ngram_repetition`).
 MIN_LOOP_TOKENS = 6
 
-#: Marqueurs de texte parasite (B-5, item 3) : notes d'auteur/éditeur et
-#: crédits (constat E-5b), formules méta du traducteur (« Voici la traduction »),
-#: fences Markdown, balises de raisonnement résiduelles, JSON parasite.
+#: Parasitic text markers (B-5, item 3): author/editor notes and
+#: credits (finding E-5b), meta formulas of the translator ("Voici la traduction"),
+#: Markdown fences, residual reasoning tags, parasitic JSON.
 META_TEXT_RE = re.compile(
     r"(?mi)^\s*(?:translator|traducteur(?:ice)?|editor|éditeur|proofreader|relecteur"
     r"|tlc|pr|raw[- ]?provider)\s*[:：]"
@@ -82,22 +81,22 @@ META_TEXT_RE = re.compile(
     r"|```|<(?:think|thought|reasoning|analysis)>|</(?:think|thought|reasoning|analysis)>"
 )
 
-#: JSON parasite : un segment qui est (presque) un bloc JSON ou commence par
-#: un en-tête JSON au lieu du récit.
+#: Parasitic JSON: a segment that is (almost) a JSON block or starts with
+#: a JSON header instead of the narrative.
 META_JSON_RE = re.compile(r"^\s*(?:\{\s*\"|```json|\[\s*\{)")
 
-#: Mojibake : caractère de remplacement, contrôles C1, « Ã© »-style (UTF-8 lu
-#: en latin-1), « â€ »-style (ponctuation typographique tronquée).
+#: Mojibake: replacement character, C1 controls, "A(c)"-style (UTF-8 read
+#: as latin-1), truncated typographic punctuation.
 MOJIBAKE_RE = re.compile(
     "[\ufffd\u0080-\u009f]"
     "|[ÃÂ][\u0080-\u00ff\u0152-\u017f]"
     "|â€"
 )
 
-#: Délimiteurs appariés, par **classe** (la source sert de référence — voir
-#: `check_balanced_delimiters`) : accolades/crochets/parenthèses d'une part,
-#: guillemets (y compris CJK) d'autre part ; les guillemets droits sont
-#: appariés par parité.
+#: Paired delimiters, by **class** (the source serves as reference - see
+#: `check_balanced_delimiters`): braces/brackets/parentheses on one hand,
+#: quotes (CJK included) on the other; straight quotes are
+#: paired by parity.
 BRACKET_PAIRS: tuple[tuple[str, str], ...] = (
     ("(", ")"),
     ("[", "]"),
@@ -113,7 +112,7 @@ QUOTE_PAIRS: tuple[tuple[str, str], ...] = (
 )
 SELF_PAIRING_DELIMITERS = ('"',)
 
-# Familles de script par caractère (classification des lettres uniquement).
+# Script families per character (classification of letters only).
 _LATIN_RE = re.compile(r"[\u0041-\u005a\u0061-\u007a\u00c0-\u024f\u1e00-\u1eff\u2c60-\u2c7f\ua720-\ua7ff]")
 _HAN_RE = re.compile(r"[\u2e80-\u2eff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002ebef]")
 _KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]")
@@ -138,8 +137,8 @@ _FAMILIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("hangul", _HANGUL_RE),
 )
 
-#: `LanguageProfile.script` → familles de lettres acceptées. Un script peut en
-#: couvrir plusieurs (le japonais est kanji **ou** kana).
+#: `LanguageProfile.script` -> accepted letter families. A script can
+#: cover several (Japanese is kanji **or** kana).
 SCRIPT_FAMILIES: dict[str, frozenset[str]] = {
     "latin": frozenset({"latin"}),
     "han": frozenset({"han"}),
@@ -153,7 +152,7 @@ SCRIPT_FAMILIES: dict[str, frozenset[str]] = {
     "korean": frozenset({"hangul"}),
 }
 
-#: Code primaire (BCP-47) → nom d'énumération `lingua.Language` (B-5).
+#: Primary code (BCP-47) -> `lingua.Language` enum name (B-5).
 _LINGUA_LANGUAGE_NAMES: dict[str, str] = {
     "ar": "ARABIC",
     "da": "DANISH",
@@ -187,11 +186,11 @@ _LINGUA_LANGUAGE_NAMES: dict[str, str] = {
 
 @dataclass(frozen=True)
 class GenericThresholds:
-    """Seuils des contrôles génériques — fixés avant mesure (calibration B-8).
+    """Generic check thresholds - fixed before measurement (calibration B-8).
 
-    Source unique : les défauts ci-dessous sont repris tels quels dans
-    `config.Settings` (`generic_*`) ; `qa.deterministic` les reçoit déjà
-    construits, ce module reste pur (jamais d'import `Settings`).
+    Single source: the defaults below are carried as-is into
+    `config.Settings` (`generic_*`); `qa.deterministic` receives them already
+    built, this module remains pure (never imports `Settings`).
     """
 
     copy_of_source_ratio: float = DEFAULT_COPY_OF_SOURCE_RATIO
@@ -217,7 +216,7 @@ def _check(
 
 
 def _normalized(text: str) -> str:
-    """Lettres/chiffres seulement, minuscules, NFKC — comparable d'une langue à l'autre."""
+    """Letters/digits only, lowercase, NFKC - comparable from one language to another."""
     folded = unicodedata.normalize("NFKC", text).casefold()
     return "".join(ch for ch in folded if ch.isalnum())
 
@@ -240,15 +239,15 @@ def _letter_family(ch: str) -> str:
 
 
 def letter_script_family(ch: str) -> str:
-    """Famille de script d'un caractère (API publique pour `qa.scripts`)."""
+    """Script family of a character (public API for `qa.scripts`)."""
     return _letter_family(ch)
 
 
 def _keep_forms(bible: Bible | None) -> list[str]:
-    """Formes conservées telles quelles par décision (`strategie="keep"`).
+    """Forms kept as-is by decision (`strategie="keep"`).
 
-    Identiques par conception entre source et cible : exclues de la similarité
-    `copy_of_source` (jamais un signal de non-traduction).
+    Identical by design between source and target: excluded from the
+    `copy_of_source` similarity (never a non-translation signal).
     """
     if bible is None:
         return []
@@ -272,13 +271,13 @@ def check_copy_of_source(
     threshold: float = DEFAULT_COPY_OF_SOURCE_RATIO,
     bible: Bible | None = None,
 ) -> DeterministicCheck:
-    """La traduction n'est pas une copie de la source (rapidfuzz épinglé).
+    """The translation is not a copy of the source (pinned rapidfuzz).
 
-    Similarité normalisée ≥ seuil sur un segment d'au moins
-    `MIN_COMPARE_CHARS` caractères, **hors** formes de bible conservées par
-    décision (`strategie="keep"`, identiques par conception) et hors
-    `author_note` (non traduit). `blocking` depuis le verdict V-13 `ok` avec
-    données (30/10) — promotion pré-enregistrée par la doctrine §2.2.
+    Normalized similarity >= threshold on a segment of at least
+    `MIN_COMPARE_CHARS` characters, **excluding** bible forms kept by
+    decision (`strategie="keep"`, identical by design) and excluding
+    `author_note` (not translated). `blocking` since the V-13 `ok` verdict with
+    data (30/10) - promotion pre-registered by doctrine section 2.2.
     """
     keep = _keep_forms(bible)
     suspects: list[str] = []
@@ -302,11 +301,11 @@ def check_copy_of_source(
 def check_target_script(
     window: Window, translations: dict[str, str], target: LanguageProfile
 ) -> DeterministicCheck:
-    """La traduction est majoritairement écrite dans le script de la langue cible.
+    """The translation is mostly written in the target language script.
 
-    `LanguageProfile.script` déclare la famille attendue (`None` = inconnue,
-    contrôle inerte) ; la moitié des lettres du segment doit appartenir aux
-    familles acceptées (le japonais accepte kanji **ou** kana).
+    `LanguageProfile.script` declares the expected family (`None` = unknown,
+    inert check); half of the segment's letters must belong to the accepted
+    families (Japanese accepts kanji **or** kana).
     """
     accepted = SCRIPT_FAMILIES.get(target.script or "")
     if accepted is None:
@@ -330,7 +329,7 @@ def check_target_script(
 
 
 def _lingua_detector() -> tuple[Any, Any]:
-    """Détecteur `lingua` (optionnel) ou `(None, None)` — jamais importé sans le drapeau."""
+    """`lingua` detector (optional) or `(None, None)` - never imported without the flag."""
     try:
         from lingua import Language, LanguageDetectorBuilder
     except ImportError:
@@ -340,11 +339,11 @@ def _lingua_detector() -> tuple[Any, Any]:
 
 @lru_cache(maxsize=1)
 def _lingua_built() -> Any:
-    """Détecteur construit **une fois** (les modèles `lingua` sont lourds).
+    """Detector built **once** (the `lingua` models are heavy).
 
-    Revu localement : le détecteur n'était reconstruit qu'à chaque appel
-    (fenêtre, candidat de seconde chance, re-traduction) — le coût de
-    construction pèse plus que la détection elle-même.
+    Reviewed locally: the detector was rebuilt only on each call
+    (window, second chance candidate, re-translation) - the construction cost
+    weighs more than the detection itself.
     """
     _language_cls, builder_cls = _lingua_detector()
     if builder_cls is None:
@@ -360,15 +359,15 @@ def check_target_language_id(
     enabled: bool = False,
     min_confidence: float = 0.5,
 ) -> DeterministicCheck:
-    """La traduction est dans la langue cible (identification `lingua`).
+    """The translation is in the target language (`lingua` identification).
 
-    Optionnel derrière le drapeau `enabled` et un **seuil de confiance** : sans
-    `lingua` ni drapeau, le contrôle est **inerte et explicite** (jamais un faux
-    verdict), et sa gravité reste `warning` (comportement par défaut inchangé) ;
-    sous le seuil de confiance, le segment est indéterminé — jamais signalé.
-    **Actif** (drapeau ouvert et `lingua` disponible), le contrôle est
-    `blocking` : un échec localisé déclenche la réparation déterministe ciblée
-    comme les autres contrôles bloquants (V-13 combiné, 2026-12-08).
+    Optional behind the `enabled` flag and a **confidence threshold**: without
+    `lingua` nor flag, the check is **inert and explicit** (never a false
+    verdict), and its severity remains `warning` (default behavior unchanged);
+    below the confidence threshold, the segment is undetermined - never flagged.
+    **Active** (flag open and `lingua` available), the check is
+    `blocking`: a localized failure triggers the targeted deterministic repair
+    like the other blocking checks (combined V-13, 2026-12-08).
     """
     inactive = DeterministicCheck(
         name="target_language_id",
@@ -412,7 +411,7 @@ def check_target_language_id(
 
 
 def check_encoding(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """Aucun mojibake dans la traduction (remplacement, C1, UTF-8 lu en latin-1)."""
+    """No mojibake in the translation (replacement, C1, UTF-8 read as latin-1)."""
     suspects: list[str] = []
     for seg_id, _source, target_text in _segments(window, translations):
         if MOJIBAKE_RE.search(target_text):
@@ -428,9 +427,9 @@ def check_encoding(window: Window, translations: dict[str, str]) -> Deterministi
 
 
 def check_meta_text(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """Aucun texte parasite dans la traduction : notes d'auteur/éditeur, formules
-    méta du traducteur (« Voici la traduction »), fences Markdown, balises de
-    raisonnement résiduelles, JSON parasite."""
+    """No parasitic text in the translation: author/editor notes, meta
+    formulas of the translator ("Voici la traduction"), Markdown fences, residual
+    reasoning tags, parasitic JSON."""
     suspects: list[str] = []
     for seg_id, _source, target_text in _segments(window, translations):
         if META_TEXT_RE.search(target_text) or META_JSON_RE.match(target_text):
@@ -456,14 +455,14 @@ def _pair_counts(text: str, pairs: tuple[tuple[str, str], ...]) -> tuple[int, in
 def check_balanced_delimiters(
     window: Window, translations: dict[str, str]
 ) -> DeterministicCheck:
-    """Le balisage de la source reste apparié dans la traduction.
+    """The source markup remains paired in the translation.
 
-    Par **classe** (parenthèses/crochets/accolades, guillemets) et par
-    segment, la source sert de référence : un segment source déjà non apparié
-    (citation multi-paragraphes « `«` en tête de paragraphe, `»` en fin du
-    dernier », amorce `1)`) n'est jamais signalé — seule une **rupture
-    introduite par la traduction** l'est. Un délimiteur jamais ouvert nulle
-    part (émoticône `:)`) n'est pas une paire rompue.
+    By **class** (parentheses/brackets/braces, quotes) and per
+    segment, the source serves as reference: a source segment already unpaired
+    (multi-paragraph quote "`" at paragraph start, `"` at the end of the
+    last", lead-in "1)") is never flagged - only a **break
+    introduced by the translation** is. A delimiter never opened anywhere
+    (emoticon `:)`) is not a broken pair.
     """
     suspects: list[str] = []
     for seg_id, source, target_text in _segments(window, translations):
@@ -496,10 +495,10 @@ def check_balanced_delimiters(
 
 
 def _required_repeats(size: int, min_repeats: int) -> int:
-    """Répétitions exigées selon la longueur du motif (revue locale).
+    """Repetitions required according to the pattern length (local review).
 
-    Les motifs courts sont légitimes en rhétorique (« Non, non, non ! »,
-    « Vite, vite ! », onomatopées) : exigence croissante avec la taille.
+    Short patterns are legitimate in rhetoric ("No, no, no!",
+    "Quick, quick!", onomatopoeia): requirement growing with size.
     """
     if size <= 1:
         return min_repeats + 2
@@ -509,7 +508,7 @@ def _required_repeats(size: int, min_repeats: int) -> int:
 
 
 def _has_repeated_chunk(tokens: list[str], *, min_repeats: int, max_chunk: int = 8) -> bool:
-    """Un motif (1 à `max_chunk` jetons) répété de suite (seuil par taille)."""
+    """A pattern (1 to `max_chunk` tokens) repeated in a row (threshold per size)."""
     n = len(tokens)
     for size in range(1, min(max_chunk, n // 2) + 1):
         required = _required_repeats(size, min_repeats)
@@ -544,15 +543,15 @@ def check_ngram_repetition(
     min_repeats: int = 3,
     source: LanguageProfile | None = None,
 ) -> DeterministicCheck:
-    """Pas de boucle de génération : un motif répété de suite, **introduit par
-    la traduction**.
+    """No generation loop: a pattern repeated in a row, **introduced by
+    the translation**.
 
-    Jetons mots pour les cibles espacées, caractères alphanumériques sinon
-    (CJK) ; seuil de répétitions croissant avec la taille du motif
-    (`_required_repeats`). Une répétition déjà présente dans la source
-    (anaphore, onomatopée) n'est jamais une boucle — la source sert de
-    référence, comme pour les délimiteurs. Une boucle de texte entier
-    (moitié = moitié) est aussi détectée.
+    Word tokens for spaced targets, alphanumeric characters otherwise
+    (CJK); repetition threshold growing with the pattern size
+    (`_required_repeats`). A repetition already present in the source
+    (anaphora, onomatopoeia) is never a loop - the source serves as
+    reference, as for the delimiters. A whole-text loop
+    (half = half) is also detected.
     """
     source = source or target
     suspects: list[str] = []
@@ -586,7 +585,7 @@ def run_generic_checks(
     *,
     bible: Bible | None = None,
 ) -> list[DeterministicCheck]:
-    """Tous les contrôles génériques, dans l'ordre de la graduation."""
+    """All generic checks, in graduation order."""
     thresholds = thresholds or GenericThresholds()
     source = get_profile(source_language)
     target = get_profile(target_language)

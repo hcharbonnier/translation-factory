@@ -1,23 +1,23 @@
-"""Controles deterministes des metadonnees d'oeuvre (E-4).
+"""Deterministic checks of work metadata (E-4).
 
-Le titre et la ligne d'auteur passent par une etape LLM dediee
-(`factory.translation.metadata`) : leurs nombres et quantites doivent survivre a
-la traduction, sans conversion d'unite erronee (「万」 = 10 000, jamais 4 000 pour
-「四万」). Ce module reutilise la logique du QA deterministe (`check_numbers`,
-`chinese_to_int` via les profils de langue) en construisant un segment synthetique
-de type `title`, sans modifier `qa.deterministic`.
+The title and the author line go through a dedicated LLM step
+(`factory.translation.metadata`): their numbers and quantities must survive the
+translation, without wrong unit conversion (「万」 = 10,000, never 4,000 for
+「四万」). This module reuses the deterministic QA logic (`check_numbers`,
+`chinese_to_int` via the language profiles) by building a synthetic segment
+of type `title`, without modifying `qa.deterministic`.
 
-Il porte aussi la **reparation deterministe** d'une quantite fausse : l'expression
-numerique cible erronee est localisee avec le meme parseur (chiffres, mots
-composes, numeraux ideographiques, romains du profil) puis remplacee par la
-valeur source formatee, sans toucher au reste du titre. Quand la reparation est
-impossible ou ambigue, l'appelant se replie sur la decision de bible puis sur le
-titre source : jamais de nombre faux.
+It also carries the **deterministic repair** of a wrong quantity: the erroneous
+target numeric expression is localized with the same parser (digits, compound
+words, ideographic numerals, profile Roman numerals) then replaced by the
+formatted source value, without touching the rest of the title. When the repair is
+impossible or ambiguous, the caller falls back on the bible decision then on the
+source title: never a wrong number.
 
-Il porte aussi la recherche de la decision de bible qui fait foi pour le titre de
-l'oeuvre : une entite de type `title` dont la forme canonique (ou un alias) est le
-titre de l'oeuvre. L'etape metadonnees et l'export preferent cette decision au
-texte produit par le modele ou a `work_metadata`.
+It also carries the search for the bible decision that governs the title of
+the work: an entity of type `title` whose canonical form (or an alias) is the
+work title. The metadata step and the export prefer this decision to the
+text produced by the model or to `work_metadata`.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ from factory.qa.scripts import augment_number_separators, roman_numerals_for_tar
 
 
 def _metadata_window(field: str, source_text: str) -> Window:
-    """Fenetre synthetique minimale : un segment `title` porte le texte source."""
+    """Minimal synthetic window: a `title` segment carries the source text."""
     segment = Segment(
         id=f"metadata.{field}",
         chapter_index=0,
@@ -81,13 +81,13 @@ def check_metadata_numbers(
     *,
     field: str = "title",
 ) -> DeterministicCheck:
-    """Verifie que les nombres/quantites source figurent dans la cible.
+    """Verify that the source numbers/quantities appear in the target.
 
-    Reutilise `qa.deterministic.check_numbers` (frontieres, graphemes du profil
-    source, numeraux ideographiques via `chinese_to_int`, mots/romains de la
-    cible, unites convertibles). Un titre source sans nombre passe toujours :
-    le controle ne juge que la conservation des quantites, jamais la qualite
-    editoriale de la traduction.
+    Reuses `qa.deterministic.check_numbers` (boundaries, source profile graphemes,
+    ideographic numerals via `chinese_to_int`, target words/Roman numerals,
+    convertible units). A source title without a number always passes:
+    the check only judges the conservation of quantities, never the editorial
+    quality of the translation.
     """
     window = _metadata_window(field, source_text)
     return check_numbers(
@@ -100,12 +100,12 @@ def check_metadata_numbers(
 
 @dataclass(frozen=True)
 class NumberRepair:
-    """Resultat d'une reparation deterministe de quantite.
+    """Result of a deterministic quantity repair.
 
-    ``repaired`` est faux quand la cible etait deja coherente, quand aucune
-    expression numerique erronee n'est localisable, ou quand la substitution
-    n'a pas suffi a satisfaire le controle : l'appelant se replie alors sur la
-    decision de bible ou sur le titre source (jamais de nombre faux).
+    ``repaired`` is false when the target was already consistent, when no
+    erroneous numeric expression is localizable, or when the substitution
+    was not enough to satisfy the check: the caller then falls back on the
+    bible decision or on the source title (never a wrong number).
     """
 
     text: str
@@ -115,7 +115,7 @@ class NumberRepair:
 
 @dataclass(frozen=True)
 class _NumberExpression:
-    """Expression numerique localisee dans un texte cible (valeur et bornes)."""
+    """Numeric expression localized in a target text (value and bounds)."""
 
     value: Decimal
     start: int
@@ -127,7 +127,7 @@ def _digit_expressions(
     separators: tuple[str, ...],
     decimal_sep: str,
 ) -> list[_NumberExpression]:
-    """Expressions en chiffres du profil cible, avec leurs bornes."""
+    """Digit expressions of the target profile, with their bounds."""
     characters = tuple(sep for sep in (*separators, decimal_sep) if sep)
     if not characters:
         return []
@@ -148,11 +148,11 @@ def _digit_expressions(
 def _word_expressions(
     text: str, words: dict[str, int]
 ) -> list[_NumberExpression]:
-    """Expressions en mots-nombres composees, avec leurs bornes.
+    """Compound word-number expressions, with their bounds.
 
-    Reutilise le motif et la composition du controle generique
-    (`_word_number_pattern`, `_composed_values`) ; seul le groupement en runs
-    est reproduit pour conserver les bornes necessaires a la substitution.
+    Reuses the pattern and composition of the generic check
+    (`_word_number_pattern`, `_composed_values`); only the grouping into runs
+    is reproduced to keep the bounds needed for substitution.
     """
     if not words:
         return []
@@ -183,7 +183,7 @@ def _word_expressions(
 def _ideographic_expressions(
     text: str, rules: NumberQaRules
 ) -> list[_NumberExpression]:
-    """Numeraux ideographiques du profil cible (meme grammaire que le controle)."""
+    """Ideographic numerals of the target profile (same grammar as the check)."""
     pattern = _ideographic_pattern(rules)
     if pattern is None:
         return []
@@ -208,7 +208,7 @@ def _ideographic_expressions(
 
 
 def _roman_expressions(text: str) -> list[_NumberExpression]:
-    """Nombres romains canoniques de la cible latine, avec leurs bornes."""
+    """Canonical Roman numerals of the Latin target, with their bounds."""
     out: list[_NumberExpression] = []
     for match in ROMAN_RE.finditer(text):
         value = roman_to_int(match.group(1))
@@ -225,10 +225,10 @@ def _target_expressions(
     decimal_sep: str,
     target_language: str,
 ) -> list[_NumberExpression]:
-    """Toutes les expressions numeriques localisables de la cible.
+    """All localizable numeric expressions of the target.
 
-    L'ordre est celui du texte ; une expression imbriquee dans une plus longue
-    est retiree pour ne jamais substituer un fragment de nombre.
+    The order is that of the text; an expression nested in a longer one
+    is removed so as never to substitute a fragment of a number.
     """
     expressions = _digit_expressions(text, separators, decimal_sep)
     word_table = rules.words or profile.number_words
@@ -246,7 +246,7 @@ def _target_expressions(
 
 
 def _format_number(value: Decimal, profile: LanguageProfile) -> str:
-    """Formate une valeur en chiffres arabes avec le groupement de la cible."""
+    """Format a value in Arabic digits with the target grouping."""
     typography = TYPOGRAPHY_REGISTRY.get(profile.typography)
     if value != value.to_integral_value():
         text = format(value.normalize(), "f")
@@ -273,18 +273,18 @@ def repair_metadata_numbers(
     *,
     field: str = "title",
 ) -> NumberRepair:
-    """Repare une quantite cible erronee en substituant l'expression fautive.
+    """Repair a wrong target quantity by substituting the faulty expression.
 
-    Quand le controle des nombres echoue, les valeurs source manquantes et les
-    expressions cible etrangeres a ces valeurs sont appariees : s'il y a
-    exactement une valeur manquante et une expression fautive, celle-ci est
-    remplacee par la valeur source formatee (chiffres arabes, groupement de la
-    cible), le reste du titre etant conserve (mots, plage de chapitres). Le
-    resultat n'est retenu que s'il satisfait de nouveau le controle.
+    When the number check fails, the missing source values and the target
+    expressions foreign to these values are paired: if there is
+    exactly one missing value and one faulty expression, the latter is
+    replaced by the formatted source value (Arabic digits, target grouping),
+    the rest of the title being kept (words, chapter range). The
+    result is retained only if it satisfies the check again.
 
-    Sinon la cible est rendue inchangee, sans drapeau de reparation : aucune
-    expression localisable, plusieurs candidats ambigus ou substitution
-    insuffisante. L'appelant decide alors du repli (bible, puis source).
+    Otherwise the target is returned unchanged, without a repair flag: no
+    localizable expression, several ambiguous candidates or insufficient
+    substitution. The caller then decides the fallback (bible, then source).
     """
     check = check_metadata_numbers(
         source_text, target_text, source_language, target_language, field=field
@@ -318,9 +318,9 @@ def repair_metadata_numbers(
         _decimal_sep(target_profile),
         target_language,
     )
-    # Valeurs cible exactement comme `check_numbers` : les composants d'un run
-    # de mots comptent (une valeur source presente dans la cible ne doit jamais
-    # etre vue comme manquante par la reparation).
+    # Target values exactly like `check_numbers`: the components of a word
+    # run count (a source value present in the target must never
+    # be seen as missing by the repair).
     target_separators = augment_number_separators(target_profile)
     target_decimal = _decimal_sep(target_profile)
     target_values = _digit_values(target_text, target_separators, target_decimal)
@@ -367,14 +367,14 @@ def repair_metadata_numbers(
 
 
 def title_decision(bible: Bible | None, work_title: str) -> TermDecision | None:
-    """Decision de bible du titre de l'oeuvre, si elle existe.
+    """Bible decision of the work title, if it exists.
 
-    Match deterministe : une entite de type `title` dont la forme canonique ou un
-    alias designe exactement le titre de l'oeuvre (cle compacte du profil de
-    variantes, casse et espaces non significatifs selon le script). La decision
-    retenue est celle de l'entite dont la forme canonique est la plus longue
-    (la plus specifique), puis l'ID de decision le plus petit : deux titres
-    imbriques ne se departagent jamais par l'ordre de lecture de la base.
+    Deterministic match: an entity of type `title` whose canonical form or an
+    alias exactly designates the work title (compact key of the variant profile,
+    case and spaces not significant depending on the script). The retained
+    decision is that of the entity whose canonical form is the longest
+    (the most specific), then the smallest decision ID: two nested titles
+    are never separated by the database read order.
     """
     if bible is None or not work_title.strip():
         return None

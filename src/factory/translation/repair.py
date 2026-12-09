@@ -1,32 +1,30 @@
-"""Réparation ciblée (rôle `translator`) : segments fautifs uniquement.
+"""Targeted repair (`translator` role): faulty segments only.
 
-Ne modifie que les segments signalés (invariant 5 : réparation ciblée, pas de
-réécriture systématique). Les termes de la bible restent obligatoires. Jusqu'à
-`MAX_REPAIR_ATTEMPTS` **rondes de réparation** (tentatives numérotées
-1..`MAX_REPAIR_ATTEMPTS`) : si la première ne corrige pas le défaut, une
-seconde ronde relance, jamais une troisième.
+Only modifies the flagged segments (invariant 5: targeted repair, no systematic
+rewriting). Bible terms remain mandatory. Up to `MAX_REPAIR_ATTEMPTS` **repair
+rounds** (attempts numbered 1..`MAX_REPAIR_ATTEMPTS`): if the first does not fix
+the defect, a second round retries, never a third.
 
-F-5 : les messages portent le **cadre complet de la passe de traduction** —
-préfixe stable, arc, entités, continuité, **analyse de scène**, puis les
-segments fautifs avec leur **voisinage ±2** (source + traduction courante). Le
-`goal` différencie la réparation (« corrige le défaut ») de la re-traduction
-ciblée W4 (`retranslate_segments` : « autre formulation, même fidélité ») —
-deux demandes distinctes, deux clés distinctes.
+F-5: the messages carry the **full frame of the translation pass** - stable
+prefix, arc, entities, continuity, **scene analysis**, then the faulty segments
+with their **neighborhood +-2** (source + current translation). The `goal`
+differentiates repair ("fix the defect") from targeted re-translation W4
+(`retranslate_segments`: "another formulation, same fidelity") - two distinct
+requests, two distinct keys.
 
-Idempotent : clé sur le `context_hash` + segments fautifs + défauts + tentative
-+ modèle + `goal` + **empreinte du bloc scène rendu** + **empreinte des
-traductions voisines rendues** (IDs voisins injectes et hash de leur texte,
-jamais le texte brut). Le digest des défauts ne
-porte que des **IDs et catégories** (segment, catégorie, gravité, noms des
-contrôles en échec) — jamais la description libre du juge (texte LLM, non
-déterministe d'une passe à l'autre) ; la clé de ligne de persistance dérive du
-**même matériel pré-réparation** que la clé d'appel, plus l'ID du segment
-(invariant 1 et invariant 6).
+Idempotent: key on the `context_hash` + faulty segments + defects + attempt
++ model + `goal` + **fingerprint of the rendered scene block** + **fingerprint of
+the rendered neighboring translations** (injected neighbor IDs and hash of their
+text, never the raw text). The defect digest carries only **IDs and categories**
+(segment, category, severity, names of failing checks) - never the judge's free
+description (LLM text, non-deterministic from one pass to another); the
+persistence row key derives from the **same pre-repair material** as the call
+key, plus the segment ID (invariant 1 and invariant 6).
 
-La même mécanique sert la tentative de **seconde chance** des segments flaggés
-(`repair_window(role=SECOND_CHANCE_ROLE, key_namespace="second_chance")`) :
-même ciblage par les issues, mais modèle dédié (rôle
-`second_chance_translator`) et clés `second_chance_key` / `second_chance_row_key`.
+The same mechanism serves the **second chance** attempt for flagged segments
+(`repair_window(role=SECOND_CHANCE_ROLE, key_namespace="second_chance")`): same
+targeting by issues, but a dedicated model (role
+`second_chance_translator`) and keys `second_chance_key` / `second_chance_row_key`.
 """
 
 from __future__ import annotations
@@ -57,19 +55,18 @@ from factory.translation.translator import expand_constraints, normalize_segment
 
 REPAIR_PROMPT_FILE = "repair.md"
 
-# Nombre maximal de rondes de réparation (tentatives numérotées 1..N).
+# Maximum number of repair rounds (attempts numbered 1..N).
 MAX_REPAIR_ATTEMPTS = 2
 
 
 @dataclass(frozen=True)
 class TermConstraint:
-    """Décision de bible transmise à une réparation guidée d'écart de terme.
+    """Bible decision passed to a guided term-gap repair.
 
-    `source_form` -> `target_form` est la décision **exacte** (invariant 2) :
-    elle est rendue dans le prompt et vérifiée dans la sortie après la
-    réparation. `mode` est le mode de correspondance du profil
-    (`term_check.mode_for`, valeur de `MatchMode`) : personnages et lieux en
-    `exact`, concepts en `preferred`.
+    `source_form` -> `target_form` is the **exact** decision (invariant 2): it is
+    rendered in the prompt and verified in the output after the repair. `mode` is
+    the profile match mode (`term_check.mode_for`, value of `MatchMode`):
+    characters and places in `exact`, concepts in `preferred`.
     """
 
     source_form: str
@@ -81,12 +78,12 @@ def _term_constraints_digest(
     constraints: Mapping[str, Sequence[TermConstraint]] | None,
     segment_ids: Sequence[str],
 ) -> str:
-    """Empreinte déterministe des contraintes rendues pour une tentative.
+    """Deterministic fingerprint of the constraints rendered for an attempt.
 
-    Les formes source/cible sont des décisions de bible (déjà couvertes par le
-    `context_hash`), mais le sous-ensemble de segments contraints et le mode
-    font partie du message : une contrainte ajoutée ou retirée rejoue la
-    tentative (invariant 6). Jamais de texte de traduction.
+    The source/target forms are bible decisions (already covered by the
+    `context_hash`), but the subset of constrained segments and the mode are part
+    of the message: an added or removed constraint replays the attempt (invariant
+    6). Never translation text.
     """
     if not constraints:
         return ""
@@ -101,61 +98,60 @@ def _term_constraints_digest(
     return "terms:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-#: But d'une tentative guidée (F-5) : `repair` = corriger le défaut signalé ;
-#: `reformulate` = re-traduction ciblée (W4) — autre formulation, même fidélité.
+#: Goal of a guided attempt (F-5): `repair` = fix the flagged defect;
+#: `reformulate` = targeted re-translation (W4) - another formulation, same fidelity.
 RepairGoal = Literal["repair", "reformulate"]
 
-#: Interdiction d'ajout et d'omission, commune aux consignes de réparation.
-#: Constat w008 : la reprise stricte du terme imposé (`p00075`) avait ajouté une
-#: clause (« ... c'est ce que le Vieux m'a fait jurer. »), signalée `critical`
-#: en exactitude par le juge consultatif. La seule portion modifiable est la
-#: portion défectueuse (terme imposé, variante, nombre) ; tout le reste du
-#: segment est conservé à l'identique.
+#: Prohibition of addition and omission, common to the repair instructions.
+#: Observation w008: the strict reprise of the imposed term (`p00075`) had added a
+#: clause ("... that is what the Old Man made me swear."), flagged `critical`
+#: in accuracy by the advisory judge. The only modifiable portion is the faulty
+#: portion (imposed term, variant, number); everything else in the segment is
+#: kept identical.
 NO_ADDITION_RULE = (
-    "Ne rien ajouter, ne rien omettre, ne pas ajouter de clause, d'incise ni "
-    "d'explication, ne pas réordonner ; conserve tous les autres mots et les "
-    "frontières de phrase. Seule la portion défectueuse (terme imposé, variante, "
-    "nombre) peut changer."
+    "Add nothing, omit nothing, do not add any clause, parenthetical remark or "
+    "explanation, do not reorder; keep all other words and sentence "
+    "boundaries. Only the faulty portion (imposed term, variant, "
+    "number) may change."
 )
 
-#: Version du **format des messages** de réparation (patron `JUDGE_MESSAGE_VERSION`).
-#: Le format (blocs de contexte injectés) ne figure dans la clé qu'à travers
-#: cette constante : la changer re-joue toute tentative (jamais un rejeu d'une
-#: réparation produite avec un autre format de message — invariant 6). La v2
-#: ajoute au bloc entités le préfixe stable (style, noyau de bible), l'arc, la
-#: continuité et les voisins directs des segments fautifs (constat étape 2 :
-#: la réparation aveugle au style/voisinage introduisait des défauts). La v3
-#: (F-5) ajoute l'analyse de scène (cadre complet de la passe de traduction),
-#: étend le voisinage à ±2 segments avec leur traduction courante, et ouvre le
-#: but `reformulate` (re-traduction ciblée : autre formulation, même fidélité).
-#: La v4 (enforcement des termes) ajoute le bloc des décisions exactes
-#: (`source -> cible`) et la reprise stricte des `term_variant`.
-#: La v5 (w008) interdit tout ajout/omission dans la consigne de réparation :
-#: la reprise stricte ne peut plus reformuler « le reste de la phrase », ce qui
-#: avait introduit une clause (juge `critical`). La règle de préservation est
-#: rendue dans le message, donc la version de message re-joue les tentatives.
+#: Version of the **message format** of repair (pattern `JUDGE_MESSAGE_VERSION`).
+#: The format (injected context blocks) appears in the key only through this
+#: constant: changing it replays every attempt (never a replay of a repair
+#: produced with another message format - invariant 6). v2 adds to the entities
+#: block the stable prefix (style, bible core), the arc, the continuity and the
+#: direct neighbors of the faulty segments (observation step 2: repair blind to
+#: style/neighborhood introduced defects). v3 (F-5) adds the scene analysis (full
+#: frame of the translation pass), extends the neighborhood to +-2 segments with
+#: their current translation, and opens the `reformulate` goal (targeted
+#: re-translation: another formulation, same fidelity). v4 (term enforcement)
+#: adds the exact decisions block (`source -> target`) and the strict reprise of
+#: `term_variant`. v5 (w008) forbids any addition/omission in the repair
+#: instruction: the strict reprise can no longer reformulate "the rest of the
+#: sentence", which had introduced a clause (`critical` judge). The preservation
+#: rule is rendered in the message, so the message version replays the attempts.
 ATTEMPT_MESSAGE_VERSION = 5
 
 
 def load_repair_prompt(prompts_dir: str | Path, version: str) -> str:
-    """Prompt de réparation, fragment de contraintes inclus (F2, R7).
+    """Repair prompt, constraints fragment included (F2, R7).
 
-    Le fragment `__TRANSLATE_CONSTRAINTS__` est partagé avec `translate.md` : la
-    réparation porte les **mêmes** contraintes (balisage inline, guillemets
-    droits, rythme) que la passe de traduction — sans elles, elle réintroduisait
-    des défauts qu'une seconde ronde devait ensuite corriger.
+    The `__TRANSLATE_CONSTRAINTS__` fragment is shared with `translate.md`: repair
+    carries the **same** constraints (inline markup, straight quotes, rhythm) as
+    the translation pass - without them, it reintroduced defects that a second
+    round then had to fix.
     """
     path = Path(prompts_dir) / version / REPAIR_PROMPT_FILE
     return expand_constraints(path.read_text(encoding="utf-8"), prompts_dir, version)
 
 
 def _issues_digest(failed_ids: list[str], issues: list[QaIssue], failures: list[DeterministicCheck]) -> str:
-    """Digest déterministe des défauts : IDs stables + catégories, jamais de texte libre.
+    """Deterministic digest of the defects: stable IDs + categories, never free text.
 
-    `QaIssue.description` est exclue (invariant 1) : c'est la formulation de la
-    première passe signante, fonction de la rotation des amorces — deux séries de
-    défauts identiques (mêmes segments, catégories, gravités, contrôles) doivent
-    partager la même clé.
+    `QaIssue.description` is excluded (invariant 1): it is the formulation of the
+    first flagging pass, a function of the seed rotation - two identical sets of
+    defects (same segments, categories, severities, checks) must share the same
+    key.
     """
     payload = json.dumps(
         {
@@ -180,7 +176,7 @@ def _neighbor_ids(
     failed_set: set[str],
     rendered: set[str],
 ) -> list[str]:
-    """IDs voisins rendus pour un segment (ordre du message, dedup partage)."""
+    """Neighbor IDs rendered for a segment (message order, shared dedup)."""
     if seg_id not in ordered_ids:
         return []
     pos = ordered_ids.index(seg_id)
@@ -202,12 +198,12 @@ def _neighbor_fingerprint(
     failed_ids: list[str],
     translations: dict[str, str] | None,
 ) -> str:
-    """Empreinte des voisins rendus (IDs + texte de traduction), jamais le brut.
+    """Fingerprint of the rendered neighbors (IDs + translation text), never raw.
 
-    Le message de reparation injecte les traductions courantes des voisins
-    (fenetre du message) : une variation de ce bloc a cle d'identite constante
-    doit rejouer la tentative (invariant 6). `None` (aucune fenetre) reste un
-    marqueur distinct d'une fenetre sans voisin.
+    The repair message injects the current translations of the neighbors
+    (message window): a variation of this block with a constant identity key
+    must replay the attempt (invariant 6). `None` (no window) remains a marker
+    distinct from a window without neighbors.
     """
     if window is None:
         return "neighbors:none"
@@ -225,14 +221,14 @@ def _neighbor_fingerprint(
 
 
 def _scene_block_fingerprint(scene: SceneAnalysis | None) -> str:
-    """Empreinte du bloc scène **tel que rendu** dans le message (F-5).
+    """Fingerprint of the scene block **as rendered** in the message (F-5).
 
-    Même régime que `judge_key` (B-7) : le bloc réellement injecté entre dans la
-    clé, jamais l'objet ni le texte brut. `None` (aucun bloc) et une scène vide
-    (bloc nu `== ANALYSE DE SCÈNE ==`) **ne** sont **pas** équivalents ici — et
-    ne rendent pas le même message : les empreintes diffèrent, comme il faut.
-    Sans elle, une analyse de scène renouvelée (édition de `scene.md`, nouvelle
-    révélation) laissait servir une tentative produite avec un autre bloc.
+    Same regime as `judge_key` (B-7): the block actually injected enters the key,
+    never the object nor the raw text. `None` (no block) and an empty scene
+    (bare block `== SCENE ANALYSIS ==`) are **not** equivalent here - and do not
+    render the same message: the fingerprints differ, as they should. Without it,
+    a renewed scene analysis (edit of `scene.md`, new revelation) let a served
+    attempt produced with another block.
     """
     return prompt_fingerprint(scene_to_text(scene)) if scene is not None else "scene:none"
 
@@ -255,22 +251,22 @@ def _attempt_key(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> str:
-    """Clé d'idempotence d'une tentative guidée (réparation **ou** seconde chance).
+    """Idempotency key of a guided attempt (repair **or** second chance).
 
-    `namespace` sépare les deux mécanismes (`"repair"` / `"second_chance"`) :
-    le même matériel de défauts traité par le traducteur puis par le modèle de
-    seconde chance produit deux clés distinctes (et deux lignes `translations`).
-    Avec `segment_id`, la clé devient une clé de ligne (par segment).
-    L'empreinte de **contenu** du prompt de réparation (`repair_prompt`, fragment
-    de contraintes développé inclus) entre dans la clé : une édition en place de
-    `prompts/{version}/repair.md` re-joue la tentative (invariant 6, §6.1).
-    F-5 : le `goal` (corriger vs reformuler) et le bloc scène rendu entrent dans
-    le matériel — deux demandes différentes sont deux appels, jamais un rejeu.
-    Le voisinage rendu (IDs + hash des traductions injectees) entre aussi dans
-    le matériel : une retouche d'un voisin rejoue la tentative (invariant 6).
-    Les décisions de terme (`term_constraints_by_segment`) et la marque de
-    reprise `strict` entrent aussi : une contrainte exacte ou une reprise plus
-    stricte n'est jamais servie par le cache d'une tentative antérieure.
+    `namespace` separates the two mechanisms (`"repair"` / `"second_chance"`):
+    the same defect material processed by the translator then by the second
+    chance model produces two distinct keys (and two `translations` rows). With
+    `segment_id`, the key becomes a row key (per segment). The **content**
+    fingerprint of the repair prompt (`repair_prompt`, expanded constraints
+    fragment included) enters the key: an in-place edit of
+    `prompts/{version}/repair.md` replays the attempt (invariant 6, section 6.1).
+    F-5: the `goal` (fix vs reformulate) and the rendered scene block enter the
+    material - two different requests are two calls, never a replay. The rendered
+    neighborhood (IDs + hash of injected translations) also enters the material:
+    an edit of a neighbor replays the attempt (invariant 6). The term decisions
+    (`term_constraints_by_segment`) and the `strict` reprise mark also enter: an
+    exact constraint or a stricter reprise is never served by the cache of a
+    previous attempt.
     """
     parts = [
         namespace,
@@ -310,11 +306,11 @@ def repair_key(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> str:
-    """Clé d'idempotence d'une ronde de réparation (appel LLM, par fenêtre).
+    """Idempotency key of a repair round (LLM call, per window).
 
-    `failed_ids`, `issues` et `failures` sont le matériel **pré-réparation** de
-    la ronde : la clé de ligne (`repair_row_key`) en dérive, plus l'ID du
-    segment — jamais le QA post-réparation.
+    `failed_ids`, `issues` and `failures` are the **pre-repair** material of the
+    round: the row key (`repair_row_key`) derives from it, plus the segment ID -
+    never post-repair QA.
     """
     return _attempt_key(
         "repair", context, failed_ids, issues, failures, attempt, translator_model,
@@ -341,11 +337,11 @@ def repair_row_key(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> str:
-    """Clé d'idempotence d'une ligne de réparation (par segment, UNIQUE en base).
+    """Idempotency key of a repair row (per segment, UNIQUE in the database).
 
-    Matériel de la clé d'appel (`repair_key`) + `segment_id` : la ligne et
-    l'appel partagent les mêmes entrées pré-réparation, un rejeu divergent
-    persiste donc le texte issu de l'appel mis en cache.
+    Material of the call key (`repair_key`) + `segment_id`: the row and the call
+    share the same pre-repair inputs, so a divergent replay persists the text
+    from the cached call.
     """
     return _attempt_key(
         "repair", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
@@ -371,12 +367,12 @@ def second_chance_key(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> str:
-    """Clé d'idempotence de la tentative de seconde chance (appel LLM, par fenêtre).
+    """Idempotency key of the second chance attempt (LLM call, per window).
 
-    Comme `repair_key`, mais dans le namespace `second_chance` : le spec du rôle
-    dédié (`second_chance_translator`) et l'index de tentative entrent dans la
-    clé (invariant 6) — un même matériel de défauts re-traduit par le modèle de
-    seconde chance est un **autre** appel, jamais un rejeu de la réparation.
+    Like `repair_key`, but in the `second_chance` namespace: the spec of the
+    dedicated role (`second_chance_translator`) and the attempt index enter the
+    key (invariant 6) - the same defect material re-translated by the second
+    chance model is **another** call, never a replay of the repair.
     """
     return _attempt_key(
         "second_chance", context, failed_ids, issues, failures, attempt, translator_model,
@@ -403,11 +399,11 @@ def second_chance_row_key(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> str:
-    """Clé d'idempotence d'une ligne de seconde chance (par segment, UNIQUE en base).
+    """Idempotency key of a second chance row (per segment, UNIQUE in the database).
 
-    Matériel de la clé d'appel (`second_chance_key`) + `segment_id` : la ligne
-    porte le spec qui l'a réellement produite (invariant 9) et l'index de
-    tentative (`attempt = max + 1`, `persist.next_attempt`).
+    Material of the call key (`second_chance_key`) + `segment_id`: the row
+    carries the spec that actually produced it (invariant 9) and the attempt
+    index (`attempt = max + 1`, `persist.next_attempt`).
     """
     return _attempt_key(
         "second_chance", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
@@ -433,13 +429,13 @@ def scene_risk_key(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> str:
-    """Clé du **second appel ciblé** des segments à risque de la scène (F-9).
+    """Key of the **second targeted call** for the scene at-risk segments (F-9).
 
-    `scene.risk_segments` est connu avant la passe de traduction mais après
-    l'assemblage du contexte : le spec escaladé ne peut pas entrer dans le
-    `context_hash` de la passe initiale. Le second appel est donc une tentative
-    guidée distincte (namespace `scene_risk`, goal `reformulate`, matériel de
-    défauts vide) — jamais un rejeu de la réparation QA.
+    `scene.risk_segments` is known before the translation pass but after the
+    context assembly: the escalated spec cannot enter the `context_hash` of the
+    initial pass. The second call is therefore a distinct guided attempt
+    (namespace `scene_risk`, goal `reformulate`, empty defect material) - never
+    a replay of the QA repair.
     """
     return _attempt_key(
         "scene_risk", context, failed_ids, issues, failures, attempt, translator_model,
@@ -466,7 +462,7 @@ def scene_risk_row_key(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> str:
-    """Clé de ligne du second appel ciblé (provenance du texte publié, F-9)."""
+    """Row key of the second targeted call (provenance of the published text, F-9)."""
     return _attempt_key(
         "scene_risk", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
@@ -475,11 +471,11 @@ def scene_risk_row_key(
     )
 
 
-#: Construction des clés d'appel par namespace : `repair_window` passe par l'API
-#: publique (`repair_key` / `second_chance_key` / `scene_risk_key`), jamais
-#: `_attempt_key` directement — le contrat de clés épinglé par les tests est
-#: celui exécuté en production. Un namespace inconnu est une erreur (jamais un
-#: repli silencieux).
+#: Construction of the call keys per namespace: `repair_window` goes through the
+#: public API (`repair_key` / `second_chance_key` / `scene_risk_key`), never
+#: `_attempt_key` directly - the key contract pinned by the tests is the one
+#: executed in production. An unknown namespace is an error (never a silent
+#: fallback).
 _ATTEMPT_KEY_BUILDERS: dict[str, Callable[..., str]] = {
     "repair": repair_key,
     "second_chance": second_chance_key,
@@ -504,7 +500,7 @@ def attempt_key_for(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> str:
-    """Clé d'appel d'une tentative guidée, déléguée au constructeur public du namespace."""
+    """Call key of a guided attempt, delegated to the namespace's public builder."""
     builder = _ATTEMPT_KEY_BUILDERS.get(key_namespace)
     if builder is None:
         raise ValueError(f"namespace de clé inconnu : {key_namespace!r}")
@@ -531,34 +527,34 @@ def build_repair_messages(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> list[dict[str, str]]:
-    """Messages de réparation ; la langue de sortie est déclarée (v4) et les
-    segments suspects des contrôles déterministes sont nommés.
+    """Repair messages; the output language is declared (v4) and the segments
+    suspected by deterministic checks are named.
 
-    Depuis `ATTEMPT_MESSAGE_VERSION` 2, le cadre est **celui de la passe de
-    traduction** : préfixe stable (consignes, guide de style, noyau de bible),
-    bloc d'arc, entités (décisions + matrice d'appel), continuité — puis les
-    segments fautifs avec leurs **voisins directs** (source + traduction
-    actuelle, « ne pas modifier »). Sans ce cadre, la réparation corrigeait le
-    défaut signalé en cassant le style, la politesse ou la cohérence de registre
-    qu'elle ne pouvait pas voir (constat étape 2, split test).
+    Since `ATTEMPT_MESSAGE_VERSION` 2, the frame is **that of the translation
+    pass**: stable prefix (instructions, style guide, bible core), arc block,
+    entities (decisions + address matrix), continuity - then the faulty segments
+    with their **direct neighbors** (source + current translation, "do not
+    modify"). Without this frame, repair fixed the flagged defect while breaking
+    the style, politeness or register consistency it could not see (observation
+    step 2, split test).
 
-    `ATTEMPT_MESSAGE_VERSION` 3 (F-5) ajoute l'**analyse de scène** (le même
-    bloc que la passe de traduction, après la continuité), étend le voisinage à
-    **±2 segments** avec leur traduction courante, et ouvre `goal` :
-    `repair` = « Corrige UNIQUEMENT les segments listés » ; `reformulate`
-    (re-traduction ciblée W4) = « autre formulation, même fidélité » — la
-    demande n'est pas la même, la clé d'idempotence ne l'est pas non plus.
+    `ATTEMPT_MESSAGE_VERSION` 3 (F-5) adds the **scene analysis** (the same block
+    as the translation pass, after continuity), extends the neighborhood to
+    **+-2 segments** with their current translation, and opens `goal`:
+    `repair` = "Fix ONLY the listed segments"; `reformulate` (targeted
+    re-translation W4) = "another formulation, same fidelity" - the request is
+    not the same, so is the idempotency key.
 
-    La v4 rend les **décisions exactes** des écarts de terme
-    (`term_constraints_by_segment`) : forme source, forme cible et obligation
-    de présence littérale. `strict=True` marque la reprise unique après une
-    première réparation qui n'a pas inséré le terme décidé.
+    v4 renders the **exact decisions** of term gaps
+    (`term_constraints_by_segment`): source form, target form and the obligation
+    of literal presence. `strict=True` marks the single reprise after a first
+    repair that did not insert the decided term.
 
-    La v5 (w008) ajoute `NO_ADDITION_RULE` à toute consigne de réparation
-    (`goal="repair"`) : ne rien ajouter, ne rien omettre, ne pas insérer de
-    clause/incise/explication, ne pas réordonner, conserver les frontières de
-    phrase. La reprise stricte ne demande plus de reformuler « le reste de la
-    phrase » — cette permission avait produit l'ajout signalé `critical`.
+    v5 (w008) adds `NO_ADDITION_RULE` to every repair instruction
+    (`goal="repair"`): add nothing, omit nothing, insert no
+    clause/incise/explanation, do not reorder, keep sentence boundaries. The
+    strict reprise no longer asks to reformulate "the rest of the sentence" -
+    that permission had produced the addition flagged `critical`.
     """
     segment_by_id = {s.id: s for s in window.segments}
     failed_set = set(failed_ids)
@@ -568,10 +564,10 @@ def build_repair_messages(
     for issue in issues:
         if issue.segment_id in failed_set:
             issue_by_segment.setdefault(issue.segment_id, []).append(
-                f"{issue.category.value}/{issue.severity.value} : {issue.description}"
+                f"{issue.category.value}/{issue.severity.value}: {issue.description}"
             )
     failure_labels = [
-        f"{c.name} (segments suspects : {', '.join(c.segment_ids)})" if c.segment_ids else c.name
+        f"{c.name} (suspect segments: {', '.join(c.segment_ids)})" if c.segment_ids else c.name
         for c in failures
         if not c.passed
     ]
@@ -587,17 +583,17 @@ def build_repair_messages(
         parts.append(scene_to_text(scene))
         parts.append("")
     if constraints:
-        parts.append("== TERMES IMPOSÉS (décision de bible, forme cible exacte) ==")
+        parts.append("== MANDATORY TERMS (bible decision, exact target form) ==")
         for seg_id in failed_ids:
             for constraint in constraints.get(seg_id, ()):
                 parts.append(
-                    f"[{seg_id}] {constraint.source_form} → « {constraint.target_form} »"
+                    f"[{seg_id}] {constraint.source_form} -> {constraint.target_form}."
                 )
         parts.append("")
     if goal == "repair":
-        parts.append("== SEGMENTS À CORRIGER (voisins pour la cohérence, ne pas modifier) ==")
+        parts.append("== SEGMENTS TO FIX (neighbors for consistency, do not modify) ==")
     else:
-        parts.append("== SEGMENTS À REFORMULER (voisins pour la cohérence, ne pas modifier) ==")
+        parts.append("== SEGMENTS TO REWORD (neighbors for consistency, do not modify) ==")
     for seg_id in failed_ids:
         seg = segment_by_id.get(seg_id)
         if seg is None:
@@ -607,45 +603,45 @@ def build_repair_messages(
         ):
             neighbor = segment_by_id[neighbor_id]
             parts.append(
-                f"[{neighbor_id}] voisin : {neighbor.source_text} "
-                f"→ {translations.get(neighbor_id, '')}"
+                f"[{neighbor_id}] neighbor: {neighbor.source_text} "
+                f"-> {translations.get(neighbor_id, '')}"
             )
-        parts.append(f"[{seg_id}] source : {seg.source_text}")
-        parts.append(f"[{seg_id}] traduction actuelle : {translations.get(seg_id, '')}")
+        parts.append(f"[{seg_id}] source: {seg.source_text}")
+        parts.append(f"[{seg_id}] current translation: {translations.get(seg_id, '')}")
         for desc in issue_by_segment.get(seg_id, []):
-            parts.append(f"[{seg_id}] défaut : {desc}")
+            parts.append(f"[{seg_id}] defect: {desc}")
         for constraint in constraints.get(seg_id, ()):
             parts.append(
-                f"[{seg_id}] terme imposé : {constraint.source_form} → "
-                f"« {constraint.target_form} » (forme cible exacte obligatoire)"
+                f"[{seg_id}] imposed term: {constraint.source_form} -> "
+                f"\"{constraint.target_form}\" (exact target form mandatory)"
             )
     if failure_labels:
-        parts.append(f"Contrôles déterministes en échec : {', '.join(failure_labels)}")
+        parts.append(f"Failing deterministic checks: {', '.join(failure_labels)}")
     parts.append("")
     if goal == "repair":
-        instruction = "Corrige UNIQUEMENT les segments listés."
+        instruction = "Fix ONLY the listed segments."
     else:
         instruction = (
-            "Reformule UNIQUEMENT les segments listés : autre formulation, même fidélité "
-            "(mêmes informations, même style, même longueur)."
+            "Reword ONLY the listed segments: another formulation, same fidelity "
+            "(same information, same style, same length)."
         )
     if constraints:
         instruction = (
-            "Chaque traduction listée DOIT contenir littéralement la forme cible du "
-            "terme imposé pour son segment (aucune variante, aucun synonyme). "
+            "Each listed translation MUST literally contain the target form of the "
+            "imposed term for its segment (no variant, no synonym). "
             + instruction
         )
         if strict:
             instruction = (
-                "REPRISE STRICTE : la tentative précédente n'a pas inséré le terme imposé. "
-                "Insère-le maintenant tel qu'écrit, sans reformuler le reste de la phrase : "
-                "ne change que ce qui est strictement nécessaire pour l'insérer. "
+                "STRICT REPRISE: the previous attempt did not insert the imposed term. "
+                "Insert it now as written, without reformulating the rest of the sentence: "
+                "change only what is strictly necessary to insert it. "
                 + instruction
             )
     if goal == "repair":
         instruction = instruction + " " + NO_ADDITION_RULE
-    instruction = instruction + " Réponds UNIQUEMENT avec le JSON."
-    parts.append(f"Langue de sortie : {target_name}.\n{instruction}")
+    instruction = instruction + " Respond ONLY with the JSON."
+    parts.append(f"Output language: {target_name}.\n{instruction}")
     return [{"role": "system", "content": repair_prompt}, {"role": "user", "content": "\n".join(parts)}]
 
 
@@ -674,24 +670,24 @@ async def repair_window(
     term_constraints_by_segment: Mapping[str, Sequence[TermConstraint]] | None = None,
     strict: bool = False,
 ) -> dict[str, str]:
-    """Répare les segments fautifs ; retourne {segment_id: texte corrigé}.
+    """Repair the faulty segments; return {segment_id: corrected text}.
 
-    Tentative **guidée**, jamais une réécriture libre : les issues du juge et
-    les checks déterministes ciblent les segments à retraduire. `attempt` : le
-    numéro de tentative (rondes de réparation 1..`MAX_REPAIR_ATTEMPTS`, ou
-    l'index `max + 1` de la seconde chance). `reasoning_effort` porte l'escalade
-    d'effort (C2.2) : fenêtre difficile et/ou `scene.risk_segments` — déjà
-    reflétée par `translator_model` (spec effectif) dans la clé.
+    **Guided** attempt, never free rewriting: the judge issues and the
+    deterministic checks target the segments to re-translate. `attempt`: the
+    attempt number (repair rounds 1..`MAX_REPAIR_ATTEMPTS`, or the `max + 1`
+    index of second chance). `reasoning_effort` carries the effort escalation
+    (C2.2): hard window and/or `scene.risk_segments` - already reflected by
+    `translator_model` (effective spec) in the key.
 
-    `role` / `key_namespace` réutilisent la même mécanique pour la seconde
-    chance (`role=SECOND_CHANCE_ROLE`, `key_namespace="second_chance"`) : le
-    rôle est journalisé tel quel dans `llm_calls` (invariant 9) et la clé
-    d'idempotence reste dans son namespace (`second_chance_key`), avec le spec
-    du rôle dédié et l'index de tentative (invariant 6).
+    `role` / `key_namespace` reuse the same mechanism for second chance
+    (`role=SECOND_CHANCE_ROLE`, `key_namespace="second_chance"`): the role is
+    logged as-is in `llm_calls` (invariant 9) and the idempotency key remains in
+    its namespace (`second_chance_key`), with the dedicated role spec and the
+    attempt index (invariant 6).
 
-    `scene` porte l'analyse de scène de la fenêtre (F-5) — le même bloc que la
-    passe de traduction ; `goal="reformulate"` demande une **autre formulation à
-    fidélité égale** (re-traduction ciblée W4) au lieu de corriger un défaut.
+    `scene` carries the scene analysis of the window (F-5) - the same block as
+    the translation pass; `goal="reformulate"` asks for an **other formulation
+    at equal fidelity** (targeted re-translation W4) instead of fixing a defect.
     """
     plan = CallPlan(
         role=role,

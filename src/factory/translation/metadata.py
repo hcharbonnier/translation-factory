@@ -1,16 +1,16 @@
-"""Étape « métadonnées » (E-4) : titre et auteur de l'œuvre en langue cible.
+"""Metadata step (E-4): title and author of the work in the target language.
 
-Le titre des chapitres est un segment `title` traduit par le pipeline normal ;
-le titre **de l'œuvre** et la ligne d'auteur passent par cette étape dédiée
-(un appel LLM structuré, rôle `translator`) dont la sortie alimente les
-métadonnées DC de l'export. Prompt en code, versionné (`METADATA_PROMPT_VERSION`) ;
-la clé d'idempotence inclut le hash des sources et l'empreinte du prompt
-(invariant 6) — une édition du prompt re-joue exactement l'étape, un re-run
-sans changement ne rappelle pas le modèle.
+The chapter title is a `title` segment translated by the normal pipeline;
+the **work** title and the author line go through this dedicated step
+(a structured LLM call, `translator` role) whose output feeds the
+DC metadata of the export. Prompt in code, versioned (`METADATA_PROMPT_VERSION`);
+the idempotency key includes the hash of the sources and the fingerprint of the prompt
+(invariant 6) - an edit of the prompt replays exactly the step, a re-run
+without change does not call the model again.
 
-L'export est **hors LLM** (invariant 7) : il préfère la décision de bible du
-titre de l'œuvre quand elle existe, puis lit la forme cible persistée
-(`db.persist.latest_work_metadata`), avec repli sur la source.
+The export is **outside the LLM** (invariant 7): it prefers the bible decision of the
+work title when it exists, then reads the persisted target form
+(`db.persist.latest_work_metadata`), with fallback on the source.
 """
 
 from __future__ import annotations
@@ -33,35 +33,35 @@ from factory.qa.metadata_checks import (
 
 logger = logging.getLogger(__name__)
 
-#: Version du prompt en code — toute édition du texte ci-dessous la change.
+#: Prompt version in code - any edit of the text below changes it.
 METADATA_PROMPT_VERSION = "e4-2"
 
 METADATA_PROMPT = """\
-Tu es traducteur de métadonnées éditoriales d'une web-novel.
+You are a translator of editorial metadata for a web novel.
 
-On te donne le titre de l'œuvre et la ligne d'auteur dans la langue source.
-Produis :
-- `title` : le titre de l'œuvre en {target_language}, adapté éditorialement
-  (pas une translittération mécanique si une forme établie existe) ;
-- `author` : la ligne d'auteur en {target_language} (translittération usuelle
-  du nom, sans titre de civilité ajouté).
+You are given the work title and the author line in the source language.
+Produce:
+- `title`: the work title in {target_language}, editorially adapted
+  (not a mechanical transliteration if an established form exists);
+- `author`: the author line in {target_language} (usual transliteration
+  of the name, without adding any honorific title).
 
-Règles contraignantes sur les nombres et quantités :
-- préserve exactement les nombres et les quantités : aucun arrondi, aucune
-  conversion d'unité, aucune requalification d'échelle ;
-- un numéral idéographique se rend avec sa valeur exacte : 万 = 10 000 et
-  亿 = 100 000 000. « 四万 » vaut 40 000, jamais 4 000 ; « 十万 » vaut 100 000 ;
-- si le titre source porte une quantité, la forme cible doit porter la même
-  quantité (en chiffres ou en mots équivalents) ;
-- si une décision de bible est fournie pour le titre de l'œuvre, reprends-la
-  exactement, sans la reformuler ni la corriger.
+Binding rules on numbers and quantities:
+- preserve numbers and quantities exactly: no rounding, no
+  unit conversion, no rescaling;
+- an ideographic numeral is rendered with its exact value: 万 = 10,000 and
+  亿 = 100,000,000. "四万" is 40,000, never 4,000; "十万" is 100,000;
+- if the source title carries a quantity, the target form must carry the same
+  quantity (in digits or in equivalent words);
+- if a bible decision is provided for the work title, reuse it
+  exactly, without reformulating or correcting it.
 
-Réponds uniquement avec l'objet JSON demandé. Ne commente pas.
+Respond only with the requested JSON object. Do not comment.
 """
 
 
 class WorkMetadataResult(BaseModel):
-    """Sortie structurée de l'étape métadonnées."""
+    """Structured output of the metadata step."""
 
     title: str = Field(min_length=1, max_length=512)
     author: str = Field(default="", max_length=512)
@@ -76,10 +76,10 @@ def metadata_key(
     *,
     bible_title: str = "",
 ) -> str:
-    """Clé d'idempotence : hash des sources (jamais le texte brut), modèle, prompt.
+    """Idempotency key: hash of the sources (never the raw text), model, prompt.
 
-    La forme cible décidée par la bible entre dans l'empreinte : une décision de
-    titre qui apparaît ou change re-joue l'étape (invariant 6).
+    The target form decided by the bible enters the fingerprint: a title
+    decision that appears or changes replays the step (invariant 6).
     """
     return idempotency_key(
         "metadata",
@@ -91,12 +91,12 @@ def metadata_key(
 
 
 def _bible_title_block(decision: TermDecision | None) -> str:
-    """Bloc de prompt portant la décision de bible du titre, s'il y en a une."""
+    """Prompt block carrying the bible decision of the title, if there is one."""
     if decision is None:
         return ""
     return (
-        "\nDécision de bible pour le titre de l'œuvre (forme à reprendre "
-        f"exactement) : {decision.target_form}\n"
+        "\nBible decision for the work title (form to reuse "
+        f"exactly): {decision.target_form}\n"
     )
 
 
@@ -111,21 +111,21 @@ async def translate_work_metadata(
     source_language: str,
     target_language: str,
 ) -> WorkMetadataResult:
-    """Traduit le titre et l'auteur de l'œuvre vers la langue cible (rôle `translator`).
+    """Translate the title and author of the work into the target language (`translator` role).
 
-    Idempotent : la clé dépend du hash des sources, de la décision de bible du
-    titre (si elle existe), du modèle et de l'empreinte du prompt — re-jouer sans
-    changement ne produit aucun nouvel appel. Persiste deux lignes
-    `work_metadata` (append-only, dernière ligne par champ fait foi).
+    Idempotent: the key depends on the hash of the sources, the bible decision of the
+    title (if it exists), the model and the prompt fingerprint - replaying without
+    change produces no new call. Persists two
+    `work_metadata` rows (append-only, last row per field governs).
 
-    Le titre suit la bible quand elle tranche le titre de l'œuvre (invariant 2) :
-    la décision est annoncée au modèle et reprise telle quelle dans la sortie.
-    Sans décision, le modèle traduit, puis le contrôle déterministe des nombres
-    (`qa.metadata_checks`) vérifie la conservation des quantités. Une quantité
-    fausse mais localisable est **réparée** par substitution déterministe de
-    l'expression fautive (万 = 10 000 : « quatre mille » → « 40 000 »), le reste
-    du titre étant conservé ; si aucune expression n'est localisable, le titre
-    source est conservé plutôt que de persister une conversion erronée.
+    The title follows the bible when it decides the work title (invariant 2):
+    the decision is announced to the model and carried as-is in the output.
+    Without a decision, the model translates, then the deterministic number
+    check (`qa.metadata_checks`) verifies the conservation of quantities. A wrong
+    but localizable quantity is **repaired** by deterministic substitution of the
+    faulty expression (万 = 10,000: "four thousand" -> "40,000"), the rest
+    of the title being kept; if no expression is localizable, the source title
+    is kept rather than persisting an erroneous conversion.
     """
     translator_model = models.get("translator").spec
     bible = await persist.load_bible_terms(session, work_id)
@@ -136,11 +136,11 @@ async def translate_work_metadata(
         {
             "role": "user",
             "content": (
-                f"Langue source : {source_language}\n"
-                f"Langue cible : {target_language}\n"
+                f"Source language: {source_language}\n"
+                f"Target language: {target_language}\n"
                 f"{_bible_title_block(decision)}\n"
-                f"Titre source : {title}\n"
-                f"Auteur source : {author or '(inconnu)'}\n"
+                f"Source title: {title}\n"
+                f"Source author: {author or '(unknown)'}\n"
             ),
         },
     ]
