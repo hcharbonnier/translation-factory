@@ -1,18 +1,18 @@
-"""Pré-passe, cohérence des entités composées (plan nommage N4, D-N7/N6).
+"""Pre-pass, consistency of composite entities (naming plan N4, D-N7/N6).
 
-Détection **pure, sans LLM** : « Rusty Lake » et « Rusty Lake Tavern » partagent
-une racine — la taverne est sur le lac — et leurs formes cibles doivent rester
-compatibles (« Lac Rouillé » ⊂ « Taverne du Lac Rouillé »). Le lien est établi
-mécaniquement sur la table d'alias existante (Aho-Corasick, invariant 3 —
-jamais de vectoriel), aux frontières de mots du profil **source**
-(``LanguageProfile.term_rules``) ; l'incohérence éventuelle est comparée en
-espace normalisé (`qa.term_check` : ``normalize`` puis repli ``fold``),
-frontières de mots du profil **cible**.
+**Pure detection, without LLM**: "Rusty Lake" and "Rusty Lake Tavern" share a
+root -- the tavern is on the lake -- and their target forms must remain
+compatible ("Lac Rouille" is a subset of "Taverne du Lac Rouille"). The link is
+established mechanically on the existing alias table (Aho-Corasick, invariant 3
+-- never vector-based), at the word boundaries of the **source** profile
+(``LanguageProfile.term_rules``); the possible inconsistency is compared in
+normalized space (`qa.term_check`: ``normalize`` then ``fold`` fallback),
+word boundaries of the **target** profile.
 
-La correction n'est jamais automatique (D-N7) : les incohérences sont injectées
-par ID au relecteur (N3) et au conseil, qui tranchent. ``qa/deterministic.py``
-n'est pas concerné : le contrôle est **amont, sur la bible**, pas sur le texte
-traduit.
+The correction is never automatic (D-N7): inconsistencies are injected by ID to
+the reviewer (N3) and to the council, which decide. ``qa/deterministic.py`` is
+not involved: the check is **upstream, on the bible**, not on the translated
+text.
 """
 
 from __future__ import annotations
@@ -25,24 +25,24 @@ from factory.context.alias_index import AliasIndex
 from factory.languages import get_profile
 from factory.qa.term_check import MatchMode, term_present
 
-#: Version du format injecté (relecteur, conseil) : entre dans la clé
-#: d'idempotence de la relecture — changer le rendu rejoue la revue
+#: Version of the injected format (reviewer, council): enters the idempotency
+#: key of the review -- changing the rendering replays the review
 #: (invariant 6).
 COMPOSITE_INPUT_VERSION = 1
 
-#: Caractère de mot (frontières de mots du profil source) : lettres, chiffres,
-#: soulignement — tout script alphabétique inclus.
+#: Word character (source profile word boundaries): letters, digits,
+#: underscore -- any alphabetic script included.
 _WORD_CHAR = re.compile(r"\w", re.UNICODE)
 
 
 @dataclass(frozen=True)
 class CompositeLink:
-    """Lien de composition : un alias d'une entité **contient** l'alias d'une autre.
+    """Composition link: an alias of one entity **contains** the alias of another.
 
-    `entity_long` porte l'entité de l'alias englobant (`alias_long`),
-    `entity_short` celle de l'alias contenu (`alias_short`) — jamais la même
-    (les variantes internes d'une entité ne sont pas des composées), jamais un
-    simple égal (deux entités de même forme, c'est une collision, pas une
+    `entity_long` carries the enclosing entity (`alias_long`),
+    `entity_short` the one of the contained alias (`alias_short`) -- never the
+    same (internal variants of an entity are not composites), never a plain
+    equality (two entities with the same form is a collision, not a
     composition).
     """
 
@@ -54,7 +54,7 @@ class CompositeLink:
 
 @dataclass(frozen=True)
 class CompositeIssue:
-    """Incohérence : la forme cible du composé ne contient pas celle de la composante."""
+    """Inconsistency: the target form of the composite does not contain that of the component."""
 
     entity_long: str
     entity_short: str
@@ -65,8 +65,8 @@ class CompositeIssue:
 
 
 def _word_bounded(haystack: str, start: int, end: int) -> bool:
-    """Match à frontières de mots : pas collé à un mot plus large (« Han » hors
-    de « Hannah », « Art » hors de « partager »)."""
+    """Word-bounded match: not glued to a larger word ("Han" outside
+    "Hannah", "Art" outside "share")."""
     if start > 0 and _WORD_CHAR.match(haystack[start - 1]):
         return False
     return not (end < len(haystack) and _WORD_CHAR.match(haystack[end]))
@@ -75,20 +75,20 @@ def _word_bounded(haystack: str, start: int, end: int) -> bool:
 def find_composites(
     aliases: Iterable[tuple[str, str]], *, source_language: str | None = "zh-s"
 ) -> list[CompositeLink]:
-    """Liens de composition de la table d'alias (formes canoniques et alias).
+    """Composition links of the alias table (canonical forms and aliases).
 
-    Pour chaque alias long contenant l'alias **d'une autre entité** (matching
-    exact Aho-Corasick, invariant 3), un lien `(entity_long, entity_short,
-    alias_long, alias_short)`. Frontières de mots du profil **source**
-    (`term_rules.word_boundaries`) : un script sans espaces (CJK) relie par
-    sous-chaîne, un script latin exige que l'alias contenu ne soit pas collé à
-    un mot plus large (« Han » n'est pas une composante de « Hannah »).
+    For each long alias containing the alias **of another entity** (exact
+    Aho-Corasick matching, invariant 3), a link `(entity_long, entity_short,
+    alias_long, alias_short)`. Word boundaries of the **source** profile
+    (`term_rules.word_boundaries`): a script without spaces (CJK) links by
+    substring, a Latin script requires that the contained alias not be glued to
+    a larger word ("Han" is not a component of "Hannah").
 
-    L'entrée et la sortie sont déterministes et d'ordre stable : liens
-    dédupliqués, triés `(entity_long, entity_short, alias_long, alias_short)`.
-    Une forme partagée par deux entités (collision) n'englobe qu'une seule
-    entité dans l'automaton ; la collision relève de la relecture (N3), pas
-    de la composition.
+    Input and output are deterministic and stably ordered: links deduplicated,
+    sorted `(entity_long, entity_short, alias_long, alias_short)`.
+    A form shared by two entities (collision) encloses only one entity in the
+    automaton; the collision belongs to the review (N3), not to the
+    composition.
     """
     rules = get_profile(source_language).term_rules
     pairs = sorted({(form, entity_id) for form, entity_id in aliases if form})
@@ -120,13 +120,13 @@ def find_composites(
 
 
 def _contains(target_short: str, target_long: str, target_language: str | None) -> bool:
-    """La forme cible de la composante apparaît dans celle du composé.
+    """The target form of the component appears in that of the composite.
 
-    Comparaison normalisée (`qa.term_check`) : espace `normalize` avec flexions
-    du profil cible (`INFLECTABLE`, pluriels admis — « Lacs Rouillés » contient
-    « Lac Rouillé »), puis repli `fold` (diacritiques et séparateurs — « Lac
-    Rouillé » ≈ « lac rouille »). Les frontières de mots suivent le profil
-    cible : « Art » n'est pas contenu dans « Taverne du partage ».
+    Normalized comparison (`qa.term_check`): `normalize` space with inflections
+    of the target profile (`INFLECTABLE`, plurals allowed -- "Lacs Rouilles"
+    contains "Lac Rouille"), then `fold` fallback (diacritics and separators --
+    "Lac Rouille" is close to "lac rouille"). Word boundaries follow the target
+    profile: "Art" is not contained in "Taverne du partage".
     """
     return term_present(
         target_short, target_long, MatchMode.INFLECTABLE, target_language=target_language
@@ -141,13 +141,13 @@ def check_composite_consistency(
     *,
     target_language: str | None = "fr",
 ) -> list[CompositeIssue]:
-    """Incohérences des entités composées, dans l'ordre des liens.
+    """Inconsistencies of composite entities, in link order.
 
-    `target_forms` : formes cibles par ID d'entité (les décisions relues). Un
-    côté sans forme (non décidé) n'est pas comparable : aucun signalement —
-    l'incohérence ne se juge que sur deux formes tranchées. Une paire cohérente
-    (la composante se retrouve dans le composé, comparaison normalisée) n'est
-    pas signalée.
+    `target_forms`: target forms by entity ID (the reviewed decisions). A side
+    without a form (undecided) is not comparable: no finding -- the
+    inconsistency is only judged on two settled forms. A consistent pair (the
+    component is found in the composite, normalized comparison) is not
+    reported.
     """
     issues: list[CompositeIssue] = []
     for link in links:
@@ -171,7 +171,7 @@ def check_composite_consistency(
 
 
 def issues_payload(issues: Iterable[CompositeIssue]) -> list[dict[str, str]]:
-    """Rendu normalisé des incohérences (relecteur, conseil) — par ID (D-N3)."""
+    """Normalized rendering of the inconsistencies (reviewer, council) -- by ID (D-N3)."""
     return [
         {
             "entite_longue": issue.entity_long,

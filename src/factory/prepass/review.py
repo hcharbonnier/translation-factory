@@ -1,23 +1,22 @@
-"""Pré-passe, revue croisée (2e famille) + conseil.
+"""Pre-pass, cross review (2nd family) + council.
 
-Le rôle `reviewer` relit **toutes** les décisions transmises (couverture
-complète, plan nommage N3 — plus de plafond implicite), par ordre de fréquence
-décroissante, par lots de `JUDGE_CHUNK`. Le routage par risque (`needs_council`,
-D-N6) saisit le rôle `council` au-delà du seul désaccord : conservation
-(`keep`) non confirmée sur un type commun, confiance déclarée sous le seuil,
-collision de forme cible, incohérence d'entité composée (N4/D-N7, détectée
-mécaniquement par `prepass/composition.py`), violation de la politique
-explicite de noms du travail (D-N10) — même si le relecteur est d'accord. Les
-collisions sont **résolues** (B5 résiduel) : le conseil les reçoit comme des
-points à trancher ; `remaining_collisions` ne garde que les identités que le
-conseil laisse volontairement identiques (justifiées).
+The `reviewer` role re-reads **all** the transmitted decisions (full coverage,
+naming plan N3 -- no more implicit cap), in decreasing frequency order, in
+batches of `JUDGE_CHUNK`. Risk-based routing (`needs_council`, D-N6) invokes the
+`council` role beyond mere disagreement: unconfirmed keeping (`keep`) on a common
+type, declared confidence below the threshold, target form collision, composite
+entity inconsistency (N4/D-N7, detected mechanically by
+`prepass/composition.py`), violation of the explicit name policy of the work
+(D-N10) -- even if the reviewer agrees. Collisions are **resolved** (residual
+B5): the council receives them as points to settle; `remaining_collisions` keeps
+only the identities that the council deliberately leaves identical (justified).
 
-La relecture est portée par un rôle **distinct du `judge`** : le juge est un
-petit modèle dédié à la traduction (volume élevé, QA des fenêtres), tandis que
-la relecture de la bible porte sur des décisions de *terminologie* et mérite
-le modèle le plus capable (AGENTS.md : « la pré-passe mérite le plus gros
-investissement de QA »). Les corrections sont persistées en nouvelles versions
-(append-only). Critère M1 : collisions résolues, décisions justifiées.
+The review is carried by a role **distinct from `judge`**: the judge is a small
+model dedicated to translation (high volume, window QA), while the bible review
+concerns *terminology* decisions and deserves the most capable model
+(AGENTS.md: "the pre-pass deserves the largest QA investment"). Corrections are
+persisted as new versions (append-only). M1 criterion: collisions resolved,
+decisions justified.
 """
 
 from __future__ import annotations
@@ -51,32 +50,32 @@ from factory.translation_policy import (
     value_for_entity,
 )
 
-# Taille d'un lot de relecture : borne la sortie du juge (verdicts + raisonnement)
-# pour rester sous le timeout de la passerelle — au-delà d'un seul lot,
-# la génération dépassait les 20 min et l'appel tombait en timeout.
+# Review batch size: bounds the judge output (verdicts + reasoning) to stay under
+# the gateway timeout -- beyond a single batch, the generation exceeded 20 min
+# and the call timed out.
 JUDGE_CHUNK = 40
-# Taille d'un lot d'arbitrage du conseil : un appel par désaccord représentait
-# 84 % des tokens de sortie du projet (225 appels, ~1 900 tokens de sortie pour
-# ~540 d'entrée) ; par lot, le même travail coûte ~1/15 des appels.
+# Council arbitration batch size: one call per disagreement represented 84% of
+# the project output tokens (225 calls, ~1,900 output tokens for ~540 input); per
+# batch, the same work costs ~1/15 of the calls.
 COUNCIL_CHUNK = 15
 
-#: Préfixe de stratégie persistée par le namer (`namer : keep`).
+#: Strategy prefix persisted by the namer (`namer : keep`).
 NAMER_STRATEGY_PREFIX = "namer : "
 
-#: Préfixe de stratégie persistée par le conseil (`council : keep`) : même
-#: régime de traçabilité que le namer (strategie, justification, auteur).
+#: Strategy prefix persisted by the council (`council : keep`): same traceability
+#: regime as the namer (strategie, justification, auteur).
 COUNCIL_STRATEGY_PREFIX = "council : "
 
-#: Confiance portée par une correction issue de la proposition du relecteur
-#: quand le conseil est muet et que la décision source n'en déclare aucune.
-#: Le conseil n'a pas rendu de confiance : la valeur la plus basse honnête
-#: (0.0) marque l'absence de déclaration sans inventer de certitude.
+#: Confidence carried by a correction from the reviewer proposal when the
+#: council is silent and the source decision declares none. The council rendered
+#: no confidence: the lowest honest value (0.0) marks the absence of declaration
+#: without inventing certainty.
 COUNCIL_FALLBACK_CONFIDENCE = 0.0
 
-#: Types « communs » (D-N6) : une conservation (`keep`) sur ces types est un
-#: signal d'alerte — le relecteur doit la confirmer explicitement (`confirm_keep`),
-#: sinon le conseil tranche même en cas d'accord. Un personnage n'en fait pas
-#: partie : conserver un nom de personne est la convention par défaut.
+#: "Common" types (D-N6): a keeping (`keep`) on these types is a warning signal
+#: -- the reviewer must confirm it explicitly (`confirm_keep`), otherwise the
+#: council settles even in case of agreement. A character is not part of it:
+#: keeping a person name is the default convention.
 RISKY_KEEP_TYPES: frozenset[EntityType] = frozenset(
     {
         EntityType.FACTION,
@@ -87,14 +86,14 @@ RISKY_KEEP_TYPES: frozenset[EntityType] = frozenset(
     }
 )
 
-# Palier de progression de la revue : événement `{phase, current, total, message}`.
+# Review progress step: `{phase, current, total, message}` event.
 ReviewProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 async def _review_report(
     progress: ReviewProgressFn | None, current: int, total: int, message: str
 ) -> None:
-    """Segment de progression de la revue : repart à zéro par type de requête."""
+    """Review progress segment: restarts from zero per request type."""
     if progress is not None:
         await progress(
             progress_event(
@@ -112,13 +111,13 @@ def _judge_system_prompt(
     target_language: str = "fr",
     translation_policy: dict[str, Any] | None = None,
 ) -> str:
-    """Prompt système du relecteur — critères explicites (N3), toute paire de langues.
+    """Reviewer system prompt -- explicit criteria (N3), any language pair.
 
-    Le prompt vit dans le code et reste versionné par `prompt_version` dans les
-    clés d'idempotence (N9) ; tout changement du rendu d'entrée (payload enrichi)
-    rejoue la relecture (invariant 6). La politique de noms du travail est
-    ajoutée en bloc : une conservation (`keep`) exigée par la politique n'est pas
-    un signal d'alerte, une `keep` contraire a la politique en est un.
+    The prompt lives in the code and remains versioned by `prompt_version` in the
+    idempotency keys (N9); any change of the input rendering (enriched payload)
+    replays the review (invariant 6). The name policy of the work is added as a
+    block: a keeping (`keep`) required by the policy is not a warning signal, a
+    `keep` contrary to the policy is one.
     """
     profile = get_profile(source_language)
     src = profile.name
@@ -126,27 +125,27 @@ def _judge_system_prompt(
     hepburn_note = ""
     if profile.nomenclature == "hepburn":
         hepburn_note = (
-            " Les formes cibles sont des romanisations Hepburn automatiques : vérifie en "
-            "particulier la lecture des noms propres (lectures arbitraires fréquentes en "
-            "japonais) et corrige celles qui sont manifestement erronées."
+            " The target forms are automatic Hepburn romanizations: check in "
+            "particular the reading of proper names (arbitrary readings are frequent in "
+            "Japanese) and correct those that are manifestly wrong."
         )
     return (
-        f"Tu es un relecteur indépendant (famille de modèles différente du traducteur) d'une "
-        f"bible de terminologie pour une œuvre en {src} traduite en {tgt}. Relis chaque "
-        f"décision ; indique si tu es d'accord, sinon propose une forme cible meilleure et "
-        "justifie. Critères, pour toute paire de langues : "
-        "(a) une conservation (stratégie « keep ») sur un nom commun — faction, technique, "
-        "objet, titre, lieu descriptif — est un signal d'alerte : interroge-la ; si elle est "
-        "néanmoins justifiée (nom propre sans équivalent, usage établi dans la langue "
-        "cible), confirme-la explicitement avec confirm_keep=true ; "
-        "(b) vérifie la cohérence entre entités composées partageant une racine : leurs "
-        "formes cibles doivent rester compatibles ; "
-        "(c) signale les collisions (plusieurs entités avec la même forme cible) ; "
-        "(d) vérifie la cohérence de la forme courte quand elle existe ; "
-        "(e) quand une forme mécanique (romanisation automatique du profil source) est "
-        "fournie, vérifie-la. "
-        f"Langue de sortie : les justifications et raisons sont rédigées en {tgt}."
-        f"{hepburn_note} Réponds UNIQUEMENT en JSON conforme au schéma."
+        f"You are an independent reviewer (model family different from the translator) of a "
+        f"terminology bible for a work in {src} translated into {tgt}. Review each "
+        f"decision; state whether you agree, otherwise propose a better target form and "
+        "justify it. Criteria, for any language pair: "
+        "(a) a keeping (strategy `keep`) on a common noun -- faction, technique, "
+        "object, title, descriptive place -- is a warning signal: question it; if it is "
+        "nevertheless justified (proper name with no equivalent, established usage in the "
+        "target language), confirm it explicitly with confirm_keep=true; "
+        "(b) check the consistency between composite entities sharing a root: their "
+        "target forms must remain compatible; "
+        "(c) report collisions (several entities with the same target form); "
+        "(d) check the consistency of the short form when it exists; "
+        "(e) when a mechanical form (automatic romanization of the source profile) is "
+        "provided, check it. "
+        f"Output language: the justifications and reasons are written in {tgt}."
+        f"{hepburn_note} Answer ONLY in JSON conforming to the schema."
         f"\n\n{policy_block(translation_policy)}"
     )
 
@@ -156,30 +155,30 @@ def _council_batch_system_prompt(
     target_language: str = "fr",
     translation_policy: dict[str, Any] | None = None,
 ) -> str:
-    """Prompt système du conseil pour un **lot** de points à trancher."""
+    """Council system prompt for a **batch** of points to settle."""
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     return (
-        f"Tu es un conseil de traduction. Plusieurs points de la bible demandent une décision "
-        f"définitive : désaccords du relecteur, conservations (« keep ») non confirmées, "
-        f"confiances déclarées basses, collisions de forme cible, incohérences d'entités "
-        f"composées (œuvre en {src}, cible {tgt}). "
-        f"Tranche **chaque** point de manière définitive et justifie ; dans une collision, "
-        f"propose des formes cibles distinctes par entité, sauf identité délibérée — et alors "
-        f"justifiée ; dans une incohérence d'entités composées, propose une forme cible qui "
-        f"rétablit la cohérence : la composante doit se retrouver dans le composé. "
-        f"Pour chaque point, déclare aussi `strategie` (une valeur parmi keep, translate, "
-        f"transliterate, hybrid) et `confidence` (nombre entre 0 et 1) : aucune décision "
-        f"du conseil n'est admise sans ces deux champs. "
-        f"Langue de sortie : les justifications sont rédigées en {tgt}. Réponds "
-        "UNIQUEMENT en JSON conforme au schéma : une décision par point, avec le même "
-        "`entity_id` que celui du point."
+        f"You are a translation council. Several bible points require a definitive decision: "
+        f"reviewer disagreements, unconfirmed keepings (strategy `keep`), "
+        f"low declared confidence, target form collisions, composite entity "
+        f"inconsistencies (work in {src}, target {tgt}). "
+        f"Settle **every** point definitively and justify it; in a collision, "
+        f"propose distinct target forms per entity, unless the identity is deliberate -- and then "
+        f"justified; in a composite entity inconsistency, propose a target form that "
+        f"restores consistency: the component must be found in the compound. "
+        f"For each point, also declare `strategie` (a value among keep, translate, "
+        f"transliterate, hybrid) and `confidence` (number between 0 and 1): no council "
+        f"decision is admitted without these two fields. "
+        f"Output language: the justifications are written in {tgt}. Answer "
+        "ONLY in JSON conforming to the schema: one decision per point, with the same "
+        "`entity_id` as the point."
         f"\n\n{policy_block(translation_policy)}"
     )
 
 
 def bare_strategy(strategie: str) -> str:
-    """Partie stratégie nue d'un `strategie` persisté (`namer : keep` → `keep`)."""
+    """Bare strategy part of a persisted `strategie` (`namer : keep` -> `keep`)."""
     for prefix in (NAMER_STRATEGY_PREFIX, COUNCIL_STRATEGY_PREFIX):
         if strategie.startswith(prefix):
             return strategie[len(prefix) :]
@@ -187,7 +186,7 @@ def bare_strategy(strategie: str) -> str:
 
 
 def _resolved_threshold(threshold: float | None) -> float:
-    """Seuil de confiance effectif : paramètre explicite, sinon `Settings`."""
+    """Effective confidence threshold: explicit parameter, otherwise `Settings`."""
     if threshold is None:
         return Settings().naming_confidence_threshold
     return threshold
@@ -196,28 +195,29 @@ def _resolved_threshold(threshold: float | None) -> float:
 def _policy_reasons(
     decision: NomenclatureDecision, policy: Mapping[str, Any]
 ) -> list[str]:
-    """Motifs objectifs issus de la politique de noms du travail (D-N10).
+    """Objective reasons from the name policy of the work (D-N10).
 
-    Une politique explicite rend la décision mesurable : `keep` exige la
-    stratégie nue `keep` **et** la forme source comme forme cible (choix tracé,
-    invariant 2) ; `translate` exige une stratégie `translate` ou `hybrid`
-    (`keep` et `transliterate` contredisent le choix). `meaningful` exige un
-    arbitrage dès que la décision ne tranche pas le sens : une translittération,
-    un hybride ou une conservation sur une catégorie contraignable (personnages,
-    organisations, lieux) laisse ouverte la question « le nom porte-t-il un
-    sens ? » — c'est un jugement, le conseil tranche. Une décision déjà
-    `translate` n'a rien à arbitrer ; `auto` ne contraint rien. Les types hors
-    des trois catégories restent sans politique (`value_for_entity` rend `auto`).
+    An explicit policy makes the decision measurable: `keep` requires the bare
+    strategy `keep` **and** the source form as target form (traced choice,
+    invariant 2); `translate` requires a `translate` or `hybrid` strategy (`keep`
+    and `transliterate` contradict the choice). `meaningful` requires an
+    arbitration as soon as the decision does not settle the meaning: a
+    transliteration, a hybrid or a keeping on a constrainable category
+    (characters, organizations, places) leaves open the question "does the name
+    carry a meaning?" -- it is a judgment, the council settles. A decision
+    already `translate` has nothing to arbitrate; `auto` constrains nothing. The
+    types outside the three categories remain without a policy
+    (`value_for_entity` returns `auto`).
     """
     value = value_for_entity(policy, decision.entity.type)
     strategy = bare_strategy(decision.strategie)
     if value is PolicyValue.KEEP:
         if strategy != "keep" or decision.target_form != decision.entity.canonical_form:
-            return ["politique de noms : conservation exigée"]
+            return ["name policy: keeping required"]
     elif value is PolicyValue.TRANSLATE and strategy not in {"translate", "hybrid"}:
-        return ["politique de noms : traduction exigée"]
+        return ["name policy: translation required"]
     elif value is PolicyValue.MEANINGFUL and strategy in {"keep", "transliterate", "hybrid"}:
-        return ["politique de noms : sens du nom à arbitrer"]
+        return ["name policy: meaning of the name to arbitrate"]
     return []
 
 
@@ -230,41 +230,41 @@ def _council_reasons(
     in_composite: bool = False,
     policy: Mapping[str, Any] | None = None,
 ) -> list[str]:
-    """Motifs de routage vers le conseil (D-N6), chacun évalué indépendamment.
+    """Council routing reasons (D-N6), each evaluated independently.
 
-    (i) désaccord du relecteur **avec** forme proposée ;
-    (ii) conservation (`keep`) sur un type commun que le relecteur n'a pas
-    confirmée explicitement (`confirm_keep`) ;
-    (iii) confiance déclarée sous le seuil — une décision mécanique (confiance
-    `None`) ne route jamais sur ce motif ;
-    (iv) collision de forme cible ;
-    (v) incohérence d'entité composée (N4/D-N7 : signal mécanique de
-    `prepass/composition.py`, sur l'**entité englobante** — sa forme cible
-    doit contenir celle de la composante) ;
-    (vi) violation de la politique de noms explicite du travail (D-N10) :
-    additif, même lorsque le relecteur est d'accord.
+    (i) reviewer disagreement **with** a proposed form;
+    (ii) keeping (`keep`) on a common type that the reviewer did not confirm
+    explicitly (`confirm_keep`);
+    (iii) declared confidence below the threshold -- a mechanical decision
+    (confidence `None`) never routes on this reason;
+    (iv) target form collision;
+    (v) composite entity inconsistency (N4/D-N7: mechanical signal of
+    `prepass/composition.py`, on the **enclosing entity** -- its target form must
+    contain that of the component);
+    (vi) violation of the explicit name policy of the work (D-N10): additive,
+    even when the reviewer agrees.
 
-    `policy` normalisée (`normalize_policy`) ; `None` n'ajoute aucune
-    contrainte. Les motifs historiques restent indépendants et dans le même
-    ordre ; les motifs de politique s'ajoutent à la fin.
+    `policy` normalized (`normalize_policy`); `None` adds no constraint. The
+    historical reasons remain independent and in the same order; the policy
+    reasons are added at the end.
     """
     reasons: list[str] = []
     if (not verdict.agree) and verdict.proposed_target_form:
-        reasons.append("désaccord du relecteur")
+        reasons.append("reviewer disagreement")
     if (
         bare_strategy(decision.strategie) == "keep"
         and decision.entity.type in RISKY_KEEP_TYPES
         and not verdict.confirm_keep
     ):
-        reasons.append("conservation non confirmée (keep)")
+        reasons.append("unconfirmed keeping (keep)")
     if decision.confidence is not None and decision.confidence < threshold:
         reasons.append(
-            f"confiance déclarée basse ({decision.confidence:.2f} < {threshold:.2f})"
+            f"low declared confidence ({decision.confidence:.2f} < {threshold:.2f})"
         )
     if in_collision:
-        reasons.append("collision de forme cible")
+        reasons.append("target form collision")
     if in_composite:
-        reasons.append("incohérence d'entité composée")
+        reasons.append("composite entity inconsistency")
     if policy is not None:
         reasons.extend(_policy_reasons(decision, policy))
     return reasons
@@ -279,13 +279,13 @@ def needs_council(
     in_composite: bool = False,
     policy: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Table de vérité du routage par risque (pure, D-N6/N3).
+    """Truth table of risk-based routing (pure, D-N6/N3).
 
-    Le conseil est saisi si **au moins un** motif tient (voir `_council_reasons`)
-    — y compris lorsque le relecteur est d'accord. `threshold` : seuil de
-    confiance, lu depuis `Settings.naming_confidence_threshold` par défaut.
-    `policy` : politique de noms normalisée (D-N10), `None` = aucune contrainte
-    (comportement historique).
+    The council is invoked if **at least one** reason holds (see
+    `_council_reasons`) -- including when the reviewer agrees. `threshold`:
+    confidence threshold, read from `Settings.naming_confidence_threshold` by
+    default. `policy`: normalized name policy (D-N10), `None` = no constraint
+    (historical behavior).
     """
     reasons = _council_reasons(
         verdict,
@@ -302,19 +302,19 @@ def needs_council(
 class Collision:
     target_form: str
     entity_ids: list[str]
-    #: Justification du conseil quand l'identité de forme est **délibérée**
-    #: (groupe entièrement re-tranché vers la même forme) ; `None` sinon
-    #: (collision laissée en l'état, jamais résolue silencieusement).
+    #: Council justification when the form identity is **deliberate** (group
+    #: entirely re-settled toward the same form); `None` otherwise (collision
+    #: left as-is, never silently resolved).
     justification: str | None = None
 
 
 @dataclass(frozen=True)
 class Correction:
-    """Correction du conseil, alignée sur la traçabilité d'une décision namer.
+    """Council correction, aligned with the traceability of a namer decision.
 
-    `strategie` (préfixée `council : `), `confidence`, `valid_from_chapter` et
-    les champs de provenance sont persistés tels quels : une décision du conseil
-    n'est jamais écrite avec une stratégie nulle ou sans confiance.
+    `strategie` (prefixed `council : `), `confidence`, `valid_from_chapter` and
+    the provenance fields are persisted as-is: a council decision is never
+    written with a null strategy or without confidence.
     """
 
     entity_id: str
@@ -331,12 +331,12 @@ class Correction:
 
 @dataclass(frozen=True)
 class DecisionReview:
-    """Verdict **rapport seul** sur une décision (aperçu webui, D-N8).
+    """**Report-only** verdict on a decision (webui preview, D-N8).
 
-    Aucune décision n'est écrite : le relecteur (et le conseil s'il est saisi)
-    ne produisent qu'un avis. `council_target_form`/`council_justification`
-    restent `None` quand le conseil n'est pas saisi ou ne tranche pas.
-    `reviewer_model`/`llm_call_id` portent la provenance de la relecture.
+    No decision is written: the reviewer (and the council if invoked) only
+    produce an opinion. `council_target_form`/`council_justification` remain
+    `None` when the council is not invoked or does not settle. `reviewer_model`/
+    `llm_call_id` carry the provenance of the review.
     """
 
     entity_id: str
@@ -352,16 +352,16 @@ class DecisionReview:
 
 @dataclass(frozen=True)
 class Arbitration:
-    """Point soumis au conseil : désaccord ou décision à risque (D-N6)."""
+    """Point submitted to the council: disagreement or risky decision (D-N6)."""
 
     verdict: ReviewVerdict
     decision: NomenclatureDecision | None
     motifs: list[str]
-    #: Formes canoniques des autres entités partageant la forme cible.
+    #: Canonical forms of the other entities sharing the target form.
     collision_with: list[str] = field(default_factory=list)
-    #: Incohérences d'entités composées dont l'entité est **l'englobante**
-    #: (N4/D-N7) : composante (ID, forme canonique, forme cible) et alias
-    #: impliqués — le conseil tranche sur la matière, pas sur un identifiant.
+    #: Composite entity inconsistencies where the entity is the **enclosing** one
+    #: (N4/D-N7): component (ID, canonical form, target form) and aliases
+    #: involved -- the council settles on the material, not on an identifier.
     composite_with: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -370,9 +370,9 @@ class ReviewOutcome:
     verdicts: list[ReviewVerdict] = field(default_factory=list)
     corrections: list[Correction] = field(default_factory=list)
     remaining_collisions: list[Collision] = field(default_factory=list)
-    #: Incohérences d'entités composées laissées en l'état (N4) : signal
-    #: mécanique, jamais de correction automatique — le run suivant les
-    #: représente au conseil tant qu'elles subsistent.
+    #: Composite entity inconsistencies left as-is (N4): mechanical signal, never
+    #: an automatic correction -- the next run submits them to the council as
+    #: long as they persist.
     remaining_composite_issues: list[composition.CompositeIssue] = field(default_factory=list)
 
 
@@ -389,12 +389,12 @@ def detect_collisions(work_id: str, decisions: list[NomenclatureDecision]) -> li
 
 
 def _decisions_payload(work_id: str, decisions: list[NomenclatureDecision]) -> list[dict[str, Any]]:
-    """Payload du relecteur (N3) : la décision complète, pas seulement la forme.
+    """Reviewer payload (N3): the complete decision, not only the form.
 
-    `strategie`, `confidence` et `mechanical_form` rejoignent le rendu — le
-    relecteur challenge les conservations, vérifie la forme mécanique quand elle
-    existe. Les justifications restent fournies : celles du namer sont un vrai
-    raisonnement (plus de justification de repli depuis N1/D-N1).
+    `strategie`, `confidence` and `mechanical_form` join the rendering -- the
+    reviewer challenges keepings, checks the mechanical form when it exists. The
+    justifications remain provided: those of the namer are real reasoning (no
+    more fallback justification since N1/D-N1).
     """
     return [
         {
@@ -419,7 +419,7 @@ def _decisions_digest(work_id: str, decisions: list[NomenclatureDecision]) -> st
 def _collision_with_forms(
     collisions: list[Collision], by_eid: dict[str, NomenclatureDecision]
 ) -> dict[str, list[str]]:
-    """Par entité en collision, les formes canoniques des entités concurrentes."""
+    """Per colliding entity, the canonical forms of the competing entities."""
     with_forms: dict[str, list[str]] = {}
     for collision in collisions:
         for eid in collision.entity_ids:
@@ -436,11 +436,11 @@ def _collision_with_forms(
 
 
 def _bible_aliases(by_eid: dict[str, NomenclatureDecision]) -> list[tuple[str, str]]:
-    """Table d'alias du périmètre relu : formes canoniques et alias par entité.
+    """Alias table of the reviewed scope: canonical forms and aliases per entity.
 
-    Même matière que l'index du nommage (`naming._occurrences`, invariant 3 :
-    matching exact sur la table d'alias) — les entités composées y sont
-    détectées par contenance, jamais par vectoriel.
+    Same material as the naming index (`naming._occurrences`, invariant 3: exact
+    matching on the alias table) -- composite entities are detected there by
+    containment, never by vector search.
     """
     return [
         (form, eid)
@@ -452,10 +452,10 @@ def _bible_aliases(by_eid: dict[str, NomenclatureDecision]) -> list[tuple[str, s
 def _composite_with_forms(
     issues: list[composition.CompositeIssue], by_eid: dict[str, NomenclatureDecision]
 ) -> dict[str, list[dict[str, Any]]]:
-    """Par entité englobante en incohérence, ses composantes avec leurs formes.
+    """Per inconsistent enclosing entity, its components with their forms.
 
-    Le conseil tranche sur la matière : ID de la composante, forme canonique,
-    forme cible et alias impliqués — jamais un identifiant seul (D-N3).
+    The council settles on the material: component ID, canonical form, target
+    form and aliases involved -- never an identifier alone (D-N3).
     """
     by_long: dict[str, list[dict[str, Any]]] = {}
     for issue in issues:
@@ -476,13 +476,13 @@ def _composite_with_forms(
 
 
 def _composite_digest(issues: list[composition.CompositeIssue]) -> str:
-    """Empreinte des incohérences de composition injectées dans un lot.
+    """Fingerprint of the composition inconsistencies injected into a batch.
 
-    Les incohérences dépendent de la **table d'alias**, absente de l'empreinte
-    des décisions : elles entrent dans la clé d'idempotence pour qu'un
-    changement d'alias rejoue la relecture (invariant 6). La version de format
-    couvre le rendu (`COMPOSITE_INPUT_VERSION`) ; un lot sans incohérence
-    reçoit l'empreinte constante du vide.
+    The inconsistencies depend on the **alias table**, absent from the decisions
+    fingerprint: they enter the idempotency key so that an alias change replays
+    the review (invariant 6). The format version covers the rendering
+    (`COMPOSITE_INPUT_VERSION`); a batch without inconsistency receives the
+    constant fingerprint of emptiness.
     """
     payload = json.dumps(
         {
@@ -496,13 +496,12 @@ def _composite_digest(issues: list[composition.CompositeIssue]) -> str:
 
 
 def _collisions_digest(collisions: list[Collision]) -> str:
-    """Empreinte de la table de collisions injectée au relecteur.
+    """Fingerprint of the collision table injected to the reviewer.
 
-    Les collisions sont calculées sur **toutes** les décisions relues, pas
-    seulement sur le lot courant : elles entrent donc dans la clé d'idempotence
-    pour qu'un changement de collision (ou une table partielle en aperçu)
-    rejoue la relecture au lieu de servir un verdict rendu dans un autre
-    contexte (invariant 6).
+    The collisions are computed on **all** the reviewed decisions, not only on
+    the current batch: they therefore enter the idempotency key so that a change
+    of collision (or a partial table in preview) replays the review instead of
+    serving a verdict rendered in another context (invariant 6).
     """
     payload = json.dumps(
         [
@@ -518,19 +517,19 @@ def _collisions_digest(collisions: list[Collision]) -> str:
 def _corrections_for(
     chunk: list[Arbitration], council: dict[str, CouncilVerdict]
 ) -> list[Correction]:
-    """Corrections d'un lot : la décision du conseil fait foi.
+    """Corrections of a batch: the council decision prevails.
 
-    À défaut de décision du conseil : la proposition du relecteur sur un
-    désaccord (comportement historique). Un point routé sans décision du conseil
-    **et** sans proposition reste en l'état ; un point sans décision source
-    (verdict hors périmètre transmis) n'est jamais corrigé — dégradation sûre,
-    jamais de forme vide, jamais de décision `council` non tracée.
+    Failing a council decision: the reviewer proposal on a disagreement
+    (historical behavior). A routed point without a council decision **and**
+    without a proposal remains as-is; a point without a source decision (verdict
+    outside the transmitted scope) is never corrected -- safe degradation, never
+    an empty form, never an untraced `council` decision.
 
-    Toute correction porte la traçabilité d'une décision namer (stratégie,
-    confiance, validité, provenance) : le conseil déclare sa stratégie et sa
-    confiance ; quand il est muet, la proposition du relecteur hérite de la
-    stratégie et de la confiance de la décision source (confiance 0.0 si la
-    source n'en déclarait aucune — jamais `None`, invariant 2).
+    Every correction carries the traceability of a namer decision (strategy,
+    confidence, validity, provenance): the council declares its strategy and its
+    confidence; when it is silent, the reviewer proposal inherits the strategy
+    and the confidence of the source decision (confidence 0.0 if the source
+    declared none -- never `None`, invariant 2).
     """
     out: list[Correction] = []
     for item in chunk:
@@ -553,9 +552,9 @@ def _corrections_for(
                 )
             )
         elif (not verdict.agree) and verdict.proposed_target_form:
-            # Sans décision source (verdict hors périmètre transmis), aucune
-            # stratégie n'est dérivable : le point reste en l'état plutôt que
-            # d'écrire une correction `council` non tracée (invariant 2).
+            # Without a source decision (verdict outside the transmitted scope),
+            # no strategy is derivable: the point remains as-is rather than
+            # writing an untraced `council` correction (invariant 2).
             if source is None:
                 continue
             out.append(
@@ -580,12 +579,12 @@ def _corrections_for(
 def _justified_collisions(
     collisions: list[Collision], corrected: dict[str, Correction]
 ) -> list[Collision]:
-    """Qualifie les collisions résiduelles (N3/B5 résiduel).
+    """Qualify the residual collisions (N3/residual B5).
 
-    Un groupe que le conseil a re-tranché **en entier** vers la même forme est
-    une identité délibérée : la justification du conseil est attachée. Un
-    groupe laissé tel quel (décision absente, entité non corrigée) reste
-    anonyme — il sera de nouveau soumis au run suivant.
+    A group that the council re-settled **entirely** toward the same form is a
+    deliberate identity: the council justification is attached. A group left
+    as-is (missing decision, uncorrected entity) remains anonymous -- it will be
+    submitted again on the next run.
     """
     out: list[Collision] = []
     for collision in collisions:
@@ -618,31 +617,29 @@ async def review_decisions(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ReviewOutcome:
-    """Relecture croisée à couverture complète + arbitrage par le conseil.
+    """Cross review at full coverage + council arbitration.
 
-    Couverture (N3/D-N6) : **toutes** les décisions transmises sont relues, par
-    ordre de fréquence décroissante (tri déterministe `(-fréquence, forme)`),
-    par lots de `JUDGE_CHUNK` — plus de plafond implicite. `max_decisions`
-    (`Settings.review_max_decisions`, défaut illimité) borne le coût : seules
-    les décisions les plus fréquentes sont relues, la borne est affichée dans
-    la progression.
+    Coverage (N3/D-N6): **all** transmitted decisions are re-read, in decreasing
+    frequency order (deterministic sort `(-frequency, form)`), in batches of
+    `JUDGE_CHUNK` -- no more implicit cap. `max_decisions`
+    (`Settings.review_max_decisions`, unlimited by default) bounds the cost: only
+    the most frequent decisions are re-read, the bound is displayed in the
+    progress.
 
-    Routage par risque : le conseil arbitre les désaccords **et** les décisions
-    à risque (conservation non confirmée, confiance sous `confidence_threshold`
-    — défaut `Settings.naming_confidence_threshold` —, collision, incohérence
-    d'entité composée sur l'entité englobante, violation de la politique de
-    noms explicite du travail, D-N10), même si le relecteur est d'accord. Les
-    collisions sont résolues : `remaining_collisions` ne garde que les identités
-    que le conseil laisse volontairement ; les incohérences d'entités composées
-    laissées en l'état sont rendues dans `remaining_composite_issues` (N4 :
-    jamais de correction automatique).
+    Risk-based routing: the council arbitrates disagreements **and** risky
+    decisions (unconfirmed keeping, confidence below `confidence_threshold` --
+    default `Settings.naming_confidence_threshold` --, collision, composite
+    entity inconsistency on the enclosing entity, violation of the explicit name
+    policy of the work, D-N10), even if the reviewer agrees. Collisions are
+    resolved: `remaining_collisions` keeps only the identities that the council
+    deliberately leaves; the composite entity inconsistencies left as-is are
+    returned in `remaining_composite_issues` (N4: never an automatic correction).
 
-    `reviewer_role` : rôle de la passerelle pour la relecture — `reviewer` dans
-    la configuration cible (le modèle le plus capable, hors du petit `judge`
-    dédié à la traduction) ; repli `judge` pour les configurations qui ne
-    définissent pas ce rôle. `reviewer_model` : le spec effectif du rôle, qui
-    entre dans la clé d'idempotence (invariant 6) — un changement de modèle
-    re-joue la relecture.
+    `reviewer_role`: gateway role for the review -- `reviewer` in the target
+    configuration (the most capable model, outside the small `judge` dedicated to
+    translation); `judge` fallback for configurations that do not define this
+    role. `reviewer_model`: the effective spec of the role, which enters the
+    idempotency key (invariant 6) -- a model change replays the review.
     """
     ordered = sorted(
         decisions, key=lambda d: (-d.entity.frequency, d.entity.canonical_form)
@@ -656,10 +653,10 @@ async def review_decisions(
         )
     collisions = detect_collisions(work.id, ordered)
 
-    # Cohérence des entités composées (N4/D-N7) : signal mécanique, calculé
-    # sur la table d'alias du périmètre relu — jamais de correction
-    # automatique, les incohérences sont injectées par ID au relecteur puis
-    # routées au conseil comme points à trancher.
+    # Composite entity consistency (N4/D-N7): mechanical signal, computed on the
+    # alias table of the reviewed scope -- never an automatic correction, the
+    # inconsistencies are injected by ID to the reviewer then routed to the
+    # council as points to settle.
     by_eid = {entity_id(work.id, d.entity.canonical_form): d for d in ordered}
     links = composition.find_composites(
         _bible_aliases(by_eid), source_language=work.source_language
@@ -681,15 +678,15 @@ async def review_decisions(
     composite_eids = {issue.entity_long for issue in issues}
     composite_with = _composite_with_forms(issues, by_eid)
     threshold = _resolved_threshold(confidence_threshold)
-    # Politique de noms normalisée une seule fois : contrainte objective du
-    # routage, jamais re-normalisée dans la boucle (D-N10).
+    # Name policy normalized once: objective constraint of the routing, never
+    # re-normalized in the loop (D-N10).
     policy = normalize_policy(work.translation_policy)
     routed: list[Arbitration] = []
-    # Un relecteur qui omet une décision ne la soustrait pas au routage : les
-    # motifs déterministes (collision, confiance basse, keep non confirmé,
-    # incohérence composée) ne dépendent pas du verdict — un verdict neutre
-    # (« d'accord », sans confirmation) est synthétisé pour chaque décision
-    # sans verdict.
+    # A reviewer who omits a decision does not remove it from routing: the
+    # deterministic reasons (collision, low confidence, unconfirmed keep,
+    # composite inconsistency) do not depend on the verdict -- a neutral verdict
+    # ("agree", without confirmation) is synthesized for each decision without a
+    # verdict.
     seen = {v.entity_id for v in result.verdicts}
     verdicts = list(result.verdicts) + [
         ReviewVerdict(entity_id=eid, agree=True) for eid in by_eid if eid not in seen
@@ -697,11 +694,11 @@ async def review_decisions(
     for verdict in verdicts:
         decision = by_eid.get(verdict.entity_id)
         if decision is None:
-            # Verdict hors du périmètre transmis : seul le désaccord historique
-            # s'arbitre — sans contexte de décision, aucun autre motif n'est
-            # évaluable.
+            # Verdict outside the transmitted scope: only the historical
+            # disagreement is arbitrated -- without decision context, no other
+            # reason is evaluable.
             if (not verdict.agree) and verdict.proposed_target_form:
-                routed.append(Arbitration(verdict, None, ["désaccord du relecteur"]))
+                routed.append(Arbitration(verdict, None, ["reviewer disagreement"]))
             continue
         if needs_council(
             verdict,
@@ -731,11 +728,10 @@ async def review_decisions(
     await _review_report(progress, 0, len(routed), "arbitrage du conseil")
     done = 0
 
-    # Arbitrage par lots : un appel par point coûtait 84 % des tokens de
-    # sortie du projet (225 appels mesurés, ~1 900 tokens de sortie pour ~540
-    # d'entrée). Le conseil tranche désormais COUNCIL_CHUNK points par appel ;
-    # la décision est rattachée à son point par `entity_id`, jamais par
-    # l'ordre d'apparition.
+    # Batch arbitration: one call per point cost 84% of the project output
+    # tokens (225 measured calls, ~1,900 output tokens for ~540 input). The
+    # council now settles COUNCIL_CHUNK points per call; the decision is attached
+    # to its point by `entity_id`, never by appearance order.
     async def _one(indexed: tuple[int, list[Arbitration]]) -> list[Correction]:
         nonlocal done
         lot, chunk = indexed
@@ -751,8 +747,8 @@ async def review_decisions(
         return _corrections_for(chunk, decisions_by_id)
 
     chunks = [routed[i : i + COUNCIL_CHUNK] for i in range(0, len(routed), COUNCIL_CHUNK)]
-    # Points indépendants : arbitrage en parallèle, corrections rendues
-    # dans l'ordre des points routés (jamais à l'arrivée).
+    # Independent points: parallel arbitration, corrections returned in the order
+    # of the routed points (never in arrival order).
     grouped = await fan_out(
         list(enumerate(chunks)), _one, limit=unit_limit(session_factory, concurrency)
     )
@@ -762,16 +758,16 @@ async def review_decisions(
 
     await _review_report(progress, 0, 1, "persistance des corrections")
     await persist_corrections(session, work, corrections)
-    # Commit **avant** le report de progression : `jobs.progress` s'ecrit sur une
-    # autre connexion. Tant que les `term_decisions` corrigees ne sont pas
-    # commitees, SQLite garde le verrou d'ecriture et cette seconde connexion
-    # attend puis echoue en `database is locked` (auto-interblocage).
+    # Commit **before** the progress report: `jobs.progress` is written on
+    # another connection. As long as the corrected `term_decisions` are not
+    # committed, SQLite holds the write lock and this second connection waits
+    # then fails with `database is locked` (self-deadlock).
     await session.commit()
     await _review_report(progress, 1, 1, "persistance des corrections")
 
-    # Collisions résiduelles après corrections (les entités corrigées changent
-    # de traduction) ; la forme mécanique et la confiance suivent la décision
-    # d'origine, seule la forme cible change.
+    # Residual collisions after corrections (the corrected entities change
+    # translation); the mechanical form and the confidence follow the original
+    # decision, only the target form changes.
     corrected = {c.entity_id: c.target_form for c in corrections}
     effective = [
         NomenclatureDecision(
@@ -787,9 +783,9 @@ async def review_decisions(
     remaining = _justified_collisions(
         detect_collisions(work.id, effective), {c.entity_id: c for c in corrections}
     )
-    # Incohérences d'entités composées résiduelles après corrections : même
-    # matière (liens), formes cibles effectives. Celles que le conseil laisse
-    # en l'état restent visibles (N4) : un run suivant les lui représente.
+    # Residual composite entity inconsistencies after corrections: same material
+    # (links), effective target forms. Those that the council leaves as-is remain
+    # visible (N4): a next run submits them again.
     remaining_issues = composition.check_composite_consistency(
         links,
         {entity_id(work.id, d.entity.canonical_form): d.target_form for d in effective},
@@ -819,19 +815,18 @@ async def _review(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ReviewResult:
-    """Relecture par lots de `JUDGE_CHUNK` décisions (sortie bornée).
+    """Review in batches of `JUDGE_CHUNK` decisions (bounded output).
 
-    Un seul lot de plusieurs centaines de décisions dépassait le timeout de la
-    passerelle : la sortie du relecteur (verdicts + raisonnement) se comptait
-    en dizaines de milliers de tokens et les deux tentatives tombaient en
-    timeout. Chaque lot porte sa clé d'idempotence : la reprise ne re-joue que
-    les lots non aboutis (invariant 6). Les lots sont indépendants : ils
-    tournent en parallèle, les verdicts sont agrégés dans l'ordre des lots
-    (jamais à l'arrivée).
+    A single batch of several hundred decisions exceeded the gateway timeout: the
+    reviewer output (verdicts + reasoning) counted in tens of thousands of tokens
+    and both attempts timed out. Each batch carries its idempotency key: the
+    resume only replays the unfinished batches (invariant 6). The batches are
+    independent: they run in parallel, the verdicts are aggregated in batch order
+    (never in arrival order).
 
-    `composite_issues` (N4/D-N7) : incohérences d'entités composées à injecter
-    au relecteur — seules celles qui touchent une entité du lot (englobante ou
-    composante). Leur empreinte entre dans la clé du lot (invariant 6).
+    `composite_issues` (N4/D-N7): composite entity inconsistencies to inject to
+    the reviewer -- only those touching an entity of the batch (enclosing or
+    component). Their fingerprint enters the batch key (invariant 6).
     """
     chunks = [decisions[i : i + JUDGE_CHUNK] for i in range(0, len(decisions), JUDGE_CHUNK)]
     await _review_report(progress, 0, len(chunks), label)
@@ -853,7 +848,7 @@ async def _review(
             if issue.entity_long in chunk_eids or issue.entity_short in chunk_eids
         ]
         sections = [
-            "Collisions détectées : "
+            "Detected collisions: "
             + json.dumps(
                 [{"forme_cible": c.target_form, "entites": c.entity_ids} for c in collisions],
                 ensure_ascii=False,
@@ -861,13 +856,13 @@ async def _review(
         ]
         if chunk_issues:
             sections.append(
-                "Incohérences d'entités composées détectées : "
+                "Detected composite entity inconsistencies: "
                 + json.dumps(composition.issues_payload(chunk_issues), ensure_ascii=False)
             )
         user = (
             "\n".join(sections)
             + "\n"
-            + f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
+            + f"Decisions to review:\n{json.dumps(payload, ensure_ascii=False)}"
         )
         key = idempotency_key(
             "review-judge",
@@ -921,16 +916,16 @@ async def _council_batch(
     prompt_version: str,
     model: str,
 ) -> dict[str, CouncilVerdict]:
-    """Arbitre un lot de points en un appel ; renvoie les décisions par `entity_id`.
+    """Arbitrate a batch of points in one call; return the decisions by `entity_id`.
 
-    Chaque point est décrit par sa décision (forme canonique source, type, forme
-    cible, stratégie, confiance), la position du relecteur, ses **motifs de
-    routage** et, le cas échéant, les formes canoniques concurrentes de la
-    collision ou les **composantes** des incohérences d'entités composées
-    (N4) — le conseil tranche sur la matière, pas sur un identifiant haché.
-    Un point sans décision dans la réponse n'en reçoit pas : un désaccord
-    retombe sur la proposition du relecteur, un point à risque reste en l'état
-    (dégradation sûre, jamais d'entité perdue).
+    Each point is described by its decision (source canonical form, type, target
+    form, strategy, confidence), the reviewer position, its **routing reasons**
+    and, where applicable, the competing canonical forms of the collision or the
+    **components** of the composite entity inconsistencies (N4) -- the council
+    settles on the material, not on a hashed identifier. A point without a
+    decision in the response receives none: a disagreement falls back to the
+    reviewer proposal, a risky point remains as-is (safe degradation, never a
+    lost entity).
     """
     payload: list[dict[str, Any]] = []
     for item in items:
@@ -950,7 +945,7 @@ async def _council_batch(
                 "composite_with": item.composite_with,
             }
         )
-    user = f"Points à trancher :\n{json.dumps(payload, ensure_ascii=False)}"
+    user = f"Points to settle:\n{json.dumps(payload, ensure_ascii=False)}"
     digest = hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
@@ -994,14 +989,13 @@ async def _review_single(
     role: str = "judge",
     session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> tuple[ReviewVerdict, LlmCall]:
-    """Relit **une** décision avec la même mécanique qu'un lot de `_review`.
+    """Re-read **one** decision with the same mechanics as a batch of `_review`.
 
-    Le rendu, le prompt et la clé d'idempotence sont identiques à la relecture
-    par lots (`b0` d'un lot d'une décision) **à table de collisions égale** :
-    un verdict rendu dans un autre contexte de collision n'est jamais servi.
-    Retourne le verdict de l'entité (ou un accord neutre si le relecteur
-    l'omet, même dégradation sûre que la revue complète) et la ligne
-    `llm_calls` de l'appel.
+    The rendering, the prompt and the idempotency key are identical to the batch
+    review (`b0` of a one-decision batch) **for the same collision table**: a
+    verdict rendered in another collision context is never served. Returns the
+    entity verdict (or a neutral agreement if the reviewer omits it, same safe
+    degradation as the full review) and the `llm_calls` row of the call.
     """
     eid = entity_id(work.id, decision.entity.canonical_form)
     policy = normalize_policy(work.translation_policy)
@@ -1015,7 +1009,7 @@ async def _review_single(
         if issue.entity_long == eid or issue.entity_short == eid
     ]
     sections = [
-        "Collisions détectées : "
+        "Detected collisions: "
         + json.dumps(
             [{"forme_cible": c.target_form, "entites": c.entity_ids} for c in collisions],
             ensure_ascii=False,
@@ -1023,13 +1017,13 @@ async def _review_single(
     ]
     if chunk_issues:
         sections.append(
-            "Incohérences d'entités composées détectées : "
+            "Detected composite entity inconsistencies: "
             + json.dumps(composition.issues_payload(chunk_issues), ensure_ascii=False)
         )
     user = (
         "\n".join(sections)
         + "\n"
-        + f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
+        + f"Decisions to review:\n{json.dumps(payload, ensure_ascii=False)}"
     )
     key = idempotency_key(
         "review-judge",
@@ -1078,20 +1072,20 @@ async def review_decision(
     confidence_threshold: float | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> DecisionReview:
-    """Relecture **rapport seul** d'une décision modifiée (aperçu webui, D-N8).
+    """**Report-only** review of a modified decision (webui preview, D-N8).
 
-    Même relecteur et même routage par risque que `review_decisions`, mais :
-    - aucune correction n'est persistée (jamais `persist_corrections`) : une
-      édition humaine n'est pas re-décidée par la machine ;
-    - `all_decisions` porte **toute** la table des formes cibles courantes de la
-      bible : la collision est détectée contre la bible entière, pas seulement
-      contre la décision transmise (la revue ciblée du re-nommage ne voit que
-      son lot) ;
-    - le verdict borné inclut la décision du conseil quand il est saisi.
+    Same reviewer and same risk-based routing as `review_decisions`, but:
+    - no correction is persisted (never `persist_corrections`): a human edit is
+      not re-decided by the machine;
+    - `all_decisions` carries **the whole** table of current target forms of the
+      bible: the collision is detected against the whole bible, not only against
+      the transmitted decision (the targeted review of the renaming sees only its
+      batch);
+    - the bounded verdict includes the council decision when it is invoked.
     """
     eid = entity_id(work.id, decision.entity.canonical_form)
-    # Table complète de la bible, la décision relue remplaçant sa version
-    # courante (une collision avec elle-même n'existe pas).
+    # Complete bible table, the reviewed decision replacing its current version
+    # (a collision with itself does not exist).
     targets = [
         d
         for d in (all_decisions or [])
@@ -1170,16 +1164,16 @@ async def review_decision(
 async def persist_corrections(
     session: AsyncSession, work: Work, corrections: list[Correction]
 ) -> None:
-    """Persiste les corrections en nouvelles versions (append-only, idempotent).
+    """Persist the corrections as new versions (append-only, idempotent).
 
-    Une correction `council` doit porter une stratégie et une confiance
-    (invariant 2) : la validation échoue avant toute écriture plutôt que de
-    persister une décision non tracée (les 60 lignes w002 à stratégie nulle
-    venaient d'ici). `valid_from_chapter` est hérité de l'entité quand le point
-    routé n'en portait pas (verdict hors périmètre transmis).
+    A `council` correction must carry a strategy and a confidence
+    (invariant 2): the validation fails before any write rather than persisting
+    an untraced decision (the 60 w002 rows with a null strategy came from here).
+    `valid_from_chapter` is inherited from the entity when the routed point did
+    not carry one (verdict outside the transmitted scope).
     """
-    # Tout valider avant la première écriture : une correction invalide ne doit
-    # jamais laisser un lot partiellement ajouté à la session.
+    # Validate everything before the first write: an invalid correction must
+    # never leave a batch partially added to the session.
     for c in corrections:
         _validate_correction(c)
     for c in corrections:
@@ -1229,11 +1223,11 @@ async def persist_corrections(
 
 
 def _validate_correction(c: Correction) -> None:
-    """Refuse une décision du conseil sans stratégie ni confiance.
+    """Refuse a council decision without strategy or confidence.
 
-    Le schéma du conseil exige déjà ces champs ; cette barrière protège aussi
-    les appels directs à `persist_corrections` (reprise, scripts) et empêche
-    toute décision `council` non tracée d'entrer en base (invariant 2).
+    The council schema already requires these fields; this barrier also protects
+    the direct calls to `persist_corrections` (resume, scripts) and prevents any
+    untraced `council` decision from entering the database (invariant 2).
     """
     if c.auteur != "council":
         return

@@ -1,27 +1,26 @@
-"""Pré-passe, nommage éditorial : le rôle `namer` (plan nommage N2, D-N2).
+"""Pre-pass, editorial naming: the `namer` role (naming plan N2, D-N2).
 
-Le `namer` tranche **toutes** les entités encore non décidées (D-N1/D-N2), pas
-seulement celles qu'aucune règle mécanique n'a tranchées : la forme mécanique
-(pinyin, Hepburn) est un **candidat** fourni au modèle, jamais une décision
-persistée. Les décisions déjà persistées (humaines, héritées de série, lots
-précédents) restent hors périmètre et ne sont jamais re-tranchées (D-N8).
+The `namer` settles **all** the still undecided entities (D-N1/D-N2), not only
+those that no mechanical rule settled: the mechanical form (pinyin, Hepburn) is
+a **candidate** provided to the model, never a persisted decision. Already
+persisted decisions (human, inherited from a series, previous batches) remain
+out of scope and are never re-settled (D-N8).
 
-Le `namer` décide par lot, avec les conventions de persistance de la
+The `namer` decides per batch, with the persistence conventions of the
 nomenclature (`TermDecision`, `auteur="namer"`, `version=1`, append-only,
-idempotent par entité). Dégradations sûres (jamais d'entité perdue) :
-- une entité absente de la réponse du lot reste **non décidée** ;
-- une forme cible en collision exacte (dans le lot ou avec une forme déjà
-  tranchée) est écartée, l'entité reste non décidée ;
-- un `entity_id` inconnu ou une forme vide est écarté (validation mécanique) ;
-- une translittération hors candidats est ramenée au candidat par défaut
-  (normalisation observable), jamais perdue ;
-- une politique `keep` force la forme source (choix tracé, D-N10). La politique
-  `translate` n'est pas appliquée ici : la revue route les violations.
+idempotent per entity). Safe degradations (never a lost entity):
+- an entity absent from the batch response remains **undecided**;
+- a target form in exact collision (within the batch or with an already settled
+  form) is discarded, the entity remains undecided;
+- an unknown `entity_id` or an empty form is discarded (mechanical validation);
+- a transliteration outside the candidates is brought back to the default
+  candidate (observable normalization), never lost;
+- a `keep` policy forces the source form (traced choice, D-N10). The
+  `translate` policy is not applied here: the review routes the violations.
 
-Idempotence : une clé par (œuvre, empreinte des IDs du lot, empreinte des
-candidats mécaniques, version de prompt, modèle, version du format d'entrée) —
-jamais de texte brut comme clé (invariant 1). La clé change avec les candidats
-mécaniques.
+Idempotency: one key per (work, batch ID fingerprint, mechanical candidate
+fingerprint, prompt version, model, input format version) -- never raw text as
+a key (invariant 1). The key changes with the mechanical candidates.
 """
 
 from __future__ import annotations
@@ -67,57 +66,56 @@ logger = logging.getLogger(__name__)
 
 NAMING_PROMPT_FILE = "namer.md"
 
-#: Version du format d'entrée du nommage : entre dans la clé d'idempotence.
-#: Changer la **forme** de l'entrée rejoue le nommage (invariant 1). Version 2 :
-#: chaque entité porte la forme mécanique, sa stratégie et la liste bornée des
-#: candidats (D-N2), et la clé inclut l'empreinte de ces candidats.
+#: Version of the naming input format: enters the idempotency key.
+#: Changing the **form** of the input replays the naming (invariant 1). Version 2:
+#: each entity carries the mechanical form, its strategy and the bounded list of
+#: candidates (D-N2), and the key includes the fingerprint of these candidates.
 NAMING_INPUT_VERSION = 2
 
-#: Entités par lot : borne la sortie du namer (une décision + justification
-#: par entité, donc 30 entités restent loin des timeouts de passerelle).
+#: Entities per batch: bounds the namer output (one decision + justification per
+#: entity, so 30 entities stay far from gateway timeouts).
 NAMING_CHUNK = 30
 
-#: Extraits d'occurrence par entité dans le lot (les premiers du corpus).
+#: Occurrence excerpts per entity in the batch (the first of the corpus).
 NAMING_EXCERPTS = 2
 
-#: Marqueur de confiance de la justification **historique** (décisions du namer
-#: persistées avant la colonne dédiée, N5 / migration `0020`) : relu à la reprise
-#: quand la colonne est `NULL`, jamais réécrit.
+#: Confidence marker of the **historical** justification (namer decisions
+#: persisted before the dedicated column, N5 / migration `0020`): re-read on
+#: resume when the column is `NULL`, never rewritten.
 _CONFIDENCE_RE = re.compile(r"Confiance : (\d+(?:\.\d+)?)")
 
 
 def _confidence_from_justification(justification: str | None) -> float | None:
-    """Confiance relue depuis la justification **historique** du namer (N5).
+    """Confidence re-read from the **historical** justification of the namer (N5).
 
-    Pont de reprise : les décisions persistées avant la colonne
-    `term_decisions.confidence` (migration `0020`) portent leur confiance sous
-    forme de marqueur « Confiance : 0.75. » — jamais re-tranchées, elles gardent
-    leur routage par risque. Une ligne sans marqueur (autre auteur, format
-    récent) rend `None` : la décision n'est alors jamais routée sur la
-    confiance (N3 : dégradation sûre).
+    Resume bridge: decisions persisted before the `term_decisions.confidence`
+    column (migration `0020`) carry their confidence as a marker
+    "Confiance : 0.75." -- never re-settled, they keep their risk routing. A row
+    without a marker (other author, recent format) returns `None`: the decision
+    is then never routed on confidence (N3: safe degradation).
     """
     if not justification:
         return None
     match = _CONFIDENCE_RE.search(justification)
     return float(match.group(1)) if match is not None else None
 
-#: Longueur maximale d'un extrait (caractères) : un repère, pas le chapitre.
+#: Maximum length of an excerpt (characters): a cue, not the chapter.
 NAMING_EXCERPT_CHARS = 200
 
-#: Décisions déjà arrêtées annoncées au namer (cohérence du lot) : borné,
-#: les plus fréquentes d'abord.
+#: Already settled decisions announced to the namer (batch consistency): bounded,
+#: most frequent first.
 NAMING_PRIOR_DECISIONS = 200
 
 Checkpoint = Callable[[], Awaitable[None]]
-# Progression standard (W6) : `{phase, current, total, message}`.
+# Standard progress (W6): `{phase, current, total, message}`.
 NamingProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 def load_namer_prompt(prompts_dir: str | Path, version: str) -> str | None:
-    """Prompt système de nommage depuis `prompts/{version}/namer.md` (None si absent).
+    """System naming prompt from `prompts/{version}/namer.md` (None if absent).
 
-    Versionné comme tous les prompts : le label de version entre dans les clés
-    d'idempotence (invariant 6).
+    Versioned like all prompts: the version label enters the idempotency keys
+    (invariant 6).
     """
     path = Path(prompts_dir) / version / NAMING_PROMPT_FILE
     return path.read_text(encoding="utf-8") if path.is_file() else None
@@ -126,7 +124,7 @@ def load_namer_prompt(prompts_dir: str | Path, version: str) -> str | None:
 def format_namer_prompt(
     prompt_text: str, source_language: str = "zh-s", target_language: str = "fr"
 ) -> str:
-    """Formate le prompt de nommage : libellés des profils de langue."""
+    """Format the naming prompt: language profile labels."""
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     return prompt_text.replace("__SOURCE_LANGUAGE__", src).replace("__TARGET_LANGUAGE__", tgt)
@@ -138,7 +136,7 @@ def namer_system_prompt(
     source_language: str = "zh-s",
     target_language: str = "fr",
 ) -> str | None:
-    """Prompt système du namer, ou `None` si la version n'embarque pas `namer.md`."""
+    """System prompt of the namer, or `None` if the version does not embed `namer.md`."""
     prompt_text = load_namer_prompt(prompts_dir, version)
     if prompt_text is None:
         return None
@@ -146,13 +144,13 @@ def namer_system_prompt(
 
 
 async def decided_entity_ids(session: AsyncSession, work_id: str) -> set[str]:
-    """Entités de l'œuvre déjà tranchées, tout auteur confondu.
+    """Entities of the work already settled, whatever the author.
 
-    D-N8 : une décision héritée d'une série ou corrigée par un humain n'est
-    **jamais** re-tranchée ; une reprise de pré-passe ne re-paie pas non plus
-    les lots de nommage déjà aboutis. Le scoping par œuvre suit la jointure
-    `entities` (l'ID d'entité embarque l'œuvre, les lignes héritées de série
-    sont copiées **dans** l'œuvre enfante — scoping préservé).
+    D-N8: a decision inherited from a series or corrected by a human is **never**
+    re-settled; a pre-pass resume does not pay again for already completed naming
+    batches either. Scoping by work follows the `entities` join (the entity ID
+    embeds the work, the rows inherited from a series are copied **into** the
+    child work -- scoping preserved).
     """
     rows = (
         await session.execute(
@@ -167,10 +165,10 @@ async def decided_entity_ids(session: AsyncSession, work_id: str) -> set[str]:
 def select_unnamed(
     work_id: str, entities: list[ResolvedEntity], decided_ids: set[str]
 ) -> list[ResolvedEntity]:
-    """Entités sans décision (fréquence décroissante) — le périmètre du namer.
+    """Entities without a decision (decreasing frequency) -- the namer's scope.
 
-    Le tri `(-fréquence, forme canonique)` garantit des lots déterministes
-    quel que soit l'ordre d'arrivée de la réduction (invariant 1).
+    The `(-frequency, canonical form)` sort guarantees deterministic batches
+    whatever the arrival order of the reduction (invariant 1).
     """
     unnamed = [
         e
@@ -183,13 +181,12 @@ def select_unnamed(
 def _occurrences(
     work: Work, entities: list[ResolvedEntity]
 ) -> dict[str, list[dict[str, str]]]:
-    """Premiers extraits par entité : un scan du corpus, déterministe.
+    """First excerpts per entity: one scan of the corpus, deterministic.
 
-    Aho-Corasick sur les formes canoniques et alias des entités du lot
-    (invariant 3 : matching exact, pas de vectoriel) ; chapitres dans l'ordre,
-    segments dans l'ordre — les `NAMING_EXCERPTS` premières occurrences
-    seulement. Les extraits portent l'ID du segment (repère stable, jamais
-    de texte brut comme clé).
+    Aho-Corasick on the canonical forms and aliases of the batch entities
+    (invariant 3: exact matching, no vector search); chapters in order, segments
+    in order -- only the first `NAMING_EXCERPTS` occurrences. The excerpts carry
+    the segment ID (stable cue, never raw text as a key).
     """
     wanted = {entity_id(work.id, e.canonical_form): e for e in entities}
     index = AliasIndex(
@@ -229,23 +226,23 @@ def build_naming_payload(
     prior_decisions: list[dict[str, str]] | None = None,
     translation_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Corps du message utilisateur pour un lot de nommage.
+    """Body of the user message for a naming batch.
 
-    En-tête (cohérence éditoriale) : résumé d'œuvre, guide de style, formes
-    cibles déjà arrêtées (héritées de série, lots précédents). Puis une entrée
-    par entité du lot : les extraits donnent la matière des décisions ; une
-    entité sans extrait (forme hallucinée par l'extraction) reste présentée : le
-    namer tranche sur la forme seule.
+    Header (editorial consistency): work summary, style guide, already settled
+    target forms (inherited from a series, previous batches). Then one entry per
+    entity of the batch: the excerpts provide the material for the decisions; an
+    entity without an excerpt (form hallucinated by extraction) is still
+    presented: the namer decides on the form alone.
 
-    Chaque entité porte en plus la forme mécanique par défaut (`forme_mecanique`),
-    sa stratégie (`strategie_mecanique`) et la liste bornée des candidats
-    déterministes (`formes_mecaniques_candidates`, forme par défaut en tête) :
-    ce sont des **candidats** (D-N2), jamais des décisions. Les profils sans
-    translittération rendent `None` et une liste vide.
+    Each entity also carries the default mechanical form (`forme_mecanique`), its
+    strategy (`strategie_mecanique`) and the bounded list of deterministic
+    candidates (`formes_mecaniques_candidates`, default form first): these are
+    **candidates** (D-N2), never decisions. Profiles without transliteration
+    return `None` and an empty list.
 
-    La politique de noms du travail est jointe a chaque entite : une contrainte
-    par categorie (personnages, organisations, lieux) accompagne la forme, pour
-    que le namer ne l'applique jamais au mauvais type.
+    The name policy of the work is attached to each entity: one constraint per
+    category (characters, organizations, places) accompanies the form, so that
+    the namer never applies it to the wrong type.
     """
     policy = normalize_policy(
         translation_policy if translation_policy is not None else work.translation_policy
@@ -288,11 +285,11 @@ def build_naming_payload(
 def _lot_digest(
     work_id: str, batch: list[ResolvedEntity], source_language: str = "zh-s"
 ) -> str:
-    """Empreinte des IDs du lot et des candidats mécaniques (triés).
+    """Fingerprint of the batch IDs and mechanical candidates (sorted).
 
-    La clé ne porte jamais de texte brut : seules des empreintes sont concaténées
-    par `idempotency_key`. L'empreinte des candidats change dès qu'un candidat
-    (forme ou ordre) change, ce qui rejoue le nommage (D-N2, invariant 6).
+    The key never carries raw text: only fingerprints are concatenated by
+    `idempotency_key`. The candidate fingerprint changes as soon as a candidate
+    (form or order) changes, which replays the naming (D-N2, invariant 6).
     """
     entries = [
         {
@@ -314,7 +311,7 @@ def _lot_digest(
 
 
 def _with_collision_note(decision: Any, note: str) -> Any:
-    """Ajoute un marquage interne de collision à la justification d'une décision."""
+    """Add an internal collision marker to the justification of a decision."""
     justification = (decision.justification or "").strip()
     separator = " ; " if justification else ""
     return decision.model_copy(
@@ -334,37 +331,38 @@ def _validate_batch(
     resolve_collisions: bool = False,
     existing_forms: set[str] | None = None,
 ) -> list[tuple[ResolvedEntity, Any]]:
-    """Validation mécanique d'une réponse du namer (jamais d'entité perdue).
+    """Mechanical validation of a namer response (never a lost entity).
 
-    - `entity_id` inconnu : écarté ;
-    - `target_form` vide : écarté (le schéma l'exige déjà, la validation est
-      redondante **volontairement** : le schéma est la frontière LLM, la
-      mécanique est la frontière du système) ;
-    - `transliterate` hors candidats : la forme est ramenée au candidat par
-      défaut (liste vide : aucune contrainte), l'entité n'est jamais écartée ;
-      le compteur `transliteration_normalized` et un log rendent l'écart visible ;
-    - politique `keep` applicable au type : la stratégie et la forme source sont
-      forcées (choix explicite, D-N10), compteur `policy_kept` ;
-    - collision exacte dans le lot : la première entité par ordre de fréquence
-      l'emporte, les suivantes restent non décidées ;
-    - collision avec une forme déjà tranchée (`taken_forms`) : écartée ;
-    - `short_form` hors personnage : ignoré.
+    - unknown `entity_id`: discarded;
+    - empty `target_form`: discarded (the schema already requires it, the
+      validation is **deliberately** redundant: the schema is the LLM boundary,
+      the mechanics is the system boundary);
+    - `transliterate` outside the candidates: the form is brought back to the
+      default candidate (empty list: no constraint), the entity is never
+      discarded; the `transliteration_normalized` counter and a log make the gap
+      visible;
+    - `keep` policy applicable to the type: the strategy and the source form are
+      forced (explicit choice, D-N10), counter `policy_kept`;
+    - exact collision within the batch: the first entity by frequency order wins,
+      the following ones remain undecided;
+    - collision with an already settled form (`taken_forms`): discarded;
+    - `short_form` outside character: ignored.
 
-    `resolve_collisions` (routage automatique des entités `delta`, w003) : une
-    collision n'écarte plus la décision. La forme reste inchangée, la
-    justification porte le rang déterministe (intra-périmètre, calculé après
-    validation) ou la mention d'une décision existante (hors périmètre, jamais
-    modifiée). Le namer termine donc toujours sur son périmètre ; la revue
-    ciblée route ensuite les collisions au conseil.
+    `resolve_collisions` (automatic routing of `delta` entities, w003): a
+    collision no longer discards the decision. The form remains unchanged, the
+    justification carries the deterministic rank (within scope, computed after
+    validation) or the mention of an existing decision (out of scope, never
+    modified). The namer therefore always finishes on its scope; the targeted
+    review then routes the collisions to the council.
 
-    `existing_forms` : formes déjà décidées **hors périmètre** (pour distinguer,
-    dans le marquage, une collision avec une décision existante d'une collision
-    avec une décision du run courant acceptée dans un lot précédent).
+    `existing_forms`: already decided forms **out of scope** (to distinguish, in
+    the marking, a collision with an existing decision from a collision with a
+    decision of the current run accepted in a previous batch).
 
-    La politique `translate` n'est **pas** appliquée ici : la revue route les
-    violations ; `meaningful`/`auto` ne contraignent rien.
+    The `translate` policy is **not** applied here: the review routes the
+    violations; `meaningful`/`auto` constrain nothing.
 
-    Retourne les couples (entité, décision) validés, dans l'ordre du lot.
+    Returns the validated (entity, decision) pairs, in batch order.
     """
     by_id = {entity_id(work_id, e.canonical_form): e for e in batch}
     policy = normalize_policy(translation_policy)
@@ -423,16 +421,16 @@ def _validate_batch(
 def _decision_row(
     work: Work, entity: ResolvedEntity, decision: Any
 ) -> NomenclatureDecision:
-    """Décision de nomenclature équivalente (revue et persistance communes).
+    """Equivalent nomenclature decision (shared review and persistence).
 
-    `confidence` voyage en donnée (routage par risque de la revue, N3) et vit
-    en colonne à la persistance (N5, migration `0020`) — plus de marqueur dans
-    la justification, qui reste le raisonnement seul ; `mechanical_form` reste
-    `None` — une décision éditoriale n'a pas de forme mécanique (D-N2 niveau 1).
+    `confidence` travels as data (risk routing of the review, N3) and lives in a
+    column at persistence (N5, migration `0020`) -- no more marker in the
+    justification, which remains the reasoning alone; `mechanical_form` remains
+    `None` -- an editorial decision has no mechanical form (D-N2 level 1).
     """
     parts = [decision.justification.strip()]
     if decision.short_form and entity.type.value == "character":
-        parts.append(f"Diminutif : {decision.short_form}.")
+        parts.append(f"Short form: {decision.short_form}.")
     return NomenclatureDecision(
         entity=entity,
         target_form=decision.target_form.strip(),
@@ -446,10 +444,10 @@ def _decision_row(
 async def _persist_naming_decisions(
     session: AsyncSession, work: Work, decisions: list[NomenclatureDecision]
 ) -> None:
-    """Persiste les décisions du namer (`version=1`, append-only, idempotent).
+    """Persist the namer decisions (`version=1`, append-only, idempotent).
 
-    Mêmes conventions que `nomenclature.persist_decisions` : une entité déjà
-    tranchée (tout auteur) n'est jamais re-tranchée ici.
+    Same conventions as `nomenclature.persist_decisions`: an entity already
+    settled (whatever the author) is never re-settled here.
     """
     for d in decisions:
         eid = entity_id(work.id, d.entity.canonical_form)
@@ -485,12 +483,12 @@ def _annotate_collision_ranks(
     work_id: str,
     validated_batches: list[list[tuple[ResolvedEntity, Any]]],
 ) -> list[list[tuple[ResolvedEntity, Any]]]:
-    """Marque les collisions de forme cible intra-périmètre (w003).
+    """Mark the within-scope target form collisions (w003).
 
-    Le rang est calculé sur l'ensemble du périmètre validé, pas lot par lot :
-    l'ordre est `-fréquence`, puis forme canonique — le même que
-    `nomenclature.disambiguate_collisions`. La forme cible n'est jamais
-    modifiée ; seule la justification porte le marquage interne.
+    The rank is computed over the whole validated scope, not batch by batch:
+    the order is `-frequency`, then canonical form -- the same as
+    `nomenclature.disambiguate_collisions`. The target form is never modified;
+    only the justification carries the internal marking.
     """
     entries: list[tuple[str, int, str, str]] = []
     for validated in validated_batches:
@@ -545,7 +543,7 @@ def _annotate_collision_ranks(
 
 
 async def _work_summary(session: AsyncSession, work_id: str) -> str | None:
-    """Résumé d'œuvre le plus récent (`scope="work"`), s'il existe."""
+    """Most recent work summary (`scope="work"`), if any."""
     row = (
         (
             await session.execute(
@@ -565,8 +563,8 @@ async def _work_summary(session: AsyncSession, work_id: str) -> str | None:
 
 
 async def _style_guide(session: AsyncSession, work_id: str) -> dict[str, Any] | None:
-    """Guide de style le plus récent, s'il existe (nécessairement : le nommage
-    vient après l'étape guide de style dans la chaîne de pré-passe)."""
+    """Most recent style guide, if any (necessarily: naming comes after the style
+    guide stage in the pre-pass chain)."""
     row = (
         (
             await session.execute(
@@ -598,25 +596,26 @@ async def name_entities(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> list[NomenclatureDecision]:
-    """Nomme les entités encore non décidées (rôle `namer`, plan N2).
+    """Name the still undecided entities (role `namer`, plan N2).
 
-    Depuis D-N2, le périmètre est **toutes** les entités sans décision, pas
-    seulement celles qu'aucune règle mécanique n'a tranchées : la forme
-    mécanique est un candidat fourni au payload, jamais une décision persistée.
+    Since D-N2, the scope is **all** entities without a decision, not only those
+    that no mechanical rule settled: the mechanical form is a candidate provided
+    in the payload, never a persisted decision.
 
-    `role` : `namer` si configuré, repli `analyst` (le pipeline tranche) ; le
-    `model` effectif entre dans la clé d'idempotence (invariant 6).
-    `decided_ids` : entités déjà tranchées **hors base** (décisions d'un appel
-    antérieur du run) — les décisions en base sont lues ici (D-N8). Les lots
-    sont indépendants : ils tournent en parallèle (une session par lot), les
-    décisions validées sont agrégées dans l'ordre des lots, jamais à l'arrivée.
+    `role`: `namer` if configured, `analyst` fallback (the pipeline decides); the
+    effective `model` enters the idempotency key (invariant 6).
+    `decided_ids`: entities already settled **outside the database** (decisions
+    of a previous call of the run) -- the decisions in the database are read here
+    (D-N8). The batches are independent: they run in parallel (one session per
+    batch), the validated decisions are aggregated in batch order, never in
+    arrival order.
 
-    Retour : **toutes** les décisions du namer en base pour ces entités (celles
-    du run courant et celles d'une reprise antérieure), enveloppées en
-    `NomenclatureDecision` (revue et persistance partagent les conventions de
-    la nomenclature). La cohérence inter-lots est tenue par la validation
-    séquentielle dans l'ordre des lots : les formes déjà tranchées, puis celles
-    acceptées par les lots précédents, sont exclues des collisions.
+    Return: **all** the namer decisions in the database for these entities (those
+    of the current run and those of an earlier resume), wrapped in
+    `NomenclatureDecision` (review and persistence share the nomenclature
+    conventions). Inter-batch consistency is held by sequential validation in
+    batch order: already settled forms, then those accepted by previous batches,
+    are excluded from collisions.
     """
     if decided_ids is None:
         decided_ids = set()
@@ -630,15 +629,14 @@ async def name_entities(
     await _naming_report(
         progress, 0, len(batches), "nommage des entités non décidées"
     )
-    # En-têtes du lot : résumé d'œuvre et guide de style existent déjà à cette
-    # étape de la chaîne ; les formes déjà tranchées bornent la cohérence
-    # (toutes versions confondues — une forme jamais utilisée est plus sûre
-    # qu'une forme réutilisée).
+    # Batch headers: work summary and style guide already exist at this stage of
+    # the chain; the already settled forms bound the consistency (all versions
+    # combined -- an unused form is safer than a reused form).
     work_summary = await _work_summary(session, work.id)
     style_guide = await _style_guide(session, work.id)
-    # Politique de noms : bloc systeme explicite + copie dans chaque entite du
-    # lot. L'empreinte entre dans la cle : un changement de politique rejoue le
-    # nommage des entites **encore non decidees**, jamais les decisions prises.
+    # Name policy: explicit system block + copy in each entity of the batch. The
+    # fingerprint enters the key: a policy change replays the naming of the
+    # entities **still undecided**, never the decisions already made.
     policy = normalize_policy(work.translation_policy)
     system_with_policy = f"{system_prompt}\n\n{policy_block(policy)}"
     policy_print = name_policy_fingerprint(policy)
@@ -696,14 +694,14 @@ async def name_entities(
             ],
             key=key,
         )
-        # Réparation d'une réponse inexploitable (boucle de raisonnement,
-        # sortie tronquée) : demande resserrée + mention de l'échec — appel
-        # différent, clé propre (invariant 6, motif des pliages).
+        # Repair of an unusable response (reasoning loop, truncated output):
+        # tightened request + mention of the failure -- different call, own key
+        # (invariant 6, folding pattern).
         repair_messages = [dict(message) for message in plan.messages]
         repair_messages[-1]["content"] += (
-            "\n\nTa réponse précédente était inutilisable (trop longue ou tronquée). "
-            "Réponds brièvement et directement avec le JSON du schéma demandé, "
-            "sans commentaire ni détour."
+            "\n\nYour previous answer was unusable (too long or truncated). "
+            "Answer briefly and directly with the JSON of the requested schema, "
+            "without commentary or detour."
         )
         repair = CallPlan(
             role=role,
@@ -724,11 +722,11 @@ async def name_entities(
         await _naming_report(progress, done, len(batches), f"lot {lot + 1}/{len(batches)}")
         return result
 
-    # Les appels LLM des lots sont parallèles ; la **validation et la
-    # persistance** sont séquentielles, dans l'ordre des lots : les formes
-    # acceptées d'un lot alimentent `taken_forms` pour les suivants, donc deux
-    # entités de lots différents ne reçoivent jamais la même forme cible, et
-    # la gagnante est déterministe (ordre des lots, jamais d'arrivée).
+    # The LLM calls of the batches are parallel; **validation and persistence**
+    # are sequential, in batch order: the accepted forms of a batch feed
+    # `taken_forms` for the following ones, so two entities of different batches
+    # never receive the same target form, and the winner is deterministic (batch
+    # order, never arrival order).
     results = await fan_out(
         list(enumerate(batches)), _one, limit=unit_limit(session_factory, concurrency)
     )
@@ -754,14 +752,13 @@ async def name_entities(
 async def _persist_rename_decisions(
     session: AsyncSession, work: Work, decisions: list[NomenclatureDecision]
 ) -> None:
-    """Persiste les décisions du renommage : **v+1** par entité, append-only.
+    """Persist the rename decisions: **v+1** per entity, append-only.
 
-    Contrairement à la pré-passe (`_persist_naming_decisions`, version 1), la
-    migration écrit une nouvelle version **au-dessus** de l'historique : la
-    décision « identité » d'origine reste consultable (provenance complète,
-    invariant 9). La sélection en amont garantit qu'aucune ligne plus récente
-    n'existe — un re-jeu ne re-sélectionne jamais une entité déjà re-tranchée
-    (idempotent, plan nommage N7).
+    Unlike the pre-pass (`_persist_naming_decisions`, version 1), the migration
+    writes a new version **above** the history: the original "identity" decision
+    remains consultable (full provenance, invariant 9). The upstream selection
+    guarantees that no more recent row exists -- a replay never re-selects an
+    entity already re-settled (idempotent, naming plan N7).
     """
     for d in decisions:
         eid = entity_id(work.id, d.entity.canonical_form)
@@ -807,35 +804,33 @@ async def rename_entities(
     progress_message: str = "re-nommage des décisions identité héritées",
     resolve_collisions: bool = False,
 ) -> list[NomenclatureDecision]:
-    """Re-tranche un périmètre **fixé** (migration N7) : le namer écrit une v+1.
+    """Re-settle a **fixed** scope (migration N7): the namer writes a v+1.
 
-    Même lot, même payload, même validation mécanique que `name_entities`
-    (quel que soit l'auteur de la décision remplacée) — trois différences
-    seulement :
-    - le périmètre est **donné** (les décisions « identité » de repli
-      sélectionnées par `bible.rename`), pas dérivé des entités sans
-      décision ;
-    - `taken_forms` vient de l'appelant : les formes cibles déjà prises par
-      les entités **hors périmètre** (mécaniques, héritées, humaines) — les
-      formes du périmètre sont remplacées, elles ne comptent pas comme prises ;
-    - la persistance écrit une **v+1** append-only (l'historique reste, D-N8).
+    Same batch, same payload, same mechanical validation as `name_entities`
+    (whatever the author of the replaced decision) -- only three differences:
+    - the scope is **given** (the fallback "identity" decisions selected by
+      `bible.rename`), not derived from the entities without a decision;
+    - `taken_forms` comes from the caller: the target forms already taken by the
+      entities **out of scope** (mechanical, inherited, human) -- the forms of
+      the scope are replaced, they do not count as taken;
+    - persistence writes a **v+1** append-only (the history remains, D-N8).
 
-    L'en-tête « décisions déjà arrêtées » n'annonce que les formes hors
-    périmètre : présenter la justification de repli « identité » au namer
-    réintroduirait le biais d'acquiescement que N1/D-N1 a supprimé.
+    The "already settled decisions" header only announces the out-of-scope
+    forms: presenting the "identity" fallback justification to the namer would
+    reintroduce the acquiescence bias that N1/D-N1 removed.
 
-    Dégradation sûre : une entité absente de la réponse, une forme vide, un ID
-    inconnu ou une forme en collision **garde sa décision courante** (jamais
-    d'entité perdue, jamais de forme vide) — le run suivant la re-sélectionne.
-    `resolve_collisions` (routage delta, w003) : une collision n'écarte plus la
-    décision, elle est conservée et marquée dans sa justification (rang
-    déterministe intra-périmètre, ou décision existante hors périmètre jamais
-    modifiée) ; le namer termine toujours, la revue route au conseil.
-    La réponse d'un lot est mise en cache par sa clé (invariant 6) : un re-jeu
-    de même contenu re-paie le lot.
+    Safe degradation: an entity absent from the response, an empty form, an
+    unknown ID or a colliding form **keeps its current decision** (never a lost
+    entity, never an empty form) -- the next run re-selects it.
+    `resolve_collisions` (delta routing, w003): a collision no longer discards
+    the decision, it is kept and marked in its justification (deterministic rank
+    within scope, or existing out-of-scope decision never modified); the namer
+    always finishes, the review routes to the council.
+    A batch response is cached by its key (invariant 6): a replay of the same
+    content does not pay for the batch again.
 
-    Retour : les décisions re-tranchées, enveloppées en `NomenclatureDecision`
-    (matière de la revue ciblée, même conventions que la pré-passe).
+    Return: the re-settled decisions, wrapped in `NomenclatureDecision` (material
+    for the targeted review, same conventions as the pre-pass).
     """
     ordered = sorted(scope, key=lambda e: (-e.frequency, e.canonical_form))
     if not ordered:
@@ -887,14 +882,14 @@ async def rename_entities(
             ],
             key=key,
         )
-        # Réparation d'une réponse inexploitable (boucle de raisonnement,
-        # sortie tronquée) : demande resserrée + mention de l'échec — appel
-        # différent, clé propre (invariant 6, motif des pliages).
+        # Repair of an unusable response (reasoning loop, truncated output):
+        # tightened request + mention of the failure -- different call, own key
+        # (invariant 6, folding pattern).
         repair_messages = [dict(message) for message in plan.messages]
         repair_messages[-1]["content"] += (
-            "\n\nTa réponse précédente était inutilisable (trop longue ou tronquée). "
-            "Réponds brièvement et directement avec le JSON du schéma demandé, "
-            "sans commentaire ni détour."
+            "\n\nYour previous answer was unusable (too long or truncated). "
+            "Answer briefly and directly with the JSON of the requested schema, "
+            "without commentary or detour."
         )
         repair = CallPlan(
             role=role,
@@ -949,12 +944,12 @@ async def rename_entities(
 async def stored_naming_decisions(
     session: AsyncSession, work: Work, entities: list[ResolvedEntity]
 ) -> list[NomenclatureDecision]:
-    """Décisions du namer **en base** (`auteur="namer"`, `version=1`) pour ces entités.
+    """Namer decisions **in the database** (`auteur="namer"`, `version=1`) for these entities.
 
-    Source de vérité du périmètre de revue : après une reprise (lots déjà
-    commités avant un crash), les décisions du namer persistées par un run
-    précédent doivent être relues comme celles du run courant. Ordre
-    déterministe `(-fréquence, forme canonique)`.
+    Source of truth of the review scope: after a resume (batches already
+    committed before a crash), the namer decisions persisted by a previous run
+    must be re-read as those of the current run. Deterministic order
+    `(-frequency, canonical form)`.
     """
     rows = (
         (
@@ -984,9 +979,9 @@ async def stored_naming_decisions(
                 strategie=row.strategie or "namer",
                 justification=row.justification or "",
                 mechanical_form=None,
-                # Colonne d'abord (N5, migration 0020) ; marqueur historique en
-                # repli pour les lignes persistées avant la colonne — jamais de
-                # re-tranchement, le routage par risque garde sa matière.
+                # Column first (N5, migration 0020); historical marker as a
+                # fallback for rows persisted before the column -- never a
+                # re-settling, risk routing keeps its material.
                 confidence=(
                     row.confidence
                     if row.confidence is not None
@@ -1000,7 +995,7 @@ async def stored_naming_decisions(
 async def _naming_report(
     progress: NamingProgressFn | None, current: int, total: int, message: str
 ) -> None:
-    """Segment de progression du nommage : repart à zéro par lot."""
+    """Naming progress segment: restarts from zero per batch."""
     if progress is not None:
         await progress(
             progress_event(

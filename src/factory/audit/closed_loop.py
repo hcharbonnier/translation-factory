@@ -1,25 +1,25 @@
-"""Boucle audit → invalidation ciblée → re-traduction → ré-audit (G-1).
+"""Audit -> targeted invalidation -> re-translation -> re-audit loop (G-1).
 
-Ferme l'écart de l'invariant 8 : l'audit de cohérence ne se contente plus de
-rapporter. Les signalements `blocking` qui portent un `segment_id` (G-4)
-rouvrent **ces segments** — invalidation ciblée, jamais le chapitre entier —
-sont re-traduits par `retranslate_segments` (but `reformulate`, mêmes garde-fous
-QA que la production), puis re-audités. Boucle bornée par
-`Settings.audit_max_rounds` (2 par défaut, pré-enregistré §6.3), arrêtée dès que
-le nombre d'écarts `blocking` ne baisse plus.
+Closes the gap of invariant 8: the consistency audit no longer only reports.
+`blocking` findings that carry a `segment_id` (G-4) reopen **those segments** --
+targeted invalidation, never the whole chapter -- are re-translated by
+`retranslate_segments` (goal `reformulate`, same QA safeguards as production),
+then re-audited. Loop bounded by `Settings.audit_max_rounds` (2 by default,
+pre-registered section 6.3), stopped as soon as the number of `blocking`
+discrepancies no longer decreases.
 
-Chaque ronde est persistée dans `audit_findings` (`round`, `kind`,
-`segment_id`, `status`) : `reported` (warning, jamais réécrit), `repaired`
-(absent de la ronde suivante), `remaining` (toujours présent à la fin de la
-boucle). Append-only, invariant 9. **Une finding n'est écrite qu'une fois** :
-la clé stable `(kind, entity_id, segment_id)` déduplique les rondes successives
-— `round` garde la première détection, `status` porte le devenir final. Sans
-cette déduplication, une même finding présente en ronde 0 et 1 était comptée
-deux fois (constat w002 : 428 lignes pour 214 findings).
+Each round is persisted in `audit_findings` (`round`, `kind`, `segment_id`,
+`status`): `reported` (warning, never rewritten), `repaired` (absent from the
+next round), `remaining` (still present at the end of the loop). Append-only,
+invariant 9. **A finding is written only once**: the stable key `(kind,
+entity_id, segment_id)` deduplicates successive rounds -- `round` keeps the
+first detection, `status` carries the final outcome. Without this
+deduplication, the same finding present in round 0 and 1 was counted twice
+(finding w002: 428 rows for 214 findings).
 
-Aucune décision de bible n'est prise ici : une entité sans décision reste un
-`warning` (`new_entity`), un `tu_vous` agrégé sans segment reste rapporté —
-G-3 fournira la cible par segment.
+No bible decision is made here: an entity without a decision remains a
+`warning` (`new_entity`), an aggregate `tu_vous` without a segment remains
+reported -- G-3 will provide the per-segment target.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 Checkpoint = Callable[[], Awaitable[None]]
 GatewayFactory = Callable[[], Awaitable[LlmGateway]]
 
-#: Statuts persistés d'un signalement (`audit_findings.status`).
+#: Persisted statuses of a finding (`audit_findings.status`).
 STATUS_OPEN = "open"
 STATUS_REPORTED = "reported"
 STATUS_REPAIRED = "repaired"
@@ -64,7 +64,7 @@ STATUS_REMAINING = "remaining"
 
 @dataclass
 class AuditLoopResult:
-    """Bilan d'une exécution de la boucle fermée."""
+    """Summary of a closed loop run."""
 
     work_id: str
     rounds: int = 0
@@ -74,14 +74,14 @@ class AuditLoopResult:
     initial_blocking: int = 0
     final_blocking: int = 0
     retranslated_segments: int = 0
-    #: Segments **re-traduits** par la boucle (tentatives effectives, pas
-    #: seulement les écarts effectivement fermés — voir `unresolved`).
+    #: Segments **re-translated** by the loop (effective attempts, not only the
+    #: discrepancies actually closed -- see `unresolved`).
     repaired_segments: list[str] = field(default_factory=list)
-    #: Segments encore visés par un écart `blocking` en fin de boucle.
+    #: Segments still targeted by a `blocking` discrepancy at the end of the loop.
     unresolved: list[str] = field(default_factory=list)
-    #: Tous les écarts `blocking` restants (y compris non localisés, G-3).
+    #: All remaining `blocking` discrepancies (including non-localized ones, G-3).
     unresolved_findings: int = 0
-    #: `clean` | `reported` (blocking non localisé) | `max_rounds` |
+    #: `clean` | `reported` (non-localized blocking) | `max_rounds` |
     #: `no_progress` | `disabled`
     stop_reason: str = "clean"
     findings: list[AuditFinding] = field(default_factory=list)
@@ -91,26 +91,26 @@ class AuditLoopResult:
 def _finding_key(
     kind: str, entity_id: str | None, segment_id: str | None, details: str = ""
 ) -> tuple[str, str, str, str]:
-    """Clé stable de rapprochement entre deux rondes (jamais du texte de traduction).
+    """Stable matching key between two rounds (never translation text).
 
-    `details` fait partie de la clé : deux défauts **distincts** de même locus
-    (deux règles tu/vous sur un segment, deux dérives d'arcs différents, deux
-    formes parasites) ne doivent jamais fusionner. Une finding qui se répète à
-    l'identique d'une ronde à l'autre porte les mêmes `details` et n'est donc
-    persistée qu'une fois ; une finding qui change de nature est un nouveau
-    défaut, tracé séparément (append-only). Le texte de traduction lui-même
-    n'entre jamais dans la clé (invariant 1).
+    `details` is part of the key: two **distinct** defects of the same locus
+    (two tu/vous rules on a segment, two drifts of different arcs, two stray
+    forms) must never merge. A finding that repeats identically from one round
+    to the next carries the same `details` and is therefore persisted only once;
+    a finding that changes nature is a new defect, traced separately
+    (append-only). The translation text itself never enters the key
+    (invariant 1).
     """
     return (kind, entity_id or "", segment_id or "", details)
 
 
 def _unique_findings(findings: list[AuditFinding]) -> list[AuditFinding]:
-    """Une seule entrée par locus et par défaut (`kind, locus, details`).
+    """A single entry per locus and per defect (`kind, locus, details`).
 
-    Les contrôles peuvent produire plusieurs fois la même finding (plusieurs
-    alias d'une entité sur un segment, même écart relu après une ronde) : les
-    compteurs et la persistance ne doivent jamais la compter deux fois. Les
-    défauts distincts de même locus restent séparés par leur `details`.
+    The checks may produce the same finding several times (several aliases of
+    an entity on a segment, same discrepancy re-read after a round): counters
+    and persistence must never count it twice. Distinct defects of the same
+    locus remain separated by their `details`.
     """
     seen: set[tuple[str, str, str, str]] = set()
     unique: list[AuditFinding] = []
@@ -128,14 +128,13 @@ def _unique_findings(findings: list[AuditFinding]) -> list[AuditFinding]:
 def _defect_instructions(
     findings: list[AuditFinding],
 ) -> dict[str, list[QaIssue]]:
-    """Défauts d'audit transmis à la réparation ciblée, par segment.
+    """Audit defects passed to the targeted repair, per segment.
 
-    Une re-traduction d'audit n'est pas une reformulation aveugle : le modèle
-    doit connaître **le défaut déterministe** (terme absent/variante, règle
-    tu/vous, nombre absent) pour le corriger. Ces issues alimentent
-    `retranslate_segments` avec le but `repair` (et non `reformulate`).
-    Pour un `term_variant`, la description porte la décision exacte
-    `source -> cible` : le modèle ne doit pas inventer une variante.
+    An audit re-translation is not a blind reformulation: the model must know
+    **the deterministic defect** (absent/variant term, tu/vous rule, absent
+    number) to fix it. These issues feed `retranslate_segments` with the goal
+    `repair` (not `reformulate`). For a `term_variant`, the description carries
+    the exact `source -> target` decision: the model must not invent a variant.
     """
     by_segment: dict[str, list[QaIssue]] = {}
     for finding in _unique_findings(findings):
@@ -154,8 +153,8 @@ def _defect_instructions(
         if finding.kind == "term_variant" and finding.target_form:
             source = finding.source_form or finding.entity_id or "?"
             description = (
-                f"terme imposé « {source} » → « {finding.target_form} » "
-                f"(forme cible exacte obligatoire ; {description})"
+                f"imposed term \"{source}\" -> \"{finding.target_form}\" "
+                f"(exact target form mandatory; {description})"
             )
         by_segment.setdefault(finding.segment_id, []).append(
             QaIssue(
@@ -171,12 +170,12 @@ def _defect_instructions(
 def _term_constraints(
     findings: list[AuditFinding], bible: Bible
 ) -> dict[str, list[TermConstraint]]:
-    """Décisions exactes des écarts de terme, par segment (invariant 2).
+    """Exact decisions of the term discrepancies, per segment (invariant 2).
 
-    La réparation ciblée les rend dans le prompt et vérifie leur présence
-    littérale. Une finding sans forme cible (audit historique) retombe sur la
-    décision courante de l'entité ; sans décision, aucune contrainte n'est
-    inventée.
+    The targeted repair renders them in the prompt and checks their literal
+    presence. A finding without a target form (historical audit) falls back to
+    the current decision of the entity; without a decision, no constraint is
+    invented.
     """
     decisions = {decision.entity_id: decision for decision in bible.decisions}
     entities = {entity.id: entity for entity in bible.entities}
@@ -211,12 +210,11 @@ def _term_constraints(
 async def _persist_round(
     session: AsyncSession, work_id: str, round_no: int, findings: list[AuditFinding]
 ) -> int:
-    """Écrit une ronde de signalements (append-only, sans doublon).
+    """Write a round of findings (append-only, no duplicate).
 
-    Une finding déjà persistée pour l'œuvre (toutes rondes confondues) n'est
-    jamais réinsérée : son `status` est mis à jour par `_sync_findings`. Une
-    régression après réparation ré-ouvre la même ligne plutôt que d'en créer
-    une seconde.
+    A finding already persisted for the work (all rounds combined) is never
+    re-inserted: its `status` is updated by `_sync_findings`. A regression after
+    repair reopens the same row rather than creating a second one.
     """
     unique = _unique_findings(findings)
     if not unique:
@@ -269,17 +267,16 @@ async def _sync_findings(
     *,
     seal_current: bool = True,
 ) -> None:
-    """Solde **toutes** les lignes persistées selon les findings courants.
+    """Settle **all** persisted rows according to the current findings.
 
-    Résolution en masse (une lecture, un `UPDATE` par statut) : une finding
-    présente reste `remaining` (blocking) ou `reported` (warning), une finding
-    disparue devient `repaired`. Une régression ré-ouvre la ligne existante
-    (`repaired` → `remaining`/`reported`) sans dupliquer l'historique.
+    Bulk resolution (one read, one `UPDATE` per status): a present finding
+    remains `remaining` (blocking) or `reported` (warning), a disappeared
+    finding becomes `repaired`. A regression reopens the existing row
+    (`repaired` -> `remaining`/`reported`) without duplicating the history.
 
-    `seal_current=False` (ronde 0) laisse les lignes `open` de la détection
-    courante ouvertes : elles seront soldées à la première comparaison ou par
-    `_close_open`, mais les lignes d'exécutions précédentes sont bien
-    ré-ouvertes/soldées.
+    `seal_current=False` (round 0) leaves the `open` rows of the current
+    detection open: they will be settled by the first comparison or by
+    `_close_open`, but the rows of previous runs are indeed reopened/settled.
     """
     desired_by_key = {
         _finding_key(
@@ -323,7 +320,7 @@ async def _sync_findings(
 
 
 async def _close_open(session: AsyncSession, work_id: str) -> None:
-    """Tout `open` restant devient `remaining` (boucle bornée terminée)."""
+    """Any remaining `open` becomes `remaining` (bounded loop finished)."""
     await session.execute(
         update(AuditFindingRow)
         .where(
@@ -347,15 +344,14 @@ async def run_audit_correction(
     progress: ProgressFn | None = None,
     job_id: int | None = None,
 ) -> AuditLoopResult:
-    """Audite, rouvre les segments `blocking`, re-traduit et re-audite (G-1).
+    """Audit, reopen the `blocking` segments, re-translate and re-audit (G-1).
 
-    Depuis G-2, l'audit inclut un étage LLM échantillonné (rôle `analyst`) aux
-    frontières d'arcs ; `settings.style_audit_enabled=False` le désactive
-    complètement (aucun modèle requis). L'IR de l'œuvre n'est chargée que si
-    l'audit stylistique LLM est actif ou si une correction est réellement
-    lancée. `max_rounds` défaut : `settings.audit_max_rounds` (2, pré-enregistré
-    §6.3) ; `0` rend la correction seule lecture seule (l'audit stylistique
-    reste actif).
+    Since G-2, the audit includes a sampled LLM stage (role `analyst`) at arc
+    boundaries; `settings.style_audit_enabled=False` disables it completely (no
+    model required). The work IR is loaded only if the LLM stylistic audit is
+    active or if a correction is actually launched. `max_rounds` default:
+    `settings.audit_max_rounds` (2, pre-registered section 6.3); `0` makes the
+    correction read-only (the stylistic audit remains active).
     """
     bible = await persist.load_bible(session, work_id)
     if bible is None:
@@ -391,8 +387,8 @@ async def run_audit_correction(
             segment.id for chapter in work.chapters for segment in chapter.segments
         ]
         finals = await load_final_translation_rows(session, segment_ids)
-        # Aucun extrait jugeable (œuvre mono-arc, traductions trop courtes) :
-        # aucun appel LLM, aucun modèle requis.
+        # No judgeable excerpt (single-arc work, translations too short):
+        # no LLM call, no model required.
         samples = sample_style_boundaries(
             work,
             finals,
@@ -427,9 +423,9 @@ async def run_audit_correction(
         findings=round0,
         persisted=await _persist_round(session, work_id, 0, round0),
     )
-    # Une finding déjà tracée par une exécution précédente (repaired) qui
-    # réapparaît est ré-ouverte dès la ronde 0, même si la boucle est bornée à
-    # zéro ronde ou s'arrête sans re-traduction.
+    # A finding already traced by a previous run (repaired) that reappears is
+    # reopened as early as round 0, even if the loop is bounded to zero rounds
+    # or stops without re-translation.
     await _sync_findings(session, work_id, round0, seal_current=False)
     await session.commit()
     while True:
@@ -439,8 +435,8 @@ async def run_audit_correction(
         loop.final_blocking = len([finding for finding in loop.findings if finding.blocking])
         loop.segments_checked = result.segments_checked
         if not targets:
-            # Des écarts non localisés (tu/vous agrégé, G-3) ne peuvent pas
-            # être rouverts : ils sont rapportés, la boucle n'est pas « propre ».
+            # Non-localized discrepancies (aggregate tu/vous, G-3) cannot be
+            # reopened: they are reported, the loop is not "clean".
             loop.stop_reason = "clean" if not loop.final_blocking else "reported"
             break
         if limit == 0:
@@ -469,7 +465,7 @@ async def run_audit_correction(
                 )
             )
         if work is None:
-            # IR chargée seulement quand une correction est réellement lancée.
+            # IR loaded only when a correction is actually launched.
             work = await persist.load_work(session, work_id)
             if work is None:
                 raise ValueError(f"œuvre introuvable : {work_id}")
@@ -490,15 +486,15 @@ async def run_audit_correction(
             term_constraints_by_segment=_term_constraints(result.findings, bible),
         )
         loop.retranslated_segments += int(summary.get("segments", 0))
-        # `repaired_segments` reflète les re-traductions **réellement
-        # effectuées** (segments ciblés non manquants), pas seulement celles qui
-        # ont fait disparaître l'écart : une réparation tentée sans succès est
-        # une réparation tentée (constat w002 : 95 re-traductions, compteur 0).
+        # `repaired_segments` reflects the re-translations **actually
+        # performed** (targeted segments not missing), not only those that made
+        # the discrepancy disappear: an attempted repair without success is an
+        # attempted repair (finding w002: 95 re-translations, counter 0).
         attempted = set(targets) - set(summary.get("missing") or [])
         loop.repaired_segments = sorted(set(loop.repaired_segments) | attempted)
 
-        # Les sessions de re-traduction ont commité : la nôtre termine sa
-        # transaction avant de rejouer l'audit (aucun instantané périmé).
+        # The re-translation sessions committed: ours ends its transaction
+        # before replaying the audit (no stale snapshot).
         await session.commit()
         current = await audit_work(
             session,
