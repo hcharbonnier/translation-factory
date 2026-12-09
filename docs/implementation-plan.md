@@ -1,25 +1,25 @@
-# Plan d'implémentation — translation-factory
+# Implementation plan - translation-factory
 
-Document d'implémentation v1.0 · 15 octobre 2026 · Statut : proposé
-Référence : `docs/architecture.md` (v1.0). Ce document traduit l'architecture en plan de construction concret, module par module, avec les choix techniques SOTA et la cartographie sur les jalons M0–M6.
+Implementation document v1.0 - 15 October 2026 - Status: proposed
+Reference: `docs/architecture.md` (v1.0). This document turns the architecture into a concrete construction plan, module by module, with SOTA technical choices and the mapping onto milestones M0-M6.
 
-> **Note de mise à jour (25/10)** — plan d'origine. La couche LLM a été migrée
-> depuis : client **SDK LiteLLM** (`factory/llm/client.py`) et configuration
-> **en base** éditée uniquement par la webui (backends, modèles, rôles) ;
-> `models.yaml`, son repli de démarrage, son import et le modèle de repli
-> (`fallback`) sont **supprimés** (`docs/plan-migration-litellm.md`,
-> D-M5/D-M17/D-M29). Les mentions de `models.yaml` / `gateway.py` ci-dessous
-> décrivent le plan d'origine ; le reste de la structure est d'actualité.
+> **Update note (25/10)** - original plan. The LLM layer has since been migrated:
+> to a **LiteLLM SDK** client (`factory/llm/client.py`) and configuration
+> **in the database** edited only by the web UI (backends, models, roles);
+> `models.yaml`, its startup fallback, its import and the fallback model
+> (`fallback`) are **removed** (`docs/plan-migration-litellm.md`,
+> D-M5/D-M17/D-M29). The mentions of `models.yaml` / `gateway.py` below
+> describe the original plan; the rest of the structure is current.
 
-## 0. Principes de construction
+## 0. Construction principles
 
-- **Un seul déploiement** : `docker-compose.yml` unique, CLI `translate-factory` comme point d'entrée.
-- **Python 3.12**, gestion de paquets avec `uv` (lockfile `uv.lock`), code typé de bout en bout (mypy strict).
-- **Pas de magie** : chaque étape déterministe est testable unitairement sans LLM ; chaque appel LLM passe par la passerelle et est journalisé.
-- **Les invariants d'`AGENTS.md` l'emportent** : IDs stables, bible versionnée, contexte déterministe, invalidation par hash, typographie hors LLM.
-- **Idempotence par construction** : toute activité est ré-exécutable sans effet de bord double (clé d'idempotence consultée avant tout appel LLM).
+- **Single deployment**: a single `docker-compose.yml`, `translate-factory` CLI as the entry point.
+- **Python 3.12**, package management with `uv` (lockfile `uv.lock`), fully typed code (mypy strict).
+- **No magic**: each deterministic step is unit-testable without an LLM; each LLM call goes through the gateway and is logged.
+- **The `AGENTS.md` invariants prevail**: stable IDs, versioned bible, deterministic context, invalidation by hash, typography outside the LLM.
+- **Idempotency by construction**: every activity is re-executable without a double side effect (idempotency key consulted before any LLM call).
 
-## 1. Structure du dépôt
+## 1. Repository structure
 
 ```
 translation-factory/
@@ -120,129 +120,129 @@ translation-factory/
     └── eval/                 # bancs et calibration
 ```
 
-## 2. Stack technique (versions cibles)
+## 2. Technical stack (target versions)
 
-| Besoin | Choix | Note |
+| Need | Choice | Note |
 |---|---|---|
-| Langage | Python 3.12 | `uv` pour l'environnement et le lockfile |
-| Orchestration | Temporal (Python SDK) | workers Python, `continue-as-new` |
-| Passerelle LLM | SDK LiteLLM (`factory/llm/client.py`) vers une API **distante** | Aucun hébergement LLM dans le projet ; conf **en base**, éditée par la webui (D-M29) |
-| BDD | PostgreSQL 16 (pgvector optionnel, non provisionné dans l'image par défaut) | deux bases : `temporal` et `factory` |
-| ORM / migrations | SQLAlchemy 2.0 (async) + Alembic | `psycopg` comme driver |
-| Validation | Pydantic v2 | schémas JSON des sorties LLM |
-| Matching d'alias | `pyahocorasick` | Aho-Corasick, pas de vecteur |
-| Conversion | OpenCC (traditionnel→simplifié) | via binaire ou `opencc-python-reimplemented` |
-| EPUB | `ebooklib` | reconstruction depuis l'IR |
-| Typage / lint | mypy strict, ruff | CI locale |
+| Language | Python 3.12 | `uv` for the environment and the lockfile |
+| Orchestration | Temporal (Python SDK) | Python workers, `continue-as-new` |
+| LLM gateway | LiteLLM SDK (`factory/llm/client.py`) to a **remote** API | No LLM hosting in the project; config **in the database**, edited by the web UI (D-M29) |
+| Database | PostgreSQL 16 (pgvector optional, not provisioned in the default image) | two databases: `temporal` and `factory` |
+| ORM / migrations | SQLAlchemy 2.0 (async) + Alembic | `psycopg` as driver |
+| Validation | Pydantic v2 | JSON schemas of LLM outputs |
+| Alias matching | `pyahocorasick` | Aho-Corasick, no vector |
+| Conversion | OpenCC (traditional->simplified) | via binary or `opencc-python-reimplemented` |
+| EPUB | `ebooklib` | reconstruction from the IR |
+| Typing / lint | mypy strict, ruff | local CI |
 | Tests | pytest + pytest-asyncio | unit / integration / web / orchestration / qa / eval |
-| Observabilité | table `llm_calls` + Temporal UI | Grafana en phase 2 |
+| Observability | `llm_calls` table + Temporal UI | Grafana in phase 2 |
 
-## 3. Modèle de données (DDL de référence)
+## 3. Data model (reference DDL)
 
-Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md` §5) :
+Implemented via Alembic, one migration per milestone. Tables (see `architecture.md` section 5):
 
-- `works`, `arcs`, `chapters`, `segments` — IR, `source_hash`, `char_count`, `type`, statut d'ingestion.
-- `entities` — `id`, `type`, `canonical_form`, `first_chapter`, `revealed_at_chapter`.
-- `aliases` — `entity_id`, `alias_form`, `from_chapter`/`to_chapter`, `frequency`.
-- `term_decisions` — `entity_id`, `target_form`, `strategie`, `justification`, `valid_from_chapter`, `valid_to_chapter`, `version`, `auteur`.
-- `character_facts`, `address_matrix`, `style_guide`, `summaries` — versionnés, jamais modifiés en place.
-- `segment_terms` — dépendance segment ↔ entité/décision (alimente l'invalidation).
-- `translations` — `segment_id`, `attempt`, `texte`, `context_hash`, `idempotency_key`, `status`.
-- `qa_results` — contrôles, scores MQM, verdict, juge.
-- `llm_calls` — rôle, modèle, `prompt_version`, tokens, latence, coût, `idempotency_key`, payload archivé.
-- `runs` — manifeste (modèles, prompts, bible, config, commit Git).
+- `works`, `arcs`, `chapters`, `segments` - IR, `source_hash`, `char_count`, `type`, ingestion status.
+- `entities` - `id`, `type`, `canonical_form`, `first_chapter`, `revealed_at_chapter`.
+- `aliases` - `entity_id`, `alias_form`, `from_chapter`/`to_chapter`, `frequency`.
+- `term_decisions` - `entity_id`, `target_form`, `strategie`, `justification`, `valid_from_chapter`, `valid_to_chapter`, `version`, `auteur`.
+- `character_facts`, `address_matrix`, `style_guide`, `summaries` - versioned, never modified in place.
+- `segment_terms` - segment <-> entity/decision dependency (feeds invalidation).
+- `translations` - `segment_id`, `attempt`, `texte`, `context_hash`, `idempotency_key`, `status`.
+- `qa_results` - checks, MQM scores, verdict, judge.
+- `llm_calls` - role, model, `prompt_version`, tokens, latency, cost, `idempotency_key`, archived payload.
+- `runs` - manifest (models, prompts, bible, config, Git commit).
 
-**Contraintes clés** : `translations.idempotency_key` UNIQUE ; index sur `segment_terms(entity_id)` ; `term_decisions` et `style_guide` en append-only (nouvelle version = nouvelle ligne).
+**Key constraints**: `translations.idempotency_key` UNIQUE; index on `segment_terms(entity_id)`; `term_decisions` and `style_guide` append-only (new version = new row).
 
-## 4. Passerelle LLM
+## 4. LLM gateway
 
-- `llm/client.py` enveloppe le **SDK LiteLLM** (`acompletion` / `aresponses`) ; aucun appel fournisseur spécifique dans le code métier.
-- La configuration (backends, modèles, rôles `extractor`, `analyst`, `translator`, `judge`, `council`...) vit **en base**, éditée par la webui (écran « Modèles ») ; il n'existe plus de `models.yaml` ni de repli `fallback` (D-M29).
-- `llm/adapter.py` encapsule les différences (prompt caching, raisonnement, graine) derrière une interface unique, couverte par `tests/unit/` (adapter, client, factory).
-- Robustesse : retries **applicatifs** (D-M25 revise ; SDK emis avec `num_retries=0`, chaque tentative gatee) ; detection des reponses vides / tronquees / non conformes au schema -> nouvelle tentative bornee, puis flag (pas de repli de role).
-- `llm/budget.py` : plafond de dollars par run ; signal Temporal `pause` à 90 %, `stop` à 100 %.
+- `llm/client.py` wraps the **LiteLLM SDK** (`acompletion` / `aresponses`); no provider-specific call in the business code.
+- The configuration (backends, models, roles `extractor`, `analyst`, `translator`, `judge`, `council`...) lives **in the database**, edited by the web UI ("Models" screen); there is no longer a `models.yaml` or a `fallback` (D-M29).
+- `llm/adapter.py` encapsulates the differences (prompt caching, reasoning, seed) behind a single interface, covered by `tests/unit/` (adapter, client, factory).
+- Robustness: **application-level** retries (D-M25 revise; SDK emitted with `num_retries=0`, each attempt gated); detection of empty / truncated / schema-non-conforming responses -> bounded new attempt, then flag (no role fallback).
+- `llm/budget.py`: dollar cap per run; Temporal signal `pause` at 90%, `stop` at 100%.
 
-## 5. Workflows Temporal
+## 5. Temporal workflows
 
-- **BookWorkflow** : séquence des arcs, `continue-as-new` à chaque arc pour borner l'historique (des milliers de chapitres). Manipule des IDs uniquement.
-- **ArcWorkflow** : enfant, exécuté en parallèle (concurrency `N` configurable). À l'intérieur, les chapitres sont séquentiels (continuité).
-- **ChapterWorkflow** : enfant de l'arc, une scène à la fois ; assemble le contexte, traduit, QA, réparation.
-- **Activités** : sans état, idempotentes, timeout + retry avec backoff. Chaque activité calcule sa clé d'idempotence et consulte `llm_calls` / `translations` avant tout appel LLM.
-- **Couture** : après un arc, une activité de couture retraduit les 2–3 premiers chapitres de l'arc suivant avec les vraies dernières lignes traduites de l'arc précédent.
+- **BookWorkflow**: sequence of arcs, `continue-as-new` on each arc to bound the history (thousands of chapters). Handles IDs only.
+- **ArcWorkflow**: child, run in parallel (configurable concurrency `N`). Inside, chapters are sequential (continuity).
+- **ChapterWorkflow**: child of the arc, one scene at a time; assembles the context, translates, QA, repair.
+- **Activities**: stateless, idempotent, timeout + retry with backoff. Each activity computes its idempotency key and consults `llm_calls` / `translations` before any LLM call.
+- **Stitching**: after an arc, a stitching activity re-translates the first 2-3 chapters of the next arc with the real last translated lines of the previous arc.
 
-## 6. Détail par phase
+## 6. Detail per phase
 
 ### 6.1 Ingestion (M0)
-1. `parser.py` : TXT (cas courant) et EPUB → texte brut + balisage.
-2. `normalizer.py` : Unicode NFC, OpenCC si traditionnel, ponctuation pleine largeur.
-3. `cleaner.py` : pubs, filigranes, liens, demandes de votes, notes d'auteur (→ `author_notes`, non traduites).
-4. `segmenter.py` : hiérarchie œuvre→arc→chapitre→segment, ID `w{œuvre}.c{chapitre}.p{index}`, `source_hash`, `type`, jetons inline `<i>/<b>/<br/>` avec vérification d'équilibre.
-5. `arcs.py` : découpage 50–100 chapitres (frontières naturelles d'abord, sinon taille fixe).
-6. `report.py` : anomalies (doublons, trous, tronqué, fusionné) → rapport ; **le pipeline s'arrête sur un trou**.
+1. `parser.py`: TXT (common case) and EPUB -> plain text + markup.
+2. `normalizer.py`: Unicode NFC, OpenCC if traditional, full-width punctuation.
+3. `cleaner.py`: ads, watermarks, links, vote requests, author notes (-> `author_notes`, not translated).
+4. `segmenter.py`: hierarchy work->arc->chapter->segment, ID `w{work}.c{chapter}.p{index}`, `source_hash`, `type`, inline tokens `<i>/<b>/<br/>` with balance check.
+5. `arcs.py`: splitting 50-100 chapters (natural boundaries first, otherwise fixed size).
+6. `report.py`: anomalies (duplicates, gaps, truncated, merged) -> report; **the pipeline stops on a gap**.
 
-### 6.2 Pré-passe (M1)
-1. `map.py` : par chapitre, extraction structurée (JSON schema `prompts/v5/extract.json`) : entités, alias, relations, faits, registre, résumé 5–10 lignes. Indépendant → parallélisé, éligible Batch. Chaque phase parallélise ses unités indépendantes via `fan_out` (`llm_phase_concurrency`, défaut 4, 0 = illimité) ; la borne réelle reste `llm_max_concurrency` et le débit.
-2. `reduce.py` : résolution d'entités (règles puis validation LLM des regroupements ambigus), fréquences, 1re apparition.
-3. `nomenclature.py` : décisions par ordre décroissant de fréquence, règles par défaut (pinyin sans ton, nom de famille d'abord ; lieux pinyin + générique traduit ; sectes/techniques sémantique stable ; appellations via `address_matrix` ; tu/vous par couple + plage ; chengyu sans glose).
-4. `style_guide.py` : voix, temps, registre par type de scène, chengyu, poésie, onomatopées, messages système.
-5. `review.py` : 2e famille relit les 200 décisions les plus fréquentes + collisions ; désaccords → appel `council`.
-6. Gel de la bible v0 (version + manifeste).
+### 6.2 Pre-pass (M1)
+1. `map.py`: per chapter, structured extraction (JSON schema `prompts/v5/extract.json`): entities, aliases, relations, facts, register, 5-10 line summary. Independent -> parallelized, Batch-eligible. Each phase parallelizes its independent units via `fan_out` (`llm_phase_concurrency`, default 4, 0 = unlimited); the real bound remains `llm_max_concurrency` and the rate.
+2. `reduce.py`: entity resolution (rules then LLM validation of ambiguous groupings), frequencies, first appearance.
+3. `nomenclature.py`: decisions in decreasing order of frequency, default rules (pinyin without tones, family name first; places pinyin + translated generic; sects/techniques stable semantics; forms of address via `address_matrix`; T/V distinction per pair + range; chengyu without gloss).
+4. `style_guide.py`: voice, tense, register per scene type, chengyu, poetry, onomatopoeia, system messages.
+5. `review.py`: second family reviews the 200 most frequent decisions + collisions; disagreements -> `council` call.
+6. Freezing of the v0 bible (version + manifest).
 
-### 6.3 Contexte + traduction (M2)
-1. `alias_index.py` : Aho-Corasick sur `aliases` ; détection exacte des alias dans la fenêtre.
-2. `assembler.py` : préfixe stable (consignes + guide + résumé de l'œuvre + noyau bible) → bloc d'arc → entités présentes (décisions + fiches à date + `address_matrix`) → continuité (résumé chap. précédent + dernières lignes traduites) → fenêtre source avec IDs. `context_hash` sur les blocs 1–5 (refs/versions des résumés d'arc et d'œuvre compris) + version de prompt + config de rôle.
-3. `scene.py` : analyse de scène (locuteurs, registre, implicites, références, passages à risque) ; injectée dans le prompt de traduction.
-4. `translator.py` : rôle `translator`, raisonnement, sortie `[{id, fr}]`, température basse, guillemets droits neutres, interdits explicites.
+### 6.3 Context + translation (M2)
+1. `alias_index.py`: Aho-Corasick on `aliases`; exact detection of aliases in the window.
+2. `assembler.py`: stable prefix (instructions + guide + work summary + bible core) -> arc block -> present entities (decisions + dated sheets + `address_matrix`) -> continuity (previous chapter summary + last translated lines) -> source window with IDs. `context_hash` over blocks 1-5 (including refs/versions of the arc and work summaries) + prompt version + role config.
+3. `scene.py`: scene analysis (speakers, register, implicits, references, risky passages); injected into the translation prompt.
+4. `translator.py`: `translator` role, reasoning, output `[{id, fr}]`, low temperature, neutral straight quotation marks, explicit prohibitions.
 
 ### 6.4 QA (M2)
-1. `deterministic.py` : alignement, équilibre balisage, CJK résiduel, ratio fr/zh par type, nombres/unités, noms vs bible, boucles/troncatures, ponctuation dialogues, tu/vous vs `address_matrix`.
-2. `judge.py` : rôle `judge` (famille ≠ traducteur), grille MQM localisée par ID + sévérité, score de confiance.
-3. `routing.py` : échec déterministe ou erreur majeure/critique → `repair.py` (max 2) ; score faible persistant → `flagged` + score ; sinon `accepted`.
+1. `deterministic.py`: alignment, markup balance, residual CJK, fr/zh ratio per type, numbers/units, names vs bible, loops/truncations, dialogue punctuation, T/V distinction vs `address_matrix`.
+2. `judge.py`: `judge` role (family != translator), MQM grid localized by ID + severity, confidence score.
+3. `routing.py`: deterministic failure or major/critical error -> `repair.py` (max 2); persistent low score -> `flagged` + score; otherwise `accepted`.
 
 ### 6.5 Audit + invalidation (M4)
-1. `arc_audit.py` : variantes d'un même terme, noms divergents, tu/vous incohérents, nouvelles entités sans décision, dérive de style sur échantillons.
-2. `invalidation.py` : à chaque nouvelle version de décision → `segment_terms` → recalcul `context_hash` → `stale` si changé → file de re-traduction priorisée.
+1. `arc_audit.py`: variants of the same term, divergent names, inconsistent T/V distinctions, new entities without a decision, style drift on samples.
+2. `invalidation.py`: on each new decision version -> `segment_terms` -> `context_hash` recomputation -> `stale` if changed -> prioritized re-translation queue.
 
 ### 6.6 Export (M5)
-1. `typography.py` : dispatch par profil de langue cible (profil `fr` = référence, autres = identité) ; profil `fr` : guillemets « » (espaces insécables intérieures), imbriqués “ ”, conversion des citations chinoises, espace insécable avant `:`, fine insécable avant `; ! ? »`, suspensions/tirets/apostrophes, nombres/ordinaux, casse des titres. Suite de tests unitaires complète (idempotence incluse).
-2. `epub.py` : reconstruction EPUB (métadonnées, TOC, balisage préservé, glossaire optionnel) + JSONL bilingue d'alignement.
+1. `typography.py`: dispatch per target language profile (profile `fr` = reference, others = identity); profile `fr`: quotation marks « » (inner non-breaking spaces), nested “ ”, conversion of Chinese quotes, non-breaking space before `:`, thin non-breaking space before `; ! ? »`, ellipses/dashes/apostrophes, numbers/ordinals, title case. Complete unit test suite (idempotency included).
+2. `epub.py`: EPUB reconstruction (metadata, TOC, preserved markup, optional glossary) + bilingual alignment JSONL.
 
-### 6.7 Pilote d'extension de paire (hors jalons, avant toute nouvelle paire)
-Pour chaque nouvelle paire de langues, un pilote sur une œuvre peu diffusée (piège de contamination, cf. `architecture.md` §18) avant toute mise à l'échelle. En particulier pour ja→fr (profil `ja` implémenté : détection kana, chapitres `第N話`, nomenclature Hepburn) :
-1. Calibration des bornes `RATIO_BOUNDS` du QA déterministe sur les mesures réelles de la paire (le repli `(0.5, 3.0)` n'est pas calibré hors zh→fr).
-2. Re-pilote de coût (risque R8) : l'extrapolation du pilote M2 est calibrée zh→fr ; le ratio tokens source/cible varie fortement selon la paire — extrapoler à partir des appels journalisés dans `llm_calls`.
-3. Revue des lectures Hepburn des noms propres (romanisation automatique, lectures arbitraires) sur l'échantillon du pilote.
+### 6.7 Language-pair extension pilot (outside milestones, before any new pair)
+For each new language pair, a pilot on a little-distributed work (contamination trap, cf. `architecture.md` section 18) before any scale-up. In particular for ja->fr (`ja` profile implemented: kana detection, `第N話` chapters, Hepburn naming):
+1. Calibration of the `RATIO_BOUNDS` bounds of the deterministic QA on the real measurements of the pair (the `(0.5, 3.0)` fallback is not calibrated outside zh->fr).
+2. Cost re-pilot (risk R8): the M2 pilot extrapolation is calibrated for zh->fr; the source/target token ratio varies strongly by pair - extrapolate from the calls logged in `llm_calls`.
+3. Review of the Hepburn readings of proper names (automatic romanization, arbitrary readings) on the pilot sample.
 
-## 7. Stratégie de tests
+## 7. Testing strategy
 
-- **Unit** (sans LLM) : typographie (par profil de langue cible), segmentation et IDs, Aho-Corasick, invalidation par hash, contrôles déterministes, nomenclature.
-- **Contract** : jeu de contrats de la passerelle (schéma strict, cache, raisonnement, Batch) — permet de changer de fournisseur sans casser le code métier.
-- **Integration** : pipeline ingestion→export sur un corpus miniature (quelques chapitres) avec un LLM stub.
-- **Banc d'essai interne** : 10–20 extraits stratifiés pour comparer versions de prompts/modèles pendant le développement.
+- **Unit** (without LLM): typography (per target language profile), segmentation and IDs, Aho-Corasick, invalidation by hash, deterministic checks, naming.
+- **Contract**: gateway contract suite (strict schema, cache, reasoning, Batch) - allows changing provider without breaking the business code.
+- **Integration**: ingestion->export pipeline on a miniature corpus (a few chapters) with an LLM stub.
+- **Internal benchmark**: 10-20 stratified excerpts to compare prompt/model versions during development.
 
-## 8. Observabilité
+## 8. Observability
 
-- Chaque appel → `llm_calls` (rôle, modèle, `prompt_version`, tokens entrée/sortie/cachés/raisonnement, latence, coût, `idempotency_key`, payload archivé).
-- Requetes SQL de coût d'abord (par phase/arc/chapitre, taux de réparation, taux de flagged, taux de cache, latence) ; Grafana en phase 2.
-- Manifeste de run dans `runs` (modèles, prompts, bible, config, commit Git) → reproductibilité et ablations.
+- Each call -> `llm_calls` (role, model, `prompt_version`, input/output/cached/reasoning tokens, latency, cost, `idempotency_key`, archived payload).
+- Cost SQL queries first (per phase/arc/chapter, repair rate, flagged rate, cache hit rate, latency); Grafana in phase 2.
+- Run manifest in `runs` (models, prompts, bible, config, Git commit) -> reproducibility and ablations.
 
-## 9. Déploiement
+## 9. Deployment
 
-- `docker-compose.yml` : `temporal`, `temporal-ui`, `postgres` (bases `temporal` + `factory`), `worker` (concurrence réglable), `cli`, `web`. Optionnel : `grafana`. Aucun composant LLM : la connexion aux API de modèles se configure dans la webui (backends en base, D-M29) ; `.env` ne porte que l'amorçage (base et clé de chiffrement).
-- Images épinglées par digest ; `uv.lock` ; version de Temporal figées pendant un run.
-- Volumes `pgdata`, `artifacts` (content-addressed SHA-256). `pg_dump` planifié + test de restauration avant le pilote.
-- `.env` pour l'amorçage (URL de base, clé de chiffrement) ; secrets hors dépôt.
+- `docker-compose.yml`: `temporal`, `temporal-ui`, `postgres` (databases `temporal` + `factory`), `worker` (adjustable concurrency), `cli`, `web`. Optional: `grafana`. No LLM component: the connection to the model APIs is configured in the web UI (backends in the database, D-M29); `.env` only carries the bootstrap (database and encryption key).
+- Images pinned by digest; `uv.lock`; Temporal version frozen during a run.
+- Volumes `pgdata`, `artifacts` (content-addressed SHA-256). Scheduled `pg_dump` + restore test before the pilot.
+- `.env` for the bootstrap (database URL, encryption key); secrets outside the repository.
 
-## 10. Cartographie des jalons
+## 10. Milestone mapping
 
-| Jalon | Livrables | Critère de sortie |
+| Milestone | Deliverables | Exit criterion |
 |---|---|---|
-| M0 | Schéma Postgres, ingestion, IR, rapport d'anomalies | 3 œuvres ingérées sans perte, tests d'alignement verts |
-| M1 | Pré-passe 20 chapitres, bible v0, revue croisée | Collisions résolues, décisions justifiées |
-| M2 | Traduction, QA déterministe, juge, réparation (100 chap.) | Banc d'essai passé, coût et durée extrapolés |
-| M3 | Temporal complet, idempotence, reprise, budget | Test de coupure en plein run sans doublon |
-| M4 | Parallélisme par arc, couture, audit, invalidation | Run complet sur une œuvre 1 000+ chapitres |
-| M5 | Export EPUB, typographie, JSONL | EPUB valide, suite typographique verte |
-| M6 | Protocole de comparaison humaine, échantillonnage | Jeu d'évaluation prêt |
+| M0 | Postgres schema, ingestion, IR, anomaly report | 3 works ingested without loss, alignment tests green |
+| M1 | Pre-pass 20 chapters, v0 bible, cross-review | Collisions resolved, decisions justified |
+| M2 | Translation, deterministic QA, judge, repair (100 chapters) | Benchmark passed, cost and duration extrapolated |
+| M3 | Complete Temporal, idempotency, resume, budget | Cutoff test mid-run without duplicate |
+| M4 | Per-arc parallelism, stitching, audit, invalidation | Full run on a work of 1,000+ chapters |
+| M5 | EPUB export, typography, JSONL | Valid EPUB, typography suite green |
+| M6 | Human comparison protocol, sampling | Evaluation set ready |
 
-Le détail opérationnel de chaque jalon, avec les cases à cocher, est dans `docs/CHECKLIST.md`.
+The operational detail of each milestone, with checkboxes, is in `docs/CHECKLIST.md`.
