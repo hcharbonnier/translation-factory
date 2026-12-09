@@ -5,11 +5,11 @@ Appendix to the web UI plan (W5) - 18 October 2026
 ## Topology
 
 ```
-Internet ──► reverse proxy (TLS, rate limiting, durcissement réseau)
+Internet ──► reverse proxy (TLS, rate limiting, network hardening)
                  │
-                 └──► web:8000 (FastAPI : API + assets `webui/dist`)
+                 └──► web:8000 (FastAPI: API + `webui/dist` assets)
                           │
-                          └──► postgres (source de vérité) · temporal (traduction durable)
+                          └──► postgres (source of truth) · temporal (durable translation)
 ```
 
 Division of responsibilities (web UI plan section 7):
@@ -32,7 +32,7 @@ Division of responsibilities (web UI plan section 7):
   docker compose up -d postgres
   uv run translate-factory migrate    # migrations PostgreSQL (idempotent)
   docker compose up -d web
-  uv run translate-factory web-user admin --role admin --password <nouveau>
+  uv run translate-factory web-user admin --role admin --password <new>
   ```
 
 The `admin`/`admin` seed is created only on the very first startup (no other default
@@ -47,16 +47,16 @@ account); the password change is forced at first login.
 example.com {
     encode zstd gzip
 
-    # Rate limiting en amont (login et API) — via `rate-limit` (Caddy ≥ 2.8) ou
-    # un module externe ; complément de la validation applicative.
+    # Upstream rate limiting (login and API) - via `rate-limit` (Caddy >= 2.8) or
+    # an external module ; complement to application validation.
     @api path /api/*
     handle @api {
         reverse_proxy web:8000
     }
 
     handle {
-        # SPA : assets servis par FastAPI (webui/dist) ; le proxy ne fait que
-        # transmettre (TLS + compression ici).
+        # SPA: assets served by FastAPI (webui/dist); the proxy only
+        # forwards (TLS + compression here).
         reverse_proxy web:8000
     }
 
@@ -79,7 +79,7 @@ server {
     ssl_certificate     /etc/ssl/certs/example.com.pem;
     ssl_certificate_key /etc/ssl/private/example.com.key;
 
-    # Rate limiting : zone partagée, appliquée au login et à l'API.
+    # Rate limiting: shared zone, applied to login and the API.
     limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
 
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
@@ -87,7 +87,7 @@ server {
     add_header Referrer-Policy "no-referrer" always;
     add_header X-Frame-Options "DENY" always;
 
-    client_max_body_size 64k;   # cohérent avec la borne applicative (413)
+    client_max_body_size 64k;   # consistent with the application bound (413)
 
     location /api/ {
         limit_req zone=api burst=20 nodelay;
@@ -95,7 +95,7 @@ server {
         proxy_set_header   Host $host;
         proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto $scheme;
-        proxy_buffering    off;   # requis pour le flux SSE (progression des jobs)
+        proxy_buffering    off;   # required for the SSE stream (job progress)
     }
 
     location / {
@@ -142,13 +142,13 @@ before the drill.
 ### Backup
 
 ```bash
-# FACTORY_DB_URL, destination par defaut artifacts/backups
+# FACTORY_DB_URL, default destination artifacts/backups
 bash scripts/backup_db.sh
 
-# Base et destination explicites
+# Explicit database and destination
 bash scripts/backup_db.sh --database-url "$FACTORY_DB_URL" --dest /srv/backups/factory
 
-# Verification a blanc : chemin absolu et commande, sans creer ni ecrire
+# Dry run: absolute path and command, without creating or writing
 bash scripts/backup_db.sh --dest /srv/backups/factory --dry-run
 ```
 

@@ -25,19 +25,19 @@ Reference: `docs/architecture.md` (v1.0). This document turns the architecture i
 translation-factory/
 ├── AGENTS.md
 ├── README.md
-├── pyproject.toml            # dépendances, ruff, mypy, pytest
+├── pyproject.toml            # dependencies, ruff, mypy, pytest
 ├── uv.lock
 ├── docker-compose.yml
 ├── .env.example
 ├── .gitignore
-├── (historique : `models.yaml` supprimé — configuration LLM en base, D-M29)
+├── (history: `models.yaml` removed - LLM configuration in the database, D-M29)
 ├── docs/
 │   ├── architecture.md
 │   ├── implementation-plan.md
 │   └── CHECKLIST.md
-├── prompts/                  # prompts versionnés (un sous-dossier par version)
-│   └── v5/                   # version active (v1-v4 figées)
-│       ├── extract.json      # JSON schema de l'extraction (pré-passe)
+├── prompts/                  # versioned prompts (one subdirectory per version)
+│   └── v5/                   # active version (v1-v4 frozen)
+│       ├── extract.json      # extraction JSON schema (pre-pass)
 │       ├── extract.md
 │       ├── scene.md
 │       ├── translate.md
@@ -53,8 +53,8 @@ translation-factory/
 ├── src/factory/
 │   ├── cli.py                # translate-factory ingest|prepass|translate|audit|export|status|cost
 │   ├── config.py             # pydantic-settings, .env
-│   ├── languages.py          # profils de langue (ingestion, QA, export)
-│   ├── models/               # Pydantic v2 : IR, bible, QA, sorties LLM
+│   ├── languages.py          # language profiles (ingestion, QA, export)
+│   ├── models/               # Pydantic v2: IR, bible, QA, LLM outputs
 │   │   ├── ir.py
 │   │   ├── bible.py
 │   │   └── qa.py
@@ -64,43 +64,43 @@ translation-factory/
 │   │   └── migrations/       # Alembic
 │   ├── ingestion/
 │   │   ├── parser.py         # TXT / EPUB
-│   │   ├── cleaner.py        # pubs, filigranes, notes d'auteur
-│   │   ├── normalizer.py     # Unicode, OpenCC, ponctuation pleine largeur
-│   │   ├── segmenter.py      # construction de l'IR, IDs stables
-│   │   ├── arcs.py           # découpage en arcs
-│   │   └── report.py         # rapport d'anomalies (arrêt si trou)
+│   │   ├── cleaner.py        # ads, watermarks, author notes
+│   │   ├── normalizer.py     # Unicode, OpenCC, full-width punctuation
+│   │   ├── segmenter.py      # IR construction, stable IDs
+│   │   ├── arcs.py           # arc splitting
+│   │   └── report.py         # anomaly report (stop if gap)
 │   ├── prepass/
-│   │   ├── map.py            # extraction structurée par chapitre (Batch)
-│   │   ├── reduce.py         # résolution d'entités, fréquences, 1re apparition
-│   │   ├── nomenclature.py   # règles de nomenclature (pinyin, sémantique…)
-│   │   ├── style_guide.py    # guide de style versionné
-│   │   └── review.py         # contrôle croisé (2e famille) + conseil
+│   │   ├── map.py            # structured extraction per chapter (Batch)
+│   │   ├── reduce.py         # entity resolution, frequencies, 1st occurrence
+│   │   ├── nomenclature.py   # naming rules (pinyin, semantic...)
+│   │   ├── style_guide.py    # versioned style guide
+│   │   └── review.py         # cross-check (2nd family) + council
 │   ├── context/
-│   │   ├── assembler.py      # assemblage déterministe du prompt
-│   │   ├── alias_index.py    # Aho-Corasick sur la table d'alias
-│   │   └── continuity.py     # résumés hiérarchiques + verbatim
+│   │   ├── assembler.py      # deterministic prompt assembly
+│   │   ├── alias_index.py    # Aho-Corasick on the alias table
+│   │   └── continuity.py     # hierarchical summaries + verbatim
 │   ├── translation/
-│   │   ├── scene.py          # analyse de scène
-│   │   ├── translator.py     # passe forte, sortie JSON [{id, fr}]
-│   │   └── repair.py         # réparation ciblée (max 2 tentatives)
+│   │   ├── scene.py          # scene analysis
+│   │   ├── translator.py     # strong pass, JSON output [{id, fr}]
+│   │   └── repair.py         # targeted repair (max 2 attempts)
 │   ├── qa/
-│   │   ├── deterministic.py  # contrôles déterministes
-│   │   ├── judge.py          # juge LLM, grille MQM
+│   │   ├── deterministic.py  # deterministic checks
+│   │   ├── judge.py          # LLM judge, MQM grid
 │   │   └── routing.py        # accepted / flagged / repair
 │   ├── audit/
-│   │   ├── arc_audit.py      # cohérence par arc
-│   │   └── invalidation.py   # recalcul context_hash, marquage stale
+│   │   ├── arc_audit.py      # consistency per arc
+│   │   └── invalidation.py   # recompute context_hash, mark stale
 │   ├── export/
-│   │   ├── typography.py     # typographie par profil de langue cible (fr = référence)
-│   │   └── epub.py           # reconstruction EPUB + JSONL bilingue
+│   │   ├── typography.py     # typography per target language profile (fr = reference)
+│   │   └── epub.py           # EPUB reconstruction + bilingual JSONL
 │   ├── llm/
-│   │   ├── client.py         # enveloppe SDK LiteLLM (acompletion / aresponses), écrit llm_calls
-│   │   ├── roles.py          # résolution des rôles (configuration en base)
-│   │   ├── adapter.py        # cache, raisonnement, Batch (drapeau)
-│   │   └── budget.py         # plafond de budget, pause/arrêt
-│   ├── orchestration/        # jobs, étapes, pont Temporal
+│   │   ├── client.py         # LiteLLM SDK wrapper (acompletion / aresponses), writes llm_calls
+│   │   ├── roles.py          # role resolution (database configuration)
+│   │   ├── adapter.py        # cache, reasoning, Batch (flag)
+│   │   └── budget.py         # budget cap, pause/stop
+│   ├── orchestration/        # jobs, steps, Temporal bridge
 │   ├── temporal/
-│   │   ├── app.py            # worker + enregistrement des workflows
+│   │   ├── app.py            # worker + workflow registration
 │   │   ├── book_workflow.py
 │   │   ├── arc_workflow.py
 │   │   ├── chapter_workflow.py
@@ -108,16 +108,16 @@ translation-factory/
 │   │       ├── translation.py
 │   │       ├── audit.py
 │   │       └── export.py
-│   ├── web/                  # FastAPI : auth, routers, schemas
-│   ├── evaluation/           # calibration, bancs, sondes, annotation
-│   └── locales/              # bundles d'interface (i18n)
+│   ├── web/                  # FastAPI: auth, routers, schemas
+│   ├── evaluation/           # calibration, benchmarks, probes, annotation
+│   └── locales/              # interface bundles (i18n)
 └── tests/
-    ├── unit/                 # typographie, segmentation, invalidation, Aho-Corasick
-    ├── integration/          # ingestion -> export sur corpus miniature
-    ├── web/                  # contrats API et statique
-    ├── orchestration/        # jobs, reprises, workflows
-    ├── qa/                   # contrats multilingues QA
-    └── eval/                 # bancs et calibration
+    ├── unit/                 # typography, segmentation, invalidation, Aho-Corasick
+    ├── integration/          # ingestion -> export on miniature corpus
+    ├── web/                  # API and static contracts
+    ├── orchestration/        # jobs, resumes, workflows
+    ├── qa/                   # multilingual QA contracts
+    └── eval/                 # benchmarks and calibration
 ```
 
 ## 2. Technical stack (target versions)

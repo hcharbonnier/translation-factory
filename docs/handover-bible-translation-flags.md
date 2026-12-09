@@ -181,12 +181,12 @@ SELECT e.id, e.canonical_form, d.version, d.target_form, d.auteur,
        d.strategie, d.confidence, d.valid_from, d.valid_to
 FROM entities e
 JOIN term_decisions d ON d.entity_id = e.id
-WHERE e.canonical_form = '<terme source CJK>'
+WHERE e.canonical_form = '<CJK source term>'
 ORDER BY d.version;
 ```
 
 ```sql
-SELECT * FROM aliases WHERE form = '<terme source CJK>';
+SELECT * FROM aliases WHERE form = '<CJK source term>';
 ```
 
 2. Translations of the segments whose source contains the term:
@@ -195,7 +195,7 @@ SELECT * FROM aliases WHERE form = '<terme source CJK>';
 SELECT t.id, t.segment_id, t.attempt, t.status, t.texte
 FROM translations t
 JOIN segments s ON s.id = t.segment_id
-WHERE s.source_text LIKE '%<terme source CJK>%'
+WHERE s.source_text LIKE '%<CJK source term>%'
 ORDER BY t.segment_id, t.attempt;
 ```
 
@@ -205,7 +205,7 @@ ORDER BY t.segment_id, t.attempt;
 SELECT q.segment_id, q.translation_id, q.checks
 FROM qa_results q
 JOIN segments s ON s.id = q.segment_id
-WHERE s.source_text LIKE '%<terme source CJK>%';
+WHERE s.source_text LIKE '%<CJK source term>%';
 ```
 
 4. Proof of absence of stored pollution: search the labels in all text columns.

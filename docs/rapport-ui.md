@@ -76,18 +76,18 @@ inventory of features (each screen, control, API call, dialog).
 
 ```
 ┌──────────┬──────────────────────────────────────────────────────┐
-│ tf  logo │ bandeau : budget · langue · mode guidé · thème        │
+│ tf  logo │ top bar: budget · language · guided mode · theme      │
 │          ├──────────────────────────────────────────────────────┤
-│ BIBLIOTHÈQUE                                                   │
-│   Œuvres      ┌ fiche œuvre ──────────────────────────────┐    │
-│   Import      │ Titre + badges · méta · onglets            │    │
-│ RÉFÉRENCE     │  Pipeline | Lexique | Relecture | Audit |  │    │
-│   Guide       │  Évaluation | Export | Provenance          │    │
-│ EXPLOITATION  │  ── contenu de l'onglet ──                 │    │
-│   Système     └────────────────────────────────────────────┘    │
-│   Comptes                                                      │
+│ LIBRARY                                                        │
+│   Works       ┌ work sheet ───────────────────────────────┐    │
+│   Import      │ Title + badges · meta · tabs               │    │
+│ REFERENCE     │  Pipeline | Glossary | Review | Audit |    │    │
+│   Guide       │  Evaluation | Export | Provenance          │    │
+│ OPERATIONS    │  ── tab content ──                         │    │
+│   System      └────────────────────────────────────────────┘    │
+│ Accounts                                                       │
 │ ────────                                                       │
-│ user · rôle · logout                                           │
+│ user · role · logout                                           │
 └──────────┴──────────────────────────────────────────────────────┘
 ```
 
@@ -110,18 +110,18 @@ inventory of features (each screen, control, API call, dialog).
 Old "stage" row (mixed):
 
 ```
-| Ingestion   [terminé]  [barre…] [erreur…] [résultat…]    [Lancer][Redo][Pause]… |
+| Ingestion   [done]  [bar…] [error…] [result…]    [Run][Redo][Pause]…            |
 ```
 
 New stage card:
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ ①  Import the text   ✓ terminé   #12 · 14:02 · admin    [Redo]  │
-│    (explication courte en mode guidé)                            │
-│    ▓▓▓▓▓▓▓░░░  phases — 214/214                                  │
+│ ①  Import the text   ✓ done   #12 · 14:02 · admin    [Redo]     │
+│    (short explanation in guided mode)                            │
+│    ▓▓▓▓▓▓▓░░░  phases - 214/214                                  │
 │    [chapters: 214] [segments: 12 845]                            │
-│    ▸ Options et exécutions précédentes                           │
+│    ▸ Options and previous runs                                   │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
