@@ -47,14 +47,14 @@ migrations 0001->0029, restore) remains that of the previous docs batch, not dup
 
 - **V-9 (instrument)**: probe `judge_length_bias` and subcommand `probe judge-length-bias`
   (`--stub` biased/neutral, `--threshold`, `--max-items`); **real LLM measurement (02/12,
-  n = 60 pairs)**: probe `alert` (p = 0.0048, longer scores lower), signed paired test
-  p = 0.132 (exact t p = 0.052, permutation p = 0.052) -> bias not confirmed, remains open;
+  n = 60 pairs)**: probe `alert` (p = 0,0048, longer scores lower), signed paired test
+  p = 0,132 (exact t p = 0,052, permutation p = 0,052) -> bias not confirmed, remains open;
   substitute judge `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`), `qwen/qwen3.8-flash`
   unusable (600-850 s/call, repeated errors); 1 pass (production: 3), effective sample
   39 wpilot / 21 wwitness (instead of 30/30), anti-conservative p of the probe under
   paired design (120 items from 60 pairs).
-- **V-13 (Latin corpus)**: fixture `v13-latin-copy-corpus.jsonl` (copy 0/25/50/100%), test
-  detection 100% / 0%, `target_script` fix and additive detail `copy_similarity`;
+- **V-13 (Latin corpus)**: fixture `v13-latin-copy-corpus.jsonl` (copy 0/25/50/100 %), test
+  detection 100 % / 0 %, `target_script` fix and additive detail `copy_similarity`;
   promotion decision pending measurement.
 - **Budget guard**: `budget_token_cap` opt-in (`int | null`, disabled by default, order 11),
   `BudgetExceeded` non-retryable naming the cap, single warning per run on
@@ -142,7 +142,7 @@ migrations 0001->0029, restore) remains that of the previous docs batch, not dup
       a mechanical decision, visibly. Persisted decisions are never
       re-decided; `confidence` is filled for zh/ja after fresh pre-pass,
       with unchanged semantics (declared, not calibrated). The J1 caveat
-      "empty namer scope" is closed (ablation 17.3% vs 97.1%).
+      "empty namer scope" is closed (ablation 17,3 % vs 97,1 %).
 
 Versioned benches and measurement tools: `scripts/bench_llm_schema.py`,
 `scripts/bench_judge_output.py`, `evaluation/bench.py`, `evaluation/calibration.py`,
@@ -176,7 +176,7 @@ Versioned benches and measurement tools: `scripts/bench_llm_schema.py`,
 
 C1.1 alias resolution/entity merge (variants + bounded LLM validation, cap 100) -
 C1.2 arc/work summaries (folded map-reduce, bounded, repaired) - C1.3 real costs + budget
-(per-model prices, 90%/100% thresholds) - C1.4 logging of LLM failures -
+(per-model prices, 90 %/100 % thresholds) - C1.4 logging of LLM failures -
 C1.5 mechanical check of inflected terms (word boundaries, CJK by classes,
 `preferred` fallback) - C1.6 automatic call matrix (extracted address forms -
 field `address_forms` in `prompts/v3|v4/extract.json` **and not v2**, reference error of
@@ -233,8 +233,8 @@ pipeline translation skip replays the window hashes before declaring translation
 A stable resume makes no LLM call.
 
 **Impact measurements not yet produced**: latency per chapter /2 (R0+R2+R3), input
-tokens 36,200 -> < 25,000 per chapter, risk channel coverage (> 0; stakes
-windows >= 5%), council share < 20% of total output, model-switch counter
+tokens 36 200 -> < 25 000 per chapter, risk channel coverage (> 0; stakes
+windows >= 5 %), council share < 20 % of total output, model-switch counter
 (section 6).
 
 ---
@@ -246,7 +246,7 @@ windows >= 5%), council share < 20% of total output, model-switch counter
 dominant-script detection); politeness in free text (no closed enumeration);
 naming **identity** outside zh (conditional pinyin/hepburn); typography per
 profile (identity outside fr); residual and ratio bounds **per pair** (`RATIO_BOUNDS`,
-fallback 0.5-3.0); ingestion: deterministic encoding (BOM -> strict UTF-8 ->
+fallback 0,5-3,0); ingestion: deterministic encoding (BOM -> strict UTF-8 ->
 bounded charset-normalizer), "never 0 chapter" fallbacks (TXT **and** EPUB), local
 language codes (`en_US` -> `en`), volumes (`volume_rules`); export: `DC:language`, `lang=`,
 chapter/glossary labels per target language; **Japanese** extension (hepburn,
@@ -276,7 +276,7 @@ council, extraction) and a dedicated small **judge without reasoning** -
 off), `chapter_rule_generator`. **General family** rule (the base family
 appears in the derived name) + `family_conflicts` safeguards on `judge`/`translator`
 **and** `reviewer`/`analyst`. Real prices per model (`pricing`), batch discount x0.5,
-budget (`FACTORY_BUDGET_USD`, pause 90%/stop 100%, persistent operator state).
+budget (`FACTORY_BUDGET_USD`, pause 90 %/stop 100 %, persistent operator state).
 
 **Grouping options**: O1 contamination probes in two waves - **done** -
 O2 bounded model affinity gate in fairness (`llm/affinity.py`, batch = 8, no
@@ -369,7 +369,7 @@ remains the safety (two-step flow unchanged).
 - **Cost**: `client.sdk_cost` prefers the cost reported by the provider (`usage.cost`, then
   `usage.cost_details`, then the SDK cached parameters), falls back on
   `litellm.completion_cost` with the original provider id, and returns `None` if the cost is
-  unknown. An unknown cost leaves `llm_calls.cost_usd` at 0.0 and logs a single warning
+  unknown. An unknown cost leaves `llm_calls.cost_usd` at 0,0 and logs a single warning
   per run and per model: the USD budget becomes effective again for OpenRouter.
 - **Responses**: `openai_responses` works with `mcp==2.2.0` pinned in
   `pyproject.toml`/`uv.lock` (litellm 1.106.3 imports `litellm.responses.mcp.*` on this path
@@ -388,13 +388,13 @@ repeated errors during the 02/12 campaigns make it unusable. The role
 line in the DB (`pilot.db`) carries the backend `bk_8257aa914bdc`, `max_token:32768` and
 `output:json_schema`; effective spec:
 `bk_8257aa914bdc:deepseek/deepseek-v4.1-flash-1017|thinking:off|max_token:32768|output:json_schema`.
-A smoke via the gateway returns analyzable JSON in ~10.9 s for 1.29e-05 USD.
+A smoke via the gateway returns analyzable JSON in ~10,9 s for 1,29e-05 USD.
 D-M9 is satisfied: the translator is `z-ai/glm-5.3-flash`, deepseek is another
 family (safeguard carried by the admin, not by the code). H8/V-9, the kappa
 requalification and the second-chance A/B are measured with this judge; any earlier
-measurement must name its judge. The D-J19 requalification (02/12/2026) measures kappa dev -0.066 /
-test 0.138 (major bar) and kappa test 0.076 with ECE 0.715 (informative E.6 bar);
-the capacity guard 0.30 is not crossed (**NOT ELIGIBLE**): verdicts under
+measurement must name its judge. The D-J19 requalification (02/12/2026) measures kappa dev -0,066 /
+test 0,138 (major bar) and kappa test 0,076 with ECE 0,715 (informative E.6 bar);
+the capacity guard 0,30 is not crossed (**NOT ELIGIBLE**): verdicts under
 human control. The proxy labels are treated as human reference (single
 annotator, hence no inter-annotator kappa). Operational item **resolved on 02/12/2026**: the
 root `.venv` had a truncated `litellm` package (`litellm.__file__` was `None`), repaired
@@ -414,7 +414,7 @@ work summary + series summary) - F4 aliases absent from the scene analysis -
 F6 council one disagreement per call (-> batches of 15, thinking off) - F7 arc summary outside
 `context_hash` (-> `arc_summary` + `work_summary` in the fingerprints) - F9 style guide
 in Python repr (`CONTEXT_RENDER_VERSION` = 7 today, 2 at the time of the defect) - F10 guide injected into the scene
-(-> `scene_prefix`, -1,370 tok, own `scene_hash`) - F11 judge window not bounded
+(-> `scene_prefix`, -1 370 tok, own `scene_hash`) - F11 judge window not bounded
 (-> dynamic batching by context/output budgets, fixed mode 25 kept for
 compatibility) - F12 no output cap (`max_token` per role) -
 F13 incompatible `tools` transport (`output_mode: tool_call|json_schema|auto`, remembered
@@ -424,7 +424,7 @@ refusal of truncated outputs `LlmTruncatedError` + repair).
 **Judge dynamic windowing (26/10)**: splitting never changes the IR
 paragraphs nor their IDs. Call batches are computed on the model's pinned limits,
 the role's `max_token`, the fixed prompt, the source + candidate, the reasoning reserve
-and quality bounds; 20% margins and cautious defaults if the cards are silent.
+and quality bounds; 20 % margins and cautious defaults if the cards are silent.
 Larger batches therefore remain possible without targeting maximum capacity. A
 truncation divides all faulty batches of the sweep with new keys, without rereading
 the successes already obtained; on a new invocation, these remain cached and
@@ -452,7 +452,7 @@ the keys, invariant 6), `CONTEXT_RENDER_VERSION = 7`, `MAP_INPUT_VERSION = 2`,
 `STYLE_INPUT_VERSION = 3` (addition of the series-inherited guide).
 
 **Validation measurements to produce** (protocol of the source report section 10): latency/chapter
-/2, input tokens < 25,000, risk channel > 0, council share < 20%.
+/2, input tokens < 25 000, risk channel > 0, council share < 20 %.
 
 ---
 
@@ -501,7 +501,7 @@ states, see D-W5).
 | 3 | Prompt version: `v2` (multilingual) vs `v3` (sota) | **`v5`** (current); history v1->v5 = as many invalidations |
 | 4 | `address_forms` announced in `prompts/v2/extract.json` | False: field in `v3`/`v4`/`v5` only - corrected |
 | 5 | Step 5 "QA tests" checked and unchecked (multilingual) | **Done** (`test_cjk_residual_*`, `test_ratio_calibrated_*`, `test_tu_vous_*`) |
-| 6 | `A4` bounds 0.4-4.0 vs `RATIO_BOUNDS` 0.5-3.0 | Bounds **recalibrated per pair** (`A4`), fallback 0.5-3.0 (`RATIO_BOUNDS`) |
+| 6 | `A4` bounds 0,4-4,0 vs `RATIO_BOUNDS` 0,5-3,0 | Bounds **recalibrated per pair** (`A4`), fallback 0,5-3,0 (`RATIO_BOUNDS`) |
 | 7 | Audit: "only typography and politeness driven by profile" | False since 16/10 (residuals, ratios, naming, titles...) - generalization enacted |
 | 8 | Stratification "segment-to-segment" (audit) vs "contiguous window" (bench) | **Contiguous window accepted** to preserve continuity (invariant 3) |
 | 9 | `entity_id` "unchanged" (multilingual) vs compact hashing (C1.1) | Compact hashing **introduced by C1.1** (18/10), hence unchanged *since* - no contradiction |

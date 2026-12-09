@@ -81,13 +81,13 @@ The detailed outputs (JSON) remain in `/tmp/judge-revalidation/`.
 
 | Role | Calls | Status | Cost USD |
 |---|---:|---|---:|
-| judge | 78 | 78 ok, 0 error | 0.053947 |
-| analyst | 12 | 12 ok | 0.110621 |
-| total | 90 | 90 ok | 0.164568 |
+| judge | 78 | 78 ok, 0 error | 0,053947 |
+| analyst | 12 | 12 ok | 0,110621 |
+| total | 90 | 90 ok | 0,164568 |
 
 The 78 judge calls include 54 passes (18 batches x 3 passes) and 24
 confirmation calls (defects outside the majority), inferred from the total. Caps: 78/300
-judge calls and 0.164568/10 USD. No 402, no cap stop.
+judge calls and 0,164568/10 USD. No 402, no cap stop.
 
 ## 5. Metrics
 
@@ -95,13 +95,13 @@ judge calls and 0.164568/10 USD. No 402, no cap stop.
 
 | Population | Passes | Empty | Batches 3/3 | QA pairs 3/3 | Mean confidence |
 |---|---:|---:|---:|---:|---:|
-| Global provenance (before) | 531 | 0 | 149/149 | 48/48 | 0.849 |
-| Sample before (qwen judge) | 84 | 0 | 28/28 | 12/12 | 0.800 |
-| Sample after (deepseek judge) | 54 | 0 | 18/18 | 12/12 | 0.813 |
+| Global provenance (before) | 531 | 0 | 149/149 | 48/48 | 0,849 |
+| Sample before (qwen judge) | 84 | 0 | 28/28 | 12/12 | 0,800 |
+| Sample after (deepseek judge) | 54 | 0 | 18/18 | 12/12 | 0,813 |
 
-Global provenance before: 8,353 `ok` judge calls, 261 `error`, i.e. 96.97%
-success per call. The v9 run is at 78/78 `ok` judge calls (100%, 95% CI
-Wilson [0.953; 1.000]) and 54/54 passes present (95% CI [0.934; 1.000]).
+Global provenance before: 8 353 `ok` judge calls, 261 `error`, i.e. 96,97 %
+success per call. The v9 run is at 78/78 `ok` judge calls (100 %, 95 % CI
+Wilson [0,953; 1,000]) and 54/54 passes present (95 % CI [0,934; 1,000]).
 The 48/48 of the global provenance are QA pairs (48 judge rows), not
 48 distinct chapters; the label is explicit to avoid confusion.
 
@@ -117,11 +117,11 @@ The segment level is the frozen primary metric.
 | Blocking deterministic segments | 33 | 13 |
 | Judge `major+` segments | 29 | 51 |
 | TP / FP / FN / TN | 4 / 25 / 29 / 506 | 5 / 46 / 8 / 505 |
-| Precision | 0.138 | 0.098 (95% CI [0.043; 0.210]) |
-| Recall | 0.121 | 0.385 (95% CI [0.177; 0.645]) |
-| F1 | 0.129 | 0.156 |
+| Precision | 0,138 | 0,098 (95 % CI [0,043; 0,210]) |
+| Recall | 0,121 | 0,385 (95 % CI [0,177; 0,645]) |
+| F1 | 0,129 | 0,156 |
 
-All severities combined, after: precision 0.050, recall 0.462, F1 0.091
+All severities combined, after: precision 0,050, recall 0,462, F1 0,091
 (TP 6, FP 113, FN 7, TN 438). The judge therefore reports far more segments
 than the deterministic checks, and still misses 8 of the 13 deterministic blocking
 segments. These 8 false negatives are: `wpilot.c0011.p00017`,
@@ -144,13 +144,13 @@ an overlap, not the absolute editorial quality.
 | Indicator | Before | After |
 |---|---:|---:|
 | Batches with passes | 28 | 18 |
-| `major+` unanimity | 17/28 = 0.607 | 16/18 = 0.889 (95% CI [0.672; 0.969]) |
-| Range of issue count <= 2 | 0.357 | 0.556 |
-| Mean range of issue count | 3.179 | 3.944 |
-| Mean Jaccard of issues | 0.267 | 0.351 |
+| `major+` unanimity | 17/28 = 0,607 | 16/18 = 0,889 (95 % CI [0,672; 0,969]) |
+| Range of issue count <= 2 | 0,357 | 0,556 |
+| Mean range of issue count | 3,179 | 3,944 |
+| Mean Jaccard of issues | 0,267 | 0,351 |
 
-The passes agree better on the **presence** of a `major+` defect (0.889)
-than on the **exact number** of issues (mean range 3.944, only 55.6% of
+The passes agree better on the **presence** of a `major+` defect (0,889)
+than on the **exact number** of issues (mean range 3,944, only 55,6 % of
 batches at a range <= 2). Hypothesis H2 is partially supported: presence
 is stable, counting is not.
 
@@ -158,12 +158,12 @@ is stable, counting is not.
 
 | Indicator | Before | After |
 |---|---:|---:|
-| Spearman window score / length ratio | 0.231 | -0.217 |
-| Delta |rho| against history | - | 0.014 |
-| Segmental point-biserial `major+` / ratio (n=564) | -0.032 | -0.019 |
+| Spearman window score / length ratio | 0,231 | -0,217 |
+| Delta |rho| against history | - | 0,014 |
+| Segmental point-biserial `major+` / ratio (n=564) | -0,032 | -0,019 |
 
-With 12 windows, no correlation is significant (|rho| < 0.30,
-p > 0.4 approx.). The sign change is not material; no exploitable length
+With 12 windows, no correlation is significant (|rho| < 0,30,
+p > 0,4 approx.). The sign change is not material; no exploitable length
 bias is detected. The point-biserial is computed on the 564 unique
 segments (no duplication per chapter pair).
 
@@ -183,22 +183,22 @@ drift of the judge.
 
 - The judge is **operationally sound**: 78/78 `ok` calls, 54/54 passes
   present, 18/18 batches 3/3, 12/12 windows 3/3, no empty pass, no
-  unrecovered truncation, no 402, cost 0.165 USD.
-- The presence stability `major+` is good (0.889); the length bias
+  unrecovered truncation, no 402, cost 0,165 USD.
+- The presence stability `major+` is good (0,889); the length bias
   is not material.
 - The frozen rule, however, triggers its **not valid** clause on the segmental
-  precision `major+`: 0.098 < 0.10. The margin is 0.002 and the 95% CI
-  [0.043; 0.210] crosses the grey zone. Recall (0.385) and F1 (0.156)
+  precision `major+`: 0,098 < 0,10. The margin is 0,002 and the 95 % CI
+  [0,043; 0,210] crosses the grey zone. Recall (0,385) and F1 (0,156)
   remain above the non-validity thresholds, but below the
-  validation thresholds (0.30 for precision and F1).
+  validation thresholds (0,30 for precision and F1).
 - The deterministic reference not being a human truth, the agreement measures
   operational complementarity, not editorial quality. The result does not
   allow concluding a regression of the judge, nor validating it as an
   autonomous indicator.
 
-Exact application of the frozen rule: the estimated point (0.098) triggers the
-**not valid** clause (precision < 0.10). The Wilson 95% CI [0.043; 0.210]
-crosses the grey zone (0.10 to 0.30) and the reference is not a human
+Exact application of the frozen rule: the estimated point (0,098) triggers the
+**not valid** clause (precision < 0,10). The Wilson 95 % CI [0,043; 0,210]
+crosses the grey zone (0,10 to 0,30) and the reference is not a human
 truth; the **inconclusive** clause ("metrics in the grey zone") is therefore
 applied to the uncertainty of the metric, not to the estimated point alone. No
 hypothesis, no threshold and no rule were modified after the run. The
@@ -265,13 +265,13 @@ the basis of this run. J9/R1 remain open.
 - **Sample freeze**: the hash rule appears in the preregistration
   and `select_sample` reproduces it; the list of the 12 windows was frozen before
   the calls.
-- **Cache**: the source `pilot.db` keeps 8,614 `llm_calls` rows of role
+- **Cache**: the source `pilot.db` keeps 8 614 `llm_calls` rows of role
   `judge` (unchanged). Only the copy `/tmp/judge-revalidation/pilot-run.db` was
   emptied of its judge rows, then received 78 real calls.
 - **Metric defect fixed**: `length_bias` repeated the universe of the 564
   segments for each chapter pair (6768 observations). It now iterates
   the segments of the concerned window; the corrected point-biserial
-  is -0.032 (before) and -0.019 (after).
+  is -0,032 (before) and -0,019 (after).
 - **Clarification**: the fields of `per_pass_stats` are renamed
   `qa_rows_*` (48 global QA pairs, not 48 chapters); the grouping of the
   passes includes `batching_key`; `window_pairs` and `chapter_pairs` exclude the
@@ -283,7 +283,7 @@ the basis of this run. J9/R1 remain open.
   missing rows, QA on `superseded` translation, absence of duplication of the
   length bias. Total: 12 tests.
 - **Verdict unchanged**: INCONCLUSIVE, with explicit application of the
-  not-valid clause to the estimated point and of the grey-zone clause to the 95% CI. No tuning
+  not-valid clause to the estimated point and of the grey-zone clause to the 95 % CI. No tuning
   of the judge, no threshold change, no v8/v8.1 replay.
 - **Verification**: `/tmp/tf-venv/bin/python -m pytest -q
   tests/unit/test_judge_revalidation.py` (12 passed),

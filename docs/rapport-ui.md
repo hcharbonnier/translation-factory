@@ -1,6 +1,6 @@
 # Report - UI/UX redesign of the webui
 
-Date: 22 October 2026 - Status: **delivered** - Scope: 100% of `webui/src`, without
+Date: 22 October 2026 - Status: **delivered** - Scope: 100 % of `webui/src`, without
 loss of functionality - References: `docs/plan-webui.md` (W1-W8), `AGENTS.md`
 (invariants), `docs/CHECKLIST.md` (W9).
 
@@ -9,7 +9,7 @@ loss of functionality - References: `docs/plan-webui.md` (W1-W8), `AGENTS.md`
 The existing UI was judged "too messy". Symptomatic example: on the work
 sheet, **pipeline status, commands and jobs are mixed together** - a
 **unified UI is needed where pipeline progress is directly represented with the status
-of the jobs**. Rethink 100% of the UI, without losing a feature, and deliver a
+of the jobs**. Rethink 100 % of the UI, without losing a feature, and deliver a
 report.
 
 ## 2. UX diagnosis of the previous UI
