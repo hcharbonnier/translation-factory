@@ -1,30 +1,30 @@
-"""Mesure deterministe des collisions d'alias residuelles sur un corpus.
+"""Deterministic measurement of residual alias collisions on a corpus.
 
-Aucun LLM, aucun juge. Le script lit la table d'alias *courante* (derniere
-version par `(entity_id, alias_form)`) et les segments source d'une base
-SQLite ou PostgreSQL, puis compte les collisions definies dans
+No LLM, no judge. The script reads the *current* alias table (latest
+version per `(entity_id, alias_form)`) and the source segments of a SQLite
+or PostgreSQL database, then counts the collisions defined in
 `factory.evaluation.alias_collisions`.
 
-Exemple SQLite :
+SQLite example:
 
     uv run python scripts/measure_alias_collisions.py \
         --db pilot.db --works wpilot wwitness \
         --json-out artifacts/prepass/2026-12-02-alias-collisions.json \
         --markdown-out artifacts/prepass/2026-12-02-alias-collisions.md
 
-Exemple PostgreSQL jetable (les memes lignes pilote sont d'abord copiees) :
+Disposable PostgreSQL example (the same pilot rows are copied first):
 
     uv run python scripts/measure_alias_collisions.py \
         --db postgresql+psycopg://factory:factory@127.0.0.1:55433/factory \
         --load-from pilot.db --works wpilot wwitness \
         --markdown-out artifacts/prepass/2026-12-02-alias-collisions-pg.md
 
-Le mode SQLite est ouvert en lecture seule ; la mesure PostgreSQL ouvre une
-transaction `READ ONLY` : la mesure ne modifie jamais la base mesuree. Le
-chargement `--load-from` ecrit uniquement dans la base cible (jetable) et
-purge d'abord les six tables copiees pour rester idempotent. Les artefacts ne
-contiennent que des comptes, des IDs, des positions et des formes d'alias
-courtes (echappees ASCII) ; aucun texte de segment n'est ecrit.
+The SQLite mode is opened read-only; the PostgreSQL measurement opens a
+`READ ONLY` transaction: the measurement never modifies the measured database. The
+`--load-from` loading writes only to the target (disposable) database and
+purges the six copied tables first to stay idempotent. The artifacts contain
+only counts, IDs, positions and short alias forms (ASCII-escaped); no segment
+text is written.
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ def _is_postgres(raw: str) -> bool:
 
 
 def _postgres_url(raw: str) -> str:
-    """Force le pilote psycopg 3, seul present dans les dependances du projet."""
+    """Force the psycopg 3 driver, the only one present in the project dependencies."""
 
     if raw.startswith("postgres://"):
         return "postgresql+psycopg://" + raw[len("postgres://") :]
@@ -102,7 +102,7 @@ def _postgres_url(raw: str) -> str:
 
 
 def _redacted_database(raw: str) -> str:
-    """URL de base sans identifiants, pour les artefacts et la sortie standard."""
+    """Database URL without credentials, for artifacts and standard output."""
 
     from sqlalchemy.engine import make_url
 
@@ -113,14 +113,14 @@ def _redacted_database(raw: str) -> str:
 
 
 def copy_sqlite_to_database(source: Path, target_url: str) -> dict[str, int]:
-    """Copie les lignes pilote d'une base SQLite vers la base cible.
+    """Copy the pilot rows of a SQLite database to the target database.
 
-    Seules les tables utiles a la mesure sont copiees (oeuvres, arcs, chapitres,
-    segments, entites, alias). La purge et l'insertion forment **une seule
-    transaction** : une erreur d'insertion annule tout, jamais de chargement
-    partiel. L'ordre de purge suit l'inverse des FK. Le schema cible suit les
-    modeles ORM courants : les colonnes absentes de la source (migrations
-    posterieures) gardent leur valeur par defaut. Aucun texte n'est imprime.
+    Only the tables useful to the measurement are copied (works, arcs, chapters,
+    segments, entities, aliases). The purge and the insertion form **a single
+    transaction**: an insertion error cancels everything, never a partial
+    load. The purge order follows the reverse of the FKs. The target schema follows the
+    current ORM models: columns absent from the source (later migrations)
+    keep their default value. No text is printed.
     """
 
     from sqlalchemy import MetaData, Table, create_engine, delete, select
@@ -141,8 +141,8 @@ def copy_sqlite_to_database(source: Path, target_url: str) -> dict[str, int]:
     target_engine = create_engine(_postgres_url(target_url), future=True)
     counts: dict[str, int] = {}
     try:
-        # DDL hors transaction de donnees : `create_all` est idempotent et ne
-        # purge rien. La purge + insertion ci-dessous restent atomiques.
+        # DDL outside the data transaction: `create_all` is idempotent and
+        # purges nothing. The purge + insertion below remain atomic.
         with target_engine.begin() as conn:
             tables[0].metadata.create_all(conn, tables=tables)
         metadata = MetaData()
@@ -166,7 +166,7 @@ def copy_sqlite_to_database(source: Path, target_url: str) -> dict[str, int]:
 
 
 def _measure_engine(conn: Any, works: list[str]) -> dict[str, WorkCollisionReport]:
-    """Mesure via une connexion SQLAlchemy (PostgreSQL, lecture seule)."""
+    """Measure via a SQLAlchemy connection (PostgreSQL, read-only)."""
 
     from sqlalchemy import bindparam, text
 
@@ -227,7 +227,7 @@ def _measure_engine(conn: Any, works: list[str]) -> dict[str, WorkCollisionRepor
 
 
 def measure_postgres(url: str, works: list[str]) -> dict[str, WorkCollisionReport]:
-    """Mesure une base PostgreSQL dans une transaction explicitement READ ONLY."""
+    """Measure a PostgreSQL database in an explicitly READ ONLY transaction."""
 
     from sqlalchemy import create_engine
 
@@ -243,7 +243,7 @@ def measure_postgres(url: str, works: list[str]) -> dict[str, WorkCollisionRepor
 
 
 def _reports_fingerprint(reports: dict[str, WorkCollisionReport]) -> str:
-    """Empreinte deterministe des comptes/IDs mesures (aucun texte de segment)."""
+    """Deterministic fingerprint of the measured counts/IDs (no segment text)."""
 
     canonical = {
         work_id: {

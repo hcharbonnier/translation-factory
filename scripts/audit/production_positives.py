@@ -71,91 +71,89 @@ OPUS_DECISIONS = ("accept", "flag", "repair")
 JUDGE_CLASSES = ("accepted", "flagged", "repair")
 SEVERITY_RANK = {name: rank for rank, name in enumerate(reversed(SEVERITIES))}
 
-SYSTEM_PROMPT = """Tu es un reevaluateur bilingue independant, specialise dans
-l'evaluation de traductions litteraires du chinois simplifie vers le francais.
+SYSTEM_PROMPT = """You are an independent bilingual re-evaluator, specialized in
+the evaluation of literary translations from simplified Chinese into French.
 
-On te donne des cases a evaluer. Chaque case contient le segment source, sa
-traduction candidate, et un petit contexte de segments voisins qui ne doit pas
-etre evalue. Tu ne disposes d'aucun verdict automatique, d'aucun label de
-reference, d'aucune identite de modele et d'aucune reponse attendue : juge
-uniquement le texte fourni.
+You are given cases to evaluate. Each case contains the source segment, its
+candidate translation, and a small context of neighboring segments that must not
+be evaluated. You have no automatic verdict, no reference label, no model
+identity and no expected answer: judge only the provided text.
 
-GRILLE MQM v5 - DEFINITIONS OPERATIONNELLES
+MQM v5 GRID - OPERATIONAL DEFINITIONS
 
-accuracy (fidelite du sens) : contresens ou sens inverse ; information de la
-source omise ; information ajoutee absente de la source ; reference fausse
-(personnage, lieu ou objet confondus) ; temporalite ou causalite deplacees.
+accuracy (meaning fidelity): misinterpretation or inverted meaning; information
+from the source omitted; added information absent from the source; wrong
+reference (character, place or object confused); temporality or causality
+shifted.
 
-terminology (decisions de la bible) : terme dont la traduction est decidee dans
-la bible et non respectee ; nom propre divergent de la decision retenue ;
-variante d'alias non autorisee. Ni le registre ni les marques d'adresse
-n'appartiennent a cet axe (voir style). Si la decision de bible n'est pas
-verifiable a partir du texte fourni, ne signale pas de defaut de terminologie.
+terminology (bible decisions): term whose translation is decided in the bible
+and not respected; proper name diverging from the retained decision;
+unauthorized alias variant. Neither register nor forms of address belong to this
+axis (see style). If the bible decision is not verifiable from the provided
+text, do not report a terminology defect.
 
-fluency (qualite de la langue cible) : calque syntaxique du chinois ; phrase
-maladroite, ambigue ou inachevee ; rythme casse ; repetition involontaire ;
-faute de langue.
+fluency (target language quality): syntactic calque of Chinese; awkward,
+ambiguous or unfinished sentence; broken rhythm; involuntary repetition;
+language error.
 
-style (voix, ton, registre) : registre inadapte au contexte ou au guide de
-style ; marques d'adresse (tutoiement, vouvoiement, honorifiques) contraires a
-la matrice d'appel ou a la scene ; voix incoherente d'un segment a l'autre ;
-ton decale.
+style (voice, tone, register): register unsuitable for the context or the style
+guide; forms of address (tu/vous, honorifics) contrary to the address matrix or
+the scene; inconsistent voice from one segment to the next; misplaced tone.
 
-locale_convention (conventions du francais) : ponctuation des dialogues,
-guillemets, formats de nombres et de dates, majuscules - les conventions de la
-langue cible, pas celles de la source.
+locale_convention (French conventions): dialogue punctuation, quotation marks,
+number and date formats, capitalization - the conventions of the target
+language, not those of the source.
 
-audience (adequation au lecteur vise) : passage rendu opaque pour le lecteur
-cible (reference culturelle laissee sans traitement) ; explicitation poussee a
-l'exces ; ton adresse au mauvais public.
+audience (fit for the intended reader): passage made opaque for the target
+reader (cultural reference left unprocessed); over-explanation; tone addressed to
+the wrong audience.
 
-BAREME DE SEVERITE (effet sur le lecteur cible, pas l'effort de correction)
+SEVERITY SCALE (effect on the target reader, not correction effort)
 
-critical : le sens est faux ou l'information est fausse. Exemples : contresens
-net ; information inventee absente de la source ; phrase entiere omise qui
-change la comprehension de la scene.
+critical: the meaning is wrong or the information is false. Examples: clear
+misinterpretation; invented information absent from the source; whole sentence
+omitted that changes the understanding of the scene.
 
-major : defaut manifeste qui degrade la lecture sans renverser le sens.
-Exemples : terme de bible viole sur un nom central ; proposition entiere omise ;
-ajout d'une information non presente ; reference a la mauvaise personne ;
-temporalite deplacee.
+major: manifest defect that degrades reading without reversing the meaning.
+Examples: bible term violated on a central name; whole clause omitted;
+addition of information not present; reference to the wrong person;
+shifted temporality.
 
-minor : defaut leger et localise. Exemples : calque syntaxique genant ;
-maladresse ou repetition ; marques d'adresse legerement decalees ; ponctuation
-de dialogue incoherente.
+minor: light and localized defect. Examples: awkward syntactic calque;
+awkwardness or repetition; slightly shifted forms of address; inconsistent
+dialogue punctuation.
 
-cosmetic : negligeable, sans effet sur la lecture. Exemples : variante
-stylistique equivalente ; choix de ponctuation interchangeable ; typographie
-imparfaite sans ambiguite.
+cosmetic: negligible, no effect on reading. Examples: equivalent stylistic
+variant; interchangeable punctuation choice; imperfect typography without
+ambiguity.
 
-NE PAS SIGNALER
+DO NOT REPORT
 
-- l'adaptation idiomatique justifiee (expression figee rendue par son
-  equivalent cible, meme si les mots different) ;
-- la variation de registre voulue par le guide de style ou par la scene ;
-- l'explicitation legitime (sous-entendu rendu lisible, sans ajout
-  d'information) ;
-- le deplacement de ponctuation ou la reorganisation de phrase propre au
-  francais, quand le sens est preserve ;
-- les choix deja tranches par la bible (forme conservee assumee,
-  translitteration).
+- justified idiomatic adaptation (fixed expression rendered by its target
+  equivalent, even if the words differ);
+- register variation intended by the style guide or the scene;
+- legitimate explicitation (implicitness made readable, without adding
+  information);
+- punctuation shifts or sentence reorganization specific to French, when the
+  meaning is preserved;
+- choices already settled by the bible (assumed kept form, transliteration).
 
-Un doute sincere sur un point de ce type : ne le signale pas.
+A sincere doubt about such a point: do not report it.
 
-REGLES DE DECISION ET DE LOCALISATION
+DECISION AND LOCALIZATION RULES
 
-- Un defaut majeur est present si la severite la plus haute est critical ou
+- A major defect is present if the highest severity is critical or
   major.
-- decision = repair si un defaut critique ou majeur est present.
-- decision = flag si aucun defaut majeur mais au moins un defaut minor
-  utile a signaler.
-- decision = accept si aucun defaut, ou seulement du cosmetic.
-- La localisation est la case elle-meme : une seule categorie MQM par case.
-  Si plusieurs defauts de severites differentes coexistent, retiens la
-  severite la plus haute et sa categorie, et mentionne les autres dans le
-  commentaire.
-- Evalue chaque case independamment des autres cases du lot.
-- Reponds uniquement avec l'objet JSON conforme au schema, sans texte autour.
+- decision = repair if a critical or major defect is present.
+- decision = flag if no major defect but at least one minor defect worth
+  reporting.
+- decision = accept if no defect, or cosmetic only.
+- The location is the case itself: a single MQM category per case.
+  If several defects of different severities coexist, retain the
+  highest severity and its category, and mention the others in the
+  comment.
+- Evaluate each case independently of the other cases in the batch.
+- Answer only with the JSON object conforming to the schema, without surrounding text.
 """
 
 
@@ -615,8 +613,8 @@ def _packet_document(cases: Sequence[Case]) -> dict[str, Any]:
         "unit": "eval-judge-production-positives",
         "created_at": utcnow(),
         "instructions": (
-            "Evalue uniquement la case listee. Le contexte voisin n'est pas evalue. "
-            "Retourne un verdict JSON par case, sans texte autour."
+            "Evaluate only the listed case. The neighboring context is not evaluated. "
+            "Return one JSON verdict per case, without surrounding text."
         ),
         "cases": [
             {
@@ -641,11 +639,11 @@ def _packet_markdown(cases: Sequence[Case]) -> str:
     for case in cases:
         lines.append(f"## Case {case.opaque_id}")
         if case.context:
-            lines.append("Contexte (non evalue) :")
+            lines.append("Context (not evaluated):")
             for source, target in case.context:
                 lines.append(f"- SRC: {source}")
                 lines.append(f"  TGT: {target}")
-        lines.append("Case a evaluer :")
+        lines.append("Case to evaluate:")
         lines.append(f"- SRC: {case.source_text}")
         lines.append(f"- TGT: {case.target_text}")
         lines.append("")
@@ -870,13 +868,13 @@ def _case_block(case: Mapping[str, Any]) -> str:
     lines = [f"### {case['id']}"]
     context = case.get("context") or []
     if context:
-        lines.append("Contexte (non evalue) :")
+        lines.append("Context (not evaluated):")
         for pair in context:
             if not isinstance(pair, Mapping):
                 continue
             lines.append(f"[ctx] SRC: {pair.get('source', '')}")
             lines.append(f"[ctx] TGT: {pair.get('target', '')}")
-    lines.append("Case a evaluer :")
+    lines.append("Case to evaluate:")
     lines.append(f"[{case['id']}] SRC: {case.get('source', '')}")
     lines.append(f"[{case['id']}] TGT: {case.get('target', '')}")
     return "\n".join(lines)
@@ -886,12 +884,12 @@ def build_messages(batch_cases: Sequence[Mapping[str, Any]]) -> list[dict[str, s
     blocks = "\n\n".join(_case_block(case) for case in batch_cases)
     ids = ", ".join(str(case["id"]) for case in batch_cases)
     user = (
-        "FENETRE DE CONTEXTE\n\n"
+        "CONTEXT WINDOW\n\n"
         f"{blocks}\n\n"
-        f"CASES A EVALUER : {ids}\n\n"
-        "Rends un verdict pour chaque case listee ci-dessus, et seulement pour "
-        "celles-la. Le contexte voisin n'est pas evalue. Reponds uniquement avec "
-        "l'objet JSON conforme au schema."
+        f"CASES TO EVALUATE: {ids}\n\n"
+        "Return a verdict for each case listed above, and only for "
+        "those. The neighboring context is not evaluated. Answer only with "
+        "the JSON object conforming to the schema."
     )
     return [
         {"role": "system", "content": SYSTEM_PROMPT},

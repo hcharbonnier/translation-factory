@@ -25,18 +25,18 @@ from typing import Any
 from factory.evaluation.alignment import validate_alignment
 from factory.evaluation.probe_types import ProbeResult
 
-#: Version du contrat de sonde (schema stable du rapport).
+#: Version of the probe contract (stable report schema).
 ALIGNMENT_PROBE_VERSION = 1
 
 
 def paragraph_units(text: str) -> list[str]:
-    """Unites de paragraphe V-12 : lignes non vides, espaces externes retires."""
+    """V-12 paragraph units: non-empty lines, outer spaces stripped."""
     return [line.strip() for line in text.split("\n") if line.strip()]
 
 
 @dataclass(frozen=True)
 class ChapterAlignment:
-    """Alignement mesure d'un chapitre apparie, degradation comprise."""
+    """Measured alignment of a paired chapter, degradation included."""
 
     chapter: int
     source_units: int
@@ -69,11 +69,11 @@ def align_chapters(
     *,
     max_merge: int = 2,
 ) -> list[ChapterAlignment]:
-    """Aligne chaque chapitre ``(index, texte source, texte cible)``.
+    """Align each chapter ``(index, source text, target text)``.
 
-    L'ordre de sortie est celui des index croissants, independamment de l'ordre
-    d'entree. Une cible vide ou un alignement impossible ne leve pas : le
-    chapitre est marque ``degraded`` et le suivant est traite.
+    The output order is that of increasing indexes, regardless of the input
+    order. An empty target or an impossible alignment does not raise: the
+    chapter is marked ``degraded`` and the next one is processed.
     """
     ordered = sorted(rows, key=lambda row: row[0])
     chapters: list[ChapterAlignment] = []
@@ -108,13 +108,13 @@ def probe_alignment(
     min_coverage: float = 1.0,
     max_merge: int = 2,
 ) -> ProbeResult:
-    """Couverture de l'aligneur entre deux versions, sans LLM ni DB.
+    """Aligner coverage between two versions, without LLM or DB.
 
-    Verdict ``ok`` seulement si tous les chapitres sont alignes, si la couverture
-    source et cible atteint ``min_coverage`` et si l'ordre cible est monotone.
-    Sans aucun chapitre mesurable le verdict est ``skipped`` (jamais ``ok``).
-    Les chapitres degrades sont listes avec leur raison ; ils ne masquent pas
-    les chapitres valides.
+    Verdict ``ok`` only if all chapters are aligned, if the source and target
+    coverage reach ``min_coverage`` and if the target order is monotone.
+    Without any measurable chapter the verdict is ``skipped`` (never ``ok``).
+    Degraded chapters are listed with their reason; they do not hide the valid
+    chapters.
     """
     if not 0.0 <= min_coverage <= 1.0:
         raise ValueError("min_coverage doit etre dans [0, 1]")

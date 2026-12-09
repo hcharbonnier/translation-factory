@@ -1,43 +1,43 @@
-"""Stage 1 — évaluation « réparation ciblée » vs « re-traduction » (opérateur, 29/10).
+"""Stage 1 - evaluation "targeted repair" vs "retranslation" (operator, 29/10).
 
-Projet d'évaluation, **pas un patch pipeline** : mesurer objectivement la route
-« réparation ciblée » (lot 5.18+ / audit M3) et en tirer un arbitrage chiffré
-contre la « re-traduction depuis le début ». Les constantes de routage
-(`qa/routing.py`) ne sont pas touchées (E.17.4 bis).
+Evaluation project, **not a pipeline patch**: objectively measure the
+"targeted repair" route (batch 5.18+ / audit M3) and derive a quantified arbitration
+against "retranslation from scratch". The routing constants
+(`qa/routing.py`) are not touched (E.17.4 bis).
 
-Périmètre (opérateur, 29/10) : **50 segments** publiés en traduction française.
-Sélection : passages **denses en culture** (notes de risque du pré-passe —
-chengyu, formules de politesse, appels de personnages) et passages jugés **les
-plus difficiles par le juge** ; les passages triviaux (dialogues simples,
-descriptions factuelles sans risque ni défaut) sont exclus. Le découpage
-dev/test suit la règle établie (`sha256(chapter_id) mod 2`, jamais de
-re-découpage), chaque moitié ≥ 3 segments (garde vérifiée).
+Scope (operator, 29/10): **50 segments** published in French translation.
+Selection: passages **dense in culture** (risk notes from the pre-pass -
+chengyu, politeness formulas, character addresses) and passages judged **the
+hardest by the judge**; trivial passages (simple dialogues,
+factual descriptions without risk or defect) are excluded. The dev/test
+split follows the established rule (`sha256(chapter_id) mod 2`, never
+re-split), each half >= 3 segments (guard verified).
 
-Score : **`anthropic/claude-sonnet-5.5` seul, comme juge de référence**
-(E.17.4 quater), sur la grille MQM de `prompts/v5/judge.md` — les seuils
-d'acceptation vivent dans `judge.md` et n'évoluent que par **décision
-d'opérateur** (E.17.4 ter), jamais dans le code. La sortie du juge est calibrée
-par les **tests d'hypothèses minimales** (E.17.4 bis), dérivés
-**mécaniquement** par catégorie :
+Score: **`anthropic/claude-sonnet-5.5` alone, as reference judge**
+(E.17.4 quater), on the MQM grid of `prompts/v5/judge.md` - the acceptance
+thresholds live in `judge.md` and only evolve by **operator
+decision** (E.17.4 ter), never in the code. The judge output is calibrated
+by the **minimal hypothesis tests** (E.17.4 bis), derived
+**mechanically** per category:
 
-- H1 `accuracy` : le sens est préservé (pas d'omission ni d'ajout) ;
-- H2 `terminology` : la terminologie est conforme à la bible ;
-- H3 `fluency` : la fluidité est acceptable (pas de répétition ni de syntaxe
-  cassée) ;
-- H4 `locale_convention` : la ponctuation des dialogues est correcte.
+- H1 `accuracy`: the meaning is preserved (no omission or addition);
+- H2 `terminology`: the terminology conforms to the bible;
+- H3 `fluency`: the fluency is acceptable (no repetition or broken
+  syntax);
+- H4 `locale_convention`: the dialogue punctuation is correct.
 
-Un test échoue dès qu'un défaut de sa catégorie est signalé en gravité `major`
-ou pire (`minor` est signalé mais non rejectant — la barre `minor+` initiale
-reste une mesure comparative ; `cosmetic` est « négligeable » au sens de
-`judge.md`). **Toute sortie qui échoue à un seul test est rejetée.** Les axes
-`style` / `audience` sont consignés mais ne portent aucun test minimal ; leur
-gravité départage les ex aequo de l'arbitrage. Barre révisée par l'opérateur le
-29/10 (second tour, E.17.4 bis) : alignée sur la sémantique E.6 de `judge.md`.
+A test fails as soon as a defect of its category is reported at severity `major`
+or worse (`minor` is reported but not rejecting - the initial `minor+` bar
+remains a comparative measure; `cosmetic` is "negligible" in the sense of
+`judge.md`). **Any output that fails a single test is rejected.** The `style` /
+`audience` axes are recorded but carry no minimal test; their
+severity breaks ties in the arbitration. Bar revised by the operator on
+29/10 (second round, E.17.4 bis): aligned with the E.6 semantics of `judge.md`.
 
-Trace : chaque appel passe par la gateway (`run_id=repair-eval-<œuvre>`), avec
-rôle, modèle, version de prompt et clés d'idempotence portant les IDs et
-empreintes de contenu (invariant 6 et 9) ; la section « jets LLM » du rapport
-reprend la table `llm_calls` du run.
+Trace: each call goes through the gateway (`run_id=repair-eval-<work>`), with
+role, model, prompt version and idempotency keys carrying the IDs and
+content fingerprints (invariant 6 and 9); the "LLM calls" section of the report
+reuses the `llm_calls` table of the run.
 """
 
 from __future__ import annotations
@@ -80,17 +80,17 @@ from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
 from factory.translation.pipeline import _build_window_context, _format_prompts
 
-#: Taille par défaut de l'échantillon (périmètre opérateur, 29/10).
+#: Default sample size (operator scope, 29/10).
 DEFAULT_SAMPLE_SIZE = 50
 
-#: Juge de référence — seule référence publique pour le score (E.17.4 quater).
+#: Reference judge - sole public reference for the score (E.17.4 quater).
 DEFAULT_JUDGE_MODEL = "anthropic/claude-sonnet-5.5"
 
-#: Gravités par hypothèse minimale. Barre de rupture **`major`** (E.17.4 bis,
-#: révisée par l'opérateur le 29/10) : seul `major`/`critical` rompt un test —
-#: aligné sur la sémantique E.6 de `judge.md` (`minor` = défaut réel mais local,
-#: publié avec flag ; `cosmetic` = négligeable). La barre stricte initiale
-#: (`minor+`) reste calculée en **colonne comparative** (« barre stricte »).
+#: Severities per minimal hypothesis. Break bar **`major`** (E.17.4 bis,
+#: revised by the operator on 29/10): only `major`/`critical` breaks a test -
+#: aligned with the E.6 semantics of `judge.md` (`minor` = real but local defect,
+#: published with a flag; `cosmetic` = negligible). The initial strict bar
+#: (`minor+`) remains computed as a **comparative column** ("strict bar").
 _SEVERITY_WEIGHT: dict[str, int] = {
     "critical": 3,
     "major": 2,
@@ -98,8 +98,8 @@ _SEVERITY_WEIGHT: dict[str, int] = {
     "cosmetic": 0,
 }
 
-#: Poids de gravité rompant un test H : `major` (2) pour la barre opérationnelle,
-#: `minor` (1) pour la barre stricte comparative.
+#: Severity weight breaking an H test: `major` (2) for the operational bar,
+#: `minor` (1) for the comparative strict bar.
 _H_FAILURE_WEIGHT = 2
 _H_STRICT_FAILURE_WEIGHT = 1
 
@@ -112,13 +112,13 @@ _CATEGORY_TO_HYPOTHESIS: dict[str, str] = {
 
 
 def severity_weight(severity: QaSeverity | str) -> int:
-    """Poids de gravité (judge.md) — `cosmetic` pèse zéro."""
+    """Severity weight (judge.md) - `cosmetic` weighs zero."""
     value = severity.value if isinstance(severity, QaSeverity) else str(severity)
     return _SEVERITY_WEIGHT.get(value, 1)
 
 
 class HypothesisVerdicts(BaseModel):
-    """Tests d'hypothèses minimales (E.17.4 bis) — vrais par défaut, dérivés mécaniquement."""
+    """Minimal hypothesis tests (E.17.4 bis) - true by default, derived mechanically."""
 
     h1_sens: bool = True
     h2_terminologie: bool = True
@@ -144,23 +144,23 @@ def _verdicts(issues: Sequence[QaIssue], failure_weight: int) -> HypothesisVerdi
 
 
 def hypothesis_verdicts(issues: Sequence[QaIssue]) -> HypothesisVerdicts:
-    """Dérive H1-H4 des issues du juge — jamais laissée au modèle.
+    """Derives H1-H4 from the judge issues - never left to the model.
 
-    Barre opérationnelle `major` (E.17.4 bis révisé) : seul un défaut `major` ou
-    `critical` de la catégorie rompt le test. Seules les catégories portées par
-    une hypothèse minimale entrent en jeu ; `style` / `audience` ne rompent aucun
-    test (consignés, pas rejectants).
+    Operational bar `major` (E.17.4 bis revised): only a `major` or
+    `critical` defect of the category breaks the test. Only the categories carried by
+    a minimal hypothesis are involved; `style` / `audience` break no
+    test (recorded, not rejecting).
     """
     return _verdicts(issues, _H_FAILURE_WEIGHT)
 
 
 def hypothesis_verdicts_strict(issues: Sequence[QaIssue]) -> HypothesisVerdicts:
-    """Barre stricte comparative (`minor+`) — mesure secondaire, jamais opérationnelle."""
+    """Comparative strict bar (`minor+`) - secondary measure, never operational."""
     return _verdicts(issues, _H_STRICT_FAILURE_WEIGHT)
 
 
 def e6_verdict(issues: Sequence[QaIssue]) -> Literal["accepted", "flagged", "repair"]:
-    """Verdict de la grille E.6 (judge.md) : ≥ 1 major/critical → repair, sinon ≥ 1 minor."""
+    """Verdict of the E.6 grid (judge.md): >= 1 major/critical -> repair, otherwise >= 1 minor."""
     weights = [severity_weight(issue.severity) for issue in issues]
     if any(w >= 2 for w in weights):
         return "repair"
@@ -171,7 +171,7 @@ def e6_verdict(issues: Sequence[QaIssue]) -> Literal["accepted", "flagged", "rep
 
 @dataclass(frozen=True)
 class SampledSegment:
-    """Segment sélectionné pour le Stage 1, avec ses signaux de sélection."""
+    """Segment selected for Stage 1, with its selection signals."""
 
     segment_id: str
     chapter_index: int
@@ -187,7 +187,7 @@ class SampledSegment:
 
 
 class CandidateScore(BaseModel):
-    """Score d'une sortie (publiée, réparée ou re-traduite) par le juge de référence."""
+    """Score of an output (published, repaired or retranslated) by the reference judge."""
 
     candidate: Literal["current", "repair", "retranslation"]
     text: str | None = None
@@ -203,7 +203,7 @@ class CandidateScore(BaseModel):
 
 
 class SegmentEval(BaseModel):
-    """Évaluation complète d'un segment de l'échantillon."""
+    """Complete evaluation of a sample segment."""
 
     segment_id: str
     chapter_index: int
@@ -219,7 +219,7 @@ class SegmentEval(BaseModel):
 
 
 class Stage1Report(BaseModel):
-    """Rapport Stage 1 : échantillon, scores, hypothèses rejetées, arbitrage, trace."""
+    """Stage 1 report: sample, scores, rejected hypotheses, arbitration, trace."""
 
     work_id: str
     generated_at: str
@@ -230,10 +230,10 @@ class Stage1Report(BaseModel):
 
 
 def compute_arbitration(sample: Sequence[SegmentEval]) -> dict[str, Any]:
-    """Agrégats et arbitrage chiffré « réparation ciblée » vs « re-traduction ».
+    """Aggregates and quantified arbitration "targeted repair" vs "retranslation".
 
-    Paire par segment : la sortie non rejetée l'emporte ; ex aequo sur le
-    rejet, le score de gravité (critical=3, major=2, minor=1) départage.
+    Pair per segment: the non-rejected output wins; on a tie on
+    rejection, the severity score (critical=3, major=2, minor=1) breaks it.
     """
     routes = ("current", "repair", "retranslation")
     per_route: dict[str, Any] = {}
@@ -350,12 +350,12 @@ async def select_sample(
     *,
     size: int = DEFAULT_SAMPLE_SIZE,
 ) -> list[SampledSegment]:
-    """Échantillon déterministe : pools « culture » et « hard », triviaux exclus.
+    """Deterministic sample: "culture" and "hard" pools, trivial excluded.
 
-    Pool `culture` : segments portant une note de risque du pré-passe
-    (`bible.risks`). Pool `hard` : segments avec défaut du juge (gravité minor ou
-    pire) ou confiance du juge < 0.7. Ordre déterministe (gravité/risques
-    décroissants puis ID), aller-retour culture/hard jusqu'à `size`.
+    Pool `culture`: segments carrying a risk note from the pre-pass
+    (`bible.risks`). Pool `hard`: segments with a judge defect (minor severity or
+    worse) or judge confidence < 0.7. Deterministic order (severity/risks
+    descending then ID), back-and-forth culture/hard until `size`.
     """
     rows = (
         (
@@ -484,8 +484,8 @@ async def select_sample(
         idx = culture_idx if take_culture else hard_idx
         while idx < len(pool) and pool[idx].segment_id in seen:
             idx += 1
-        # Le curseur avance même sans prélèvement (entrées déjà vues dans l'autre
-        # pool) : sans cela, un pool dont tout est vu ne s'épuise jamais.
+        # The cursor advances even without a pick (entries already seen in the other
+        # pool): otherwise, a pool where everything is seen never exhausts.
         if take_culture:
             culture_idx = idx
         else:
@@ -649,7 +649,7 @@ async def run_stage1(
     sample_size: int = DEFAULT_SAMPLE_SIZE,
     concurrency: int = 4,
 ) -> Stage1Report:
-    """Exécute le Stage 1 complet : sélection, routes, scores, arbitrage, trace."""
+    """Runs the complete Stage 1: selection, routes, scores, arbitration, trace."""
     async with session_factory() as session:
         work = await persist.load_work(session, work_id)
         if work is None:
@@ -739,7 +739,7 @@ async def run_stage1(
 
 
 def render_markdown(report: Stage1Report) -> str:
-    """Rapport markdown : échantillon, scores par sortie, hypothèses rejetées, arbitrage."""
+    """Markdown report: sample, scores per output, rejected hypotheses, arbitration."""
     lines: list[str] = []
     lines.append(f"# Stage 1 — réparation ciblée vs re-traduction ({report.work_id})")
     lines.append("")
@@ -847,7 +847,7 @@ def render_markdown(report: Stage1Report) -> str:
 
 
 def write_report(report: Stage1Report, out_dir: Path) -> tuple[Path, Path]:
-    """Écrit le rapport JSON (données complètes) et markdown (lecture)."""
+    """Writes the JSON report (full data) and markdown (reading)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / f"repair-eval-{report.work_id}.json"
     md_path = out_dir / f"repair-eval-{report.work_id}.md"

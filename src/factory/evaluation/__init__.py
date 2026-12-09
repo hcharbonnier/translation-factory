@@ -1,1 +1,1 @@
-"""Évaluation : banc d'essai stratifié, extrapolation de coût (M2)."""
+"""Evaluation: stratified bench, cost extrapolation (M2)."""

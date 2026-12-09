@@ -1,8 +1,8 @@
-"""Sondes de mesure pures, sans appel LLM (plan de validation, classe M).
+"""Pure measurement probes, without LLM calls (validation plan, class M).
 
-Un verdict ``skipped`` signifie l'absence de données, jamais un succès. Les
-fonctions réutilisent les fonctions réelles du pipeline plutôt que des copies de
-leurs règles ; les tests sur corpus synthétique vérifient donc la mesure utile.
+A ``skipped`` verdict means missing data, never a success. The functions reuse
+the pipeline's real functions rather than copies of their rules; tests on a
+synthetic corpus therefore verify the useful measurement.
 """
 
 from __future__ import annotations
@@ -39,16 +39,16 @@ from factory.qa.deterministic import _DEFAULT_RATIO, RATIO_BOUNDS, check_names, 
 def probe_variant_cap(
     groups: dict[str, list[reduce._Mention]], *, min_len: int = reduce._MIN_VARIANT_LEN
 ) -> ProbeResult:
-    """Reliquat de variantes : paires de candidats hors du plan de lots (D-3).
+    """Variant residual: candidate pairs outside the batch plan (D-3).
 
-    Le plafond silencieux de 100 est remplacé par un traitement par lots à
-    couverture **totale** (`variant_batch_plan`) : le reliquat structurel doit
-    être nul (seuil pré-enregistré « reliquat = 0 »). Un plafond introduit dans
-    le plan de lots laisse ici une traîne de candidats ; un plafond en amont du
-    plan (candidats écartés avant lots) ne peut être vu que par le reliquat A-8
-    de `resolve_variants` — ce probe mesure le plan, pas le réducteur. `min_len`
-    doit porter le seuil du profil source (`TermRules.variant_min_len`) pour
-    mesurer le même ensemble de candidats que `resolve_variants`.
+    The silent cap of 100 is replaced by batch processing with
+    **total** coverage (`variant_batch_plan`): the structural residual must
+    be zero (preregistered threshold "residual = 0"). A cap introduced in
+    the batch plan leaves a tail of candidates here; a cap upstream of the
+    plan (candidates discarded before batches) can only be seen by the A-8 residual
+    of `resolve_variants` - this probe measures the plan, not the reducer. `min_len`
+    must carry the source profile threshold (`TermRules.variant_min_len`) to
+    measure the same set of candidates as `resolve_variants`.
     """
     candidates = reduce.variant_candidates(groups, min_len=min_len)
     batches = reduce.variant_batch_plan(candidates)
@@ -76,13 +76,13 @@ def probe_variant_cap(
 def probe_hard_window_rate(
     windows: Iterable[Window], bible: Bible, *, threshold: float = 0.5
 ) -> ProbeResult:
-    """Part des fenêtres escaladées, avec cause de l'escalade (F-9).
+    """Share of escalated windows, with the cause of the escalation (F-9).
 
-    La sonde suit exactement la règle de production (`assembler.hard_window_steps`) :
-    une fenêtre compte comme escaladée si la part de segments `poem`/`system`
-    atteint `HARD_WINDOW_SHARE` ou si une note de risque est persistée. Un
-    segment dur isolé sous le seuil est compté à part (`below_share`) : c'est
-    précisément le faux signal que F-9 supprime.
+    The probe follows exactly the production rule (`assembler.hard_window_steps`):
+    a window counts as escalated if the share of `poem`/`system` segments
+    reaches `HARD_WINDOW_SHARE` or if a risk note is persisted. An
+    isolated hard segment below the threshold is counted separately (`below_share`): this is
+    precisely the false signal that F-9 removes.
     """
     total = 0
     hard = 0
@@ -94,8 +94,8 @@ def probe_hard_window_rate(
         share = assembler.hard_segment_share(window)
         has_type = share >= assembler.HARD_WINDOW_SHARE
         has_risk = bool(assembler.window_risk_notes(window, bible))
-        # Verdict = règle de production elle-même (jamais une recopie de sa
-        # frontière) ; `has_type`/`has_risk` ne servent qu'au détail des causes.
+        # Verdict = the production rule itself (never a copy of its
+        # boundary); `has_type`/`has_risk` only serve the cause detail.
         if not assembler.is_hard_window(window, bible):
             if share > 0:
                 causes["below_share"] += 1
@@ -120,10 +120,10 @@ def probe_hard_window_rate(
 def probe_typography_delta(
     records: Iterable[tuple[str, str, str]], language: str
 ) -> ProbeResult:
-    """Part de segments dont le texte publié diffère de la typographie calculée.
+    """Share of segments whose published text differs from the computed typography.
 
-    Chaque entrée est ``(segment_id, texte_avant_typographie, texte_publié)``.
-    La mesure est informative (H10) : elle ne pilote aucune correction.
+    Each entry is ``(segment_id, text_before_typography, published_text)``.
+    The measurement is informative (H10): it drives no correction.
     """
     total = 0
     changed: list[str] = []
@@ -145,10 +145,10 @@ def probe_typography_delta(
 
 
 def _quantile(values: list[float], q: float) -> float:
-    """Quantile par interpolation linéaire — déterministe, sans dépendance.
+    """Quantile by linear interpolation - deterministic, without dependencies.
 
-    Même définition que numpy (`linear`) : la valeur du quantile est connue
-    par construction sur une loi choisie (test H5 « loi connue »).
+    Same definition as numpy (`linear`): the quantile value is known
+    by construction on a chosen distribution (H5 test "known distribution").
     """
     if not values:
         return 0.0
@@ -163,9 +163,9 @@ def _quantile(values: list[float], q: float) -> float:
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
-#: Familles de scripts du source : le ratio de longueur se comporte
-#: différemment selon que la source est logographique ou alphabétique —
-#: les bornes proposées sont groupées par famille, jamais globales.
+#: Source script families: the length ratio behaves
+#: differently depending on whether the source is logographic or alphabetic -
+#: the proposed bounds are grouped by family, never global.
 _CJK_PRIMARIES = frozenset({"zh", "ja", "ko"})
 
 
@@ -179,25 +179,25 @@ def probe_ratio_calibration(
     *,
     threshold: float = 0.05,
 ) -> ProbeResult:
-    """Calibration des bornes de ratio sur des traductions humaines (H5).
+    """Calibration of the ratio bounds on human translations (H5).
 
-    Chaque enregistrement = ``(source_chars, target_chars, langue source,
-    langue cible)`` — exactement les lignes du JSONL de
-    ``parallel_corpus.load_parallel`` (V-11). Une traduction humaine n'est pas
-    fautive par définition : **tout** signalement de ``check_ratio`` est un
-    faux positif — la mesure est sans ambiguïté dès qu'un corpus existe.
+    Each record = ``(source_chars, target_chars, source language,
+    target language)`` - exactly the lines of the JSONL from
+    ``parallel_corpus.load_parallel`` (V-11). A human translation is not
+    faulty by definition: **any** report from ``check_ratio`` is a
+    false positive - the measurement is unambiguous as soon as a corpus exists.
 
-    La sonde réutilise le contrôle **réel** (``check_ratio`` avec les bornes
-    actuelles : ``RATIO_BOUNDS`` de la paire, sinon ``_DEFAULT_RATIO``) : le
-    taux mesuré est celui du contrôle bloquant tel qu'il tourne. Les quantiles
-    1 %/99 % par famille de scripts sont **proposés** (jamais de mutation de
-    ``LanguageProfile``) ; le taux sous bornes proposées mesure ce que la
-    correction vaudrait. Verdict : faux positifs > ``threshold`` ⇒ ``alert``.
+    The probe reuses the **real** check (``check_ratio`` with the current
+    bounds: ``RATIO_BOUNDS`` of the pair, otherwise ``_DEFAULT_RATIO``): the
+    measured rate is that of the blocking check as it runs. The 1%/99% quantiles
+    per script family are **proposed** (never a mutation of
+    ``LanguageProfile``); the rate under proposed bounds measures what the
+    correction would be worth. Verdict: false positives > ``threshold`` => ``alert``.
 
-    ``skipped`` sans données (règle anti-faux-vert) ; un verdict sur une paire
-    ne s'étend pas aux paires non mesurées (§8).
+    ``skipped`` without data (anti-false-green rule); a verdict on a pair
+    does not extend to unmeasured pairs (section 8).
     """
-    # Passe 1 : ratios par famille de scripts + signalement sous bornes actuelles.
+    # Pass 1: ratios per script family + flagging under current bounds.
     ratios: list[float] = []
     by_family: dict[str, list[float]] = {}
     flagged_current: list[int] = []
@@ -248,7 +248,7 @@ def probe_ratio_calibration(
         family: (_quantile(values, 0.01), _quantile(values, 0.99))
         for family, values in by_family.items()
     }
-    # Passe 2 : signalement sous bornes proposées (quantiles empiriques).
+    # Pass 2: flagging under proposed bounds (empirical quantiles).
     flagged_proposed = 0
     for source_chars, target_chars, source_language, _target in replay:
         family = _script_family(source_language)
@@ -295,11 +295,11 @@ def probe_ratio_calibration(
 def ratio_records_from_jsonl(
     path: str | Path,
 ) -> list[tuple[int, int, str, str]]:
-    """Enregistrements ``(source_chars, target_chars, src, tgt)`` d'un JSONL V-11.
+    """Records ``(source_chars, target_chars, src, tgt)`` of a V-11 JSONL.
 
-    La sonde est livrée prête à consommer le JSONL produit par
-    ``parallel_corpus.write_jsonl`` : ce lecteur est le seul pont entre les
-    deux, sans supposition de schéma au-delà des champs documentés.
+    The probe is delivered ready to consume the JSONL produced by
+    ``parallel_corpus.write_jsonl``: this reader is the only bridge between the
+    two, with no schema assumption beyond the documented fields.
     """
     records: list[tuple[int, int, str, str]] = []
     with Path(path).open(encoding="utf-8") as fh:
@@ -319,8 +319,8 @@ def ratio_records_from_jsonl(
 
 
 # ---------------------------------------------------------------------------
-# ratio-bounds (J2-bis, V-7) : bornes de ratio par type proposées sur données
-# réelles — la sonde propose, l'opérateur reporte (§2.2) ; jamais de mutation.
+# ratio-bounds (J2-bis, V-7): ratio bounds per type proposed on real
+# data - the probe proposes, the operator reports (section 2.2); never a mutation.
 # ---------------------------------------------------------------------------
 
 
@@ -330,17 +330,17 @@ def propose_ratio_bounds(
     threshold: float = 0.05,
     margin: float = 0.10,
 ) -> ProbeResult:
-    """Bornes de ratio **par type de segment** proposées sur traductions réelles.
+    """Ratio bounds **per segment type** proposed on real translations.
 
-    Chaque enregistrement est ``(type, caractères source, caractères cible,
-    langue source, langue cible)`` — une vraie traduction publiée (négatifs
-    réels). La sonde propose par type les quantiles `[q01, q99]` élargis du
-    `margin` vers l'extérieur, et mesure le taux de faux positifs des bornes
-    **actuelles** (`RATIO_BOUNDS` calibré par paire, bornes de famille sinon)
-    contre ce corpus. Verdict `alert` si les bornes actuelles signalent plus
-    de `threshold` de vraies traductions (H5 : les bornes zh→fr historiques
-    sous-estiment la dilatation réelle). Elle propose, l'opérateur reporte —
-    la sonde ne mute jamais les bornes (§2.2).
+    Each record is ``(type, source characters, target characters,
+    source language, target language)`` - a real published translation (real
+    negatives). The probe proposes per type the `[q01, q99]` quantiles widened
+    by `margin` outward, and measures the false-positive rate of the
+    **current** bounds (`RATIO_BOUNDS` calibrated per pair, family bounds otherwise)
+    against this corpus. Verdict `alert` if the current bounds flag more
+    than `threshold` of real translations (H5: the historical zh->fr bounds
+    underestimate the real expansion). It proposes, the operator reports -
+    the probe never mutates the bounds (section 2.2).
     """
     by_type: dict[tuple[str, str, str], list[float]] = {}
     for seg_type, source_chars, target_chars, source_language, target_language in records:
@@ -406,7 +406,7 @@ def propose_ratio_bounds(
 
 
 # ---------------------------------------------------------------------------
-# names (J2-bis) : banc FP/FN du contrôle de noms de bible — porte sa gradation.
+# names (J2-bis): FP/FN bench of the bible names check - carries its gradation.
 # ---------------------------------------------------------------------------
 
 
@@ -437,17 +437,17 @@ def probe_names(
     target_language: str = "fr",
     threshold: float = 0.05,
 ) -> ProbeResult:
-    """Banc FP/FN du contrôle `names` (J2-bis) — porte sa gradation (§2.2).
+    """FP/FN bench of the `names` check (J2-bis) - carries its gradation (section 2.2).
 
-    Chaque enregistrement est ``(segment_id, source, traduction publiée)``.
-    **Négatifs réels** : une vraie traduction publiée — toute alerte du contrôle
-    est un faux positif pour le banc (convention V-13 : la détection est mesurée
-    brute, l'arbitrage humain est ailleurs). **Positifs fabriqués** : la forme
-    cible d'une décision de bible présente dans la traduction est altérée (dernier
-    caractère coupé) — le contrôle doit signaler l'écart ; tout non-signalement
-    est un faux négatif. Verdict `ok` ⟺ FP ≤ `threshold` **et** FN = 0 **et**
-    rappel mesurable (≥ 1 positif) — c'est ce verdict qui porte la gradation
-    (`blocking` ⇄ `warning`) du contrôle, jamais son ancienneté.
+    Each record is ``(segment_id, source, published translation)``.
+    **Real negatives**: a real published translation - any alert from the check
+    is a false positive for the bench (V-13 convention: detection is measured
+    raw, human arbitration is elsewhere). **Fabricated positives**: the target
+    form of a bible decision present in the translation is altered (last
+    character cut) - the check must report the gap; any non-report
+    is a false negative. Verdict `ok` <=> FP <= `threshold` **and** FN = 0 **and**
+    measurable recall (>= 1 positive) - this verdict carries the gradation
+    (`blocking` <=> `warning`) of the check, never its age.
     """
     entries = list(records)
     if not entries:
@@ -468,7 +468,7 @@ def probe_names(
     fp_ids = [seg_id for seg_id in check.segment_ids]
     fp = len(fp_ids)
 
-    # Positifs fabriqués : forme cible altérée (dernier caractère coupé).
+    # Fabricated positives: altered target form (last character cut).
     altered: list[tuple[str, str]] = []
     altered_index: list[int] = []
     for index, (source, target) in enumerate(pairs):
@@ -530,22 +530,22 @@ def probe_names(
 
 
 # ---------------------------------------------------------------------------
-# judge-severity (J2-bis, diagnostic) : défauts du juge vs jugement humain.
+# judge-severity (J2-bis, diagnostic): judge defects vs human judgment.
 # ---------------------------------------------------------------------------
 
 
 def probe_judge_severity(
     records: Iterable[tuple[str, bool, bool]],
 ) -> ProbeResult:
-    """Sonde de sévérité du juge (J2-bis) : ce que l'humain refuse vs ce que le
-    juge signale.
+    """Judge severity probe (J2-bis): what the human rejects vs what the
+    judge reports.
 
-    Chaque enregistrement est ``(segment_id, humain_n'accepte_pas,
-    juge_signale_un_défaut)``. Mesure le **rappel** du juge sur les segments que
-    l'humain refuse et la **précision** de ses signalements — un juge qui accepte
-    ce que l'humain refuse ne peut pas porter le routage (garde de capacité).
-    Mesure **informative** (diagnostic) : elle dit où régler la barre
-    (`judge.md`, modèle, seuils) mais ne tranche rien.
+    Each record is ``(segment_id, human_does_not_accept,
+    judge_flags_a_defect)``. Measures the judge's **recall** on the segments the
+    human rejects and the **precision** of its reports - a judge that accepts
+    what the human rejects cannot carry the routing (capacity guard).
+    **Informative** measurement (diagnostic): it says where to set the bar
+    (`judge.md`, model, thresholds) but decides nothing.
     """
     entries = list(records)
     if not entries:
@@ -582,12 +582,12 @@ def probe_judge_severity(
 
 
 # ---------------------------------------------------------------------------
-# copy-of-source (V-13, H11) : banc faux positifs / faux négatifs des contrôles
-# génériques à seuil — conditionne leur promotion en `blocking` (doctrine §2.2).
+# copy-of-source (V-13, H11): false-positive / false-negative bench of the
+# generic threshold controls - conditions their promotion to `blocking` (section 2.2 doctrine).
 # ---------------------------------------------------------------------------
 
-#: Témoin épinglé (V-13) : une cible courte de noms propres n'est pas une copie
-#: — la garde `MIN_COMPARE_CHARS` des trois contrôles doit la laisser passer.
+#: Pinned witness (V-13): a short target of proper names is not a copy
+#: - the `MIN_COMPARE_CHARS` guard of the three controls must let it pass.
 _WITNESS = ("铁锈湖。", "Lake Rusty.", "en")
 
 _CONTROLS = ("copy_of_source", "target_script", "target_language_id")
@@ -612,14 +612,14 @@ def _v13_window(index: int, text: str) -> Window:
 
 
 def _target_script_detectable(source: str, target_language: str) -> bool:
-    """`target_script` ne peut signaler une copie que si le script source sort
-    du script accepté par la cible.
+    """`target_script` can only report a copy if the source script falls
+    outside the script accepted by the target.
 
-    Les positifs fabriqués de V-13 sont ``cible = source`` : pour une paire
-    latin->latin (fr->en), la copie est déjà dans le script cible et
-    `target_script` **ne peut pas** la voir — compter ce non-signalement comme
-    un faux négatif rendait tout corpus latin->latin impossible à valider.
-    Le contrôle reste mesuré sur les paires à scripts distincts (zh->en).
+    The fabricated positives of V-13 are ``target = source``: for a
+    latin->latin pair (fr->en), the copy is already in the target script and
+    `target_script` **cannot** see it - counting this non-report as
+    a false negative made any latin->latin corpus impossible to validate.
+    The check remains measured on pairs with distinct scripts (zh->en).
     """
     profile = get_profile(target_language)
     accepted = generic.SCRIPT_FAMILIES.get(profile.script or "")
@@ -639,28 +639,28 @@ def probe_copy_of_source(
     copy_ratio: float = generic.DEFAULT_COPY_OF_SOURCE_RATIO,
     lingua_min_confidence: float = 0.5,
 ) -> ProbeResult:
-    """Banc FP/FN de `copy_of_source`, `target_script`, `target_language_id` (V-13).
+    """FP/FN bench of `copy_of_source`, `target_script`, `target_language_id` (V-13).
 
-    Chaque enregistrement est ``(source, traduction, langue cible)`` — une
-    **vraie** traduction (négatifs réels : chapitres appariés de deux EPUB via
-    ``parallel_corpus.parallel_chapter_texts``) : une vraie traduction n'est
-    jamais fautive, tout signalement est un **faux positif**. Les **positifs
-    sont fabriqués** : cible = source (copie non traduite) — tout
-    non-signalement est un **faux négatif**. Témoin épinglé :
-    ``铁锈湖。 ↔ Lake Rusty.`` — cible courte de noms propres, jamais une
-    copie ; son signalement est un défaut du banc.
+    Each record is ``(source, translation, target language)`` - a
+    **real** translation (real negatives: paired chapters of two EPUBs via
+    ``parallel_corpus.parallel_chapter_texts``): a real translation is
+    never faulty, any report is a **false positive**. The **positives
+    are fabricated**: target = source (untranslated copy) - any
+    non-report is a **false negative**. Pinned witness:
+    ``铁锈湖。 <-> Lake Rusty.`` - short target of proper names, never a
+    copy; its report is a defect of the bench.
 
-    `target_language_id` n'est mesuré que si ``lingua`` est installé (sinon
-    **skipped** pour ce contrôle, jamais un faux vert). Verdict ``ok`` ⟺ FP ≤
-    ``threshold`` par contrôle mesuré **et** FN = 0 **et** témoin sain — c'est
-    ce verdict qui conditionne la promotion de `copy_of_source` /
-    `target_language_id` en `blocking` (doctrine §2.2 : sur verdict avec
-    données, jamais par défaut). Le cas dur **latin→latin** (copie fr→en) est
-    couvert par un corpus synthétique versionné
-    (``tests/fixtures/v13-latin-copy-corpus.jsonl``) : `copy_of_source` y
-    réagit de façon monotone au taux de copie, sans hypothèse de script (signal
-    rapidfuzz language-neutral) ; un ``ok`` ici ne promet rien sur un corpus
-    réel (§8).
+    `target_language_id` is measured only if ``lingua`` is installed (otherwise
+    **skipped** for this control, never a false green). Verdict ``ok`` <=> FP <=
+    ``threshold`` per measured control **and** FN = 0 **and** healthy witness - it is
+    this verdict that conditions the promotion of `copy_of_source` /
+    `target_language_id` to `blocking` (section 2.2 doctrine: on verdict with
+    data, never by default). The hard case **latin->latin** (fr->en copy) is
+    covered by a versioned synthetic corpus
+    (``tests/fixtures/v13-latin-copy-corpus.jsonl``): `copy_of_source` there
+    reacts monotonically to the copy rate, without a script assumption (rapidfuzz
+    language-neutral signal); an ``ok`` here promises nothing on a real corpus
+    (section 8).
     """
     entries = list(records)
     if not entries:
@@ -680,9 +680,9 @@ def probe_copy_of_source(
     positives = 0
     fp_samples: dict[str, list[str]] = {name: [] for name in _CONTROLS}
     fn_samples: dict[str, list[str]] = {name: [] for name in _CONTROLS}
-    #: Similarité language-neutral de chaque record (même normalisation que
-    #: `copy_of_source`) : expose le signal continu derrière le seuil binaire,
-    #: notamment pour le corpus latin->latin. Ordre = ordre des records.
+    #: Language-neutral similarity of each record (same normalization as
+    #: `copy_of_source`): exposes the continuous signal behind the binary threshold,
+    #: notably for the latin->latin corpus. Order = order of the records.
     copy_similarity = [
         round(float(fuzz.ratio(generic._normalized(source), generic._normalized(target))), 2)
         for source, target, _target_language in entries
@@ -709,7 +709,7 @@ def probe_copy_of_source(
     measured = tuple(
         name for name in _CONTROLS if name != "target_language_id" or lingua_ready
     )
-    # Négatifs réels : toute alerte est un faux positif.
+    # Real negatives: any alert is a false positive.
     for index, (source, target, target_language) in enumerate(entries):
         window = _v13_window(index, source)
         negatives += 1
@@ -718,8 +718,8 @@ def probe_copy_of_source(
                 fp[name] += 1
                 if len(fp_samples[name]) < 10:
                     fp_samples[name].append(window.segment_ids[0])
-        # Positif fabriqué : cible = source — seule une source assez longue
-        # porte un signal (garde MIN_COMPARE_CHARS, pas un faux négatif).
+        # Fabricated positive: target = source - only a long enough source
+        # carries a signal (MIN_COMPARE_CHARS guard, not a false negative).
         if len(generic._normalized(source)) >= generic.MIN_COMPARE_CHARS:
             positives += 1
             for name in measured:
@@ -731,7 +731,7 @@ def probe_copy_of_source(
                     fn[name] += 1
                     if len(fn_samples[name]) < 10:
                         fn_samples[name].append(window.segment_ids[0])
-    # Témoin : cible courte de noms propres — les trois contrôles la laissent passer.
+    # Witness: short target of proper names - the three controls let it pass.
     witness_window = _v13_window(99999, _WITNESS[0])
     witness_ok = all(
         run_control(name, witness_window, _WITNESS[1], _WITNESS[2]).passed for name in measured
@@ -786,23 +786,23 @@ def probe_copy_of_source(
 
 
 # ---------------------------------------------------------------------------
-# judge_agreement (V-8, H9) : désaccord inter-passes — dépend de V-8a.
+# judge_agreement (V-8, H9): inter-pass disagreement - depends on V-8a.
 # ---------------------------------------------------------------------------
 
 
 def probe_judge_agreement(
     records: Iterable[Iterable[tuple[tuple[str, str, str], ...] | None]],
 ) -> ProbeResult:
-    """Désaccord inter-passes du juge (V-8, H9) — matière : votes V-8a.
+    """Inter-pass disagreement of the judge (V-8, H9) - material: V-8a votes.
 
-    Chaque enregistrement = les votes d'une fenêtre : pour chaque passe, ses
-    `issue_keys` (V-8a) ou `None` (passe pré-V-8a, inconnue). Le désaccord se
-    calcule par le contrôle réel (`judge.interpass_disagreement` : fraction
-    maximale de passes en dissidence sur une clé `major+`, par lot). Mesure
-    **informative** (comme `typography_delta`) : elle documente la stabilité
-    des passes (part des fenêtres atteignant le seuil de re-juge, pré-enregistré
-    le 29/10) — H9 lui-même (la confiance est-elle calibrée ?) se tranche par
-    `calibration.reliability_table`/`ece` sur jeu annoté, pas ici.
+    Each record = the votes of one window: for each pass, its
+    `issue_keys` (V-8a) or `None` (pre-V-8a pass, unknown). The disagreement is
+    computed by the real check (`judge.interpass_disagreement`: maximum
+    fraction of dissenting passes on a `major+` key, per batch). **Informative**
+    measurement (like `typography_delta`): it documents the stability
+    of the passes (share of windows reaching the re-judge threshold, preregistered
+    on 29/10) - H9 itself (is the confidence calibrated?) is decided by
+    `calibration.reliability_table`/`ece` on an annotated set, not here.
     """
     windows = [list(votes) for votes in records]
     if not windows:
@@ -858,12 +858,12 @@ def probe_judge_agreement(
 
 
 # ---------------------------------------------------------------------------
-# credits (V-14, H12) : précision/rappel de la détection du paratexte de
-# traducteur/éditeur (E-5b) — règle de profil + repli structurel.
+# credits (V-14, H12): precision/recall of the translator/editor
+# paratext detection (E-5b) - profile rule + structural fallback.
 # ---------------------------------------------------------------------------
 
-#: Témoin épinglé (V-14) : une phrase du récit qui mentionne le traducteur
-#: n'est jamais du paratexte — son retrait est un défaut du banc.
+#: Pinned witness (V-14): a narrative sentence that mentions the translator
+#: is never paratext - its removal is a defect of the bench.
 _CREDITS_WITNESS = "The translator nodded."
 
 
@@ -874,26 +874,26 @@ def probe_credits(
     language: str,
     repeat_ratio: float = cleaner.PARATEXT_REPEAT_RATIO_DEFAULT,
 ) -> ProbeResult:
-    """Banc FP/FN de la détection des crédits (V-14, H12) — correctif E-5b.
+    """FP/FN bench of the credits detection (V-14, H12) - E-5b fix.
 
-    `chapters` : ``(chapter_id, text)`` — corpus réel (constat humain, ex. les
-    20 chapitres de ``example/``) ou banc à extraits minimaux versionnés ;
-    `expected` : ``(chapter_id, ligne)`` = le paratexte **réellement** présent
-    (tout couple hors `expected` est du récit). La détection mesurée est celle
-    du pipeline réel : ``cleaner.clean`` (règle de profil) puis
-    ``detect_repeated_headers`` / ``strip_repeated_headers`` (repli
-    structurel). Tout retrait hors `expected` est un **faux positif** ; tout
-    couple `expected` non retiré est un **faux négatif**. Témoin épinglé :
-    ``_CREDITS_WITNESS`` doit survivre — son retrait compte pour un FP.
+    `chapters`: ``(chapter_id, text)`` - real corpus (human observation, e.g. the
+    20 chapters of ``example/``) or bench with versioned minimal excerpts;
+    `expected`: ``(chapter_id, line)`` = the paratext **actually** present
+    (any pair outside `expected` is narrative). The measured detection is that
+    of the real pipeline: ``cleaner.clean`` (profile rule) then
+    ``detect_repeated_headers`` / ``strip_repeated_headers`` (structural
+    fallback). Any removal outside `expected` is a **false positive**; any
+    `expected` pair not removed is a **false negative**. Pinned witness:
+    ``_CREDITS_WITNESS`` must survive - its removal counts as an FP.
 
-    Verdict ``ok`` ⟺ FP = 0 **et** FN = 0 **et** au moins un paratexte attendu
-    — jamais ``ok`` sans données. Seuil fixé avant mesure (2026-11-04) :
-    précision = rappel = 100 % sur le banc construit (régime ``tu_vous``,
-    plan §6.3). Limites connues : une ligne de tête répétée sur ≥ ``ratio``
-    des chapitres est retirée même si elle est du récit (repli structurel —
-    revue humaine via le rapport d'ingestion), et un verset initial « Traduit
-    par … » court de l'histoire est retiré par la règle (ancrage en début de
-    ligne, pas de région de tête).
+    Verdict ``ok`` <=> FP = 0 **and** FN = 0 **and** at least one expected paratext
+    - never ``ok`` without data. Threshold fixed before measurement (2026-11-04):
+    precision = recall = 100% on the constructed bench (``tu_vous`` regime,
+    plan section 6.3). Known limits: a head line repeated on >= ``ratio``
+    of the chapters is removed even if it is narrative (structural fallback -
+    human review via the ingestion report), and an initial verse "Translated
+    by ..." short in the story is removed by the rule (anchor at the start of
+    the line, no head region).
     """
     entries = [(chapter_id, text) for chapter_id, text in chapters]
     truth = {(chapter_id, line) for chapter_id, line in expected}

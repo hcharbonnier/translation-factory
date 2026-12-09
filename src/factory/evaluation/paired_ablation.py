@@ -1,21 +1,20 @@
-"""Harnais d'ablation appariee deterministe (sans reseau, sans LLM).
+"""Deterministic paired ablation harness (no network, no LLM).
 
-Le module compare deux etats archives d'un pipeline **sur les memes IDs de
-segment** et calcule, par metrique :
+The module compares two archived states of a pipeline **on the same segment
+IDs** and computes, per metric:
 
-- les deltas apparies (candidat moins reference), moyenne et mediane ;
-- un intervalle de confiance bootstrap apparie (percentiles 2,5 / 97,5) ;
-- l'effet minimal detectable (MDE) annonce avant campagne ;
-- les comptes de signe et de victoires/defaites selon le sens de la metrique ;
-- un verdict qui distingue explicitement « non concluant » de « pas d'effet ».
+- the paired deltas (candidate minus reference), mean and median;
+- a paired bootstrap confidence interval (2.5 / 97.5 percentiles);
+- the minimum detectable effect (MDE) announced before the campaign;
+- the sign and win/loss counts according to the metric direction;
+- a verdict that explicitly distinguishes "non-conclusive" from "no effect".
 
-Aucune valeur n'est inventee : un segment ou une metrique absente d'un cote
-n'entre pas dans l'appariement et est comptee separement. Toutes les
-iterations sont triees et le bootstrap utilise une graine fixe derivee par
-metrique, donc deux executions sur les memes fichiers produisent exactement le
-meme document.
+No value is invented: a segment or a metric missing on one side does not enter
+the pairing and is counted separately. All iterations are sorted and the
+bootstrap uses a fixed seed derived per metric, so two runs on the same files
+produce exactly the same document.
 
-Format d'entree (JSON) :
+Input format (JSON):
 
 ```json
 {
@@ -29,17 +28,16 @@ Format d'entree (JSON) :
 }
 ```
 
-``segments`` accepte aussi une liste d'objets portant ``segment_id`` et un
-objet ``metrics`` (ou les metriques directement). Une valeur ``null`` est une
-metrique manquante, jamais un zero. Le sens par defaut est
-``higher_is_better`` ; une metrique peut le surcharger via
-``metric_directions`` ou via un bloc ``metrics`` (``{"ratio": {"direction":
-"lower_is_better"}}``).
+``segments`` also accepts a list of objects carrying ``segment_id`` and a
+``metrics`` object (or the metrics directly). A ``null`` value is a missing
+metric, never a zero. The default direction is ``higher_is_better``; a metric
+can override it via ``metric_directions`` or via a ``metrics`` block
+(``{"ratio": {"direction": "lower_is_better"}}``).
 
-Les chemins d'entree sont consignes **tels que fournis** (relatifs ou absolus)
-pour rester reproductibles depuis la ligne de commande ; l'identite forte d'un
-etat reste son ``sha256``. Les sorties du harnais vivent sous ``artifacts/``
-(ignore par git) et ne contiennent aucun secret.
+The input paths are recorded **as supplied** (relative or absolute) to remain
+reproducible from the command line; the strong identity of a state remains its
+``sha256``. The harness outputs live under ``artifacts/`` (gitignored) and
+contain no secret.
 """
 
 from __future__ import annotations
@@ -66,7 +64,7 @@ HIGHER_IS_BETTER = "higher_is_better"
 LOWER_IS_BETTER = "lower_is_better"
 _DIRECTIONS = {HIGHER_IS_BETTER, LOWER_IS_BETTER}
 
-#: Constantes normales (bilateral 5 %, puissance 80 %) pour le MDE apparie.
+#: Normal constants (two-sided 5 %, 80 % power) for the paired MDE.
 _Z_ALPHA = 1.959963984540054
 _Z_POWER = 0.8416212335729143
 MDE_METHOD = "paired_normal_approx_power_0.80_alpha_0.05"
@@ -83,7 +81,7 @@ def _mde_method(alpha: float, power: float) -> str:
 
 @dataclass(frozen=True)
 class ArchivedState:
-    """Etat archive charge : identite, empreinte et metriques par segment."""
+    """Loaded archived state: identity, fingerprint and metrics per segment."""
 
     role: str
     label: str
@@ -115,7 +113,7 @@ def _optional_str(value: object) -> str | None:
 
 
 def _finite_float(value: object, context: str) -> float | None:
-    """Convertit une valeur numerique ; ``null`` signifie « metrique absente »."""
+    """Convert a numeric value; ``null`` means "metric absent"."""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -216,7 +214,7 @@ def load_state(
     label: str | None = None,
     git_commit: str | None = None,
 ) -> ArchivedState:
-    """Charge un etat archive JSON (lecture seule, aucune valeur inventee)."""
+    """Load an archived JSON state (read-only, no invented value)."""
     state_path = Path(path)
     payload = _mapping(
         json.loads(state_path.read_text(encoding="utf-8")),
@@ -311,13 +309,13 @@ def _bootstrap_ci(
 
 
 def _mde(deltas: Sequence[float], *, alpha: float, power: float) -> float | None:
-    """MDE apparie : (z_{1-alpha/2} + z_power) * sd / sqrt(n)."""
+    """Paired MDE: (z_{1-alpha/2} + z_power) * sd / sqrt(n)."""
     stdev = _sample_stdev(deltas)
     if stdev is None:
         return None
-    # Les constantes ci-dessous valent pour alpha = 5 % et puissance = 80 %.
-    # Pour une autre valeur, on derive les quantiles par une approximation
-    # normale inverse suffisante pour un MDE annonce (jamais un test exact).
+    # The constants below hold for alpha = 5 % and power = 80 %.
+    # For another value, the quantiles are derived by an inverse normal
+    # approximation sufficient for an announced MDE (never an exact test).
     if alpha == DEFAULT_ALPHA and power == DEFAULT_POWER:
         z_alpha, z_power = _Z_ALPHA, _Z_POWER
     else:
@@ -327,7 +325,7 @@ def _mde(deltas: Sequence[float], *, alpha: float, power: float) -> float | None
 
 
 def _normal_quantile(p: float) -> float:
-    """Approximation d'Acklam de la fonction de repartition normale inverse."""
+    """Acklam approximation of the inverse normal distribution function."""
     if not 0.0 < p < 1.0:
         raise ValueError("probabilite attendue dans (0, 1)")
     a = (
@@ -379,7 +377,7 @@ def _normal_quantile(p: float) -> float:
 
 
 def _sign_test_p_value(positive: int, negative: int) -> float:
-    """Test du signe bilateral exact (approximation normale au-dela de 200)."""
+    """Exact two-sided sign test (normal approximation beyond 200)."""
     n = positive + negative
     if n == 0:
         return 1.0
@@ -524,7 +522,7 @@ def compare_states(
     power: float = DEFAULT_POWER,
     harness_git_commit: str | None = None,
 ) -> dict[str, Any]:
-    """Compare deux etats apparies et retourne le rapport JSON-serialisable."""
+    """Compare two paired states and return the JSON-serializable report."""
     if replicates < 1:
         raise ValueError("replicates doit etre >= 1")
     if min_pairs < 1:
@@ -624,7 +622,7 @@ def _fmt_commit(value: object) -> str:
 
 
 def render_markdown(report: Mapping[str, Any]) -> str:
-    """Resume court et lisible du rapport (le JSON reste la source de verite)."""
+    """Short, readable summary of the report (the JSON remains the source of truth)."""
     reference = cast(Mapping[str, Any], report["reference"])
     candidate = cast(Mapping[str, Any], report["candidate"])
     coverage = cast(Mapping[str, Any], report["coverage"])
@@ -722,7 +720,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
 
 
 def _safe_output_name(name: str) -> str:
-    """Refuse tout nom qui sortirait du repertoire de sortie."""
+    """Reject any name that would escape the output directory."""
     forbidden = set('<>:"/\\|?*\x00')
     if (
         not name
@@ -738,7 +736,7 @@ def _safe_output_name(name: str) -> str:
 
 
 def write_outputs(report: Mapping[str, Any], output_dir: Path | str, *, name: str) -> tuple[Path, Path]:
-    """Ecrit le JSON (clefs triees, ASCII, LF) et le markdown court."""
+    """Write the JSON (sorted keys, ASCII, LF) and the short markdown."""
     safe_name = _safe_output_name(name)
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)

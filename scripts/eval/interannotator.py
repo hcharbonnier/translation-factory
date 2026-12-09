@@ -1,13 +1,13 @@
-"""CLI d'accord inter-annotateurs deterministe (sans LLM, sans reseau).
+"""Deterministic inter-annotator agreement CLI (no LLM, no network).
 
-Deux entrees possibles :
+Two possible inputs:
 
-- `--ratings` : un JSONL au format long (`item_id`, `annotator`, `label`,
-  `is_witness`) ;
-- `--sheet` (repetable) : `annotateur=feuille.jsonl`, une feuille d'annotation
-  aveugle remplie par annotateur (`evaluation/annotation.py`).
+- `--ratings`: a JSONL in long format (`item_id`, `annotator`, `label`,
+  `is_witness`);
+- `--sheet` (repeatable): `annotator=sheet.jsonl`, a blind annotation sheet
+  filled by annotator (`evaluation/annotation.py`).
 
-Usage :
+Usage:
 
     uv run python scripts/eval/interannotator.py \
         --ratings artifacts/annotations/ratings.jsonl \
@@ -18,8 +18,8 @@ Usage :
         --sheet bob=artifacts/annotations/w1.bob.jsonl \
         --witness
 
-Le rapport est ecrit en JSON (clefs triees, ASCII, LF) et resume sur stdout.
-Aucune entree n'est modifiee.
+The report is written as JSON (sorted keys, ASCII, LF) and summarized on stdout.
+No input is modified.
 """
 
 from __future__ import annotations

@@ -1,16 +1,16 @@
-"""Verifie que les seuils enregistres correspondent au code et sont pre-enregistres.
+"""Check that the registered thresholds match the code and are pre-registered.
 
-Le registre `config/thresholds.json` est la liste versionnee des seuils qui
-decident du routage QA, du score, des controles deterministes, du juge et de
-l'audit. Chaque entree porte sa valeur courante, sa valeur de reference
-pre-enregistree et sa provenance (decision et artefact).
+The `config/thresholds.json` registry is the versioned list of thresholds that
+decide QA routing, the score, the deterministic checks, the judge and the
+audit. Each entry carries its current value, its pre-registered reference
+value and its provenance (decision and artifact).
 
-Regle (plan section 2.1, invariant 6) : une modification de constante de seuil n'est
-acceptee que si le registre est mis a jour **et** qu'un artefact de
-pre-enregistrement existe. Le controle est deterministe, hors reseau et ne
-charge pas le paquet `factory` : les valeurs sont lues par analyse AST.
+Rule (plan section 2.1, invariant 6): a modification of a threshold constant is
+accepted only if the registry is updated **and** a pre-registration
+artifact exists. The check is deterministic, offline and does not
+load the `factory` package: the values are read by AST analysis.
 
-Sortie : code 0 si tout est conforme, code 1 avec la liste des ecarts sinon.
+Output: code 0 if everything conforms, code 1 with the list of deviations otherwise.
 """
 
 from __future__ import annotations
@@ -26,11 +26,11 @@ from typing import Any
 
 
 class ThresholdError(Exception):
-    """Erreur de registre ou d'extraction d'une valeur de seuil."""
+    """Registry or threshold value extraction error."""
 
 
-#: Natures acceptees par le registre. Une nouvelle nature exige une mise a jour
-#: explicite du controle et de sa documentation.
+#: Kinds accepted by the registry. A new kind requires an explicit
+#: update of the check and its documentation.
 ALLOWED_KINDS = frozenset(
     {
         "blocking",
@@ -103,7 +103,7 @@ def _optional_str(mapping: dict[str, Any], key: str, where: str) -> str | None:
 
 
 def _resolve_within(root: Path, relative: str, label: str) -> Path:
-    """Resout un chemin relatif en refusant l'absolu et la sortie du depot."""
+    """Resolve a relative path, rejecting absolute paths and escaping the repo."""
     candidate = Path(relative)
     if candidate.is_absolute():
         raise ThresholdError(f"{label} : chemin absolu interdit : {relative}")
@@ -117,13 +117,13 @@ def _resolve_within(root: Path, relative: str, label: str) -> Path:
 
 
 def compute_baseline_digest(values: dict[str, Any]) -> str:
-    """Empreinte canonique des valeurs de reference, pour detecter une edition."""
+    """Canonical fingerprint of the reference values, to detect an edit."""
     encoded = json.dumps(values, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def load_registry(path: Path) -> Registry:
-    """Charge et valide le registre JSON."""
+    """Load and validate the JSON registry."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
@@ -223,7 +223,7 @@ def load_registry(path: Path) -> Registry:
 
 
 class SourceIndex:
-    """Analyse AST paresseuse des fichiers source du depot."""
+    """Lazy AST analysis of the repository source files."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -481,7 +481,7 @@ def _check_changes(registry: Registry, root: Path) -> list[str]:
 
 
 def check_registry(registry_path: Path, root: Path) -> list[str]:
-    """Retourne la liste des ecarts ; liste vide si le registre est conforme."""
+    """Return the list of deviations; empty list if the registry conforms."""
     registry = load_registry(registry_path)
     errors = _check_group_consistency(registry)
     expected_digest = compute_baseline_digest(

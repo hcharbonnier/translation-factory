@@ -1,21 +1,21 @@
-"""Audit externe, sans LLM, des metriques du panel de juges (unite eval-judge-audit-recompute).
+"""External, LLM-free audit of the judge panel metrics (unit eval-judge-audit-recompute).
 
-Ce module est volontairement **independant** de `factory.evaluation.calibration`
-pour le calcul : kappa, exactitude, confusion, ECE, fiabilite, prevalence,
-sensibilite/specificite, localisation et saturation de fenetre sont reimplementes
-ici, a partir des lignes brutes JSONL. Seule l'injection deterministe importe
-`factory.qa.deterministic` (pour verifier l'appareil de controles, pas le juge).
+This module is deliberately **independent** of `factory.evaluation.calibration`
+for the computation: kappa, accuracy, confusion, ECE, reliability, prevalence,
+sensitivity/specificity, localization and window saturation are reimplemented
+here, from the raw JSONL lines. Only the deterministic injection imports
+`factory.qa.deterministic` (to verify the control apparatus, not the judge).
 
-Conventions :
-- aucune lecture/ecriture de la base de production : `inventory_db` ouvre les
-  fichiers SQLite en `mode=ro` uniquement ;
-- les sorties ne contiennent que des compteurs, identifiants, SHAs et agregats,
-  jamais de texte de corpus, de label brut ni de secret ;
-- bootstrap deterministe (graine explicite) pour kappa/ECE/exactitude ;
-- format ASCII uniquement.
+Conventions:
+- no read/write of the production database: `inventory_db` opens the SQLite
+  files in `mode=ro` only;
+- the outputs contain only counters, identifiers, SHAs and aggregates, never
+  corpus text, raw labels or secrets;
+- deterministic bootstrap (explicit seed) for kappa/ECE/accuracy;
+- ASCII format only.
 
-Le rapport produit est destine a `artifacts/audit/` (hors git). Il ne modifie
-ni seuils, ni configuration du juge, ni donnees de production.
+The produced report is intended for `artifacts/audit/` (outside git). It
+modifies neither thresholds, nor judge configuration, nor production data.
 """
 
 from __future__ import annotations
@@ -41,14 +41,14 @@ _HUMAN_BY_VALUE: dict[str, Decision] = {label: label for label in CLASSES}
 POSITIVE: Decision = "repair"
 RISK: dict[Decision, int] = {"accepted": 0, "flagged": 1, "repair": 2}
 
-#: Tranches ECE pre-enregistrees (meme decoupage que la calibration applicative).
+#: Pre-registered ECE bins (same binning as the application calibration).
 CONFIDENCE_BINS: tuple[tuple[float, float], ...] = tuple(
     (round(0.2 * i, 1), round(0.2 * (i + 1), 1)) for i in range(5)
 )
 ECE_MAX = 0.10
 
-#: Valeurs reportees dans `docs/plan.md` / `docs/CHECKLIST.md` (D-J19..D-J23).
-#: Sert uniquement de comparateur : ce ne sont pas des entrees de calcul.
+#: Values reported in `docs/plan.md` / `docs/CHECKLIST.md` (D-J19..D-J23).
+#: Used only as a comparator: these are not computation inputs.
 REPORTED_PANELS: dict[str, dict[str, dict[str, float | None]]] = {
     "deepseek/deepseek-v4.1-flash-1017": {
         "major_dev": {"kappa": -0.066, "accuracy": 0.872},
@@ -77,7 +77,7 @@ SEGMENT_RE = re.compile(r"^(?P<work>.+?)\.c(?P<chapter>\d+)\.p(?P<index>\d+)$")
 
 
 class AuditInputError(ValueError):
-    """Entree brute absente, illisible ou incoherente."""
+    """Raw input missing, unreadable or inconsistent."""
 
 
 Json = dict[str, Any]
@@ -85,7 +85,7 @@ Json = dict[str, Any]
 
 @dataclass(frozen=True)
 class Params:
-    """Parametres de la regle de rejeu MQM (B-8), lus dans le ThresholdSet."""
+    """Parameters of the MQM replay rule (B-8), read from the ThresholdSet."""
 
     weight_critical: float = 25.0
     weight_major: float = 5.0
@@ -410,11 +410,11 @@ def _minor_count(issues: Sequence[Json]) -> int:
 
 
 def _selected_issues(row: Json, params: Params) -> list[Json]:
-    """Issues effectives selon le mode de confirmation.
+    """Effective issues according to the confirmation mode.
 
-    Le panel audite utilise `actuel` (issues agregees enregistrees). Les modes
-    `majorite`/`plancher` ne sont pas reconstruits exactement ici : l'audit les
-    signale comme non supportes plutot que de fabriquer une decision.
+    The audited panel uses `actuel` (aggregated recorded issues). The
+    `majorite`/`plancher` modes are not reconstructed exactly here: the audit
+    reports them as unsupported rather than fabricating a decision.
     """
     if params.confirm_mode in ("actuel", ""):
         return _issues(row)
@@ -422,7 +422,7 @@ def _selected_issues(row: Json, params: Params) -> list[Json]:
 
 
 def machine_decision(row: Json, params: Params, bar: Bar = "e6") -> Decision:
-    """Regle de rejeu MQM (barre E.6) ou barre majeure, reimplementee sans app."""
+    """MQM replay rule (E.6 bar) or major bar, reimplemented without the app."""
     if bar == "major":
         if any(_is_blocking_failure(check) for check in _checks(row)):
             return "repair"
@@ -444,7 +444,7 @@ def machine_decision(row: Json, params: Params, bar: Bar = "e6") -> Decision:
 
 
 def machine_reason(row: Json, params: Params, bar: Bar = "e6") -> str:
-    """Raison premiere de la decision machine (diagnostic de saturation)."""
+    """Primary reason of the machine decision (saturation diagnostic)."""
     if bar == "major":
         if any(_is_blocking_failure(check) for check in _checks(row)):
             return "det_blocking"
@@ -466,11 +466,11 @@ def machine_reason(row: Json, params: Params, bar: Bar = "e6") -> str:
 
 
 def operational_decision(row: Json, params: Params) -> Decision:
-    """Regle operationnelle (`qa/routing.route`), sans rejeu MQM.
+    """Operational rule (`qa/routing.route`), without MQM replay.
 
-    Sert uniquement de comparateur de saturation fenetre : seuls les controles
-    deterministes bloquants forcent `repair` ; le juge est consultatif (D-J30),
-    ses defauts `critical`/`major` ne produisent que `flagged`.
+    Used only as a window saturation comparator: only blocking deterministic
+    checks force `repair`; the judge is advisory (D-J30), its
+    `critical`/`major` defects only produce `flagged`.
     """
     if any(_is_blocking_failure(check) for check in _checks(row)):
         return "repair"
@@ -684,7 +684,7 @@ def bootstrap(
     replicates: int,
     seed: int,
 ) -> dict[str, dict[str, object]]:
-    """Bootstrap apparie des lignes (graine fixe) pour kappa/ECE/exactitude."""
+    """Paired bootstrap of the lines (fixed seed) for kappa/ECE/accuracy."""
     n = len(human)
     if n == 0 or replicates <= 0:
         return {}
@@ -1437,7 +1437,7 @@ def inventory_db(path: Path) -> dict[str, object]:
 
 
 # ---------------------------------------------------------------------------
-# Injection deterministe (sans LLM) : verifie l'appareil de controles, pas le juge.
+# Deterministic injection (no LLM): verifies the control apparatus, not the judge.
 # ---------------------------------------------------------------------------
 
 
@@ -1719,7 +1719,7 @@ def injection_validation() -> dict[str, object]:
 
 
 # ---------------------------------------------------------------------------
-# Rapport et rendu.
+# Report and rendering.
 # ---------------------------------------------------------------------------
 
 
@@ -1753,8 +1753,8 @@ def build_report(
                               replicates=replicates, seed=seed)
     major_test = split_metrics(panel.major_test, params, bar="major", split="test",
                                replicates=replicates, seed=seed + 1)
-    # Rejeu de reference : route operationnelle (barre E.6 non parametree), pour
-    # documenter la difference de methode (pas pour remplacer le rejeu MQM).
+    # Reference replay: operational route (non-parameterized E.6 bar), to
+    # document the method difference (not to replace the MQM replay).
     baseline_dev = split_metrics(panel.dev, baseline, bar="e6", split="dev",
                                  replicates=0, seed=seed)
     baseline_test = split_metrics(panel.test, baseline, bar="e6", split="test",

@@ -1,16 +1,16 @@
-"""Banc d'essai interne (M2 + C2.4) : échantillon stratifié + extrapolation + sondes.
+"""Internal bench (M2 + C2.4): stratified sample + extrapolation + probes.
 
-Exécute le pipeline de traduction sur un échantillon **stratifié** par type de
-segment (dialogues, action, poésie, système, lore dense — protocole `AGENTS.md`)
-et extrapole coût, durée et volume d'appels à l'œuvre entière. L'échantillon est
-une **fenêtre contiguë** de chapitres (continuité narrative : résumé du chapitre
-précédent, dernières lignes traduites), choisie pour couvrir au mieux les
-strates. Les sondes de contamination (`evaluation/contamination.py`) mesurent si
-le modèle *reconnaît* l'œuvre plutôt qu'il ne la traduit ; l'opérateur déclare
-l'œuvre témoin peu diffusée (`is_witness`) — sinon la mesure peut refléter une
-mémorisation. Le coût des sondes est comptabilisé **à part** (`probe_cost_usd`) :
-il ne doit jamais polluer l'extrapolation du pilote (critère M2 : banc d'essai
-passé, coût et durée extrapolés sur le seul échantillon).
+Runs the translation pipeline on a sample **stratified** by segment type
+(dialogues, action, poetry, system, dense lore - `AGENTS.md` protocol) and
+extrapolates cost, duration and call volume to the whole work. The sample is a
+**contiguous window** of chapters (narrative continuity: previous chapter
+summary, last translated lines), chosen to cover the strata as well as possible.
+The contamination probes (`evaluation/contamination.py`) measure whether the
+model *recognizes* the work rather than translating it; the operator declares
+the little-distributed witness work (`is_witness`) - otherwise the measure may
+reflect memorization. The probe cost is counted **separately**
+(`probe_cost_usd`): it must never pollute the pilot extrapolation (M2
+criterion: bench passed, cost and duration extrapolated on the sample alone).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from factory.translation import pipeline as translation_pipeline
 DEFAULT_SAMPLE_SIZE = 10
 DEFAULT_PROBE_SIZE = 5
 
-# Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
+# Step progress (fine W6): payload `{phase, current, total, message}`.
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 
@@ -51,10 +51,10 @@ async def _report(
         payload["message"] = message
     await progress(payload)
 
-# Strates d'échantillonnage (protocole `AGENTS.md` : dialogues, action, poésie,
-# lore dense). `lore` = narration dense en entités connues — densité mesurée par
-# la table d'alias (Aho-Corasick), pas par une heuristique de langue : neutre
-# vis-à-vis du multilingue (voir `AGENTS.md`, conventions de travail).
+# Sampling strata (`AGENTS.md` protocol: dialogues, action, poetry, dense
+# lore). `lore` = narration dense in known entities - density measured by the
+# alias table (Aho-Corasick), not by a language heuristic: neutral with respect
+# to multilingual support (see `AGENTS.md`, working conventions).
 STRATA = ("dialogue", "action", "poetry", "system", "lore")
 LORE_MENTION_THRESHOLD = 2
 
@@ -81,7 +81,7 @@ def chapter_strata(chapter: Chapter, alias_index: AliasIndex) -> Counter[str]:
 
 
 def _alloc_quotas(weights: dict[str, int], sample_size: int) -> dict[str, int]:
-    """Allocation entière par plus fort reste (déterministe, par nom de strate)."""
+    """Integer allocation by largest remainder (deterministic, by stratum name)."""
     total = sum(weights.values())
     if total <= 0:
         return {s: 0 for s in STRATA}
@@ -97,17 +97,17 @@ def _alloc_quotas(weights: dict[str, int], sample_size: int) -> dict[str, int]:
 def sample_stratified(
     work: Work, alias_index: AliasIndex, sample_size: int
 ) -> tuple[Work, dict[str, int]]:
-    """Fenêtre contiguë de chapitres, choisie pour couvrir les strates (C2.4).
+    """Contiguous window of chapters, chosen to cover the strata (C2.4).
 
-    La continuité narrative (résumé du chapitre précédent, dernières lignes
-    traduites — blocs `Continuity`) exige des chapitres **contigus** : un
-    échantillon de chapitres épars laisserait ces blocs vides et les taux de
-    réparation/flag du banc ne reflèteraient pas la production. L'échantillon
-    est donc une fenêtre contiguë ; la stratification (protocole `AGENTS.md` :
-    dialogues, action, poésie, système, lore dense) porte sur les segments de la
-    fenêtre : parmi toutes les fenêtres possibles, celle qui couvre au mieux les
-    quotas de strates (`_alloc_quotas`, plus fort reste) est retenue.
-    Déterministe : score décroissant, puis fenêtre la plus tôt.
+    Narrative continuity (previous chapter summary, last translated lines -
+    `Continuity` blocks) requires **contiguous** chapters: a sample of scattered
+    chapters would leave these blocks empty and the bench repair/flag rates would
+    not reflect production. The sample is therefore a contiguous window; the
+    stratification (`AGENTS.md` protocol: dialogues, action, poetry, system,
+    dense lore) applies to the segments of the window: among all possible
+    windows, the one that best covers the strata quotas (`_alloc_quotas`, largest
+    remainder) is kept.
+    Deterministic: decreasing score, then the earliest window.
     """
     chapters = sorted(work.chapters, key=lambda c: c.index)
     k = min(sample_size, len(chapters))
@@ -157,12 +157,12 @@ def sample_stratified(
 def _probe_segments(
     work: Work, alias_index: AliasIndex, probe_size: int
 ) -> list[Segment]:
-    """Segments sondeables (au moins une entité connue), répartis déterministement.
+    """Probeable segments (at least one known entity), distributed deterministically.
 
-    Tourniquet par chapitre (un segment par chapitre et par tour) : évite le
-    biais « premiers segments de l'échantillon » et répartit les sondes sur
-    plusieurs chapitres et strates. Dans chaque chapitre, les strates les plus
-    rares de l'échantillon passent en premier ; tri déterministe, sans aléa.
+    Round-robin per chapter (one segment per chapter per round): avoids the
+    "first segments of the sample" bias and spreads the probes over several
+    chapters and strata. Within each chapter, the rarest strata of the sample go
+    first; deterministic sort, no randomness.
     """
     if probe_size <= 0:
         return []
@@ -211,14 +211,14 @@ class BenchResult:
     est_llm_calls: int
     contamination: ContaminationReport | None = None
     is_witness: bool = False
-    # Sondes de contamination : comptabilisées à part, JAMAIS dans `cost_usd`
-    # ni dans l'extrapolation (pilote de coût M2).
+    # Contamination probes: counted separately, NEVER in `cost_usd` or in the
+    # extrapolation (M2 cost pilot).
     probe_llm_calls: int = 0
     probe_cost_usd: float = 0.0
-    # Seconde chance (segments flaggés) : segments dont le texte publié vient de
-    # la tentative dédiée, tentatives exécutées et coût du rôle
-    # (`second_chance_translator`, déjà compris dans `cost_usd`) — visibles pour
-    # l'extrapolation de coût et l'ablation A/B (`FACTORY_SECOND_CHANCE`).
+    # Second chance (flagged segments): segments whose published text comes from
+    # the dedicated attempt, attempts run and role cost
+    # (`second_chance_translator`, already included in `cost_usd`) - visible for
+    # the cost extrapolation and the A/B ablation (`FACTORY_SECOND_CHANCE`).
     second_chance_used: int = 0
     second_chance_attempts: int = 0
     second_chance_cost_usd: float = 0.0
@@ -230,7 +230,7 @@ class BenchResult:
         return out
 
     def as_dict(self) -> dict[str, object]:
-        """Sérialisation du résultat (persisté dans `jobs.result`, API webui)."""
+        """Serialization of the result (persisted in `jobs.result`, webui API)."""
         return {
             "work_id": self.work_id,
             "chapters_tested": self.chapters_tested,
@@ -272,10 +272,10 @@ class BenchResult:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BenchResult:
-        """Inverse d'`as_dict()` : relit un bilan persisté (job `bench`, webui/CLI).
+        """Inverse of `as_dict()`: reads back a persisted report (`bench` job, webui/CLI).
 
-        Les `warnings` sont recalculés (champ calculé, jamais stocké) et les
-        tuples du rapport de contamination sont reconvertis depuis les listes JSON.
+        `warnings` are recomputed (computed field, never stored) and the tuples of
+        the contamination report are converted back from the JSON lists.
         """
         raw = data.get("contamination")
         contamination = (
@@ -312,8 +312,8 @@ class BenchResult:
             is_witness=bool(data["is_witness"]),
             probe_llm_calls=int(data["probe_llm_calls"]),
             probe_cost_usd=float(data["probe_cost_usd"]),
-            # Rétro-compatible : les bilans persistés avant la seconde chance
-            # n'ont pas ces clés (défaut 0, jamais de KeyError à la relecture).
+            # Backward compatible: reports persisted before second chance do
+            # not have these keys (default 0, never a KeyError on read-back).
             second_chance_used=int(data.get("second_chance_used", 0)),
             second_chance_attempts=int(data.get("second_chance_attempts", 0)),
             second_chance_cost_usd=float(data.get("second_chance_cost_usd", 0.0)),
@@ -378,13 +378,13 @@ async def run_bench(
     probe_size: int = DEFAULT_PROBE_SIZE,
     progress: ProgressFn | None = None,
 ) -> BenchResult:
-    """Banc stratifié + sondes de contamination, extrapolation à l'œuvre entière.
+    """Stratified bench + contamination probes, extrapolation to the whole work.
 
-    Les stats LLM (`cost_usd`, `llm_calls`, tokens) sont arrêtées **avant** les
-    sondes : leur coût est isolé dans `probe_cost_usd`/`probe_llm_calls`, et
-    `duration_s` mesure exactement ce que couvre `cost_usd` (l'échantillon seul).
-    `progress` (W6 fine) : `échantillon`, puis la progression de traduction de
-    l'échantillon, puis `sondes de contamination` et `extrapolation`.
+    The LLM stats (`cost_usd`, `llm_calls`, tokens) are stopped **before** the
+    probes: their cost is isolated in `probe_cost_usd`/`probe_llm_calls`, and
+    `duration_s` measures exactly what `cost_usd` covers (the sample alone).
+    `progress` (fine W6): the sample phase, then the translation progress of the
+    sample, then the contamination probes and the extrapolation.
     """
     total_chapters = len(work.chapters)
     bible = await persist.load_bible(session, work.id)
@@ -411,9 +411,9 @@ async def run_bench(
             type_dist[seg.type.value] += 1
 
     start = time.perf_counter()
-    # Coût de la seconde chance de **ce** bilan : delta sur le run partagé
-    # `bench-{work_id}` — un bilan re-exécuté ne reporte que ses propres appels
-    # (les trois champs d'ablation couvrent le même périmètre).
+    # Second-chance cost of **this** report: delta on the shared `bench-{work_id}`
+    # run - a re-executed report reports only its own calls (the three ablation
+    # fields cover the same scope).
     _sc_llm_calls_before, sc_cost_before = await role_usage(
         session, run_id=gateway.run_id or "", role=SECOND_CHANCE_ROLE
     )
@@ -421,11 +421,11 @@ async def run_bench(
         session, session_factory, sampled, gateway, settings, models, progress=progress
     )
     duration_s = time.perf_counter() - start
-    # Stats du banc seules : les sondes qui suivent ne doivent pas polluer
-    # `cost_usd` ni l'extrapolation (pilote de coût M2).
+    # Bench stats only: the probes that follow must not pollute `cost_usd` or
+    # the extrapolation (M2 cost pilot).
     llm_calls, input_tokens, output_tokens, cost_usd = await _llm_stats(session, gateway.run_id or "")
-    # Rôle dédié journalisé dans `llm_calls` (invariant 9) — déjà compris dans
-    # `cost_usd`, isolé pour l'ablation.
+    # Dedicated role logged in `llm_calls` (invariant 9) - already included in
+    # `cost_usd`, isolated for the ablation.
     _sc_llm_calls, sc_cost_after = await role_usage(
         session, run_id=gateway.run_id or "", role=SECOND_CHANCE_ROLE
     )

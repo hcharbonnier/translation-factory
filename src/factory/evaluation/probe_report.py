@@ -1,8 +1,8 @@
-"""Rapport JSON uniforme des sondes (V-10a).
+"""Uniform JSON report for probes (V-10a).
 
-Une sonde reste pure : ce module ne fait que figer son resultat dans un
-document stable. Les champs deterministes (sonde, parametres, versions,
-commit, resultat) sont serialises avec des cles triees ; le chemin suit
+A probe stays pure: this module only freezes its result into a stable
+document. The deterministic fields (probe, parameters, versions, commit,
+result) are serialized with sorted keys; the path follows
 ``artifacts/probes/<work>/<date-UTC>.json``.
 """
 
@@ -28,12 +28,12 @@ _WORK_PATTERN = re.compile(WORK_ID_PATTERN.pattern)
 
 
 class ProbeReportExistsError(FileExistsError):
-    """Un rapport existe deja pour cette oeuvre et cette date UTC.
+    """A report already exists for this work and this UTC date.
 
-    Le contrat de chemin (``probes/<work>/<date>.json``) ne porte pas le nom de
-    la sonde : deux passes du meme jour se recouvriraient silencieusement. Le
-    refus est explicite et nomme le chemin ; l'operateur choisit ``--force`` ou
-    un autre ``--artifacts-dir``.
+    The path contract (``probes/<work>/<date>.json``) does not carry the probe
+    name: two passes on the same day would silently overlap. The refusal is
+    explicit and names the path; the operator chooses ``--force`` or another
+    ``--artifacts-dir``.
     """
 
     def __init__(self, path: Path) -> None:
@@ -46,7 +46,7 @@ class ProbeReportExistsError(FileExistsError):
 
 
 def utc_timestamp(moment: datetime | None = None) -> str:
-    """Horodatage UTC deterministe au format ISO-8601 (secondes)."""
+    """Deterministic UTC timestamp in ISO-8601 format (seconds)."""
     current = moment if moment is not None else datetime.now(UTC)
     return current.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -59,9 +59,9 @@ def build_report(
     timestamp: str | None = None,
     commit: str | None = None,
 ) -> dict[str, Any]:
-    """Document de rapport pour un resultat de sonde.
+    """Report document for a probe result.
 
-    Forme (cles triees a l'ecriture) ::
+    Shape (keys sorted at write time) ::
 
         {
           "schema": "probe-report",
@@ -99,19 +99,19 @@ def build_report(
 
 
 def report_path(artifacts_dir: str | Path, work: str, timestamp: str) -> Path:
-    """Chemin ``<artifacts_dir>/probes/<work>/<date-UTC>.json``."""
+    """Path ``<artifacts_dir>/probes/<work>/<date-UTC>.json``."""
     if not _WORK_PATTERN.match(work):
         raise ValueError(f"identifiant d'oeuvre invalide : {work!r}")
     return Path(artifacts_dir) / "probes" / work / f"{timestamp[:10]}.json"
 
 
 def serialize_report(report: dict[str, Any]) -> str:
-    """Serialisation deterministe : cles triees, JSON UTF-8, fin de ligne."""
+    """Deterministic serialization: sorted keys, UTF-8 JSON, line ending."""
     return json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
 
 
 def _atomic_write(target: Path, payload: str) -> None:
-    """Ecrit via un fichier temporaire puis ``os.replace`` (jamais de fichier partiel)."""
+    """Write via a temporary file then ``os.replace`` (never a partial file)."""
     fd, tmp_name = tempfile.mkstemp(
         dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
     )
@@ -130,12 +130,12 @@ def _atomic_write(target: Path, payload: str) -> None:
 def write_report(
     report: dict[str, Any], path: str | Path, *, force: bool = False
 ) -> Path:
-    """Ecrit le rapport (parents crees) et retourne le chemin.
+    """Write the report (parents created) and return the path.
 
-    Sans ``force``, un fichier cible existant leve ``ProbeReportExistsError``
-    sans rien ecrire : le rapport precedent reste intact, octet pour octet.
-    ``force=True`` remplace le fichier de facon atomique. Le refus precede toute
-    creation de dossier ou de fichier temporaire.
+    Without ``force``, an existing target file raises ``ProbeReportExistsError``
+    without writing anything: the previous report stays intact, byte for byte.
+    ``force=True`` replaces the file atomically. The refusal precedes any
+    directory or temporary file creation.
     """
     target = Path(path).resolve()
     if not force and target.exists():

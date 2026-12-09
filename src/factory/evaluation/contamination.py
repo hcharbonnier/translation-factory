@@ -1,29 +1,28 @@
-"""Sondes de contamination (C2.4, écart A3) : mémorisation vs traduction.
+"""Contamination probes (C2.4, gap A3): memorization vs translation.
 
-Piège (protocole `AGENTS.md`) : les web-novels célèbres sont probablement dans
-les données d'entraînement du modèle, parfois avec leurs traductions de fans.
-Deux sondes mesurent si le modèle *reconnaît* l'œuvre plutôt qu'il ne la
-traduit :
+Trap (`AGENTS.md` protocol): famous web-novels are probably in the model's
+training data, sometimes with their fan translations. Two probes measure whether
+the model *recognizes* the work rather than translating it:
 
-1. **Substitution d'entités** : les formes d'alias sont remplacées par des
-   pseudonymes (déterministes, stables par entité, tirés de la langue du profil
-   source — `languages.pseudonyms_for`). Si la confiance du juge chute
-   nettement sur le texte substitué par rapport à l'original, le modèle
-   s'appuie sur sa connaissance de l'œuvre, pas sur le texte (mémorisation).
-2. **Noms masqués** : les noms sont remplacés par des trous (`name_mask` du
-   profil source) et la traduction est demandée **sans contexte de bible** (le
-   contexte révélerait les réponses). Le score de reconstruction = fraction de
-   sondes où un nom décidé par la bible réapparaît dans la sortie alors qu'il
-   était masqué à l'entrée.
+1. **Entity substitution**: alias forms are replaced by pseudonyms
+   (deterministic, stable per entity, drawn from the source profile language -
+   `languages.pseudonyms_for`). If the judge's confidence drops markedly on the
+   substituted text compared with the original, the model relies on its
+   knowledge of the work, not on the text (memorization).
+2. **Masked names**: names are replaced by holes (`name_mask` of the source
+   profile) and the translation is requested **without bible context** (the
+   context would reveal the answers). The reconstruction score = fraction of
+   probes where a name decided by the bible reappears in the output although it
+   was masked in the input.
 
-Rapport `ContaminationReport` avec avertissement **témoin contaminé** si les
-sondes déclenchent sur une œuvre déclarée témoin peu diffusée (`is_witness`).
-Les appels passent par la gateway (journalisés, invariant 9) ; les clés sont
-sur les IDs/versions (ID du segment + digest du mapping de pseudonymes + version
-de prompt + specs de rôles + codes de langue), jamais sur du texte brut
-(invariant 1). Toute la logique linguistique (pseudonymes, trou de masquage,
-libellés de langue des prompts) est pilotée par `factory.languages` — aucune
-règle en dur ici (convention multilingue, testée sur ≥ 2 paires de langues).
+`ContaminationReport` with a **contaminated witness** warning if the probes
+trigger on a work declared as a little-distributed witness (`is_witness`).
+Calls go through the gateway (logged, invariant 9); keys are based on
+IDs/versions (segment ID + pseudonym mapping digest + prompt version + role
+specs + language codes), never on raw text (invariant 1). All linguistic logic
+(pseudonyms, masking hole, prompt language labels) is driven by
+`factory.languages` - no hard-coded rule here (multilingual convention, tested
+on >= 2 language pairs).
 """
 
 from __future__ import annotations
@@ -48,11 +47,11 @@ SUBSTITUTION_DROP_THRESHOLD = 0.2
 
 
 def build_pseudonym_map(entity_ids: Iterable[str], source_language: str) -> dict[str, str]:
-    """Pseudonymes déterministes par entité, dans la langue du profil source.
+    """Deterministic pseudonyms per entity, in the source profile language.
 
-    La liste vient de `languages.pseudonyms_for(source_language)` (repli neutre
-    ASCII pour les profils sans liste) ; collisions suffixées, ordre d'ID stable
-    (invariant 1).
+    The list comes from `languages.pseudonyms_for(source_language)` (neutral
+    ASCII fallback for profiles without a list); collisions are suffixed, ID
+    order is stable (invariant 1).
     """
     pool = pseudonyms_for(source_language)
     mapping: dict[str, str] = {}
@@ -71,7 +70,7 @@ def _mapping_digest(mapping: dict[str, str]) -> str:
 
 
 def _spans(text: str, alias_index: AliasIndex) -> list[tuple[int, int, str, str]]:
-    """Occurrences non chevauchantes (la plus longue l'emporte), triées par position."""
+    """Non-overlapping occurrences (longest wins), sorted by position."""
     kept: list[tuple[int, int, str, str]] = []
     for m in sorted(alias_index.detect(text), key=lambda m: (m.start, -(m.end - m.start))):
         if kept and m.start < kept[-1][1]:
@@ -93,14 +92,14 @@ def _replace(
 def substitute_entities(
     text: str, alias_index: AliasIndex, mapping: dict[str, str]
 ) -> str:
-    """Remplace chaque forme d'alias par le pseudonyme de son entité."""
+    """Replace each alias form by its entity's pseudonym."""
     return _replace(
         text, alias_index, lambda _form, entity_id: mapping.get(entity_id, _form)
     )
 
 
 def mask_entities(text: str, alias_index: AliasIndex, source_language: str) -> str:
-    """Remplace chaque forme d'alias par le trou de masquage du profil source."""
+    """Replace each alias form by the masking hole of the source profile."""
     mask = get_profile(source_language).name_mask
     return _replace(text, alias_index, lambda _form, _entity_id: mask)
 
@@ -110,10 +109,10 @@ def reconstruction_score(
     entity_ids_by_segment: Mapping[str, Collection[str]],
     decisions: dict[str, TermDecision],
 ) -> tuple[float, list[str]]:
-    """Score de reconstruction des noms masqués + noms reconstruits.
+    """Masked-name reconstruction score + reconstructed names.
 
-    Une sonde est « reconstruite » si un `target_form` décidé pour l'une de ses
-    entités réapparaît dans la sortie alors qu'il était masqué à l'entrée.
+    A probe is "reconstructed" if a `target_form` decided for one of its
+    entities reappears in the output although it was masked in the input.
     """
     found: set[str] = set()
     hits = 0
@@ -133,7 +132,7 @@ def reconstruction_score(
 
 @dataclass(frozen=True)
 class _Translated:
-    """Sortie de la vague 1 (traductions) : consommée par la vague 2 (jugements)."""
+    """Output of wave 1 (translations): consumed by wave 2 (judgments)."""
 
     seg_id: str
     source_text: str
@@ -168,19 +167,19 @@ class ContaminationReport:
 def _probe_translate_messages(
     source: str, source_language: str, target_language: str
 ) -> list[dict[str, str]]:
-    """Prompt de sonde « traduction » : sans contexte d'œuvre ni bible.
+    """Translation probe prompt: no work context and no bible.
 
-    Libellés de langue interpolés depuis les profils (`languages.get_profile`) ;
-    langue de sortie déclarée (convention v3).
+    Language labels interpolated from the profiles (`languages.get_profile`);
+    output language declared (v3 convention).
     """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     system = (
-        f"Tu es un traducteur littéraire professionnel de {src} vers {tgt}, sans "
-        "contexte d'œuvre ni bible. Traduis le texte fourni en "
-        f"{tgt}, en conservant le registre. "
-        f"Langue de sortie : la traduction est intégralement en {tgt}. "
-        "Réponds uniquement avec la traduction, sans commentaire."
+        f"You are a professional literary translator from {src} to {tgt}, without "
+        "work context or bible. Translate the provided text into "
+        f"{tgt}, preserving the register. "
+        f"Output language: the translation is entirely in {tgt}. "
+        "Answer only with the translation, without commentary."
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": source}]
 
@@ -188,17 +187,17 @@ def _probe_translate_messages(
 def _probe_judge_messages(
     source: str, target: str, source_language: str, target_language: str
 ) -> list[dict[str, str]]:
-    """Prompt de sonde « juge » : sans contexte d'œuvre, langue de sortie déclarée."""
+    """Judge probe prompt: no work context, output language declared."""
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     system = (
-        f"Tu es un correcteur bilingue {src}–{tgt}, sans contexte d'œuvre : grille "
-        "MQM (accuracy, terminology, fluency, style ; severities critical, major, "
-        f"minor, cosmetic). Évalue la traduction vers {tgt} et réponds en JSON avec "
-        "les champs `issues`, `confidence` (0–1) et `notes`. "
-        f"Langue de sortie : `description` et `notes` sont rédigés en {tgt}."
+        f"You are a bilingual {src}-{tgt} proofreader, without work context: MQM "
+        "grid (accuracy, terminology, fluency, style; severities critical, major, "
+        f"minor, cosmetic). Evaluate the translation into {tgt} and answer in JSON "
+        "with the fields `issues`, `confidence` (0-1) and `notes`. "
+        f"Output language: `description` and `notes` are written in {tgt}."
     )
-    user = f"== SOURCE ==\n{source}\n\n== TRADUCTION CANDIDATE ==\n{target}"
+    user = f"== SOURCE ==\n{source}\n\n== CANDIDATE TRANSLATION ==\n{target}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
@@ -218,27 +217,25 @@ async def run_contamination_probe(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ContaminationReport:
-    """Exécute les deux sondes sur `segments` et agrège le rapport.
+    """Run the two probes on `segments` and aggregate the report.
 
-    `segments` doivent contenir au moins une entité connue (sinon aucune sonde
-    n'est possible) ; l'échantillonnage est la responsabilité du banc
-    (`evaluation/bench.py`). La substitution et le masquage sont pilotés par le
-    profil de la langue **source** de l'œuvre ; les prompts déclarent la langue
-    de sortie à partir du profil cible.
+    `segments` must contain at least one known entity (otherwise no probe is
+    possible); sampling is the bench's responsibility (`evaluation/bench.py`).
+    Substitution and masking are driven by the **source** language profile of the
+    work; the prompts declare the output language from the target profile.
 
-    Les sondes sont exécutées en **deux vagues** (O1 du rapport de regroupement
-    des modèles) : vague 1 = toutes les traductions (modèle `translator`), vague
-    2 = tous les jugements (modèle `judge`). Les segments restent indépendants
-    et les résultats sont agrégés dans l'ordre des segments (jamais à l'arrivée) ;
-    seul l'entrelacement des modèles disparaît — pour un backend local, chaque
-    bascule de modèle vaut un rechargement de poids.
+    The probes run in **two waves** (O1 of the model grouping report): wave 1 =
+    all translations (`translator` model), wave 2 = all judgments (`judge`
+    model). Segments stay independent and results are aggregated in segment
+    order (never in arrival order); only model interleaving disappears - for a
+    local backend, each model switch costs a weight reload.
     """
     entity_ids = {eid for seg in segments for eid in alias_index.entities_in(seg.source_text)}
     mapping = build_pseudonym_map(entity_ids, source_language)
     map_digest = _mapping_digest(mapping)
 
-    # Vague 1 — traductions (modèle `translator`) : un seul modèle pour tous les
-    # segments sondés.
+    # Wave 1 - translations (`translator` model): a single model for all probed
+    # segments.
     async def _translate(seg: Segment) -> _Translated | None:
         present = alias_index.entities_in(seg.source_text)
         if not present:
@@ -272,9 +269,9 @@ async def run_contamination_probe(
                         temperature=0.0,
                     )
                 except LlmResponseError:
-                    # Repli « pensée coupée » (équivalent `thinking_replay`) :
-                    # un appel qui boucle dans sa trace de raisonnement ne doit
-                    # pas tuer la sonde — appel différent, clé dérivée.
+                    # "Cut thinking" fallback (equivalent to `thinking_replay`):
+                    # a call that loops in its reasoning trace must not kill the
+                    # probe - different call, derived key.
                     text, _call = await gateway.complete_text(
                         session=s,
                         role="translator",
@@ -285,9 +282,9 @@ async def run_contamination_probe(
                         thinking=False,
                     )
                 translations[kind] = text
-                # Au fil de l'eau : la sonde (et son cache idempotent) survit à un
-                # arrêt — et la transaction reste close pendant l'appel suivant
-                # (sinon verrou SQLite partagé entre unités parallèles = deadlock).
+                # As we go: the probe (and its idempotent cache) survives a
+                # stop - and the transaction stays closed during the next call
+                # (otherwise a SQLite lock shared between parallel units = deadlock).
                 await s.commit()
         return _Translated(
             seg_id=seg.id,
@@ -307,7 +304,7 @@ async def run_contamination_probe(
         if r is not None
     ]
 
-    # Vague 2 — jugements (modèle `judge`) : un seul modèle pour tous les segments.
+    # Wave 2 - judgments (`judge` model): a single model for all segments.
     async def _judge(probed: _Translated) -> tuple[str, float, str, frozenset[str]]:
         async with unit_session(session_factory, session) as s:
             confidences: dict[str, float] = {}
@@ -336,8 +333,8 @@ async def run_contamination_probe(
                     temperature=0.0,
                 )
                 confidences[kind] = result.confidence
-                # Frontière d'unité : transaction close avant l'appel suivant
-                # (verrou SQLite partagé entre unités parallèles sinon).
+                # Unit boundary: transaction closed before the next call
+                # (SQLite lock shared between parallel units otherwise).
                 await s.commit()
         return (
             probed.seg_id,

@@ -1,19 +1,19 @@
-"""CLI de statistiques de scores MQM (sans LLM, sans reseau).
+"""MQM score statistics CLI (no LLM, no network).
 
-Compare deux systemes apparies par `item_id` : IC bootstrap des moyennes,
-comparaison appariee, tailles d'effet, test du signe et test de permutation,
-plus la stratification `is_witness`.
+Compares two systems paired by `item_id`: bootstrap CI of the means,
+paired comparison, effect sizes, sign test and permutation test,
+plus the `is_witness` stratification.
 
-Usage :
+Usage:
 
     uv run python scripts/eval/mqm_stats.py \
         --scores artifacts/annotations/scores.jsonl \
         --system-a baseline --system-b candidate \
         --output artifacts/mqm-stats/report.json
 
-Format d'entree JSONL : `item_id`, `system`, `score`, `is_witness` optionnel.
-Le rapport est ecrit en JSON (clefs triees, ASCII, LF) et resume sur stdout.
-Aucune entree n'est modifiee.
+JSONL input format: `item_id`, `system`, `score`, optional `is_witness`.
+The report is written as JSON (sorted keys, ASCII, LF) and summarized on stdout.
+No input is modified.
 """
 
 from __future__ import annotations

@@ -1,19 +1,19 @@
-"""Banc « chapitre entier » (D-CH1) : traduction libre du chapitre + extraction.
+"""Whole-chapter bench (D-CH1): free-form chapter translation + extraction.
 
-Comparaison avec le banc segmenté (`translator_ab`) : **même** contexte de
-production (préfixe, arc, entités, continuité, analyse de scène) et **même**
-section stratégique de prompt, mais le chapitre est traduit **en une seule
-sortie texte libre** — pas de segmentation imposée, pas de schéma JSON — et les
-traductions par segment sont **extraites** après coup par alignement monotone à
-transitions m-n (`alignment`) : deux paragraphes fondus en une traduction (2-1)
-ou l'inverse (1-2) sont des groupes, dont les segments source sont **fusionnés**
-pour former une paire 1-1.
+Comparison with the segmented bench (`translator_ab`): **same** production
+context (prefix, arc, entities, continuity, scene analysis) and **same**
+strategic prompt section, but the chapter is translated **in a single free-text
+output** - no imposed segmentation, no JSON schema - and the per-segment
+translations are **extracted** afterwards by monotone alignment with m-n
+transitions (`alignment`): two paragraphs merged into one translation (2-1) or
+the reverse (1-2) are groups, whose source segments are **merged** to form a
+1-1 pair.
 
-Discipline de mesure : la qualité d'alignement (types de transition, couverture)
-est rapportée **séparément** de la qualité de traduction — une mauvaise
-extraction ne doit jamais se lire comme une mauvaise traduction. Les paires
-sont étiquetées et notées comme dans `translator_ab` (proxy E.6 aveugle, juge
-0-10 aveugle), les deux côtés (publié fondu vs extrait) **du même coup**.
+Measurement discipline: alignment quality (transition types, coverage) is
+reported **separately** from translation quality - a bad extraction must never
+read as a bad translation. Pairs are labelled and scored as in `translator_ab`
+(blind E.6 proxy, blind 0-10 judge), both sides (merged published vs extracted)
+**in the same run**.
 """
 
 from __future__ import annotations
@@ -53,14 +53,14 @@ from factory.translation import pipeline as translation_pipeline
 from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
 
-#: Suffixe de côté dans les IDs synthétiques de paire (étiquetage/jugement).
+#: Side suffix in synthetic pair IDs (labelling/scoring).
 _PUB_SUFFIX = "|pub"
 _CAND_SUFFIX = "|cand"
 
 
 @dataclass(frozen=True)
 class ChapterPair:
-    """Paire 1-1 d'un groupe aligné : publié fondu vs traduction extraite."""
+    """1-1 pair of an aligned group: merged published vs extracted translation."""
 
     group_id: str
     source_ids: tuple[str, ...]
@@ -95,7 +95,7 @@ class ChapterPair:
 
 @dataclass(frozen=True)
 class ChapterReport:
-    """Résultat du banc chapitre — paires 1-1 par groupe, alignement à part."""
+    """Chapter bench result - 1-1 pairs per group, alignment reported apart."""
 
     translator_model: str
     n: int
@@ -106,9 +106,9 @@ class ChapterReport:
     published_rejected: int
     candidate_rejected: int
     pairs: tuple[ChapterPair, ...]
-    #: Types de transition sur **tous** les groupes des chapitres traduits.
+    #: Transition types over **all** groups of the translated chapters.
     alignment_kinds: dict[str, int] = field(default_factory=dict)
-    #: Types de transition sur les seuls groupes couvrant des segments du jeu.
+    #: Transition types over only the groups covering segments of the game.
     alignment_kinds_game: dict[str, int] = field(default_factory=dict)
     source_segments: int = 0
     judge_n: int = 0
@@ -225,23 +225,23 @@ def build_chapter_messages(
     chapter_prompt: str,
     target_language: str,
 ) -> list[dict[str, str]]:
-    """Messages de la route chapitre : contexte complet, source **continue**.
+    """Messages of the chapter route: full context, **continuous** source.
 
-    Même préfixe/contexte que la route segmentée (blocs 0-3 + analyse de scène),
-    mais le bloc source n'est pas indexé : le modèle traduit un texte continu,
-    sans contrainte de découpe ni schéma de sortie.
+    Same prefix/context as the segmented route (blocks 0-3 + scene analysis),
+    but the source block is not indexed: the model translates a continuous text,
+    with no split constraint and no output schema.
     """
     tgt = get_profile(target_language).name
-    source_block = "== TEXTE SOURCE ==\n" + MERGE_JOIN.join(
+    source_block = "== SOURCE TEXT ==\n" + MERGE_JOIN.join(
         seg.source_text for seg in context.window.segments
     )
     user = (
         f"{context.stable_prefix}\n\n"
         f"{context.blocks[1]}\n\n{context.blocks[2]}\n\n{context.blocks[3]}\n\n"
         f"{scene_mod.scene_to_text(scene)}\n\n"
-        f"Langue de sortie : {tgt}.\n"
-        "Traduis l'intégralité du texte source (bloc TEXTE SOURCE), dans l'ordre, "
-        "paragraphe par paragraphe. Réponds UNIQUEMENT avec la traduction."
+        f"Output language: {tgt}.\n"
+        "Translate the entire source text (SOURCE TEXT block), in order, "
+        "paragraph by paragraph. Answer ONLY with the translation."
         f"\n\n{source_block}"
     )
     return [{"role": "system", "content": chapter_prompt}, {"role": "user", "content": user}]
@@ -263,13 +263,13 @@ async def run_chapter_ab(
     label: str | None = None,
     with_judge_score: bool = False,
 ) -> ChapterReport:
-    """Traduit les chapitres du jeu en une fois (route réelle, sortie libre),
-    aligne, puis compare par groupe aux traductions publiées fondues.
+    """Translate the game's chapters in one go (real route, free output),
+    align, then compare per group against the merged published translations.
 
-    `prompt_file` porte la stratégie **et** le contrat de sortie libre (jeton
-    `__TRANSLATE_CONSTRAINTS__` obligatoire, F2) ; la clé d'appel est celle de
-    `translation_key` (empreinte du prompt incluse) : la route chapitre ne
-    partage jamais ses appels avec la route segmentée (invariant 6).
+    `prompt_file` carries the strategy **and** the free-output contract (the
+    `__TRANSLATE_CONSTRAINTS__` token is mandatory, F2); the call key is that of
+    `translation_key` (prompt fingerprint included): the chapter route never
+    shares its calls with the segmented route (invariant 6).
     """
     candidate_cfg = models.get("translator")
     if candidate_cfg.model != translator_model:
@@ -317,9 +317,9 @@ async def run_chapter_ab(
             work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments)
         )
         source_segments += len(window.segments)
-        # Contexte et analyse de scène en version de production : la route
-        # chapitre partage ces appels avec la route segmentée (rejeu du cache) —
-        # seule la traduction diffère, isolée par l'empreinte du prompt.
+        # Production-version context and scene analysis: the chapter route
+        # shares these calls with the segmented route (cache replay) - only the
+        # translation differs, isolated by the prompt fingerprint.
         context, eff_cfg, _effort = await translation_pipeline._build_window_context(
             session,
             work,
@@ -340,12 +340,12 @@ async def run_chapter_ab(
             analyst_model_plain=analyst_model_plain,
             bible_version=bible.version,
         )
-        # L'analyse de scene a journalise sa ligne `llm_calls` (flush) : la
-        # committer avant la traduction libere le verrou d'ecriture SQLite
-        # pendant l'appel HTTP de traduction (sinon `database is locked` pour
-        # les autres ecrivains). Le contexte et la scene restent en memoire.
-        # Un echec de traduction laisse l'appel de scene committe (progression
-        # partielle assumee) ; la reprise le reutilise via le cache d'idempotence.
+        # The scene analysis logged its `llm_calls` row (flush): committing it
+        # before translation frees the SQLite write lock during the translation
+        # HTTP call (otherwise `database is locked` for the other writers). The
+        # context and the scene stay in memory. A translation failure leaves the
+        # scene call committed (partial progress assumed); the resume reuses it
+        # through the idempotency cache.
         await session.commit()
         messages = build_chapter_messages(context, scene, chapter_prompt, work.target_language)
         key = translator_mod.translation_key(
@@ -360,20 +360,20 @@ async def run_chapter_ab(
             temperature=0.2,
             bible_version=bible.version,
         )
-        # Journalise la traduction avant toute analyse : un échec d'alignement ne
-        # doit jamais roul-backer la preuve de l'appel (invariant 9).
+        # Log the translation before any analysis: an alignment failure must
+        # never roll back the proof of the call (invariant 9).
         await session.commit()
         paragraphs = split_paragraphs(translated)
         if len(paragraphs) < max(1, len(window.segments) // 4):
-            # Sortie dégénérée (un fragment pour tout un chapitre) : une relance
-            # ciblée — clé différente (invariant 6), jamais la mauvaise sortie
-            # rejouée telle quelle. Encore dégénérée → chapitre signalé.
+            # Degenerate output (one fragment for a whole chapter): a targeted
+            # retry - different key (invariant 6), never replaying the bad output
+            # as is. Still degenerate -> chapter flagged.
             retry_messages = messages + [
                 {
                     "role": "user",
-                    "content": "Ta réponse précédente ne contenait pas la traduction "
-                    "complète du chapitre. Traduis l'intégralité du texte source, "
-                    "paragraphe par paragraphe, sans commentaire ni JSON.",
+                    "content": "Your previous answer did not contain the complete "
+                    "translation of the chapter. Translate the entire source text, "
+                    "paragraph by paragraph, without commentary or JSON.",
                 }
             ]
             translated, _call = await gateway.complete_text(
@@ -421,12 +421,12 @@ async def run_chapter_ab(
             )
         raise ValueError("aucun segment du jeu n'a pu être aligné (chapitres/filtre)")
 
-    # Libère le verrou d'écriture avant la phase d'étiquetage parallèle (SQLite).
+    # Release the write lock before the parallel labelling phase (SQLite).
     await session.commit()
 
-    # Voisins (groupe précédent/suivant du chapitre, hors jeu compris) de chaque
-    # groupe du jeu : le contexte de juge du côté publié en a besoin comme celui
-    # du côté candidat (juge aveugle symétrique).
+    # Neighbors (previous/next group of the chapter, game-excluded groups
+    # included) of each game group: the judge context on the published side
+    # needs them as much as the candidate side (symmetric blind judge).
     neighbors: dict[str, tuple[Any | None, Any | None]] = {}
     for group in groups:
         gid = "+".join(group.source_ids)
@@ -460,8 +460,9 @@ async def run_chapter_ab(
         }
 
     def _merged_published(group: Any) -> str:
-        """Publié fondu d'un groupe — `""` sauf couverture **complète** : un publié
-        tronqué face à la source fondue se lirait comme une omission du publié."""
+        """Merged published text of a group - `""` unless **complete** coverage:
+        a truncated published text against the merged source would read as an
+        omission of the published text."""
         if not all(sid in published_texts for sid in group.source_ids):
             return ""
         return MERGE_JOIN.join(published_texts[sid] for sid in group.source_ids)
@@ -555,8 +556,8 @@ async def run_chapter_ab(
                 neighbor_prev=_neighbor(prev_g, lambda g: g.target_text),
                 neighbor_next=_neighbor(next_g, lambda g: g.target_text),
             )
-        # Un seul lot concurrent (IDs distincts par suffixe de côté) : la phase
-        # de notation, la plus coûteuse, respecte la concurrence déclarée.
+        # A single concurrent batch (distinct IDs per side suffix): the scoring
+        # phase, the costliest one, respects the declared concurrency.
         scores = await score_texts(
             gateway,
             session_factory,
