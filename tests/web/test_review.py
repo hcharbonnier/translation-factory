@@ -107,10 +107,10 @@ async def _build_harness(
     def respond(model: str, body: dict[str, Any]) -> str:
         del model
         system = body["messages"][0]["content"]
-        if "m\u00e9tadonn\u00e9es" in system:
+        if "editorial metadata" in system:
             # "Metadata" stage (E-4): target title/author for the DC export.
             return json.dumps({"title": "Le R\u00e9veil", "author": "Cao Xueqin"})
-        if partial_repair and "R\u00e9paration cibl\u00e9e" in system:
+        if partial_repair and "Targeted repair" in system:
             return json.dumps({"translations": []})
         tools = body.get("tools") or []
         name = tools[0]["function"]["name"] if tools else ""

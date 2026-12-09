@@ -146,7 +146,7 @@ async def test_translate_window_retries_only_missing_segments() -> None:
     second = complete.await_args_list[1].kwargs
     assert second["idempotency_key"] != first_key
     assert "s2" in second["messages"][-1]["content"]
-    assert "Traduis uniquement les segments manquants" in second["messages"][-1]["content"]
+    assert "Translate only the missing segments" in second["messages"][-1]["content"]
 
 
 async def test_translate_window_does_not_retry_a_complete_output() -> None:

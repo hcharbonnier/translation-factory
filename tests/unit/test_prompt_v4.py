@@ -20,17 +20,17 @@ PROMPTS_DIR = REPO_ROOT / "prompts"
 def test_v4_translate_and_repair_share_constraints_fragment() -> None:
     """R7/F2: repair carries the translation constraints, via the same fragment."""
     fragment = load_constraints_fragment(PROMPTS_DIR, "v4")
-    assert "balisage inline" in fragment
-    assert "guillemets typographiques" in fragment
-    assert "rythme" in fragment
-    assert "Les termes de la bible" in fragment, "la règle de terminologie vit dans le fragment"
+    assert "inline markup" in fragment
+    assert "typographic quotation marks" in fragment
+    assert "rhythm" in fragment
+    assert "Bible terms" in fragment, "la règle de terminologie vit dans le fragment"
     assert "address matrix" in fragment, "la règle de matrice vit dans le fragment"
     for name, loader in (("translate", load_translate_prompt), ("repair", load_repair_prompt)):
         prompt = loader(PROMPTS_DIR, "v4")
         assert CONSTRAINTS_TOKEN not in prompt, f"{name} : jeton non développé"
-        assert "balisage inline" in prompt, f"{name} : contraintes de traduction absentes"
-        assert "guillemets typographiques" in prompt, f"{name} : contraintes absentes"
-        assert "Les termes de la bible" in prompt, f"{name} : règle de terminologie absente"
+        assert "inline markup" in prompt, f"{name} : contraintes de traduction absentes"
+        assert "typographic quotation marks" in prompt, f"{name} : contraintes absentes"
+        assert "Bible terms" in prompt, f"{name} : règle de terminologie absente"
 
 
 def test_v4_prompts_carry_no_json_shape_echo() -> None:

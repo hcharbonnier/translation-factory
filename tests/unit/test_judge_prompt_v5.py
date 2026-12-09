@@ -41,38 +41,38 @@ def test_judge_v5_moves_register_out_of_terminology() -> None:
     """Finding A1: register (forms of address) lives in `style`, not `terminology`."""
     content = _judge_v5()
     terminology = content.split("- `terminology`", 1)[1].split("- `fluency`", 1)[0]
-    assert "vouvoiement" not in terminology, "le vouvoiement reste classé terminology"
-    assert "n'appartiennent à cet axe" in terminology, "exclusion explicite du registre"
+    assert "use of vous" not in terminology, "le vouvoiement reste classé terminology"
+    assert "belong to this axis" in terminology, "exclusion explicite du registre"
     style = content.split("- `style`", 1)[1].split("- `locale_convention`", 1)[0]
-    assert "marques d'adresse" in style and "address matrix" in style
+    assert "address marks" in style and "address matrix" in style
 
 
 def test_judge_v5_severity_rubric_with_examples() -> None:
     content = _judge_v5()
     for level in ("`critical`", "`major`", "`minor`", "`cosmetic`"):
-        assert f"- {level} —" in content, f"barème {level} absent"
-    assert "contresens" in content and "information inventée" in content
-    assert "terme de bible violé" in content and "proposition entière omise" in content
+        assert f"- {level} -" in content, f"barème {level} absent"
+    assert "mistranslation" in content and "invented information" in content
+    assert "bible term violated" in content and "entire clause omitted" in content
 
 
 def test_judge_v5_counter_examples() -> None:
     content = _judge_v5()
-    assert "Ne pas signaler" in content
+    assert "Do not flag" in content
     for phrase in (
-        "adaptation idiomatique",
-        "variation de registre",
-        "explicitation légitime",
-        "déplacement de ponctuation",
+        "idiomatic adaptation",
+        "register variation",
+        "legitimate explicitation",
+        "punctuation displacement",
     ):
         assert phrase in content, f"contre-exemple absent : {phrase}"
 
 
 def test_judge_v5_localization_quote_and_confidence() -> None:
     content = _judge_v5()
-    assert "`segment_id`" in content and "Jamais un ID inventé" in content
-    assert "`quote`" in content and "extrait **exact et court**" in content
+    assert "`segment_id`" in content and "Never an invented ID" in content
+    assert "`quote`" in content and "exact and short" in content
     assert "P(verdict correct)" in content, "confidence = probabilité de verdict correct"
-    assert "`issues` est **vide**" in content, "règle « issues vide si aucun défaut »"
+    assert "`issues` is **empty**" in content, "règle « issues vide si aucun défaut »"
 
 
 def test_judge_v5_carries_no_json_shape_echo() -> None:
@@ -99,11 +99,11 @@ def test_confirm_v5_placeholders_and_substitution() -> None:
 def test_confirm_v5_states_binary_arbitration_with_citation() -> None:
     """B-4: "check this precise defect: confirm or refute with a citation"."""
     content = " ".join(_judge_confirm_v5().split())
-    assert "confirme ou infirme" in content
-    assert "ce défaut précis" in content
+    assert "confirm or invalidate" in content
+    assert "this precise defect" in content
     assert "`confirmed: true`" in content and "`confirmed: false`" in content
-    assert "quote" in content and "exact et court" in content
-    assert "Doute sincère et indécidable : **confirme**" in content
+    assert "quote" in content and "exact and short" in content
+    assert "Sincere and undecidable doubt: **confirm**" in content
 
 
 def test_confirm_v5_carries_no_json_shape_echo() -> None:

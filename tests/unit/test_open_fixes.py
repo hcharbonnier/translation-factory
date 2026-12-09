@@ -206,7 +206,7 @@ def test_entities_block_lists_aliases() -> None:
     )
     block = ctx.blocks[2]
     assert "林黛玉 → Lin Daiyu (character)" in block
-    assert "alias : 林黛玉, 颦儿" in block
+    assert "alias: 林黛玉, 颦儿" in block
 
 
 # --- F6: the council arbitrates in batches -----------------------------------
@@ -226,8 +226,8 @@ async def test_council_arbitrates_in_batches(session: AsyncSession, tmp_path: Pa
     def handler(model: str, body: dict) -> str:
         calls.append(body)
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower():
-            payload = json.loads(body["messages"][1]["content"].split("Points à trancher :\n")[1])
+        if "council" in system.lower():
+            payload = json.loads(body["messages"][1]["content"].split("Points to settle:\n")[1])
             return json.dumps(
                 {
                     "decisions": [
@@ -242,7 +242,7 @@ async def test_council_arbitrates_in_batches(session: AsyncSession, tmp_path: Pa
                     ]
                 }
             )
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {
                 "verdicts": [
@@ -289,7 +289,7 @@ async def test_council_arbitrates_in_batches(session: AsyncSession, tmp_path: Pa
         reviewer_model="m",
         council_model="m",
     )
-    council_calls = [c for c in calls if "conseil" in c["messages"][0]["content"].lower()]
+    council_calls = [c for c in calls if "council" in c["messages"][0]["content"].lower()]
     assert len(council_calls) == 1, "les 3 désaccords sont arbitrés par un seul appel"
     assert len(outcome.corrections) == 3
     assert all(c.auteur == "council" for c in outcome.corrections)
@@ -308,9 +308,9 @@ async def test_council_missing_decision_falls_back(
 
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "conseil" in system.lower():
+        if "council" in system.lower():
             return json.dumps({"decisions": []})  # the council decides nothing
-        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        payload = json.loads(body["messages"][1]["content"].split("Decisions to review:\n")[1])
         return json.dumps(
             {
                 "verdicts": [

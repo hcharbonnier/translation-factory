@@ -104,7 +104,7 @@ def test_probe_messages_declare_output_language() -> None:
             assert "Output language" in system, label
             assert tgt in system, f"{label} : langue cible déclarée ({target_language})"
             assert src in system, f"{label} : langue source nommée ({source_language})"
-            assert "sans contexte d'œuvre" in system, f"{label} : sonde sans bible"
+            assert "without work context" in system, f"{label} : sonde sans bible"
 
 
 def test_reconstruction_score() -> None:
@@ -136,7 +136,7 @@ async def test_probe_report_flags_witness(session: AsyncSession, tmp_path: Path)
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
         seen.append(user)
-        if "bilingual proofreader" in system:
+        if "proofreader" in system:
             conf = 0.5 if any(p in user for p in zh_names) else 0.9
             return json.dumps({"issues": [], "confidence": conf, "notes": "ok"})
         if mask in user:
@@ -185,7 +185,7 @@ async def test_probe_substitution_follows_source_language(
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
         seen.append(user)
-        if "bilingual proofreader" in system:
+        if "proofreader" in system:
             return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"})
         return "Elle vint."
 
@@ -221,7 +221,7 @@ async def test_probe_keys_distinct_per_segment_same_text(
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         calls.append(system)
-        if "bilingual proofreader" in system:
+        if "proofreader" in system:
             return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"})
         return "Il vint."
 
@@ -250,7 +250,7 @@ async def test_probe_non_witness_warns_missing_witness(
 ) -> None:
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
-        if "bilingual proofreader" in system:
+        if "proofreader" in system:
             return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"})
         return "Il vint."
 
@@ -310,7 +310,7 @@ async def test_probe_groups_calls_by_model(session: AsyncSession, tmp_path: Path
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
-        if "bilingual proofreader" in system:
+        if "proofreader" in system:
             order.append("judge")
             return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"})
         order.append("translator")
