@@ -1,21 +1,21 @@
 import type { Work } from "../api";
 
-/** Indication « que faire maintenant » pour une œuvre.
+/** "What to do now" indication for a work.
  *
- * Purement pédagogique : l'application ne bloque jamais une étape, elle se
- * contente de dire dans quel ordre les étapes ont du sens.
+ * Purely pedagogical: the application never blocks a stage, it only
+ * says in what order the stages make sense.
  *
- * On ne renvoie jamais une phrase construite ici : la clé d'interface et ses
- * paramètres, que l'appelant traduit via `t()`.
+ * A sentence is never built here: only the interface key and its
+ * parameters, which the caller translates via `t()`.
  */
 export interface NextStep {
-  /** Clé de la chaîne d'interface : ce qu'il reste à faire. */
+  /** Interface string key: what remains to be done. */
   key: string;
-  /** Paramètres interpolés dans la chaîne (valeurs dynamiques). */
+  /** Parameters interpolated in the string (dynamic values). */
   params?: Record<string, string | number>;
-  /** Sujet d'aide associé. */
+  /** Associated help topic. */
   topic: string;
-  /** Ton de l'indication. */
+  /** Tone of the indication. */
   tone: "info" | "warning" | "success";
 }
 
@@ -63,9 +63,9 @@ export function nextStepFor(work: Work): NextStep | null {
       tone: "warning",
     };
   }
-  // Tant que des chapitres restent `ingested`, la traduction reste la prochaine
-  // étape — y compris après un run partiel (interrupté ou échoué) : proposer
-  // l'export d'une œuvre incomplète serait trompeur (BF-13).
+  // As long as chapters remain `ingested`, translation stays the next
+  // stage - including after a partial run (interrupted or failed): offering
+  // the export of an incomplete work would be misleading (BF-13).
   if (ingested > 0) {
     return {
       key: "dashboard.next.translate_step",

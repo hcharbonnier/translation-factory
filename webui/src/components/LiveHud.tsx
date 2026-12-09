@@ -16,15 +16,15 @@ import { useI18n } from "../i18n";
 import { Chip, cn, JOB_STATUS_KEYS, LLM_CALL_STATUS_KEYS, StatusPill } from "../ui";
 import { JsonBlock } from "./JsonBlock";
 
-/** Intervalle de rafraichissement des compteurs (fenetre visible uniquement). */
+/** Counter refresh interval (visible window only). */
 const IDLE_POLL_MS = 4000;
-/** Intervalle de rafraichissement du detail ouvert (2 s, cote fenetre visible). */
+/** Refresh interval of the open detail (2 s, visible window side). */
 const OPEN_POLL_MS = 2000;
-/** Borne d'affichage du detail (l'API borne deja, ceci est une ceinture). */
+/** Display bound of the detail (the API already bounds, this is a belt). */
 const DETAIL_LIMIT = 50;
-/** Phases en vol : tout autre statut est terminal (`ok`, `error`, `canceled`). */
+/** In-flight phases: any other status is terminal (`ok`, `error`, `canceled`). */
 const INFLIGHT_STATUSES = new Set(["queued", "rate_limited", "running"]);
-/** Borne des resolutions ponctuelles d'un statut final (une par ligne). */
+/** Bound of the one-off lookups of a final status (one per row). */
 const MAX_FALLBACK_LOOKUPS = 5;
 
 type DetailKind = "llm" | "jobs" | "locales";
@@ -34,13 +34,13 @@ function isInflightStatus(status: string): boolean {
 }
 
 /**
- * Fusionne un instantane (en vol + recemment termines) dans la liste retenue.
+ * Merges a snapshot (in flight + recently completed) into the retained list.
  *
- * Les lignes disparues de l'instantane restent listees, un statut terminal et sa
- * duree finale ne sont jamais ecrases par une phase en vol tardive, et les
- * nouvelles lignes en vol sont ajoutees. `completed` ne fait que mettre a jour
- * des lignes deja retenues : a la reouverture, la liste repart des seuls appels
- * en vol courants. L'ordre reste le plus recent d'abord, comme l'API.
+ * Rows missing from the snapshot stay listed, a terminal status and its
+ * final duration are never overwritten by a late in-flight phase, and
+ * new in-flight rows are added. `completed` only updates
+ * already-retained rows: on reopening, the list restarts from the current
+ * in-flight calls only. The order stays most recent first, like the API.
  */
 function mergeRetained(
   retained: LiveLlmCall[],
@@ -53,13 +53,13 @@ function mergeRetained(
   const upsert = (incoming: LiveLlmCall, final: boolean) => {
     const position = index.get(incoming.id);
     if (position === undefined) {
-      // Un termine jamais vu dans `calls` n'entre pas dans la liste retenue.
+      // A completed row never seen in `calls` does not enter the retained list.
       if (final) return;
       index.set(incoming.id, merged.length);
       merged.push(incoming);
       return;
     }
-    // Une ligne terminee garde son statut final et sa duree figee.
+    // A completed row keeps its final status and frozen duration.
     if (final || isInflightStatus(merged[position].status)) {
       merged[position] = { ...merged[position], ...incoming };
     }
@@ -76,9 +76,9 @@ function asNumber(value: number | null | undefined): number {
 }
 
 /**
- * Identifiant de detail prefere : le numero persiste `llm_calls.id` quand il est
- * connu, sinon le jeton du registre process-local. Une entree evincee du cache
- * reste ainsi resolvable via la table, meme si son UUID n'y correspond a rien.
+ * Preferred detail identifier: the persisted number `llm_calls.id` when it is
+ * known, otherwise the token from the process-local registry. An entry evicted
+ * from the cache thus stays resolvable through the table, even if its UUID does not match anything there.
  */
 function detailLookupId(call: LiveLlmCall): number | string {
   return call.llm_call_id ?? call.id;
@@ -114,7 +114,7 @@ function formatCost(value: number | null | undefined, locale: string): string {
   })}`;
 }
 
-/** JSON lisible ; une chaine JSON est reformatee, un texte brut est rendu tel quel. */
+/** Readable JSON; a JSON string is reformatted, raw text is rendered as-is. */
 function prettyPayload(value: unknown): string {
   if (value === null || value === undefined) return "";
   if (typeof value === "string") {
@@ -262,15 +262,15 @@ function LlmCallDetailBody({
 }
 
 /**
- * Compteurs temps reel du bandeau : requetes LLM en vol et jobs actifs.
+ * Real-time counters of the banner: in-flight LLM requests and active jobs.
  *
- * Le detail s'ouvre dans un dialogue (Escape ou clic sur le fond). Les
- * compteurs sont rafraichis regulierement tant que la fenetre est visible ; le
- * detail ouvert passe a 2 s. Un clic sur une ligne LLM ouvre une seconde vue,
- * en lecture seule, du corps de requete et de la reponse (debug opt-in).
- * Un clic sur une ligne de job ferme le bandeau et ouvre le pipeline de l'oeuvre.
- * Le registre LLM est process-local : les appels du worker Temporal ne sont pas
- * comptes ici (limite assumee, jamais inventee).
+ * The detail opens in a dialog (Escape or click on the backdrop). The
+ * counters are refreshed regularly as long as the window is visible; the
+ * open detail switches to 2 s. A click on an LLM row opens a second view,
+ * read-only, of the request body and the response (debug opt-in).
+ * A click on a job row closes the banner and opens the work pipeline.
+ * The LLM registry is process-local: calls from the Temporal worker are not
+ * counted here (assumed limitation, never invented).
  */
 export function LiveHud() {
   const { t, label, locale } = useI18n();
@@ -278,13 +278,13 @@ export function LiveHud() {
   const [open, setOpen] = useState<DetailKind | null>(null);
   const [selectedCall, setSelectedCall] = useState<LiveLlmCall | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-  /** Lignes vues pendant que le dialogue LLM est ouvert (elles y restent). */
+  /** Rows seen while the LLM dialog is open (they stay there). */
   const [retainedCalls, setRetainedCalls] = useState<LiveLlmCall[]>([]);
-  /** Identifiants dont le statut final a deja ete tente d'etre resolu. */
+  /** Identifiers whose final status resolution was already attempted. */
   const resolvedFallbacks = useRef<Set<string>>(new Set());
-  /** Generation du dialogue : invalide une resolution lancee avant sa fermeture. */
+  /** Dialog generation: invalidates a resolution started before its closure. */
   const dialogSession = useRef(0);
-  /** Instantane deja consomme par la resolution : borne a un lot par poll. */
+  /** Snapshot already consumed by the resolution: bounded to one batch per poll. */
   const fallbackPoll = useRef<unknown>(null);
   const titleId = useId();
   const detailTitleId = useId();
@@ -302,9 +302,9 @@ export function LiveHud() {
     refetchInterval: open ? OPEN_POLL_MS : IDLE_POLL_MS,
     refetchIntervalInBackground: false,
     staleTime: 1000,
-    // Chaque poll doit produire une identite de donnees distincte, meme si le
-    // serveur renvoie un instantane identique : le budget de resolution des
-    // lignes evincees est indexe sur cette identite.
+    // Each poll must produce a distinct data identity, even if the
+    // server returns an identical snapshot: the resolution budget of the
+    // evicted rows is indexed on that identity.
     structuralSharing: false,
   });
 
@@ -326,7 +326,7 @@ export function LiveHud() {
   const jobs = (data?.jobs.jobs ?? []).slice(0, DETAIL_LIMIT);
   const localeJobs = (data?.locale_jobs ?? []).slice(0, DETAIL_LIMIT);
   const localeCount = localeJobs.length;
-  // Le dialogue garde les lignes vues ; le badge reste le compte en vol seul.
+  // The dialog keeps the rows seen; the badge stays the in-flight count only.
   const visibleCalls = (open === "llm" ? retainedCalls : calls).slice(0, DETAIL_LIMIT);
 
   useEffect(() => {
@@ -347,8 +347,8 @@ export function LiveHud() {
 
   useEffect(() => {
     if (open === "llm") return;
-    // Toute fermeture invalide les resolutions encore en vol et les marques
-    // posees : la prochaine ouverture repart d'une liste et d'un etat neufs.
+    // Any closure invalidates the still in-flight resolutions and the marks
+    // set: the next opening restarts from a fresh list and state.
     dialogSession.current += 1;
     resolvedFallbacks.current.clear();
     fallbackPoll.current = null;
@@ -359,8 +359,8 @@ export function LiveHud() {
     if (fallbackPoll.current === data) return;
     const liveIds = new Set((data.llm.calls ?? []).map((row) => row.id));
     const completedIds = new Set((data.llm.completed ?? []).map((row) => row.id));
-    // Une ligne disparue des deux listes alors qu'elle etait encore en vol :
-    // on resout son statut final une seule fois (cache evince, onglet en fond).
+    // A row missing from both lists while it was still in flight:
+    // resolve its final status once (evicted cache, background tab).
     const candidates = retainedCalls
       .filter(
         (row) =>
@@ -371,8 +371,8 @@ export function LiveHud() {
       )
       .slice(0, MAX_FALLBACK_LOOKUPS);
     if (candidates.length === 0) return;
-    // Un seul lot par poll : la mise a jour d'etat issue de la reponse ne
-    // declenche pas un second lot avant le fetch suivant.
+    // One batch per poll only: the state update from the response does not
+    // trigger a second batch before the next fetch.
     fallbackPoll.current = data;
     for (const row of candidates) resolvedFallbacks.current.add(String(detailLookupId(row)));
     const session = dialogSession.current;
@@ -389,12 +389,12 @@ export function LiveHud() {
               typeof detail.elapsed_ms === "number" ? detail.elapsed_ms : row.elapsed_ms,
           };
         } catch {
-          // Detail indisponible : la derniere phase connue est conservee.
+          // Detail unavailable: the last known phase is kept.
           return null;
         }
       }),
     ).then((results) => {
-      // Dialogue ferme ou rouvert entre-temps : cette reponse est perimee.
+      // Dialog closed or reopened in the meantime: this response is stale.
       if (dialogSession.current !== session) return;
       const updates = new Map<string, { status: string; elapsed_ms: number }>();
       for (const result of results) {

@@ -3,10 +3,10 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ------------------------------------------------------------------
-   Jeton de design (tokens). Les utilitaires Tailwind lisent ces
-   variables (`bg-surface`, `text-ink-soft`, `border-line`, …) : le mode
-   sombre se contente de redéfinir les variables dans `.dark`, sans
-   dupliquer les classes dans les composants.
+   Design tokens. Tailwind utilities read these
+   variables (`bg-surface`, `text-ink-soft`, `border-line`, ...): dark
+   mode simply redefines the variables in `.dark`, without
+   duplicating the classes in components.
    ------------------------------------------------------------------ */
 
 @theme {
@@ -22,17 +22,17 @@
   --color-surface-2: #f8fafc;
   --color-surface-3: #eef1f7;
 
-  /* Traits */
+  /* Lines */
   --color-line: #e3e7f0;
-  /* `line-strong` borde les contrôles (champs, boutons secondaires) : la
-     valeur respecte le contraste non textuel 3:1 de WCAG AA. */
+  /* `line-strong` borders controls (fields, secondary buttons): the
+     value meets the WCAG AA 3:1 non-text contrast. */
   --color-line-strong: #7f889c;
 
-  /* Textes */
+  /* Text */
   --color-ink: #182033;
   --color-ink-soft: #4c566c;
-  /* `ink-mute` porte du texte de 11–12 px : 4.5:1 minimum sur toutes les
-     surfaces claires (blanc, canvas, surface-2, surface-3). */
+  /* `ink-mute` carries 11-12 px text: 4.5:1 minimum on all
+     light surfaces (white, canvas, surface-2, surface-3). */
   --color-ink-mute: #5e6880;
 
   /* Accent */
@@ -41,7 +41,7 @@
   --color-accent-soft: #eef1ff;
   --color-on-accent: #ffffff;
 
-  /* États */
+  /* States */
   --color-ok: #047857;
   --color-ok-soft: #d9f2e7;
   --color-run: #1d4ed8;
@@ -53,7 +53,7 @@
   --color-idle: #566175;
   --color-idle-soft: #e9edf4;
 
-  /* Rayons et ombres */
+  /* Radii and shadows */
   --radius-card: 12px;
   --radius-control: 8px;
   --radius-pill: 999px;
@@ -126,22 +126,22 @@ body {
   color: var(--color-accent-ink);
 }
 
-/* Fine numérotation des identifiants et extraits techniques */
+/* Fine numbering of identifiers and technical excerpts */
 .ui-mono {
   font-family: var(--font-mono);
   font-size: 0.78em;
   letter-spacing: 0.01em;
 }
 
-/* Barres de défilement discrètes pour les panneaux internes */
+/* Discreet scrollbars for internal panels */
 .ui-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line-strong) transparent;
 }
 
-/* Mouvement réduit : les animations décoratives (pulsation, transitions de
-   largeur, rotation des chevrons) ne sont pas indispensables à la
-   compréhension. On les neutralise sans supprimer les changements d'état. */
+/* Reduced motion: decorative animations (pulse, width
+   transitions, chevron rotation) are not essential to
+   comprehension. They are neutralized without removing state changes. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

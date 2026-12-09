@@ -1,4 +1,4 @@
-/** Client API de la webui : appels `/api/*`, erreurs traduites, uploads. */
+/** Web UI API client: `/api/*` calls, translated errors, uploads. */
 
 import { translateNow } from "./i18n";
 
@@ -55,13 +55,13 @@ export interface Job {
   finished_at: string | null;
 }
 
-/** Job actif qui verrouille le lancement d'une étape (dialogue « arrêter et lancer »). */
+/** Active job that locks the launch of a stage ("stop and launch" dialog). */
 export interface JobConflict {
   id: number;
   stage: string;
   status: string;
   triggered_by: string | null;
-  /** Faux : exécuté par un autre processus — arrêt coopératif, verrou conservé. */
+  /** False: run by another process - cooperative stop, lock kept. */
   hard_stoppable: boolean;
 }
 
@@ -97,7 +97,7 @@ export interface InheritanceRefresh {
   stale_chapters: number[];
 }
 
-/** Statistiques de traduction publiée (ablation) : flaggés et seconde chance. */
+/** Published translation statistics (ablation): flagged and second chance. */
 export interface TranslationStats {
   performed: number;
   flagged: number;
@@ -107,7 +107,7 @@ export interface TranslationStats {
   translator_flagged_pct: number;
   second_chance_used: number;
   second_chance_repaired: number;
-  /** Dénominateur « flaggés originaux » (servi par l'API : jamais redéfini côté client). */
+  /** "Original flagged" denominator (served by the API: never redefined client-side). */
   flagged_original: number;
   second_chance_repair_pct: number;
 }
@@ -117,10 +117,10 @@ export type NamePolicyValue = "auto" | "translate" | "keep" | "meaningful";
 export type MeasurementUnitValue = "metric" | "imperial" | "original";
 export type TemperatureUnitValue = "celsius" | "fahrenheit" | "original";
 
-/** Convention horaire de l'oeuvre (`auto` = resolue par la langue cible). */
+/** Time convention of the work (`auto` = resolved by the target language). */
 export type TimeFormatValue = "auto" | "12h" | "24h";
 
-/** Conventions de mesures, une valeur par dimension (`original` par defaut). */
+/** Measurement conventions, one value per dimension (`original` by default). */
 export interface MeasurementPolicy {
   distance: MeasurementUnitValue;
   weight: MeasurementUnitValue;
@@ -130,7 +130,7 @@ export interface MeasurementPolicy {
   temperature: TemperatureUnitValue;
 }
 
-/** Politique de traduction (noms propres + mesures), source de verite serveur. */
+/** Translation policy (proper names + measurements), server source of truth. */
 export interface TranslationPolicy {
   characters: NamePolicyValue;
   organizations: NamePolicyValue;
@@ -139,7 +139,7 @@ export interface TranslationPolicy {
   times: TimeFormatValue;
   origin: string | null;
   origin_title: string | null;
-  /** Horodatage UTC de la derniere confirmation explicite (PUT reussi). */
+  /** UTC timestamp of the last explicit confirmation (successful PUT). */
   confirmed_at: string | null;
 }
 
@@ -188,7 +188,7 @@ export interface AddressRuleInfo {
   entity_a: string;
   entity_b: string;
   form: string;
-  /** P9 : niveau de registre de l'appel (`null` = non observé). */
+  /** P9: register level of the address (`null` = not observed). */
   niveau: string | null;
   from_chapter: number | null;
   to_chapter: number | null;
@@ -227,7 +227,7 @@ export interface DecisionVersion {
   valid_to_chapter: number | null;
   auteur: string;
   created_at: string | null;
-  /** Confiance déclarée par le namer (N5) ; `null` pour tout autre auteur. */
+  /** Confidence declared by the namer (N5); `null` for any other author. */
   confidence: number | null;
 }
 
@@ -244,10 +244,10 @@ export interface BibleEntity {
   first_chapter: number | null;
   revealed_at_chapter: number | null;
   frequency: number;
-  /** C-5 : régime de genre courant (`null` = non décidé, jamais deviné). */
+  /** C-5: current gender regime (`null` = not decided, never guessed). */
   gender: string | null;
   gender_from_chapter: number | null;
-  /** D-8 : rôle narratif réduit. */
+  /** D-8: reduced narrative role. */
   role: string | null;
   aliases: AliasInfo[];
   current_decision: DecisionVersion | null;
@@ -269,7 +269,7 @@ export interface BibleData {
   style_auteur: string | null;
   address_rules: AddressRuleInfo[];
   relations: RelationInfo[];
-  /** C-5 : entités sans genre décidé (indicateur « N entités de genre inconnu »). */
+  /** C-5: entities with no decided gender ("N entities of unknown gender" indicator). */
   unknown_gender_count: number;
 }
 
@@ -324,7 +324,7 @@ export interface SeriesBible {
   truncated: boolean;
 }
 
-/** Code stable d'un défaut de donnée de bible (l'interface porte le libellé). */
+/** Stable code of a bible data defect (the interface carries the label). */
 export type BibleQualityCode =
   | "alias_unused"
   | "occurrence_outside_alias_range"
@@ -333,7 +333,7 @@ export type BibleQualityCode =
   | "alias_nested_in_longer_word"
   | "target_form_empty";
 
-/** Un défaut de donnée de bible, borné et sans texte source (lecture seule). */
+/** A bible data defect, bounded and without source text (read-only). */
 export interface BibleQualityIssue {
   code: string;
   severity: string;
@@ -348,7 +348,7 @@ export interface BibleQualityIssue {
   message: string;
 }
 
-/** Rapport borné de qualité des données de bible (aucune écriture). */
+/** Bounded bible data quality report (no writes). */
 export interface BibleQuality {
   work_id: string;
   issues: BibleQualityIssue[];
@@ -363,16 +363,16 @@ export interface Impact {
   segment_count: number;
 }
 
-/** Entité d'un aperçu de re-nommage (N7 identité, N6 non décidées). */
+/** Entity of a rename preview (N7 identity, N6 undecided). */
 export interface RenamePreviewEntity {
   entity_id: string;
   canonical_form: string;
-  /** `null` : l'entité n'a pas de décision — la forme cible est inconnue avant le namer. */
+  /** `null`: the entity has no decision - the target form is unknown before the namer. */
   target_form: string | null;
   version: number;
 }
 
-/** Aperçu borne-haute d'un re-nommage ou de la ratification (sans écriture). */
+/** Upper-bound preview of a rename or of the ratification (no writes). */
 export interface RenamePreview {
   selected: number;
   entities: RenamePreviewEntity[];
@@ -381,7 +381,7 @@ export interface RenamePreview {
   stale_chapters: number[];
 }
 
-/** Bilan de la ratification en masse des propositions namer (N6). */
+/** Outcome of the bulk ratification of namer proposals (N6). */
 export interface ProposalsApplyResult {
   applied: number;
   skipped: number;
@@ -398,7 +398,7 @@ export interface Synonyms {
   model: string | null;
 }
 
-/** Resultat d'un modele pour la suggestion multi-modeles (ephemere). */
+/** Result of one model for multi-model suggestion (ephemeral). */
 export interface SynonymModelProposal {
   model_id: number;
   model_name: string;
@@ -411,12 +411,12 @@ export interface SynonymModelProposal {
   error: string | null;
 }
 
-/** Propositions groupees par modele/backend (aucune decision ecrite). */
+/** Proposals grouped by model/backend (no decision written). */
 export interface SynonymsMulti {
   proposals: SynonymModelProposal[];
 }
 
-/** Occurrence source d'une entite, ancree dans un extrait borne. */
+/** Source occurrence of an entity, anchored in a bounded excerpt. */
 export interface EntityOccurrence {
   segment_id: string;
   chapter_index: number;
@@ -431,7 +431,7 @@ export interface EntityOccurrence {
   translation_status: string | null;
 }
 
-/** Page d'exemples d'usage source d'une entite (lecture seule). */
+/** Page of source usage examples of an entity (read-only). */
 export interface EntityOccurrences {
   entity_id: string;
   canonical_form: string;
@@ -442,7 +442,7 @@ export interface EntityOccurrences {
   items: EntityOccurrence[];
 }
 
-/** Avis du relecteur sur une decision : rapport seul, aucune ecriture. */
+/** Reviewer opinion on a decision: report only, no writes. */
 export interface TermReview {
   entity_id: string;
   agree: boolean;
@@ -464,7 +464,7 @@ export interface ChapterInfo {
   status: string;
 }
 
-/** Expression (entité de la bible) détectée dans un segment source. */
+/** Expression (bible entity) detected in a source segment. */
 export interface ExpressionInfo {
   entity_id: string | null;
   canonical_form: string | null;
@@ -475,7 +475,7 @@ export interface ExpressionInfo {
   auteur: string | null;
 }
 
-/** Une occurrence d'une expression dans l'œuvre, avec sa traduction finale. */
+/** An occurrence of an expression in the work, with its final translation. */
 export interface ExpressionUsage {
   segment_id: string;
   chapter_index: number;
@@ -486,7 +486,7 @@ export interface ExpressionUsage {
   flagged: boolean;
 }
 
-/** Contexte d'utilisation d'une expression dans l'œuvre. */
+/** Usage context of an expression in the work. */
 export interface ExpressionUsages {
   expression: string;
   entity: ExpressionInfo | null;
@@ -506,7 +506,7 @@ export interface TranslationInfo {
   prompt_version: string | null;
   bible_version: number | null;
   created_at: string;
-  /** J4 (plan §2.3) : produite par une version antérieure du prompt. */
+  /** J4 (plan section 2.3): produced by an earlier version of the prompt. */
   prompt_outdated: boolean;
 }
 
@@ -514,31 +514,31 @@ export interface QaResultInfo {
   kind: string;
   checks: unknown;
   score: number | null;
-  /** Version du protocole de score (migration 0021) — `null` = score historique. */
+  /** Version of the scoring protocol (migration 0021) - `null` = historical score. */
   score_version: string | null;
   verdict: string | null;
   judge_model: string | null;
 }
 
-/** Raison lisible d'un statut `flagged` (calculee par le serveur). */
+/** Readable reason for a `flagged` status (computed by the server). */
 export interface FlagReason {
   source: "status" | "deterministic" | "judge" | "confidence" | "minor_count";
-  /** Code stable et ASCII : l'interface porte le libelle traduit. */
+  /** Stable ASCII code: the interface carries the translated label. */
   code: string;
   severity: string | null;
   segment_id: string | null;
   confidence: number | null;
   count: number | null;
-  /** Texte court et sur : nom de controle, categorie MQM ou seuil. */
+  /** Short and safe text: check name, MQM category or threshold. */
   detail: string | null;
   /**
-   * Forme cible qui aurait du etre utilisee (bible_name_missing, bible_name_stray).
-   * Champ optionnel : absent des charges utiles plus anciennes.
+   * Target form that should have been used (bible_name_missing, bible_name_stray).
+   * Optional field: absent from older payloads.
    */
   expected?: string | null;
   /**
-   * Extrait exact de la traduction concernee par la raison
-   * (bible_name_stray, judge_issue). Sert a surligner les mots.
+   * Exact excerpt of the translation concerned by the reason
+   * (bible_name_stray, judge_issue). Used to highlight the words.
    */
   quote?: string | null;
 }
@@ -552,39 +552,39 @@ export interface SegmentInfo {
   translation: TranslationInfo | null;
   history: TranslationInfo[];
   qa: QaResultInfo[];
-  /** QA de la traduction remplacée par une proposition en attente (comparaison). */
+  /** QA of the translation replaced by a pending proposal (comparison). */
   original_qa: QaResultInfo[];
-  /** Raisons du flag (vide hors statut `flagged`). */
+  /** Reasons for the flag (empty outside the `flagged` status). */
   flag_reasons?: FlagReason[];
   /**
-   * Niveau derive du flag : `blocking` (controle deterministe bloquant en
-   * echec, reparation autorisee) ou `warning` (juge consultatif, controle non
-   * calibre). `null` hors statut `flagged` ; le statut stocke reste binaire.
+   * Level derived from the flag: `blocking` (blocking deterministic check
+   * failed, repair allowed) or `warning` (advisory judge, uncalibrated
+   * check). `null` outside the `flagged` status; the stored status stays binary.
    */
   flag_severity?: "blocking" | "warning" | null;
 }
 
-/** État d'une proposition (brouillon) : évaluée ou en attente du juge. */
+/** Status of a proposal (draft): evaluated or awaiting the judge. */
 export interface ProposalStatus {
   segment_id: string;
   evaluated: boolean;
 }
 
-/** Clef de requête partagée de la fiche œuvre (évite les doubles appels). */
+/** Shared query key of the work record (avoids duplicate calls). */
 export function workQueryKey(workId: string) {
   return ["work", workId] as const;
 }
 
 export interface AuditFinding {
   kind: string;
-  /** Gravité G-4 : seuls les `blocking` localisés sont re-traduits par l'audit. */
+  /** G-4 severity: only localized `blocking` findings are re-translated by the audit. */
   severity: "blocking" | "warning";
   entity_id: string | null;
   segment_id: string | null;
   details: string;
 }
 
-/** Ronde d'audit persistée (G-1) : trace append-only de la boucle fermée. */
+/** Persisted audit round (G-1): append-only trace of the closed loop. */
 export interface AuditFindingRecord {
   id: number;
   round: number;
@@ -624,9 +624,9 @@ export interface LlmConfig {
   max_concurrency: number;
   prompts_version: string;
   models_version: string | null;
-  /** Config prête : les 9 rôles sont assignés en base (D-M29, pas de repli fichier). */
+  /** Config ready: all 9 roles are assigned in the database (D-M29, no file fallback). */
   config_ready: boolean;
-  /** Mode dev/test actif (`dev_override_model` renseigné) : bandeau dédié. */
+  /** Dev/test mode active (`dev_override_model` set): dedicated banner. */
   dev_mode: boolean;
   roles: RoleConfigInfo[];
 }
@@ -641,7 +641,7 @@ export interface LlmTestResult {
   error: string | null;
 }
 
-// --------------------------------------------- espace admin LLM (M4, `/models`)
+// --------------------------------------------- LLM admin space (M4, `/models`)
 
 export interface LlmBackendInfo {
   id: string;
@@ -651,11 +651,11 @@ export interface LlmBackendInfo {
   base_url: string;
   key_set: boolean;
   key_hint: string | null;
-  /** En-têtes : `{nom: indice}` — les valeurs sont chiffrées au repos, jamais rendues (D-M11). */
+  /** Headers: `{name: hint}` - values are encrypted at rest, never rendered (D-M11). */
   extra_headers: Record<string, string> | null;
   timeout_s: number;
   max_concurrency: number;
-  /** Debit du backend (appels/s) : null = herite du global, 0 = illimite. */
+  /** Backend rate (calls/s): null = inherited from the global setting, 0 = unlimited. */
   rate_limit_per_second: number | null;
   enabled: boolean;
   created_at: string | null;
@@ -672,9 +672,9 @@ export interface LlmBackendInput {
   extra_headers?: Record<string, string> | null;
   timeout_s?: number;
   max_concurrency?: number;
-  /** Debit du backend (appels/s) : null = herite, 0 = illimite. */
+  /** Backend rate (calls/s): null = inherited, 0 = unlimited. */
   rate_limit_per_second?: number | null;
-  /** Efface la surcharge et revient a l'heritage du reglage global. */
+  /** Clears the override and returns to inheriting the global setting. */
   clear_rate_limit?: boolean;
   enabled?: boolean;
 }
@@ -686,11 +686,11 @@ export interface LlmBackendTest {
   error: string | null;
 }
 
-/** Backend connu proposé par l'écran « Backends » (D-M30) — configuration verrouillée. */
+/** Known backend offered by the "Backends" screen (D-M30) - locked configuration. */
 export interface LlmProviderPreset {
   id: string;
   label: string;
-  /** `hosted` (verrouillé) · `self_hosted` (adresse éditable) · `custom`. */
+  /** `hosted` (locked) - `self_hosted` (editable address) - `custom`. */
   kind: "hosted" | "self_hosted" | "custom";
   provider: string;
   base_url: string;
@@ -699,11 +699,11 @@ export interface LlmProviderPreset {
   endpoint_editable: boolean;
 }
 
-/** Garde de borne du raisonnement (source : backend, repli calcule cote UI). */
+/** Reasoning bound guard (source: backend, fallback computed UI-side). */
 export interface ReasoningCompatibility {
   status: "compatible" | "indicative" | "incompatible";
   profile: string | null;
-  /** Borne dure historique (budget_tokens). Conserve pour retro-compatibilite. */
+  /** Historical hard bound (budget_tokens). Kept for backward compatibility. */
   hard_bound: boolean;
   can_disable: boolean;
   reason:
@@ -713,12 +713,12 @@ export interface ReasoningCompatibility {
     | "reasoning_mandatory"
     | "unknown";
   /**
-   * Nature de la borne, vocabulaire unique backend/UI : `hard` (budget gradue),
-   * `indicative` (effort doux), `on_off` (bascule : pensee ON non plafonnee) ou
-   * `none`. Un modele `toggle` est `on_off`, jamais « borne ».
+   * Nature of the bound, single backend/UI vocabulary: `hard` (graduated budget),
+   * `indicative` (soft effort), `on_off` (toggle: thinking ON, uncapped) or
+   * `none`. A `toggle` model is `on_off`, never "bounded".
    */
   bound_kind: "hard" | "indicative" | "on_off" | "none";
-  /** Vrai uniquement pour une borne **graduee** (`hard`). */
+  /** True only for a **graduated** bound (`hard`). */
   can_bound_reasoning: boolean;
 }
 
@@ -726,29 +726,29 @@ export interface LlmModelInfo {
   backend_id: string;
   model_name: string;
   source: string;
-  /** Ajouté à l'instance (choix de l'admin) vs simple candidat de catalogue. */
+  /** Added to the instance (admin choice) vs simple catalog candidate. */
   active: boolean;
   context_window: number | null;
   supports_structured_output: boolean | null;
-  /** Profil de thinking publie : le mode actif vit sur le role (migration 0030). */
+  /** Published thinking profile: the active mode lives on the role (migration 0030). */
   reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
-  /** Garde de borne : ce modele peut-il borner son raisonnement ? */
+  /** Bound guard: can this model bound its reasoning? */
   reasoning_compatibility: ReasoningCompatibility | null;
   fetched_at: string | null;
-  /** Carte du SDK (registre `model_cost`) : contexte, coûts et paliers, lecture seule. */
+  /** SDK card (registry `model_cost`): context, costs and tiers, read-only. */
   sdk_card: {
     context_window: number | null;
     max_output_tokens: number | null;
     input_cost_per_mtok: number | null;
     output_cost_per_mtok: number | null;
     litellm_provider: string | null;
-    /** Paliers d'effort connus du SDK pour ce modèle (D-M16). */
+    /** Effort tiers known to the SDK for this model (D-M16). */
     reasoning_effort_levels: string[] | null;
     default_reasoning_effort: string | null;
     supports_response_schema: boolean | null;
     supports_native_structured_output: boolean | null;
   } | null;
-  /** Métadonnées publiées par le provider (listing) : prix indicatifs, lecture seule. */
+  /** Metadata published by the provider (listing): indicative prices, read-only. */
   published_card: {
     context_window: number | null;
     max_output_tokens: number | null;
@@ -768,32 +768,32 @@ export interface LlmModelInput {
 
 export interface LlmModelsRefresh {
   backend_id: string;
-  /** Modèles listés par le fournisseur (candidats). */
+  /** Models listed by the provider (candidates). */
   models: string[];
-  /** Nouveaux candidats enregistrés — rien n'est ajouté sans choix explicite. */
+  /** New candidates recorded - nothing is added without an explicit choice. */
   discovered: number;
   latency_ms: number;
 }
 
-/** Suppression d'un modèle — `unassigned_roles` : rôles désassignés (avertissement). */
+/** Model deletion - `unassigned_roles`: roles unassigned (warning). */
 export interface LlmModelDelete {
   model_name: string;
   unassigned_roles: string[];
 }
 
-/** Modèles ajoutés à l'instance (tous backends) — alimente le sélecteur « backend - modèle ». */
+/** Models added to the instance (all backends) - feeds the "backend - model" selector. */
 export interface LlmCatalogModel {
-  /** Clé stable de la ligne `llm_models` : identifiant envoyé aux propositions IA. */
+  /** Stable key of the `llm_models` row: identifier sent to AI proposals. */
   id: number;
   model_name: string;
   source: string;
   backend_id: string;
   known: boolean;
-  /** Disponibilité effective de la sortie structurée (publiée, sinon carte SDK). */
+  /** Effective availability of structured output (published, otherwise SDK card). */
   supports_structured_output: boolean | null;
-  /** Profil de thinking publie : borne les leviers du role (migration 0030). */
+  /** Published thinking profile: bounds the role levers (migration 0030). */
   reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
-  /** Garde de borne : la page Roles desactive une sauvegarde non bornable. */
+  /** Bound guard: the Roles page disables a non-boundable save. */
   reasoning_compatibility: ReasoningCompatibility | null;
 }
 
@@ -801,7 +801,7 @@ export interface LlmCatalog {
   models: LlmCatalogModel[];
 }
 
-/** Proposition IA d'un segment : texte alternatif non enregistré (aucune écriture). */
+/** AI proposal for a segment: alternative text not saved (no writes). */
 export interface AiProposal {
   text: string;
   model: string;
@@ -823,13 +823,13 @@ export interface LlmRoleAssignment {
   reasoning_effort: string | null;
   reasoning_budget: number | null;
   max_token: number | null;
-  /** Température effective du rôle (F-9) : null si aucun réglage. */
+  /** Effective temperature of the role (F-9): null if no setting. */
   temperature: number | null;
   effort_ladder: string[];
   output_mode: string;
   guide_key: string;
   assigned: boolean;
-  /** Rôle optionnel (`namer`) : repli quand le rôle n'est pas affecté (N6). */
+  /** Optional role (`namer`): fallback when the role is not assigned (N6). */
   fallback: string | null;
 }
 
@@ -844,42 +844,42 @@ export interface LlmRoleImpact {
   message: string;
 }
 
-/** Modele choisi pour un slot du plan (backend + identifiant fournisseur). */
+/** Model chosen for a plan slot (backend + provider identifier). */
 export interface ModelPlanSelection {
   backend_id: string;
   model: string;
-  /** Tri-etat : `null` = heriter, `true` = on, `false` = off. */
+  /** Tri-state: `null` = inherit, `true` = on, `false` = off. */
   thinking: boolean | null;
 }
 
-/** Details d'une selection de slot (famille, disponibilite, raisonnement). */
+/** Details of a slot selection (family, availability, reasoning). */
 export interface ModelPlanSelectionInfo {
   backend_id: string;
   model: string;
-  /** Tri-etat : `null` = heriter, `true` = on, `false` = off. */
+  /** Tri-state: `null` = inherit, `true` = on, `false` = off. */
   thinking: boolean | null;
   family: string | null;
-  /** Le modele est-il encore enregistre et ajoute a l'instance ? */
+  /** Is the model still registered and added to the instance? */
   available: boolean;
   reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
   reasoning_compatibility: ReasoningCompatibility | null;
-  /** Borne dure du raisonnement (budget_tokens) ; faux pour toggle et effort. */
+  /** Hard reasoning bound (budget_tokens); false for toggle and effort. */
   can_bound_reasoning: boolean;
 }
 
-/** Slot de capacite du plan (fente ou l'operateur designe un modele). */
+/** Capacity slot of the plan (slot where the operator designates a model). */
 export interface ModelPlanSlot {
   id: string;
   label_key: string;
   qualities: string[];
   roles: string[];
   optional: boolean;
-  /** Slot de repli (seconde chance non renseignee -> main). */
+  /** Fallback slot (second chance not set -> main). */
   fallback_slot: string | null;
   selected: ModelPlanSelectionInfo | null;
 }
 
-/** Avertissement ou erreur du plan ; `code` est stable et traduit par l'UI. */
+/** Warning or error of the plan; `code` is stable and translated by the UI. */
 export interface ModelPlanWarning {
   code: string;
   severity: "warning" | "error";
@@ -889,18 +889,18 @@ export interface ModelPlanWarning {
   guidance: string | null;
 }
 
-/** Etat d'un role vis-a-vis du plan (lecture seule). */
+/** State of a role with respect to the plan (read-only). */
 export interface ModelPlanRole {
   role: string;
   slot_id: string;
   overridden: boolean;
   backend_id: string | null;
   model: string | null;
-  /** Thinking actuellement stocke sur le role (`null` = aucun reglage). */
+  /** Thinking currently stored on the role (`null` = no setting). */
   thinking: boolean | null;
   planned_backend_id: string | null;
   planned_model: string | null;
-  /** Thinking projete par le slot (`null` = heriter/ne pas changer). */
+  /** Thinking projected by the slot (`null` = inherit/do not change). */
   planned_thinking: boolean | null;
   planned_slot_id: string | null;
   matches_plan: boolean;
@@ -914,7 +914,7 @@ export interface ModelPlan {
   second_chance_guidance: string;
 }
 
-/** Corps de `PUT /api/llm/model-plan` : remplacement autoritaire, inerte. */
+/** Body of `PUT /api/llm/model-plan`: authoritative replacement, inert. */
 export interface ModelPlanInput {
   slots: Record<string, ModelPlanSelection | null>;
   overrides: Record<string, boolean>;
@@ -952,14 +952,14 @@ export interface LlmConfigVersions {
 
 export interface LlmSecretsStatus {
   master_key_set: boolean;
-  /** `ok` · `missing` · `placeholder` (valeur d'exemple) · `too_short`. */
+  /** `ok` - `missing` - `placeholder` (example value) - `too_short`. */
   master_key_state: "ok" | "missing" | "placeholder" | "too_short";
-  /** Longueur minimale exigée de la clé maîtresse (paramètre des messages). */
+  /** Minimum length required of the master key (parameter of the messages). */
   master_key_min_len: number;
   cipher_id: string | null;
 }
 
-/** Corpus déprécié d'une œuvre (D-M24) : marquage visuel, relance facultative. */
+/** Deprecated corpus of a work (D-M24): visual marking, optional rerun. */
 export interface ConfigDrift {
   deprecated: boolean;
   stale_segments: number;
@@ -977,10 +977,10 @@ export class ApiError extends Error {
   }
 }
 
-/** Traduction des messages de validation pydantic les plus courants.
+/** Translation of the most common pydantic validation messages.
  *
- * Les clés vivent dans le bundle d'interface (section `strings`) : le message
- * est affiché dans la langue de l'interface, avec ses paramètres.
+ * The keys live in the interface bundle (section `strings`): the message
+ * is displayed in the interface language, with its parameters.
  */
 const VALIDATION_PATTERNS: Array<[RegExp, string]> = [
   [/^String should have at least (\d+) characters$/, "error.validation.min_length"],
@@ -1007,7 +1007,7 @@ function formatDetail(body: unknown, fallback: string): string {
       return detail;
     }
     if (Array.isArray(detail)) {
-      // Erreurs de validation pydantic : [{loc, msg, ...}, ...]
+      // Pydantic validation errors: [{loc, msg, ...}, ...]
       const parts = detail.map((entry) => {
         if (entry !== null && typeof entry === "object" && "msg" in entry) {
           const err = entry as { msg: unknown; loc?: unknown };
@@ -1057,14 +1057,14 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
       const body: unknown = await response.json();
       detail = formatDetail(body, response.statusText);
     } catch {
-      // corps non JSON : on garde le statut
+      // non-JSON body: keep the status
     }
     throw new ApiError(response.status, detail);
   }
   return (await response.json()) as T;
 }
 
-/** Upload multipart (import d'œuvre, calibration) : Content-Type porté par FormData. */
+/** Multipart upload (work import, calibration): Content-Type carried by FormData. */
 export async function apiUpload<T>(
   path: string,
   form: FormData,
@@ -1087,14 +1087,14 @@ export async function apiUpload<T>(
       const body: unknown = await response.json();
       detail = formatDetail(body, response.statusText);
     } catch {
-      // corps non JSON
+      // non-JSON body
     }
     throw new ApiError(response.status, detail);
   }
   return (await response.json()) as T;
 }
 
-// ------------------------------------------------------------------ W6 : import
+// ------------------------------------------------------------------ W6: import
 
 export interface IngestionReport {
   work_id: string;
@@ -1115,7 +1115,7 @@ export interface IngestionReport {
   warnings: string[];
 }
 
-// ------------------------------------------------------------------ E-5 : notes d'auteur
+// ------------------------------------------------------------------ E-5: author notes
 
 export interface AuthorNoteInfo {
   id: number;
@@ -1148,7 +1148,7 @@ export interface ChapterRuleSuggestion {
   provenance: Record<string, string>;
 }
 
-// ------------------------------------------------------------------ W6 : budget
+// ------------------------------------------------------------------ W6: budget
 
 export interface Budget {
   limit_usd: number;
@@ -1159,11 +1159,11 @@ export interface Budget {
   updated_at: string | null;
 }
 
-// ----------------------------------------------------------- HUD temps reel
+// ----------------------------------------------------------- live HUD
 
-/** Requete LLM en vol dans le processus web (jamais de prompt ni secret). */
+/** LLM request in flight in the web process (never a prompt or secret). */
 export interface LiveLlmCall {
-  /** Identifiant stable de l'entree (registre process-local). */
+  /** Stable identifier of the entry (process-local registry). */
   id: string;
   role: string;
   model: string;
@@ -1172,21 +1172,21 @@ export interface LiveLlmCall {
   started_at: string;
   elapsed_ms: number;
   thinking: boolean | null;
-  /** Phase en vol (`queued`, `rate_limited`, `running`) ou statut terminal. */
+  /** Phase in flight (`queued`, `rate_limited`, `running`) or terminal status. */
   status: string;
   /**
-   * Identifiant persiste `llm_calls.id` quand il est connu : le detail reste
-   * resolvable via la table une fois l'entree evincee du registre process-local.
+   * Persisted identifier `llm_calls.id` when known: the detail stays
+   * resolvable through the table once the entry is evicted from the process-local registry.
    */
   llm_call_id: number | null;
 }
 
 /**
- * Detail en lecture seule d'un appel LLM (debug opt-in).
+ * Read-only detail of an LLM call (debug opt-in).
  *
- * available=false avec reason signale que le corps n'a pas ete capture
- * (debug desactive, requete pas encore attachee, appel inconnu). truncated
- * signale un payload borne a 1 MiB par l'API.
+ * available=false with reason signals that the body was not captured
+ * (debug disabled, request not attached yet, unknown call). truncated
+ * signals a payload bounded to 1 MiB by the API.
  */export interface LiveLlmCallDetail {
   id: string;
   role: string;
@@ -1211,14 +1211,14 @@ export interface LiveLlmCall {
 }
 
 export interface LiveLlm {
-  /** Requetes en vol uniquement (le compteur ne compte jamais les terminees). */
+  /** In-flight requests only (the counter never counts completed ones). */
   count: number;
   calls: LiveLlmCall[];
-  /** Appels recemment termines : statut final et duree figee (cache borne). */
+  /** Recently completed calls: final status and frozen duration (bounded cache). */
   completed: LiveLlmCall[];
 }
 
-/** Job actif joint a son oeuvre et a sa progression courante. */
+/** Active job joined to its work and its current progress. */
 export interface LiveJob {
   id: number;
   work_id: string;
@@ -1234,7 +1234,7 @@ export interface LiveJobs {
   jobs: LiveJob[];
 }
 
-/** Traduction de langue d'interface en cours (projetee depuis son etat). */
+/** Interface language translation in progress (projected from its state). */
 export interface LocaleJob {
   code: string;
   label: string;
@@ -1246,7 +1246,7 @@ export interface LocaleJob {
   cost_usd: number;
 }
 
-/** Couverture d'une langue d'interface par rapport au bundle source anglais. */
+/** Coverage of an interface language with respect to the English source bundle. */
 export interface LocaleCoverage {
   code: string;
   label: string;
@@ -1254,9 +1254,9 @@ export interface LocaleCoverage {
   total: number;
   translated: number;
   missing: number;
-  /** Echantillon borne de cles manquantes (`section:cle`), jamais de texte. */
+  /** Bounded sample of missing keys (`section:key`), never text. */
   missing_keys: string[];
-  /** La source a change depuis la derniere traduction (empreinte d'etat). */
+  /** The source changed since the last translation (state fingerprint). */
   source_changed: boolean;
   up_to_date: boolean;
 }
@@ -1265,14 +1265,14 @@ export interface LocalesCoverage {
   locales: LocaleCoverage[];
   default_locale: string;
   source_total: number;
-  /** Nombre de langues incompletes ou perimees (jamais la langue source). */
+  /** Number of incomplete or stale languages (never the source language). */
   needs_update: number;
 }
 
 export interface LiveSnapshot {
   llm: LiveLlm;
   jobs: LiveJobs;
-  /** Traductions de langues d'interface actives (visibilite processus). */
+  /** Active interface language translations (process visibility). */
   locale_jobs: LocaleJob[];
 }
 
@@ -1291,7 +1291,7 @@ export interface WorkPurge {
   kept: string[];
 }
 
-// ------------------------------------------------------------------ W6 : système
+// ------------------------------------------------------------------ W6: system
 
 export interface BackendHealth {
   id: string;
@@ -1325,7 +1325,7 @@ export interface SessionInfo {
   current: boolean;
 }
 
-// -------------------------------------------------------------- W6 : provenance
+// -------------------------------------------------------------- W6: provenance
 
 export interface LlmCallDetail {
   id: number;
@@ -1380,7 +1380,7 @@ export interface RunInfo {
   status: string;
 }
 
-// -------------------------------------------------------------- W6 : évaluation
+// -------------------------------------------------------------- W6: evaluation
 
 export interface BenchContamination {
   segments_probed: number;
@@ -1432,7 +1432,7 @@ export interface Calibration {
   report: string;
 }
 
-/** Rapport de sonde uniforme (V-10a) tel qu'ecrit par le CLI. */
+/** Uniform probe report (V-10a) as written by the CLI. */
 export interface ProbeReportPayload {
   schema: string;
   schema_version: number;
@@ -1458,7 +1458,7 @@ export interface ProbeReportPayload {
 }
 
 export interface ProbeReport {
-  /** Date du fichier de rapport (YYYY-MM-DD, UTC). */
+  /** Date of the report file (YYYY-MM-DD, UTC). */
   date: string;
   report: ProbeReportPayload;
 }
@@ -1467,7 +1467,7 @@ export interface ProbeReports {
   items: ProbeReport[];
 }
 
-// --------------------------------------------------------------- W7 : analytics
+// --------------------------------------------------------------- W7: analytics
 
 export interface AnalyticsWindow {
   days: number;

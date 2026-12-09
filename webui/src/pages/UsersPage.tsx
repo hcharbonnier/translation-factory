@@ -1,4 +1,4 @@
-/** Administration des comptes (admin) : création, rôles, sessions, suppression. */
+/** Account administration (admin): creation, roles, sessions, deletion. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";

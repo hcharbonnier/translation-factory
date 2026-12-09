@@ -1,16 +1,16 @@
 /**
- * Leviers de raisonnement des roles (migration 0030).
+ * Reasoning levers of roles (migration 0030).
  *
- * Le thinking / effort / budget appartient au **role**, plus au modele. Ces
- * fonctions pures construisent le corps de sauvegarde et les parametres de
- * l'apercu d'impact, et portent le contrat teste sans framework de composant.
+ * Thinking / effort / budget belongs to the **role**, no longer to the model. These
+ * pure functions build the save body and the parameters of the
+ * impact preview, and carry the tested contract without a component framework.
  */
 
 import type { ReasoningCompatibility } from "../api";
 
 export type RoleThinkingChoice = "inherit" | "on" | "off";
 
-/** Type du profil publie par le provider ; `null` = aucune liste/bornes. */
+/** Type of the profile published by the provider; `null` = no list/bounds. */
 export type ReasoningProfileType = "effort" | "toggle" | "budget_tokens" | null;
 
 export interface ReasoningOptionsLike {
@@ -18,9 +18,9 @@ export interface ReasoningOptionsLike {
   values?: string[];
   min?: number;
   max?: number;
-  /** Raisonnement impose : le kill-switch est ignore (OpenRouter). */
+  /** Reasoning mandatory: the kill-switch is ignored (OpenRouter). */
   mandatory?: boolean;
-  /** Variantes de metadata : le provider refuse la desactivation. */
+  /** Metadata variants: the provider refuses deactivation. */
   can_disable?: boolean;
   disable?: boolean;
 }
@@ -34,12 +34,12 @@ function reasoningRefusesDisable(options: ReasoningOptionsLike): boolean {
 }
 
 /**
- * Nature de la borne de raisonnement — vocabulaire commun backend/UI.
+ * Nature of the reasoning bound - common backend/UI vocabulary.
  *
- * `hard` (budget gradue), `indicative` (effort doux), `on_off` (bascule : la
- * pensee activee n'est pas plafonnee) ou `none`. Un modele `toggle` est
- * `on_off`, jamais « borne ». Repli sur l'ancien vocabulaire (`status`,
- * `hard_bound`, `reason`) pour une reponse backend anterieure.
+ * `hard` (graduated budget), `indicative` (soft effort), `on_off` (toggle: the
+ * activated thinking is not capped) or `none`. A `toggle` model is
+ * `on_off`, never "bounded". Fallback to the old vocabulary (`status`,
+ * `hard_bound`, `reason`) for an earlier backend response.
  */
 export function boundKind(
   compat: ReasoningCompatibility,
@@ -51,10 +51,10 @@ export function boundKind(
 }
 
 /**
- * Repli pur de la garde backend : classe un profil publie en borne dure
- * (`budget_tokens`), indicative (`effort`) ou incompatible (inconnu, raisonnement
- * impose). Le backend expose la meme classification ; ce repli sert quand une
- * reponse plus ancienne ne la porte pas encore.
+ * Pure fallback of the backend guard: classifies a published profile as hard
+ * bound (`budget_tokens`), indicative (`effort`) or incompatible (unknown,
+ * mandatory reasoning). The backend exposes the same classification; this fallback is used when an
+ * older response does not carry it yet.
  */
 export function reasoningCompatibility(
   options: ReasoningOptionsLike | null | undefined,
@@ -126,7 +126,7 @@ export function reasoningCompatibility(
   };
 }
 
-/** Le role demande-t-il explicitement du raisonnement ? */
+/** Does the role explicitly request reasoning? */
 export function reasoningRequested(form: RoleReasoningForm): boolean {
   return (
     form.thinking === "on" ||
@@ -136,10 +136,10 @@ export function reasoningRequested(form: RoleReasoningForm): boolean {
 }
 
 /**
- * La sauvegarde doit-elle etre bloquee ? Un raisonnement impose est toujours
- * incompatible ; un profil inconnu ne bloque que si le role demande du
- * raisonnement. Un role qui coupe la pensee reste autorise quand le modele
- * honore le kill-switch.
+ * Should the save be blocked? Mandatory reasoning is always
+ * incompatible; an unknown profile only blocks if the role requests
+ * reasoning. A role that turns off thinking stays allowed when the model
+ * honors the kill-switch.
  */
 export function reasoningGuardBlocks(
   compat: ReasoningCompatibility,
@@ -168,7 +168,7 @@ export interface RoleReasoningSource {
   reasoning_budget: number | null;
 }
 
-/** Etat du formulaire depuis la ligne de role (null = aucun reglage explicite). */
+/** Form state from the role row (null = no explicit setting). */
 export function roleReasoningFromRole(role: RoleReasoningSource): RoleReasoningForm {
   return {
     thinking:
@@ -180,10 +180,10 @@ export function roleReasoningFromRole(role: RoleReasoningSource): RoleReasoningF
 }
 
 /**
- * Normalise les leviers vis-a-vis du profil publie du modele choisi : un levier
- * incompatible (budget sur un profil effort, effort sur un profil budget, tout
- * levier sur toggle) ne doit jamais partir dans le corps, meme si un ancien
- * modele l'avait laisse dans l'etat du formulaire.
+ * Normalizes the levers with respect to the published profile of the chosen model: an
+ * incompatible lever (budget on an effort profile, effort on a budget profile, any
+ * lever on toggle) must never be sent in the body, even if an old
+ * model had left it in the form state.
  */
 export function normalizeReasoningForm(
   form: RoleReasoningForm,
@@ -204,9 +204,9 @@ export function normalizeReasoningForm(
 }
 
 /**
- * Corps de sauvegarde. `off` est un kill-switch : effort et budget sont retires
- * (la combinaison est refusee par l'API, on ne l'envoie jamais). Le profil du
- * modele choisi retire aussi les leviers incompatibles.
+ * Save body. `off` is a kill-switch: effort and budget are removed
+ * (the combination is refused by the API, it is never sent). The profile of the
+ * chosen model also removes incompatible levers.
  */
 export function roleReasoningPayload(
   form: RoleReasoningForm,
@@ -228,8 +228,8 @@ export function roleReasoningPayload(
 }
 
 /**
- * Parametres d'apercu d'impact : un champ vide projette le **retrait** du
- * reglage (`clear_*`), comme la sauvegarde avec la valeur absente.
+ * Impact preview parameters: an empty field projects the **removal** of the
+ * setting (`clear_*`), like the save with the absent value.
  */
 export function roleReasoningImpactParams(
   form: RoleReasoningForm,
@@ -263,8 +263,8 @@ export interface ModelFormInput {
 }
 
 /**
- * Corps de creation / edition d'un modele : **aucun** levier de raisonnement.
- * Ils vivent sur le role ; le modele ne conserve que son profil publie.
+ * Creation / edition body of a model: **no** reasoning lever.
+ * They live on the role; the model keeps only its published profile.
  */
 export function modelFormPayload(form: ModelFormInput): ModelFormInput {
   return {

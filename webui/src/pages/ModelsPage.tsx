@@ -1,10 +1,10 @@
-/** Espace admin Modèles (M4) : backends, modèles, rôles, réglages (§7 du plan).
+/** Models admin space (M4): backends, models, roles, settings (plan section 7).
  *
- * Trois écrans en cascade (D-M14) + Réglages : chaque écran ne dépend que du
- * précédent. Écriture réservée à `admin` (D-M10) ; la lecture et les tests
- * restent ouverts à `editor`. Les secrets ne sortent jamais : la clé API est en
- * écriture seule (D-M11), l'aperçu d'impact (§7.4) précède tout changement de
- * rôle.
+ * Three cascading screens (D-M14) + Settings: each screen depends only on the
+ * previous one. Writing reserved to `admin` (D-M10); reading and tests
+ * remain open to `editor`. Secrets never leave: the API key is
+ * write-only (D-M11), the impact preview (section 7.4) precedes any role
+ * change.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -72,7 +72,7 @@ type TabKey = "backends" | "models" | "plan" | "settings";
 const PROTOCOLS = ["openai_chat", "openai_responses"];
 const OUTPUT_MODES = ["tool_call", "json_schema", "auto"];
 
-/** Types de reglage edites dans un champ numerique HTML. */
+/** Types of setting edited in an HTML numeric field. */
 const NUMERIC_SETTING_KINDS = new Set(["int", "int|null", "float"]);
 
 function isNumericKind(kind: string): boolean {
@@ -80,8 +80,8 @@ function isNumericKind(kind: string): boolean {
 }
 
 /**
- * Normalise une saisie numerique bornee : vide ou non finie = pas de mise a
- * jour, valeur hors borne = borne (jamais un negatif envoye tel quel).
+ * Normalizes a bounded numeric input: empty or not finite = no update,
+ * out-of-bound value = bound (never a negative sent as-is).
  */
 function clampNumericInput(raw: string, minimum: number, integer: boolean): number | null {
   if (raw.trim() === "") return null;
@@ -91,7 +91,7 @@ function clampNumericInput(raw: string, minimum: number, integer: boolean): numb
   return Math.max(minimum, value);
 }
 
-/** Message localisé d'un état de clé maîtresse non valide (D-M3). */
+/** Localized message of an invalid master key state (D-M3). */
 function masterKeyProblemKey(state: LlmSecretsStatus["master_key_state"]): string {
   if (state === "placeholder") return "models.secrets.master_key_placeholder";
   if (state === "too_short") return "models.secrets.master_key_too_short";
@@ -103,8 +103,8 @@ export function ModelsPage() {
   const { hasRole } = useAuth();
   const canWrite = hasRole("admin");
   const [tab, setTab] = useState<TabKey>("backends");
-  // Editeur par role : vue dediee ouverte depuis l'action « Advanced » du plan.
-  // Il n'est plus un onglet principal (le plan est le chemin normal).
+  // Per-role editor: dedicated view opened from the "Advanced" action of the plan.
+  // It is no longer a main tab (the plan is the normal path).
   const [rolesView, setRolesView] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -240,7 +240,7 @@ export function BackendsTab({
     enabled: true,
   });
   const [form, setForm] = useState(blankForm);
-  /** Backend en cours d'édition (`null` = création). */
+  /** Backend being edited (`null` = creation). */
   const [editing, setEditing] = useState<string | null>(null);
   const activePreset =
     presets.data?.find((p) => p.id === form.provider) ?? null;
@@ -264,7 +264,7 @@ export function BackendsTab({
     onError: (err) => onError(err instanceof Error ? err.message : t("models.error")),
   });
 
-  /** Édition : PATCH — un champ vide conserve la valeur courante (clé, en-têtes). */
+  /** Edition: PATCH - an empty field keeps the current value (key, headers). */
   const saveEdit = useMutation({
     mutationFn: (input: { id: string; body: LlmBackendInput }) =>
       api<LlmBackendInfo>(`/llm/backends/${input.id}`, {
@@ -350,8 +350,8 @@ export function BackendsTab({
       timeout_s: timeoutS,
       max_concurrency: maxConcurrency,
       rate_limit_per_second: rateLimit,
-      // En edition, un champ vide efface la surcharge (retour a l'heritage).
-      // Le champ n'existe qu'en mise a jour : la creation n'a rien a effacer.
+      // In edition, an empty field clears the override (return to inheritance).
+      // The field only exists on update: creation has nothing to clear.
       ...(editing !== null ? { clear_rate_limit: rateLimit === null } : {}),
       enabled: form.enabled,
     };
@@ -362,7 +362,7 @@ export function BackendsTab({
     }
   }
 
-  /** Édition : le formulaire se remplit ; clé et en-têtes restent vides (conservés). */
+  /** Edition: the form fills in; key and headers stay empty (kept). */
   function startEdit(backend: LlmBackendInfo) {
     setEditing(backend.id);
     setForm({
@@ -685,11 +685,11 @@ export function BackendsTab({
   );
 }
 
-// -------------------------------------------------------------------- modèles
+// -------------------------------------------------------------------- models
 
 type Translate = ReturnType<typeof useI18n>["t"];
 
-/** Compatibilite effective : champ backend, repli pur sur le profil publie. */
+/** Effective compatibility: backend field, pure fallback on the published profile. */
 function modelCompatibility(
   model: LlmModelInfo | LlmCatalogModel,
 ): ReasoningCompatibility {
@@ -727,9 +727,9 @@ function compatibilityReasonKey(compat: ReasoningCompatibility): string {
 }
 
 /**
- * Badge de garde de raisonnement : borne dure graduee (ok), indicative ou
- * on/off seulement (warn), ou non compatible (danger). L'explication est
- * affichee des que le modele n'offre pas de borne graduee.
+ * Reasoning guard badge: graduated hard bound (ok), indicative or
+ * on/off only (warn), or not compatible (danger). The explanation is
+ * displayed as soon as the model does not offer a graduated bound.
  */
 function ReasoningCompatibilityNote({
   t,
@@ -766,9 +766,9 @@ function modelProfileLine(t: Translate, model: LlmModelInfo): string {
   return t("models.models.profile_budget", { min: options.min ?? 0, max: options.max ?? 0 });
 }
 
-// Coût : carte du SDK, en lecture seule (D-M22) — hors carte / local = 0 $.
-// Repli sur les prix **publiés** par le provider (information, pas la
-// facturation : le budget reste sur la carte du SDK).
+// Cost: SDK card, read-only (D-M22) - off-card / local = 0 $.
+// Fallback to the prices **published** by the provider (information, not
+// billing: the budget stays on the SDK card).
 function modelCostLine(t: Translate, model: LlmModelInfo): string {
   const perM = (value: number | null) =>
     value === null ? "—" : `$${(value * 1_000_000).toFixed(2)}/Mtok`;
@@ -783,15 +783,15 @@ function modelCostLine(t: Translate, model: LlmModelInfo): string {
   return t("models.models.cost_off_card");
 }
 
-/** Ligne de tableau : profil publié + coût. */
+/** Table row: published profile + cost. */
 function profileLine(t: Translate, model: LlmModelInfo): string {
   return `${modelProfileLine(t, model)} · ${modelCostLine(t, model)}`;
 }
 
 /**
- * Édition / ajout d'un modèle — layout **dédié** (dialogue sectionné) : le
- * formulaire en grille au bas de la page était illisible (trop de champs à
- * plat, métadonnées et choix mélangés).
+ * Model edition / addition - **dedicated** layout (sectioned dialog): the
+ * grid form at the bottom of the page was unreadable (too many fields
+ * flat, metadata and choices mixed).
  */
 function ModelEditDialog({
   model,
@@ -817,7 +817,7 @@ function ModelEditDialog({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    // Aucun levier de raisonnement ici : ils appartiennent au role (0030).
+    // No reasoning lever here: they belong to the role (0030).
     onSubmit(modelFormPayload(form));
   }
 
@@ -847,8 +847,8 @@ function ModelEditDialog({
             <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-mute">
               {t("models.models.form.identity")}
             </h3>
-            {/* Le modèle est lié au fournisseur avec lequel il a été ajouté :
-                pas de réglage de provider ici. */}
+            {/* The model is tied to the provider with which it was added:
+                no provider setting here. */}
             <HelpField
               topic="models.thinking"
               label={t("models.models.form.model")}
@@ -975,12 +975,12 @@ export function ModelsTab({
   const [filter, setFilter] = useState("");
   const [catalogFilter, setCatalogFilter] = useState("");
   const [refreshResult, setRefreshResult] = useState<LlmModelsRefresh | null>(null);
-  /** Dialogue d'édition / d'ajout (layout dédié) — `null` = fermé. */
+  /** Edition / addition dialog (dedicated layout) - `null` = closed. */
   const [dialog, setDialog] = useState<
     { mode: "add" } | { mode: "edit"; model: LlmModelInfo } | null
   >(null);
 
-  /** Mots saisis → tous doivent apparaître (ET), casse et accents ignorés. */
+  /** Entered words -> all must appear (AND), case and accents ignored. */
   function matchesWords(model: LlmModelInfo, words: string[]): boolean {
     const norm = (text: string) =>
       text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -991,18 +991,18 @@ export function ModelsTab({
   const matches = (model: LlmModelInfo, raw: string) =>
     matchesWords(model, raw.split(/\s+/).filter(Boolean));
 
-  // Modèles **ajoutés** à l'instance, affichés en premier (§7.2 : la sélection
-  // des rôles ne choisit que parmi eux) ; le filtre réduit la liste affichée.
+  // Models **added** to the instance, displayed first (section 7.2: the selection
+  // of roles only chooses among them); the filter reduces the displayed list.
   const addedModels = (models.data ?? [])
     .filter((model) => model.active && matches(model, filter))
     .sort((a, b) => a.model_name.localeCompare(b.model_name));
-  // Candidats découverts au relevé du fournisseur : enregistrés, mais jamais
-  // ajoutés — ils n'entrent dans l'instance que par un choix explicite.
+  // Candidates discovered during the provider scan: recorded, but never
+  // added - they enter the instance only through an explicit choice.
   const candidates = (models.data ?? [])
     .filter((model) => !model.active && matches(model, catalogFilter))
     .sort((a, b) => a.model_name.localeCompare(b.model_name));
 
-  /** Fournisseur du modèle : carte du SDK, repli sur le provider du backend. */
+  /** Model provider: SDK card, fallback on the backend provider. */
   const providerName = (model: LlmModelInfo): string =>
     model.sdk_card?.litellm_provider ??
     (backends.data ?? []).find((backend) => backend.id === model.backend_id)?.provider ??
@@ -1051,7 +1051,7 @@ export function ModelsTab({
     refresh.mutate();
   }, [activeBackend, canWrite, refresh.isPending]);
 
-  /** Ajout à l'instance : le candidat devient choisi, proposé aux rôles. */
+  /** Addition to the instance: the candidate becomes chosen, offered to the roles. */
   const activate = useMutation({
     mutationFn: (name: string) =>
       api<LlmModelInfo>(`/llm/backends/${activeBackend}/models`, {
@@ -1071,8 +1071,8 @@ export function ModelsTab({
         method: "DELETE",
       }),
     onSuccess: () => {
-      // Le catalogue (sélecteur de rôles) et les affectations suivent la
-      // suppression : la page Rôles est rafraîchie aussi.
+      // The catalog (role selector) and the assignments follow the
+      // deletion: the Roles page is refreshed too.
       void invalidate();
       void queryClient.invalidateQueries({ queryKey: ["llm-catalog"] });
       void queryClient.invalidateQueries({ queryKey: ["llm-roles"] });
@@ -1081,9 +1081,9 @@ export function ModelsTab({
   });
 
   async function deleteModel(model: LlmModelInfo) {
-    // Avertissement si le modèle est encore assigné à des rôles : la
-    // suppression reste possible, mais l'affectation est conservée et la
-    // configuration du modèle disparaît.
+    // Warning if the model is still assigned to roles: the
+    // deletion remains possible, but the assignment is kept and the
+    // model configuration disappears.
     let usedBy: string[] = [];
     try {
       usedBy = (
@@ -1097,7 +1097,7 @@ export function ModelsTab({
         )
         .map((role) => role.role);
     } catch {
-      // Aperçu best-effort : la suppression reste possible sans lui.
+      // Best-effort preview: the deletion remains possible without it.
     }
     const ok = await confirm({
       title: t("models.models.delete_title", { name: model.model_name }),
@@ -1116,7 +1116,7 @@ export function ModelsTab({
     if (ok) remove.mutate(model.model_name);
   }
 
-  /** Édition : dialogue dédié, thinking choisi **parmi les paliers** (D-M7). */
+  /** Edition: dedicated dialog, thinking chosen **among the tiers** (D-M7). */
   function openEdit(model: LlmModelInfo) {
     setDialog({ mode: "edit", model });
     onError(null);
@@ -1306,7 +1306,7 @@ export function ModelsTab({
   );
 }
 
-// ---------------------------------------------------------------------- rôles
+// ---------------------------------------------------------------------- roles
 
 export function RolesTab({
   canWrite,
@@ -1402,17 +1402,17 @@ function RoleCard({
 }) {
   const { t, label } = useI18n();
   const queryClient = useQueryClient();
-  // Modèles **ajoutés** à l'instance, tous backends : un seul choix
-  // « backend - modèle » (D-M14 : la page Rôles ne choisit que parmi des
-  // objets déjà validés — un modèle jamais ajouté n'est pas listé).
+  // Models **added** to the instance, all backends: a single
+  // "backend - model" choice (D-M14: the Roles page only chooses among
+  // already validated objects - a model never added is not listed).
   const catalog = useQuery({
     queryKey: ["llm-catalog"],
     queryFn: () => api<LlmCatalog>("/llm/catalog"),
   });
   const backendName = (id: string) =>
     backends.find((backend) => backend.id === id)?.name ?? id;
-  // Valeur du select : `backend_id:model_name` — l'id backend ne contient pas
-  // de « : », la coupure se fait donc sur le premier.
+  // Select value: `backend_id:model_name` - the backend id contains no
+  // ":", so the split happens on the first one.
   const decodeChoice = (value: string): { backend_id: string; model: string } => {
     const split = value.indexOf(":");
     return split === -1
@@ -1428,13 +1428,13 @@ function RoleCard({
     output_mode: role.output_mode,
     reason: "",
   });
-  // Leviers de raisonnement du ROLE (migration 0030) : etat local du formulaire,
-  // bornes lues sur le profil publie du modele choisi.
+  // Reasoning levers of the ROLE (migration 0030): local form state,
+  // bounds read on the published profile of the chosen model.
   const [reasoning, setReasoning] = useState<RoleReasoningForm>(() =>
     roleReasoningFromRole(role),
   );
-  // Le défaut de sortie structurée suit le modèle choisi ; un réglage explicite
-  // de l'admin ne se laisse plus écraser (`outputTouched`).
+  // The structured output default follows the chosen model; an explicit
+  // admin setting is no longer overwritten (`outputTouched`).
   const [outputTouched, setOutputTouched] = useState(role.assigned);
   const selectedModel = (catalog.data?.models ?? []).find(
     (candidate) =>
@@ -1447,7 +1447,7 @@ function RoleCard({
   const thinkingOff = reasoning.thinking === "off";
   const showEffort = reasoningProfileType === null || reasoningProfileType === "effort";
   const showBudget = reasoningProfileType === "budget_tokens";
-  // Garde de borne : le modele choisi peut-il porter le raisonnement demande ?
+  // Bound guard: can the chosen model carry the requested reasoning?
   const selectedCompatibility = selectedModel
     ? modelCompatibility(selectedModel)
     : reasoningCompatibility(null);
@@ -1462,8 +1462,8 @@ function RoleCard({
     const entry = (catalog.data?.models ?? []).find(
       (candidate) => candidate.backend_id === backendId && candidate.model_name === model,
     );
-    // `json_schema` quand le modèle le permet (disponibilité publiée ou carte
-    // du SDK) ; sinon la valeur du rôle (D-M9).
+    // `json_schema` when the model allows it (published availability or SDK
+    // card); otherwise the value of the role (D-M9).
     return entry?.supports_structured_output ? "json_schema" : role.output_mode;
   };
   const choices = (catalog.data?.models ?? [])
@@ -1472,8 +1472,8 @@ function RoleCard({
       label: `${backendName(entry.backend_id)} - ${entry.model_name}`,
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
-  // L'affectation courante peut viser un modèle retiré du catalogue : la
-  // garder en option pour ne jamais perdre l'assignation silencieusement.
+  // The current assignment may target a model removed from the catalog: keep
+  // it as an option so as never to lose the assignment silently.
   const currentValue = form.model ? `${form.backend_id}:${form.model}` : "";
   if (currentValue && !choices.some((choice) => choice.value === currentValue)) {
     choices.unshift({ value: currentValue, label: `${backendName(form.backend_id)} - ${form.model}` });
@@ -1512,8 +1512,8 @@ function RoleCard({
       output_mode: form.output_mode,
       reason: form.reason || null,
     };
-    // Aperçu d'impact (§7.4) puis confirmation — jamais d'enregistrement à
-    // l'aveugle sur un changement qui re-traite du corpus.
+    // Impact preview (section 7.4) then confirmation - never a blind
+    // save on a change that reprocesses the corpus.
     try {
       const impact = await api<LlmRoleImpact>(
         `/llm/roles/${role.role}/impact?` +
@@ -1522,12 +1522,12 @@ function RoleCard({
             model: String(body.model),
             ...(body.max_token
               ? { max_token: String(body.max_token) }
-              : // Champ vidé : la sauvegarde retire le plafond (`max_token: null`
-                // → le spec change et invalide). L'aperçu doit projeter ce
-                // retrait, pas « conserver la valeur courante ».
+              : // Empty field: the save removes the cap (`max_token: null`
+                // -> the spec changes and invalidates). The preview must project this
+                // removal, not "keep the current value".
                 { clear_max_token: "true" }),
             ...(body.temperature === null
-              ? // Champ vidé : retrait du réglage (le défaut du rôle s'applique).
+              ? // Empty field: removal of the setting (the role default applies).
                 { clear_temperature: "true" }
               : { temperature: String(body.temperature) }),
             ...(ladder.length ? { effort_ladder: ladder.join(",") } : {}),
@@ -1792,7 +1792,7 @@ function RoleCard({
   );
 }
 
-// ------------------------------------------------------------------ réglages
+// ------------------------------------------------------------------ settings
 
 export function SettingsTab({
   canWrite,
@@ -1872,8 +1872,8 @@ export function SettingsTab({
     if (isNumericKind(setting.kind)) {
       const trimmed = raw.trim();
       if (trimmed === "") {
-        // Vide n'est accepte que pour les types nullables : un `int`/`float`
-        // obligatoire ne doit jamais partir en `null`.
+        // Empty is accepted only for nullable types: a required `int`/`float`
+        // must never be sent as `null`.
         if (setting.kind !== "int|null") {
           onError(t("models.settings.value_required"));
           return;
@@ -1910,8 +1910,8 @@ export function SettingsTab({
     let parsed: unknown = raw;
     if (setting.kind === "bool") parsed = raw === "true";
     else if (setting.kind === "str|null") parsed = raw === "" ? null : raw;
-    // Un blur sans modification ne doit rien persister : ecrire la valeur
-    // affichee creerait une ligne `app_settings` qui prime sur `.env`.
+    // A blur without modification must persist nothing: writing the
+    // displayed value would create an `app_settings` row that overrides `.env`.
     if (parsed === current || (parsed === "" && current === null)) return;
     saveSetting.mutate({ key: setting.key, value: parsed });
   }

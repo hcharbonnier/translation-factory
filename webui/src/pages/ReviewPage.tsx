@@ -1,4 +1,4 @@
-/** Relecture bilingue : source / traduction / QA, par chapitre et par segment. */
+/** Bilingual review: source / translation / QA, per chapter and per segment. */
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -38,12 +38,12 @@ import {
   cn,
 } from "../ui";
 
-/** Expression recherchée dans l'œuvre (entité de la bible ou texte libre). */
+/** Expression searched in the work (bible entity or free text). */
 type ExpressionLookup =
   | { kind: "entity"; id: string; label: string }
   | { kind: "text"; q: string; label: string };
 
-/** Clé de libellé du verdict consultatif du juge (worth keeping / …). */
+/** Label key of the advisory judge verdict (worth keeping / ...). */
 function verdictLabelKey(verdict: string | null | undefined) {
   return verdict === "accepted"
     ? "review.draft.verdict.accepted"
@@ -52,7 +52,7 @@ function verdictLabelKey(verdict: string | null | undefined) {
       : "review.draft.verdict.repair";
 }
 
-/** Provenance de la borne de ratio (B-9, politique à trois niveaux). */
+/** Provenance of the ratio bound (B-9, three-level policy). */
 export type RatioCalibrationInfo = {
   state: "pair" | "online" | "default";
   samples: number;
@@ -70,7 +70,7 @@ function formatRatioBounds(bounds: RatioCalibrationInfo["bounds"]): string {
     .join(" · ");
 }
 
-/** Puce unique d'état de calibration du ratio, avec provenance en infobulle. */
+/** Single pill of ratio calibration state, with provenance in tooltip. */
 export function RatioCalibrationChip({ checks }: { checks: unknown }) {
   const { t } = useI18n();
   const list = Array.isArray(checks)
@@ -158,12 +158,12 @@ function flagReasonTone(severity: string | null | undefined): "danger" | "warn" 
   return "neutral";
 }
 
-/** Nombre maximal d'occurrences surlignees (borne anti-boucle pathologique). */
+/** Maximum number of highlighted occurrences (guard against pathological loops). */
 const MAX_QUOTE_HIGHLIGHTS = 20;
 
 type QuoteRange = { start: number; end: number };
 
-/** Occurrences exactes de `quote` dans `text`, par `indexOf` (aucune regex). */
+/** Exact occurrences of `quote` in `text`, via `indexOf` (no regex). */
 function exactQuoteRanges(text: string, quote: string): QuoteRange[] {
   const ranges: QuoteRange[] = [];
   if (!quote) return ranges;
@@ -178,21 +178,21 @@ function exactQuoteRanges(text: string, quote: string): QuoteRange[] {
 }
 
 /**
- * Pliage de casse commun aux deux cotes de la recherche. Le repli par point de
- * code evite le decalage des plages, et le sigma final est ramene a sigma pour
- * que « ΣΟΦΟΣ » et « σοφος » se rencontrent.
+ * Case folding common to both sides of the search. The code point fallback
+ * avoids shifting the ranges, and the final sigma is mapped back to sigma so
+ * that Greek uppercase and lowercase forms meet.
  */
 function foldForSearch(char: string): string {
   return char.toLowerCase().split("\u03C2").join("\u03C3");
 }
 
 /**
- * Repli : espaces normalises et casse ignoree.
+ * Fallback: normalized spaces and ignored case.
  *
- * La correspondance est construite par point de code, et chaque unite de la
- * forme minuscule est liee a la plage d'origine du point de code entier. Une
- * minuscule qui s'allonge (`I` turc, par exemple) ne decale donc jamais la
- * plage rendue : le debut et la fin pointent toujours sur l'original.
+ * The correspondence is built by code point, and each unit of the
+ * lowercase form is bound to the original range of the whole code point. A
+ * lowercase that lengthens (Turkish `I`, for example) therefore never shifts the
+ * rendered range: the start and the end always point to the original.
  */
 function normalizedQuoteRanges(text: string, quote: string): QuoteRange[] {
   const needle = Array.from(quote.trim().split(/\s+/).join(" "))
@@ -237,13 +237,13 @@ function normalizedQuoteRanges(text: string, quote: string): QuoteRange[] {
   return ranges;
 }
 
-/** Exact d'abord, puis repli insensible a la casse et aux espaces. */
+/** Exact first, then case- and space-insensitive fallback. */
 function quoteRanges(text: string, quote: string): QuoteRange[] {
   const exact = exactQuoteRanges(text, quote);
   return exact.length > 0 ? exact : normalizedQuoteRanges(text, quote);
 }
 
-/** Ranges triees, bornees et non chevauchantes, plafonnees avant rendu. */
+/** Sorted, bounded and non-overlapping ranges, capped before rendering. */
 function sanitizeQuoteRanges(ranges: QuoteRange[], length: number): QuoteRange[] {
   const sorted = ranges
     .map((range) => ({
@@ -260,7 +260,7 @@ function sanitizeQuoteRanges(ranges: QuoteRange[], length: number): QuoteRange[]
   return kept;
 }
 
-/** Traduction avec chaque occurrence de `quote` enveloppee dans `<mark>`. */
+/** Translation with each occurrence of `quote` wrapped in `<mark>`. */
 function HighlightedQuote({ text, quote }: { text: string; quote: string | null }) {
   const ranges = quote ? sanitizeQuoteRanges(quoteRanges(text, quote), text.length) : [];
   if (ranges.length === 0) return <>{text}</>;
@@ -279,7 +279,7 @@ function HighlightedQuote({ text, quote }: { text: string; quote: string | null 
   return <>{nodes}</>;
 }
 
-/** Note compacte sous la traduction : citation surlignee ou forme attendue. */
+/** Compact note under the translation: highlighted quote or expected form. */
 function FlagEvidenceNote({ reason, text }: { reason: FlagReason | null; text: string }) {
   const { t } = useI18n();
   const quote = reason?.quote?.trim() || null;
@@ -313,7 +313,7 @@ const REASON_CHIP_TONE: Record<"danger" | "warn" | "neutral", string> = {
   danger: "bg-danger-soft text-danger",
 };
 
-/** Puce-raison interactive : survol, focus clavier ou clic active la preuve. */
+/** Interactive reason chip: hover, keyboard focus or click activates the proof. */
 function ReasonChip({
   reason,
   active,
@@ -338,8 +338,8 @@ function ReasonChip({
       aria-pressed={active}
       title={reason.detail ?? undefined}
       onClick={(event) => {
-        // Un tap doit activer, pas basculer : le focus precede le clic et
-        // pourrait deja avoir active la preuve.
+        // A tap must activate, not toggle: focus precedes the click and
+        // could already have activated the proof.
         event.currentTarget.focus();
         onFocus();
       }}
@@ -364,7 +364,7 @@ function ReasonChip({
   );
 }
 
-/** Raison du flag : puces compactes + details depliables (segment, confiance, compte). */
+/** Flag reason: compact chips + expandable details (segment, confidence, count). */
 export function FlagReasons({
   reasons,
   level,
@@ -455,13 +455,13 @@ export function FlagReasons({
   );
 }
 
-/** Évaluation du juge sur une proposition manuelle (brouillon en attente).
+/** Judge evaluation of a manual proposal (draft pending).
  *
- * Charge utile enrichie côté relecture : issues agrégées du juge + confiance
- * (`qa_results.checks`), contrôles déterministes. Le verdict est consultatif —
- * c'est l'humain qui accepte ou signale ensuite. `originalQa` porte la QA de la
- * traduction remplacée : les deux scores ne sont comparables qu'à **même
- * version de protocole** (`score_version`, migration 0021) — sinon pas de delta.
+ * Payload enriched on the review side: aggregated judge issues + confidence
+ * (`qa_results.checks`), deterministic checks. The verdict is advisory -
+ * the human then accepts or flags. `originalQa` carries the QA of the
+ * replaced translation: the two scores are comparable only at the **same
+ * protocol version** (`score_version`, migration 0021) - otherwise no delta.
  */
 function ProposalEvaluation({
   qa,
@@ -474,8 +474,8 @@ function ProposalEvaluation({
   const judge = qa.find((q) => q.kind === "judge");
   const deterministic = qa.find((q) => q.kind === "deterministic");
   const originalJudge = originalQa.find((q) => q.kind === "judge");
-  // Jamais de delta entre deux protocoles de notation (invariant 6) : les
-  // scores d'une autre version ne sont ni soustraits ni comparés.
+  // Never a delta between two scoring protocols (invariant 6): the
+  // scores of another version are neither subtracted nor compared.
   const sameScale = judge?.score_version === originalJudge?.score_version;
   const delta =
     sameScale && judge?.score != null && originalJudge?.score != null
@@ -488,8 +488,8 @@ function ProposalEvaluation({
     notes?: string | null;
     unavailable?: string;
   };
-  // Juge indisponible : marque explicite, jamais présentée comme un verdict
-  // propre (score absent, aucune issue) ni comme une absence d'issue.
+  // Judge unavailable: explicit mark, never presented as a proper
+  // verdict (missing score, no issue) nor as an absence of issue.
   const judgeUnavailable =
     typeof judgeChecks.unavailable === "string" ? judgeChecks.unavailable : null;
   const checks = (deterministic?.checks ?? []) as Array<{
@@ -613,25 +613,25 @@ export function SegmentRow({
   const { t, label } = useI18n();
   const [editing, setEditing] = useState(false);
   const [texte, setTexte] = useState(segment.translation?.texte ?? "");
-  // Verrou optimiste (BF-12) : identifiant de la ligne **affichée** quand
-  // l'édition s'ouvre — le serveur refuse (409) toute écriture qui ne
-  // remplacerait pas cette ligne, jamais d'écrasement silencieux.
+  // Optimistic lock (BF-12): identifier of the row **displayed** when
+  // editing opens - the server refuses (409) any write that would
+  // not replace this row, never a silent overwrite.
   const [baseId, setBaseId] = useState<number | null>(segment.translation?.id ?? null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // Proposition IA non persistee : le modele choisi ne sert qu'a remplir
-  // l'editeur ; l'utilisateur clique ensuite sur Propose pour soumettre au juge.
+  // AI proposal not persisted: the chosen model only serves to fill
+  // the editor; the user then clicks Propose to submit to the judge.
   const [proposalModel, setProposalModel] = useState<number | null>(null);
   const [proposalNote, setProposalNote] = useState<string | null>(null);
-  // Preuve active (surlignage/forme attendue) : survol et focus sont suivis
-  // separement. Quitter une puce survolee rend donc la main a la puce qui a
-  // encore le focus, au lieu d'effacer toute preuve.
+  // Active proof (highlight/expected form): hover and focus are tracked
+  // separately. Leaving a hovered chip therefore hands control back to the chip that
+  // still has focus, instead of clearing the whole proof.
   const [hoveredReasonIndex, setHoveredReasonIndex] = useState<number | null>(null);
   const [focusedReasonIndex, setFocusedReasonIndex] = useState<number | null>(null);
 
-  // Synchronisation (BF-12) : après une re-traduction ou une édition
-  // concurrente, l'éditeur fermé montre la ligne courante — jamais l'ancien
-  // texte figé à l'initialisation du composant.
+  // Synchronization (BF-12): after a re-translation or a concurrent
+  // edit, the closed editor shows the current row - never the old
+  // text frozen at component initialization.
   useEffect(() => {
     if (!editing) {
       setTexte(segment.translation?.texte ?? "");
@@ -639,9 +639,9 @@ export function SegmentRow({
     }
   }, [editing, segment.translation?.id, segment.translation?.texte]);
 
-  // Defaut du selecteur : modele de la traduction courante s'il est encore
-  // actif (present au catalogue), sinon le premier modele actif. Un modele
-  // retire de l'instance ne peut jamais etre propose.
+  // Selector default: model of the current translation if it is still
+  // active (present in the catalog), otherwise the first active model. A model
+  // removed from the instance can never be offered.
   function defaultProposalModel(): number | null {
     const spec = segment.translation?.model;
     if (spec) {
@@ -680,15 +680,15 @@ export function SegmentRow({
     void queryClient.invalidateQueries({
       queryKey: ["segments", workId, chapterIndex],
     });
-    // La sonde de propositions pilote l'attente du verdict : la relancer aussi.
+    // The proposal probe drives the wait for the verdict: restart it too.
     void queryClient.invalidateQueries({
       queryKey: ["proposals", workId, chapterIndex],
     });
   };
 
-  // Relecture en deux temps (option A) : la proposition manuelle est soumise au
-  // juge (déterministe + MQM) et reste un brouillon **tant qu'elle n'est pas
-  // acceptée** — l'utilisateur évalue sa qualité avant toute décision.
+  // Two-step review (option A): the manual proposal is submitted to the
+  // judge (deterministic + MQM) and stays a draft **until it is
+  // accepted** - the user evaluates its quality before any decision.
   const propose = useMutation({
     mutationFn: () =>
       api<SegmentInfo>(`/segments/${segment.id}`, {
@@ -708,8 +708,8 @@ export function SegmentRow({
     onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
   });
 
-  // Proposition IA : alternative non enregistree. Aucun PATCH/POST de la
-  // proposition ici — elle remplit seulement l'editeur, puis Propose decidera.
+  // AI proposal: alternative not saved. No PATCH/POST of the
+  // proposal here - it only fills the editor, then Propose will decide.
   const aiProposal = useMutation({
     mutationFn: (model: number) =>
       api<AiProposal>(`/segments/${segment.id}/ai-proposal`, {
@@ -762,7 +762,7 @@ export function SegmentRow({
     onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
   });
 
-  // Contexte d'utilisation : expressions du passage + occurrences dans l'œuvre.
+  // Usage context: expressions of the passage + occurrences in the work.
   const [contextOpen, setContextOpen] = useState(false);
   const [lookup, setLookup] = useState<ExpressionLookup | null>(null);
   const [search, setSearch] = useState("");
@@ -773,8 +773,8 @@ export function SegmentRow({
     enabled: contextOpen,
   });
 
-  // Contexte d'utilisation paginé : `limit`/`offset` demandés, `total` annoncé
-  // par le serveur (« load more » par offset).
+  // Paginated usage context: `limit`/`offset` requested, `total` announced
+  // by the server ("load more" by offset).
   const usages = useInfiniteQuery({
     queryKey: ["expression-usages", workId, lookup?.kind ?? "", lookup?.label ?? ""],
     queryFn: ({ pageParam }) => {
@@ -799,7 +799,7 @@ export function SegmentRow({
   const tr = segment.translation;
   const flagged = tr?.status === "flagged";
   const pending = tr?.status === "draft";
-  // Raison ciblee par l'autre segment : ignoree, meme si le serveur l'a laissee.
+  // Reason targeted by the other segment: ignored, even if the server left it.
   const flagReasons = (segment.flag_reasons ?? []).filter(
     (candidate) => !candidate.segment_id || candidate.segment_id === segment.id,
   );
@@ -807,9 +807,9 @@ export function SegmentRow({
   const activeReason =
     activeReasonIndex === null ? null : (flagReasons[activeReasonIndex] ?? null);
   const activeQuote = activeReason?.quote?.trim() || null;
-  // QA de fenêtre : une paire de résultats par fenêtre, ancrée sur la première
-  // ligne publiée et partagée par tous ses segments. Les brouillons et les
-  // retouches humaines gardent, eux, une QA propre au segment.
+  // Window QA: one pair of results per window, anchored on the first
+  // published row and shared by all its segments. Drafts and
+  // human retouches keep a QA specific to the segment.
   const human = (tr?.model ?? "").split("|", 1)[0] === "human";
   const windowQa = tr !== null && !pending && !human;
   const hasQa = flagged || segment.qa.length > 0;
@@ -927,9 +927,9 @@ export function SegmentRow({
       <TD className="border-l border-line text-xs">
         {hasQa ? (
           <>
-            {/* Séparateur textuel explicite : sans lui, copier la ligne ou en
-                extraire le textContent colle la traduction aux libellés QA.
-                Le libellé porte aussi la portée (fenêtre vs segment). */}
+            {/* Explicit text separator: without it, copying the row or
+                extracting the textContent sticks the translation to the QA labels.
+                The label also carries the scope (window vs segment). */}
             <div className="mb-1.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-mute">
                 <span aria-hidden="true">{" | "}</span>
@@ -1183,7 +1183,7 @@ export function SegmentRow({
   );
 }
 
-/** Note d'auteur (E-5) : paratexte retiré à l'ingestion, texte éditable. */
+/** Author note (E-5): paratext removed at ingestion, editable text. */
 function AuthorNoteRow({
   note,
   canEdit,
@@ -1261,7 +1261,7 @@ function AuthorNoteRow({
   );
 }
 
-/** Notes d'auteur du chapitre (E-5) : affichage + édition, au-dessus de la vue bilingue. */
+/** Author notes of the chapter (E-5): display + edition, above the bilingual view. */
 function AuthorNotes({
   workId,
   chapterIndex,
@@ -1339,11 +1339,11 @@ export function ReviewPage() {
   const { hasRole } = useAuth();
   const canEdit = hasRole("editor");
   const { t, label } = useI18n();
-  // Sélection explicite de l'utilisateur, sinon le premier chapitre à relire
-  // (flaggué), sinon le chapitre 1.
+  // Explicit user selection, otherwise the first chapter to review
+  // (flagged), otherwise chapter 1.
   const [chapterIndex, setChapterIndex] = useState<number | null>(null);
-  // Filtre "signales seulement" : etat local conserve quand on change de
-  // chapitre, pour comparer les chapitres sans re-cocher a chaque fois.
+  // "Flagged only" filter: local state kept when changing
+  // chapter, to compare chapters without re-checking every time.
   const [flaggedOnly, setFlaggedOnly] = useState(false);
 
   const chapters = useQuery({
@@ -1356,8 +1356,8 @@ export function ReviewPage() {
     queryKey: ["segments", workId, activeChapter],
     queryFn: () => api<SegmentInfo[]>(`/works/${workId}/chapters/${activeChapter}/segments`),
   });
-  // Proposition en cours d'évaluation hors requête : sonde légère (jamais la
-  // vue bilingue entière) jusqu'au verdict du juge.
+  // Proposal being evaluated out of query: light probe (never the
+  // whole bilingual view) until the judge verdict.
   const proposals = useQuery({
     queryKey: ["proposals", workId, activeChapter],
     queryFn: () =>
@@ -1365,15 +1365,15 @@ export function ReviewPage() {
     refetchInterval: (query) =>
       query.state.data?.some((p) => !p.evaluated) ? 2500 : false,
   });
-  // Catalogue des modeles actifs de l'instance (reutilise l'API admin, aucune
-  // seconde liste) : alimente le selecteur compact des propositions IA.
+  // Catalog of the active models of the instance (reuses the admin API, no
+  // second list): feeds the compact selector of the AI proposals.
   const catalog = useQuery({
     queryKey: ["llm-catalog"],
     queryFn: () => api<LlmCatalog>("/llm/catalog"),
   });
   const models = catalog.data?.models ?? [];
-  // Dès qu'un verdict tombe sur une proposition suivie, la vue bilingue se
-  // recharge — une seule fois par verdict.
+  // As soon as a verdict arrives for a followed proposal, the bilingual view
+  // reloads - only once per verdict.
   const evaluatedRef = useRef<Map<string, boolean>>(new Map());
   useEffect(() => {
     const prev = evaluatedRef.current;

@@ -1,8 +1,8 @@
-/** Ecran Analytics (W7) : statistiques read-only de l'instance.
+/** Analytics screen (W7): read-only statistics of the instance.
  *
- * Aucune ecriture, aucun appel LLM : uniquement `GET /api/analytics`, dont les
- * agregats sont calcules en SQL cote serveur (aucune ligne par segment, aucun
- * prompt, aucun secret, aucun texte d'histoire).
+ * No write, no LLM call: only `GET /api/analytics`, whose
+ * aggregates are computed in SQL server-side (no row per segment, no
+ * prompt, no secret, no story text).
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -80,7 +80,7 @@ function num(value: number): string {
   return value.toLocaleString();
 }
 
-/** Ordre stable des statuts de traduction affiches dans le panneau qualite. */
+/** Stable order of the translation statuses displayed in the quality panel. */
 const TRANSLATION_STATUSES = ["accepted", "flagged", "draft", "rejected", "superseded"] as const;
 
 function BreakdownTable({

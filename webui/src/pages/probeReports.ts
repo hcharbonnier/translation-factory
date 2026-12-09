@@ -1,8 +1,8 @@
-/** Helpers purs d'affichage des rapports de sondes (V-10b). */
+/** Pure display helpers of probe reports (V-10b). */
 
 export type ProbeVerdictTone = "ok" | "warn" | "danger" | "neutral";
 
-/** Ton du badge pour un verdict du contrat sonde (`ok` | `alert` | `skipped`). */
+/** Badge tone for a probe contract verdict (`ok` | `alert` | `skipped`). */
 export function probeVerdictTone(verdict: string): ProbeVerdictTone {
   if (verdict === "ok") return "ok";
   if (verdict === "alert") return "danger";
@@ -14,7 +14,7 @@ function formatNumber(value: number | null): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(3);
 }
 
-/** Valeur mesuree et seuil, separes par une barre oblique. */
+/** Measured value and threshold, separated by a slash. */
 export function probeMeasure(value: number | null, threshold: number | null): string {
   return `${formatNumber(value)} / ${formatNumber(threshold)}`;
 }

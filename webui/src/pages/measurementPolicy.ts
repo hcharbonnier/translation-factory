@@ -1,7 +1,7 @@
-/** Conventions de mesures : helpers purs partages par la fiche oeuvre.
+/** Measurement conventions: pure helpers shared by the work record.
  *
- * `original` est la valeur par defaut explicite : les oeuvres existantes ne
- * changent pas de comportement tant qu'un choix local n'est pas enregistre.
+ * `original` is the explicit default value: existing works do not
+ * change behavior until a local choice is saved.
  */
 
 import type {
@@ -10,7 +10,7 @@ import type {
   TranslationPolicy,
 } from "../api";
 
-/** Cles des six dimensions, dans l'ordre d'affichage. */
+/** Keys of the six dimensions, in display order. */
 export const MEASUREMENT_DIMENSIONS = [
   "distance",
   "weight",
@@ -40,12 +40,12 @@ export const DEFAULT_MEASUREMENT_POLICY: MeasurementPolicyDraft = {
   temperature: "original",
 };
 
-/** Valeur servie, ou defaut si la reponse est partielle (legacy/corrompue). */
+/** Served value, or default if the response is partial (legacy/corrupted). */
 function pick<T extends string>(value: T | undefined, fallback: T): T {
   return value ?? fallback;
 }
 
-/** Copie de travail a partir de la politique servie par l'API. */
+/** Working copy from the policy served by the API. */
 export function measurementPolicyDraft(
   policy: TranslationPolicy | null | undefined,
 ): MeasurementPolicyDraft {
@@ -63,7 +63,7 @@ export function measurementPolicyDraft(
   };
 }
 
-/** Corps PUT des mesures : exactement les six dimensions. */
+/** PUT body of the measurements: exactly the six dimensions. */
 export function measurementPolicyPayload(
   draft: MeasurementPolicyDraft,
 ): MeasurementPolicyDraft {
@@ -77,7 +77,7 @@ export function measurementPolicyPayload(
   };
 }
 
-/** Vrai si le brouillon differe des mesures servies (active Enregistrer). */
+/** True if the draft differs from the served measurements (enables Save). */
 export function measurementPolicyChanged(
   draft: MeasurementPolicyDraft,
   policy: TranslationPolicy | null | undefined,
@@ -86,12 +86,12 @@ export function measurementPolicyChanged(
   return MEASUREMENT_DIMENSIONS.some((dimension) => draft[dimension] !== current[dimension]);
 }
 
-/** Vrai si une dimension accepte les valeurs metriques/imperiales. */
+/** True if a dimension accepts metric/imperial values. */
 export function measurementIsTemperature(dimension: MeasurementDimension): boolean {
   return dimension === "temperature";
 }
 
-/** Valeurs proposees par dimension (temperature exclut metric/imperial). */
+/** Values offered per dimension (temperature excludes metric/imperial). */
 export function measurementValues(
   dimension: MeasurementDimension,
 ): readonly string[] {

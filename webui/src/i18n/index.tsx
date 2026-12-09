@@ -1,14 +1,14 @@
-/** Internationalisation de l'interface.
+/** Interface internationalization.
  *
- * - La langue par défaut est **l'anglais** (`locales/en.json`, langue source).
- * - Chaque langue est un **fichier JSON unique** (`locales/<code>.json`) :
- *   chaînes, libellés simple/technique et sujets d'aide contextuelle.
- * - Les langues traduites par le modèle de traduction sont produites par le
- *   backend à partir du bundle source (voir `POST /api/locales`).
+ * - The default language is **English** (`locales/en.json`, source language).
+ * - Each language is a **single JSON file** (`locales/<code>.json`):
+ *   strings, simple/technical labels and contextual help topics.
+ * - Languages translated by the translation model are produced by the
+ *   backend from the source bundle (see `POST /api/locales`).
  *
- * Les clés sont stables (jamais de texte brut comme clé) : le lien entre un
- * libellé d'action et son aide contextuelle est porté par le champ `help` de
- * chaque chaîne, ce qui donne au modèle le contexte d'usage de chaque texte.
+ * Keys are stable (never raw text as a key): the link between an
+ * action label and its contextual help is carried by the `help` field of
+ * each string, which gives the model the usage context of each text.
  */
 
 import {
@@ -27,12 +27,12 @@ import type { Bundle, BundleHelp, LocaleInfo } from "./types";
 export { SimpleModeProvider, useSimpleMode } from "./simpleMode";
 export type { Bundle, BundleHelp, BundleLabel, BundleString, LocaleInfo } from "./types";
 
-/** Langue par défaut de l'interface (invariant : l'anglais). */
+/** Default interface language (invariant: English). */
 export const DEFAULT_LOCALE = "en";
 
 const STORAGE_KEY = "ui_locale";
 
-/** Locales écrites de droite à gauche (attribut `dir` de `<html>`). */
+/** Right-to-left written locales (`dir` attribute of `<html>`). */
 const RTL_LOCALES = new Set(["ar", "arc", "ckb", "dv", "fa", "he", "ku", "ps", "sd", "ug", "ur", "yi"]);
 
 function directionFor(code: string): "ltr" | "rtl" {
@@ -40,27 +40,27 @@ function directionFor(code: string): "ltr" | "rtl" {
 }
 
 
-/** Bundles livrés avec le front (aucun appel réseau nécessaire). */
+/** Bundles shipped with the front (no network call needed). */
 const BUNDLED: Record<string, Bundle> = {
   en: enBundle as unknown as Bundle,
 };
 
 interface I18nValue {
-  /** Code de la langue courante. */
+  /** Code of the current language. */
   locale: string;
-  /** Change la langue (persistée dans le navigateur). */
+  /** Changes the language (persisted in the browser). */
   setLocale: (code: string) => void;
-  /** Chaîne d'interface par clé (paramètres : `{nom}` dans le texte). */
+  /** Interface string by key (parameters: `{name}` in the text). */
   t: (key: string, params?: Record<string, string | number>) => string;
-  /** Libellé simple/technique par clé (selon le mode guidé). */
+  /** Simple/technical label by key (depending on guided mode). */
   label: (key: string) => string;
-  /** Sujet d'aide contextuelle par clé. */
+  /** Contextual help topic by key. */
   help: (topic: string) => BundleHelp | undefined;
-  /** Langues disponibles (bundles d'origine + traductions générées). */
+  /** Available languages (original bundles + generated translations). */
   locales: LocaleInfo[];
-  /** Une traduction est-elle en cours de chargement ? */
+  /** Is a translation currently loading? */
   loading: boolean;
-  /** Message d'erreur du dernier chargement. */
+  /** Error message of the last load. */
   error: string | null;
 }
 
@@ -71,19 +71,19 @@ function readStoredLocale(): string {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored) return stored;
   } catch {
-    // stockage indisponible : on garde la langue par défaut.
+    // storage unavailable: keep the default language.
   }
   return DEFAULT_LOCALE;
 }
 
-/** Traducteur accessible hors React (messages d'erreur de l'API). */
+/** Translator accessible outside React (API error messages). */
 let globalTranslator: (key: string) => string = (key) => key;
 
 export function setGlobalTranslator(fn: (key: string) => string): void {
   globalTranslator = fn;
 }
 
-/** Traduit une clé hors React (fallback : la clé elle-même). */
+/** Translates a key outside React (fallback: the key itself). */
 export function translateNow(key: string): string {
   return globalTranslator(key);
 }
@@ -135,13 +135,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [bundleFor, locale],
   );
 
-  // Le traducteur global (messages d'erreur de l'API) suit la langue courante.
+  // The global translator (API error messages) follows the current language.
   useEffect(() => {
     setGlobalTranslator(t);
   }, [t]);
 
-  // Langue et sens de lecture du document : `lang` reflète la langue active
-  // (jamais un code figé) et `dir` prépare les locales RTL sans traduction.
+  // Language and reading direction of the document: `lang` reflects the active language
+  // (never a hard-coded code) and `dir` prepares RTL locales without translation.
   useEffect(() => {
     const root = document.documentElement;
     root.lang = locale;
@@ -149,7 +149,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [locale]);
 
 
-  // Liste des langues disponibles (bundles d'origine + traductions générées).
+  // List of available languages (original bundles + generated translations).
   useEffect(() => {
     let canceled = false;
     void (async () => {
@@ -166,7 +166,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
           return [...merged.values()].sort((a, b) => a.code.localeCompare(b.code));
         });
       } catch {
-        // hors ligne : les bundles livrés suffisent.
+        // offline: the shipped bundles are enough.
       }
     })();
     return () => {
@@ -174,7 +174,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Chargement du bundle d'une langue générée (absent du front).
+  // Loading the bundle of a generated language (absent from the front).
   const ensureBundle = useCallback(
     async (code: string): Promise<void> => {
       if (BUNDLED[code]) return;
@@ -204,15 +204,15 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       try {
         localStorage.setItem(STORAGE_KEY, code);
       } catch {
-        // sans stockage : la langue ne survivra pas à la fermeture.
+        // without storage: the language will not survive closing.
       }
       void ensureBundle(code);
     },
     [ensureBundle],
   );
 
-  // La langue mémorisée peut ne pas être chargée (traduction ajoutée depuis une
-  // autre session) : on la récupère au démarrage.
+  // The remembered language may not be loaded (translation added from another
+  // session): fetch it at startup.
   useEffect(() => {
     if (!BUNDLED[locale]) {
       void ensureBundle(locale);

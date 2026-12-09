@@ -1,9 +1,9 @@
-/** Thème clair/sombre : préférence compte (API) miroirée dans `localStorage`.
+/** Light/dark theme: account preference (API) mirrored in `localStorage`.
  *
- * Priorité : préférence du compte (`users.theme`) > `localStorage` (navigateur)
- * > `prefers-color-scheme`. Le script de `index.html` applique le niveau
- * navigateur avant tout rendu React (pas de flash) ; la préférence du compte
- * est appliquée à l'ouverture de la session (voir `ThemeToggle`).
+ * Priority: account preference (`users.theme`) > `localStorage` (browser)
+ * > `prefers-color-scheme`. The `index.html` script applies the browser
+ * level before any React render (no flash); the account preference
+ * is applied when the session opens (see `ThemeToggle`).
  */
 
 export type Theme = "dark" | "light";
@@ -18,7 +18,7 @@ function systemPrefersDark(): boolean {
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
-/** Préférence navigateur (`localStorage`), `null` si absente ou stockage indisponible. */
+/** Browser preference (`localStorage`), `null` if absent or storage unavailable. */
 export function storedTheme(): Theme | null {
   try {
     const value = localStorage.getItem(STORAGE_KEY);
@@ -33,7 +33,7 @@ export function applyTheme(theme: Theme): void {
   try {
     localStorage.setItem(STORAGE_KEY, theme);
   } catch {
-    // Stockage indisponible (mode privé strict) : le thème reste actif pour l'onglet.
+    // Storage unavailable (strict private mode): the theme stays active for the tab.
   }
 }
 
@@ -43,10 +43,10 @@ export function toggleTheme(): Theme {
   return next;
 }
 
-/** Applique la préférence du compte si elle est explicite (miroir `localStorage`).
+/** Applies the account preference if it is explicit (mirror to `localStorage`).
  *
- * Retourne `true` si une préférence a été appliquée ; `false` si le compte suit
- * le navigateur (on ne touche alors à rien).
+ * Returns `true` if a preference was applied; `false` if the account follows
+ * the browser (in which case nothing is touched).
  */
 export function applyUserTheme(theme: string | null | undefined): boolean {
   if (theme === "dark" || theme === "light") {
@@ -56,7 +56,7 @@ export function applyUserTheme(theme: string | null | undefined): boolean {
   return false;
 }
 
-/** Suit `prefers-color-scheme` — à n'appeler qu'aucune préférence explicite. */
+/** Follows `prefers-color-scheme` - call only when no explicit preference exists. */
 export function followSystemTheme(): void {
   document.documentElement.classList.toggle("dark", systemPrefersDark());
 }

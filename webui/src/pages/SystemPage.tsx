@@ -1,4 +1,4 @@
-/** Écran Système (W6.4/W6.5) : santé, budget, langues d'interface, sessions. */
+/** System screen (W6.4/W6.5): health, budget, interface languages, sessions. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
@@ -32,7 +32,7 @@ import {
   buttonClass,
 } from "../ui";
 
-/** Clés de bundle des états de budget (valeurs renvoyées par l'API). */
+/** Bundle keys of the budget states (values returned by the API). */
 const AUTO_KEY: Record<string, string> = {
   ok: "system.budget_auto_ok",
   pause: "system.budget_auto_pause",
@@ -45,7 +45,7 @@ const OPERATOR_KEY: Record<string, string> = {
   stopped: "system.operator_stopped",
 };
 
-/** Clés de bundle des états de traduction d'une langue. */
+/** Bundle keys of the translation states of a language. */
 const PROGRESS_KEY: Record<string, string> = {
   running: "system.languages_status_running",
   done: "system.languages_status_done",
@@ -53,7 +53,7 @@ const PROGRESS_KEY: Record<string, string> = {
   interrupted: "system.languages_status_interrupted",
 };
 
-/** États de service renvoyés par l'API : libellé et ton de la pastille. */
+/** Service states returned by the API: label and tone of the pill. */
 const SERVICE_KEY: Record<string, string> = {
   ok: "system.service_ok",
   down: "system.service_down",
@@ -104,7 +104,7 @@ interface LocaleProgressOut {
   finished_at: string;
 }
 
-/** Jeton CSRF : l'API l'exige pour les écritures. */
+/** CSRF token: the API requires it for writes. */
 function csrfToken(): string | null {
   const match = document.cookie.match(/(?:^|;\s*)factory_csrf=([^;]*)/);
   return match ? decodeURIComponent(match[1]) : null;
@@ -146,12 +146,12 @@ export function SystemPage() {
   const coverageByCode = new Map<string, LocaleCoverage>(
     (coverage.data?.locales ?? []).map((item) => [item.code, item]),
   );
-  // La langue source est designee par son code, pas par le generateur : un
-  // bundle cible ancien sans generateur reste une traduction modifiable.
+  // The source language is designated by its code, not by the generator: an
+  // old target bundle without a generator remains an editable translation.
   const sourceCode =
     coverage.data?.default_locale ?? localeList.data?.default_locale ?? "en";
 
-  // La liste du client peut être plus récente que celle connue du front.
+  // The client's list may be more recent than the one known by the front.
   const availableLocales: LocaleInfoOut[] = (localeList.data?.locales ?? locales).map((item) => ({
     code: item.code,
     label: item.label,
@@ -303,7 +303,7 @@ export function SystemPage() {
     }
   }
 
-  // Traduction d'une langue : on suit l'avancement jusqu'au bout.
+  // Translation of a language: progress is followed to the end.
   useEffect(() => {
     if (!progress || progress.status !== "running") {
       return;
@@ -343,7 +343,7 @@ export function SystemPage() {
         <p>{t("system.intro")}</p>
       </HelpNote>
 
-      {/* Santé des services */}
+      {/* Service health */}
       <Panel
         className="mb-5"
         title={
@@ -393,7 +393,7 @@ export function SystemPage() {
         )}
       </Panel>
 
-      {/* Modèles (encart de l'espace admin, §7.5) */}
+      {/* Models (box of the admin space, section 7.5) */}
       <Panel
         className="mb-5"
         title={

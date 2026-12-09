@@ -1,4 +1,4 @@
-/** Export : déclenchement EPUB + JSONL, téléchargement des artefacts. */
+/** Export: EPUB + JSONL triggering, artifact download. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -10,7 +10,7 @@ import { HelpField, HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
 import { Button, Checkbox, Chip, EmptyState, Panel, TextInput, cn } from "../ui";
 
-/** Etats d'un job encore en cours (polling de repli si l'evenement SSE est manque). */
+/** States of a still-running job (polling fallback if the SSE event is missed). */
 const EXPORT_ACTIVE = new Set(["pending", "running", "paused", "stopping"]);
 
 function DownloadLink({ children, topic, href }: { children: string; topic: string; href: string }) {
@@ -39,8 +39,8 @@ export function ExportPage() {
   const work = useQuery({
     queryKey: workQueryKey(workId),
     queryFn: () => api<WorkDetail>(`/works/${workId}`),
-    // Repli au polling tant que le dernier job d'export n'est pas terminal :
-    // les liens de telechargement ne dependent pas du seul evenement SSE.
+    // Fall back to polling as long as the last export job is not terminal:
+    // the download links do not depend on the SSE event alone.
     refetchInterval: (query) => {
       const exportJobs = (query.state.data?.jobs ?? []).filter((j) => j.stage === "export");
       const latest = exportJobs[exportJobs.length - 1];
@@ -67,8 +67,8 @@ export function ExportPage() {
 
   const exportJobs = (work.data?.jobs ?? []).filter((j) => j.stage === "export");
   const lastExport = exportJobs[exportJobs.length - 1];
-  // Un lien de telechargement n'est rendu que pour un identifiant non vide :
-  // un export sans artefact (echec, sortie vide) affiche une note explicite.
+  // A download link is rendered only for a non-empty identifier:
+  // an export without an artifact (failure, empty output) displays an explicit note.
   const exportResult = lastExport?.result ?? null;
   const epubArtifact =
     exportResult && typeof exportResult.epub_artifact === "string"

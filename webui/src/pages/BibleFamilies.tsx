@@ -19,8 +19,8 @@ export const BTN =
 export const BTN_PRIMARY =
   "inline-flex items-center gap-1 rounded-control bg-accent px-2.5 py-1 text-xs font-medium text-on-accent hover:bg-accent-ink disabled:opacity-45";
 
-/** Libellé d'auteur de ligne : `inherited` = hérité d'une œuvre de série,
- * `delta` = entité découverte en cours de traduction (D-9). */
+/** Row author label: `inherited` = inherited from a series work,
+ * `delta` = entity discovered during translation (D-9). */
 export function auteurLabel(t: (key: string) => string, auteur: string): string {
   if (auteur === "inherited") return t("bible.auteur.inherited");
   if (auteur === "delta") return t("bible.auteur.delta");
@@ -118,7 +118,7 @@ function useFamily(workId: string, extraKeys: unknown[][] = []) {
   };
 }
 
-// --------------------------------------------------------------------- alias
+// --------------------------------------------------------------------- aliases
 
 export function AliasPanel({
   workId,
@@ -312,7 +312,7 @@ export function AliasPanel({
   );
 }
 
-// ---------------------------------------------------------------------- faits
+// ---------------------------------------------------------------------- facts
 
 export function FactPanel({
   workId,
@@ -484,7 +484,7 @@ export function FactPanel({
   );
 }
 
-// ---------------------------------------------------------- matrice d'appel
+// ---------------------------------------------------------- address matrix
 
 export function AddressMatrixPanel({
   workId,
@@ -903,7 +903,7 @@ export function RelationsPanel({
   );
 }
 
-// -------------------------------------------------------------- guide de style
+// -------------------------------------------------------------- style guide
 
 export function StylePanel({
   workId,

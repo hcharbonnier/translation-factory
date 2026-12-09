@@ -1,8 +1,8 @@
-/** Système de design de la webui — primitives partagées.
+/** Web UI design system - shared primitives.
  *
- * Toutes les couleurs passent par les jetons de `styles.css` (`--color-*`) :
- * les composants ne portent aucune paire `dark:`, le thème sombre redéfinit
- * uniquement les variables. API volontairement petite : Button, Panel,
+ * All colors go through the `styles.css` tokens (`--color-*`):
+ * components carry no `dark:` pair, dark theme redefines
+ * only the variables. Deliberately small API: Button, Panel,
  * StatusPill, Progress, Field/inputs, Table, Tabs, Stat, EmptyState, Chip,
  * Collapsible, Toolbar, PageHeader.
  */
@@ -52,11 +52,11 @@ const BUTTON_SIZE = {
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: keyof typeof BUTTON_SIZE;
-  /** Affiche l'état d'attente (désactivé + aria-busy). */
+  /** Shows the waiting state (disabled + aria-busy). */
   busy?: boolean;
 }
 
-/** Classes d'un bouton, pour les liens (`<Link>`, `<a>`) habillés en bouton. */
+/** Classes of a button, for links (`<Link>`, `<a>`) styled as a button. */
 export function buttonClass(
   variant: ButtonVariant = "secondary",
   size: keyof typeof BUTTON_SIZE = "md",
@@ -117,7 +117,7 @@ export function Panel({
   );
 }
 
-/** En-tête de page : titre, méta, actions. */
+/** Page header: title, meta, actions. */
 export function PageHeader({
   title,
   meta,
@@ -143,7 +143,7 @@ export function PageHeader({
 
 // ------------------------------------------------------------ StatusPill
 
-/** Statuts de job exposés par l'API (`jobs.status`). */
+/** Job statuses exposed by the API (`jobs.status`). */
 export const JOB_STATUS_KEYS: Record<string, string> = {
   none: "status.none",
   pending: "status.pending",
@@ -155,7 +155,7 @@ export const JOB_STATUS_KEYS: Record<string, string> = {
   canceled: "status.canceled",
 };
 
-/** Phases et statuts terminaux d'un appel LLM en vol (HUD). */
+/** Phases and terminal statuses of an in-flight LLM call (HUD). */
 export const LLM_CALL_STATUS_KEYS: Record<string, string> = {
   queued: "hud.llm.status.queued",
   rate_limited: "hud.llm.status.rate_limited",
@@ -180,7 +180,7 @@ const STATUS_TONE: Record<string, string> = {
   canceled: "bg-idle-soft text-idle",
 };
 
-/** Ton d'une pastille ou d'une étiquette. */
+/** Tone of a pill or a label. */
 export type ChipTone = "neutral" | "accent" | "ok" | "warn" | "danger" | "run";
 
 const STATUS_TONE_TOKEN: Record<string, ChipTone> = {
@@ -198,12 +198,12 @@ const STATUS_TONE_TOKEN: Record<string, ChipTone> = {
   canceled: "neutral",
 };
 
-/** Ton d'un statut de job : règle unique (pastilles, puces, marqueurs d'étape). */
+/** Tone of a job status: single rule (pills, chips, stage markers). */
 export function statusTone(status: string): ChipTone {
   return STATUS_TONE_TOKEN[status] ?? "neutral";
 }
 
-/** Classes de surface encadrée d'un ton (marqueurs d'étape, cartes). */
+/** Bordered surface classes of a tone (stage markers, cards). */
 export function toneSurface(tone: ChipTone): string {
   return {
     neutral: "border-line-strong bg-surface-2 text-ink-mute",
@@ -215,12 +215,12 @@ export function toneSurface(tone: ChipTone): string {
   }[tone];
 }
 
-// ------------------------------------------------------- Statuts de chapitre
+// ------------------------------------------------------- Chapter statuses
 
-/** Ton restreint des statuts de chapitre (compatible `Stat` et `Chip`). */
+/** Restricted tone of chapter statuses (compatible with `Stat` and `Chip`). */
 export type ChapterTone = "neutral" | "ok" | "warn" | "danger";
 
-/** Libellés des statuts de chapitre (`chapters.status`) — règle unique. */
+/** Labels of chapter statuses (`chapters.status`) - single rule. */
 export const CHAPTER_STATUS_KEY: Record<string, string> = {
   ingested: "chapter.ingested",
   translated: "chapter.translated",
@@ -235,7 +235,7 @@ const CHAPTER_STATUS_TONE: Record<string, ChapterTone> = {
   stale: "danger",
 };
 
-/** Ton d'un statut de chapitre — règle unique (tableau de bord, fiche œuvre). */
+/** Tone of a chapter status - single rule (dashboard, work record). */
 export function chapterStatusTone(status: string): ChapterTone {
   return CHAPTER_STATUS_TONE[status] ?? "neutral";
 }
@@ -247,7 +247,7 @@ const TONE_DOT: Record<ChapterTone, string> = {
   danger: "bg-danger",
 };
 
-/** Classe de puce d'un statut de chapitre (barre de répartition). */
+/** Chip class of a chapter status (distribution bar). */
 export function chapterStatusDot(status: string): string {
   return TONE_DOT[chapterStatusTone(status)];
 }
@@ -267,7 +267,7 @@ const STATUS_DOT: Record<string, string> = {
   canceled: "bg-idle",
 };
 
-/** Pastille d'état : pastille + libellé (jamais la couleur seule). */
+/** Status pill: pill + label (never color alone). */
 export function StatusPill({
   status,
   label,
@@ -294,7 +294,7 @@ export function StatusPill({
   );
 }
 
-/** Petite étiquette neutre (métadonnée, badge de série, etc.). */
+/** Small neutral label (metadata, series badge, etc.). */
 export function Chip({
   children,
   tone = "neutral",
@@ -330,7 +330,7 @@ export function Chip({
 
 // -------------------------------------------------------------- Progress
 
-/** Barre de progression (ratio connu ou `current`/`total`). */
+/** Progress bar (known ratio or `current`/`total`). */
 export function Progress({
   value,
   tone = "run",
@@ -340,7 +340,7 @@ export function Progress({
   value: number | null;
   tone?: "run" | "ok" | "warn" | "danger";
   className?: string;
-  /** Nom accessible de la barre (recommandé : le libellé de l'étape). */
+  /** Accessible name of the bar (recommended: the stage label). */
   label?: string;
 }) {
   const pct = value === null ? 8 : Math.min(100, Math.max(0, Math.round(value * 100)));
@@ -426,13 +426,13 @@ export function Checkbox({
   );
 }
 
-/** Champ de formulaire : libellé, contrôle, aide contextuelle, indicateur.
+/** Form field: label, control, contextual help, indicator.
  *
- * Le libellé est un `<label>` qui enveloppe le contrôle (input, select,
- * textarea) : le nom accessible ne contient donc ni l'aide (`hint`) ni le
- * `HelpTip`, tous deux rendus hors du `<label>` ou masqués aux lecteurs
- * d'écran. `HelpTip` sait qu'il est imbriqué et ne rend alors pas de contrôle
- * focalisable.
+ * The label is a `<label>` wrapping the control (input, select,
+ * textarea): the accessible name therefore contains neither the help (`hint`) nor the
+ * `HelpTip`, both rendered outside the `<label>` or hidden from screen
+ * readers. `HelpTip` knows it is nested and then renders no focusable
+ * control.
  */
 export function Field({
   label,
@@ -530,15 +530,15 @@ export interface TabItem {
   key: string;
   label: ReactNode;
   badge?: ReactNode;
-  /** Id du panneau contrôlé (ajoute `aria-controls` et l'id de l'onglet). */
+  /** Id of the controlled panel (adds `aria-controls` and the tab id). */
   panelId?: string;
 }
 
-/** Onglets internes à une page (état local).
+/** Tabs internal to a page (local state).
  *
- * Navigation clavier conforme au motif ARIA « tabs » : une seule tabulation
- * entre dans la liste (`tabIndex` mobile), puis flèches / Home / End changent
- * d'onglet. Le sens des flèches suit `dir` (RTL prêt).
+ * Keyboard navigation compliant with the ARIA "tabs" pattern: a single tab stop
+ * enters the list (roving `tabIndex`), then arrows / Home / End change
+ * tabs. Arrow direction follows `dir` (RTL ready).
  */
 export function Tabs({
   items,
@@ -720,7 +720,7 @@ export function Collapsible({
   );
 }
 
-/** Petit chevron pour les dépliants internes d'une carte. */
+/** Small chevron for the internal collapsibles of a card. */
 export function Disclosure({
   summary,
   children,

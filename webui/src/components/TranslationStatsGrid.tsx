@@ -1,4 +1,4 @@
-/** Statistiques de traduction publiée : flaggés et réparations (seconde chance). */
+/** Published translation statistics: flagged and repairs (second chance). */
 
 import { useI18n } from "../i18n";
 import type { TranslationStats } from "../api";

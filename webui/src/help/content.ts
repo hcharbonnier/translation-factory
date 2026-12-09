@@ -1,16 +1,16 @@
-/** Structure du guide : groupes de sujets d'aide, dans l'ordre d'affichage.
+/** Structure of the guide: help topic groups, in display order.
  *
- * Le contenu (libellés, introductions, sujets) vit dans le bundle d'interface
- * (`locales/<langue>.json`) : ce module ne porte que les clés stables et
- * l'ordre, jamais de texte traduisible.
+ * The content (labels, introductions, topics) lives in the interface bundle
+ * (`locales/<language>.json`): this module only carries the stable keys and
+ * the order, never translatable text.
  */
 
 export interface HelpGroup {
-  /** Clé du groupe (utilisée par les sujets `group` du bundle). */
+  /** Group key (used by the `group` topics of the bundle). */
   key: "general" | "pipeline" | "bible" | "review" | "evaluation" | "system" | "faq" | "glossary";
-  /** Clé du libellé dans le bundle. */
+  /** Key of the label in the bundle. */
   labelKey: string;
-  /** Clé de l'introduction dans le bundle. */
+  /** Key of the introduction in the bundle. */
   introKey: string;
 }
 
@@ -57,13 +57,13 @@ export const HELP_GROUPS: HelpGroup[] = [
   },
 ];
 
-/** Groupe d'un sujet d'aide (par défaut : « Premiers pas »). */
+/** Group of a help topic (default: "Getting started"). */
 export function helpGroupOf(group: string | undefined): HelpGroup["key"] {
   const known = HELP_GROUPS.find((entry) => entry.key === group);
   return known ? known.key : "general";
 }
 
-/** Rattachement structurel de chaque sujet d'aide à son groupe du guide. */
+/** Structural attachment of each help topic to its guide group. */
 export const HELP_TOPIC_GROUPS: Record<string, HelpGroup["key"]> = {
   app: "general",
   simpleMode: "general",

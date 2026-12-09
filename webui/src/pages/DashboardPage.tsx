@@ -1,5 +1,5 @@
-/** Tableau de bord : la liste des œuvres, avec pour chacune l'état du
- * pipeline (répartition des chapitres) et l'action suivante recommandée. */
+/** Dashboard: the list of works, with for each one the pipeline
+ * state (chapter distribution) and the recommended next action. */
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -24,12 +24,12 @@ import {
 
 const ONBOARDING_KEY = "onboarding_dismissed";
 
-/** Agrège les statistiques de traduction de toutes les œuvres listées.
+/** Aggregates the translation statistics of all listed works.
  *
- * Les pourcentages sont recalculés sur les **totaux** (jamais une moyenne de
- * pourcentages) : le tableau de bord parle du corpus entier. Les dénominateurs
- * viennent de l'API (`flagged_original`) : aucun client ne redéfinit la
- * sémantique des taux.
+ * Percentages are recomputed on the **totals** (never an average of
+ * percentages): the dashboard speaks about the whole corpus. The denominators
+ * come from the API (`flagged_original`): no client redefines the
+ * semantics of the rates.
  */
 function aggregateTranslations(works: Work[]): TranslationStats {
   const total: TranslationStats = {
@@ -65,7 +65,7 @@ function aggregateTranslations(works: Work[]): TranslationStats {
   return total;
 }
 
-/** Carte « premiers pas » : le parcours minimal, une fois pour toutes. */
+/** "First steps" card: the minimal path, once and for all. */
 function Onboarding() {
   const { t, label } = useI18n();
   const [dismissed, setDismissed] = useState(() => {
@@ -121,7 +121,7 @@ function Onboarding() {
             try {
               localStorage.setItem(ONBOARDING_KEY, "1");
             } catch {
-              // stockage indisponible : la carte réapparaîtra à la prochaine visite.
+              // storage unavailable: the card will reappear on the next visit.
             }
             setDismissed(true);
           }}
@@ -133,7 +133,7 @@ function Onboarding() {
   );
 }
 
-/** Barre de répartition des chapitres (traduits / à revoir / à refaire…). */
+/** Chapter distribution bar (translated / to review / to redo...). */
 function ChapterBar({ work }: { work: Work }) {
   const { t, label } = useI18n();
   const entries = Object.entries(work.chapter_status);

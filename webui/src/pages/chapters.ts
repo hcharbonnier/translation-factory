@@ -1,4 +1,4 @@
-/** Saisie « chapitres » des options d'étape (WorkPage) — pure et testable (BF-14). */
+/** "Chapters" input of the stage options (WorkPage) - pure and testable (BF-14). */
 
 export class ChaptersParseError extends Error {
   readonly entries: string[];
@@ -14,9 +14,9 @@ export function parseChapters(raw: string): number[] | undefined {
   if (!trimmed) {
     return undefined;
   }
-  // Parsing **strict** : toute entrée mal formée bloque le lancement avec un
-  // message — jamais transformée en absence de filtre (un run complet et son
-  // coût LLM au lieu du sous-ensemble demandé, BF-14).
+  // **Strict** parsing: any malformed entry blocks the launch with a
+  // message - never transformed into the absence of a filter (a full run and its
+  // LLM cost instead of the requested subset, BF-14).
   const entries = trimmed.split(",").map((s) => s.trim());
   const values: number[] = [];
   const invalid: string[] = [];

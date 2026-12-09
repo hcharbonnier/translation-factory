@@ -1,7 +1,7 @@
-/** Mode guidé : formulation « langage courant » ou « formulation technique ».
+/** Guided mode: "plain language" wording or "technical wording".
  *
- * Ce mode ne change que le vocabulaire affiché : aucune fonction n'est
- * masquée, les options avancées restent accessibles dans les deux cas.
+ * This mode only changes the vocabulary displayed: no function is
+ * hidden, advanced options remain accessible in both cases.
  */
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
@@ -9,7 +9,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 const STORAGE_KEY = "simple_mode";
 
 interface SimpleModeValue {
-  /** `true` : vocabulaire en langage courant. */
+  /** `true`: plain-language vocabulary. */
   simple: boolean;
   setSimple: (value: boolean) => void;
 }
@@ -22,7 +22,7 @@ function readStoredSimple(): boolean {
     if (raw === "1") return true;
     if (raw === "0") return false;
   } catch {
-    // stockage indisponible (mode privé strict) : on garde le défaut.
+    // storage unavailable (strict private mode): keep the default.
   }
   return true;
 }
@@ -35,7 +35,7 @@ export function SimpleModeProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.setItem(STORAGE_KEY, value ? "1" : "0");
     } catch {
-      // sans stockage : la préférence ne survivra pas à la fermeture, sans plus.
+      // without storage: the preference will not survive closing, nothing more.
     }
   }, []);
 

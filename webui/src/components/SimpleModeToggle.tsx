@@ -1,7 +1,7 @@
 import { useSimpleMode, HelpTip } from "../help";
 import { useI18n } from "../i18n";
 
-/** Bascule « vocabulaire simplifié » : change les libellés, jamais les fonctions. */
+/** "Simplified vocabulary" toggle: changes labels, never functions. */
 export function SimpleModeToggle() {
   const { simple, setSimple } = useSimpleMode();
   const { t } = useI18n();

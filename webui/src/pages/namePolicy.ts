@@ -1,14 +1,14 @@
-/** Politique de traduction des noms : helpers purs partages par la fiche oeuvre.
+/** Name translation policy: pure helpers shared by the work record.
  *
- * `auto` est la valeur par defaut explicite : les oeuvres existantes ne
- * changent pas de comportement tant qu'un choix local n'est pas enregistre.
+ * `auto` is the explicit default value: existing works do not
+ * change behavior until a local choice is saved.
  */
 
 import type { NamePolicyValue, TranslationPolicy } from "../api";
 
 export const NAME_POLICY_VALUES = ["auto", "translate", "keep", "meaningful"] as const;
 
-/** Cles des trois categories, dans l'ordre d'affichage (personnages, organisations, lieux). */
+/** Keys of the three categories, in display order (characters, organizations, places). */
 export const NAME_POLICY_DIMENSIONS = ["characters", "organizations", "places"] as const;
 
 export type NamePolicyDimension = (typeof NAME_POLICY_DIMENSIONS)[number];
@@ -25,7 +25,7 @@ export const DEFAULT_NAME_POLICY: NamePolicyDraft = {
   places: "auto",
 };
 
-/** Copie de travail a partir de la politique servie par l'API. */
+/** Working copy from the policy served by the API. */
 export function namePolicyDraft(policy: TranslationPolicy | null | undefined): NamePolicyDraft {
   if (!policy) {
     return { ...DEFAULT_NAME_POLICY };
@@ -37,7 +37,7 @@ export function namePolicyDraft(policy: TranslationPolicy | null | undefined): N
   };
 }
 
-/** Corps PUT : exactement les trois categories, jamais la provenance. */
+/** PUT body: exactly the three categories, never the provenance. */
 export function namePolicyPayload(draft: NamePolicyDraft): NamePolicyDraft {
   return {
     characters: draft.characters,
@@ -46,12 +46,12 @@ export function namePolicyPayload(draft: NamePolicyDraft): NamePolicyDraft {
   };
 }
 
-/** Vrai si la politique courante a ete heritee d'une oeuvre de reference. */
+/** True if the current policy was inherited from a reference work. */
 export function namePolicyInherited(policy: TranslationPolicy | null | undefined): boolean {
   return Boolean(policy?.origin);
 }
 
-/** Vrai si le brouillon differe de la politique servie (active Enregistrer). */
+/** True if the draft differs from the served policy (enables Save). */
 export function namePolicyChanged(
   draft: NamePolicyDraft,
   policy: TranslationPolicy | null | undefined,
