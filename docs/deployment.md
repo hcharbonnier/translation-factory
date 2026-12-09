@@ -1,8 +1,8 @@
-# Déploiement de la webui — reverse proxy et durcissement
+# Web UI deployment - reverse proxy and hardening
 
-Annexe du plan webui (W5) · 18 octobre 2026
+Appendix to the web UI plan (W5) - 18 October 2026
 
-## Topologie
+## Topology
 
 ```
 Internet ──► reverse proxy (TLS, rate limiting, durcissement réseau)
@@ -12,21 +12,21 @@ Internet ──► reverse proxy (TLS, rate limiting, durcissement réseau)
                           └──► postgres (source de vérité) · temporal (traduction durable)
 ```
 
-Répartition des responsabilités (plan webui §7) :
+Division of responsibilities (web UI plan section 7):
 
-| Couche | Application (`factory/web/`) | Reverse proxy |
+| Layer | Application (`factory/web/`) | Reverse proxy |
 |---|---|---|
-| HTTPS / TLS | cookies `Secure`, `SameSite=Lax` | ✓ |
-| Rate limiting (login, API) | — | ✓ |
-| Authentification | ✓ (argon2, sessions révocables) | — |
-| Autorisation (rôles) | ✓ (par endpoint, matrice §5) | — |
-| CSRF | ✓ (double-submit lié à la session) | — |
-| Validation des entrées | ✓ (pydantic, bornes de taille, 413 au-delà de 64 KiB) | second rideau |
-| En-têtes de sécurité | ✓ (CSP, `nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`) | complément |
-| Traçabilité | ✓ (`audit_log` + `llm_calls`) | logs d'accès |
-| Secrets | `.env` hors dépôt | — |
+| HTTPS / TLS | `Secure`, `SameSite=Lax` cookies | ✓ |
+| Rate limiting (login, API) | - | ✓ |
+| Authentication | ✓ (argon2, revocable sessions) | - |
+| Authorization (roles) | ✓ (per endpoint, matrix section 5) | - |
+| CSRF | ✓ (double-submit bound to the session) | - |
+| Input validation | ✓ (pydantic, size bounds, 413 beyond 64 KiB) | second line |
+| Security headers | ✓ (CSP, `nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`) | complement |
+| Traceability | ✓ (`audit_log` + `llm_calls`) | access logs |
+| Secrets | `.env` outside the repository | - |
 
-## Démarrage
+## Startup
 
   ```bash
   docker compose up -d postgres
@@ -35,12 +35,12 @@ Répartition des responsabilités (plan webui §7) :
   uv run translate-factory web-user admin --role admin --password <nouveau>
   ```
 
-Le seed `admin`/`admin` n'est créé qu'au tout premier démarrage (aucun autre compte
-par défaut) ; le changement de mot de passe est forcé à la première connexion.
-`translate-factory web-user` (W5) crée ou met à jour des comptes hors UI
-(seeds, migration de rôles, révocation de sessions en cas de réinitialisation).
+The `admin`/`admin` seed is created only on the very first startup (no other default
+account); the password change is forced at first login.
+`translate-factory web-user` (W5) creates or updates accounts outside the UI
+(seeds, role migration, session revocation in case of reset).
 
-## Exemple Caddy
+## Caddy example
 
 ```caddyfile
 # /etc/caddy/Caddyfile
@@ -69,7 +69,7 @@ example.com {
 }
 ```
 
-## Exemple nginx
+## nginx example
 
 ```nginx
 server {
@@ -105,41 +105,41 @@ server {
 }
 ```
 
-## Langues de l'interface
+## Interface languages
 
-L'interface est livrée **en anglais uniquement**. Une langue = un fichier
-JSON (`locales/<code>.json`, `FACTORY_LOCALES_DIR`, copié dans l'image) ;
-l'anglais (`locales/en.json`) est la langue source, seul bundle livré. Les
-autres langues sont générées à la demande depuis l'écran Système.
+The interface ships **in English only**. One language = one JSON
+file (`locales/<code>.json`, `FACTORY_LOCALES_DIR`, copied into the image);
+English (`locales/en.json`) is the source language, the only bundle shipped. Other
+languages are generated on demand from the System screen.
 
-- La liste des langues et la lecture des bundles sont **publiques** (l'écran de
-  connexion choisit sa langue avant toute authentification) ; aucun secret n'y figure.
-- Ajout d'une langue depuis **Système → langues de l'interface** (rôle éditeur+) :
-  le bundle source est traduit par le modèle configuré (rôle `translator`),
-  par lots, puis écrit dans `locales/<code>.json`. L'opération dure quelques
-  minutes, coûte quelques appels au modèle (visibles dans le journal de coût)
-  et reprend les appels déjà payés si elle est relancée. La suppression d'une
-  langue générée est réservée à l'administrateur.
-- Les bundles sont **lus/écrits** par le service `web` : le volume
-  `locales/` doit donc être persistant si vous voulez conserver les langues
-  ajoutées entre deux rebuilds de l'image (sinon elles sont écrites dans la
-  couche conteneur et perdues au `--build`).
+- The language list and bundle reading are **public** (the login
+  screen chooses its language before any authentication); no secret appears there.
+- Adding a language from **System -> interface languages** (editor+ role):
+  the source bundle is translated by the configured model (`translator` role),
+  in batches, then written to `locales/<code>.json`. The operation takes a few
+  minutes, costs a few model calls (visible in the cost log)
+  and resumes already-paid calls if relaunched. Deleting a
+  generated language is reserved for the administrator.
+- Bundles are **read/written** by the `web` service: the `locales/` volume
+  must therefore be persistent if you want to keep the languages
+  added between two image rebuilds (otherwise they are written into the
+  container layer and lost on `--build`).
 
-## Sauvegarde et restauration de la base
+## Database backup and restore
 
-PostgreSQL est la source de verite du pipeline. Les deux operations s'appuient
-sur `pg_dump` / `pg_restore` (paquet `postgresql-client`) : pas de copie a chaud
-des fichiers du serveur.
+PostgreSQL is the pipeline's source of truth. Both operations rely
+on `pg_dump` / `pg_restore` (`postgresql-client` package): no hot copy
+of the server files.
 
-Utiliser un client de meme version majeure que le serveur. Un `pg_dump` 18
-produit un `SET transaction_timeout` que PostgreSQL 16 refuse, ce qui fait
-echouer la restauration (`--single-transaction` annule tout). Sur un serveur 16,
-placer le client 16 en tete du `PATH` (par exemple
-`export PATH=/usr/lib/postgresql/16/bin:$PATH`) ou installer
-`postgresql-client-16` depuis le depot PGDG. Verifier avec `pg_dump --version`
-avant le drill.
+Use a client of the same major version as the server. A `pg_dump` 18
+produces a `SET transaction_timeout` that PostgreSQL 16 rejects, which makes
+the restore fail (`--single-transaction` rolls everything back). On a 16 server,
+put the 16 client at the head of `PATH` (for example
+`export PATH=/usr/lib/postgresql/16/bin:$PATH`) or install
+`postgresql-client-16` from the PGDG repository. Check with `pg_dump --version`
+before the drill.
 
-### Sauvegarde
+### Backup
 
 ```bash
 # FACTORY_DB_URL, destination par defaut artifacts/backups
@@ -152,184 +152,184 @@ bash scripts/backup_db.sh --database-url "$FACTORY_DB_URL" --dest /srv/backups/f
 bash scripts/backup_db.sh --dest /srv/backups/factory --dry-run
 ```
 
-Le dump est au format custom, horodate en UTC (`factory-YYYYmmddTHHMMSSZ.dump`),
-et son chemin absolu est affiche en derniere ligne. Le script refuse d'ecraser
-un fichier existant, cree le fichier avec `umask 077` et masque le mot de passe
-de l'URL dans ses messages ; il echoue proprement si `pg_dump` est absent ou si
-le dump rate.
+The dump is in custom format, timestamped in UTC (`factory-YYYYmmddTHHMMSSZ.dump`),
+and its absolute path is printed on the last line. The script refuses to overwrite
+an existing file, creates the file with `umask 077` and masks the URL's password
+in its messages; it fails cleanly if `pg_dump` is absent or if
+the dump fails.
 
-Programmation quotidienne par timer systemd (recommandee : le secret reste dans
-un fichier d'environnement hors depot). Les unites pretes a l'emploi sont dans le
-depot :
+Daily scheduling by systemd timer (recommended: the secret stays in
+an environment file outside the repository). Ready-to-use units are in the
+repository:
 
-- `deploy/factory-backup.service` : execute `scripts/backup_db.sh` depuis
-  `FACTORY_BACKUP_REPO_DIR` (defaut `/opt/translation-factory`) et ecrit dans
-  `FACTORY_BACKUP_DEST` (defaut `/srv/backups/factory`) ; `FACTORY_DB_URL` est
-  lu dans `/etc/factory/backup.env` (URL libpq `postgresql://...`, sans suffixe
-  SQLAlchemy `+psycopg`) et n'apparait ni dans l'unite ni dans les journaux (le
-  script masque le mot de passe) ;
-- `deploy/factory-backup.timer` : tous les jours a 03:17 UTC, avec
-  `Persistent=true` (rattrapage apres arret) et un delai aleatoire ;
-- `deploy/README.md` : installation, verification et rappel de retention.
+- `deploy/factory-backup.service`: runs `scripts/backup_db.sh` from
+  `FACTORY_BACKUP_REPO_DIR` (default `/opt/translation-factory`) and writes to
+  `FACTORY_BACKUP_DEST` (default `/srv/backups/factory`); `FACTORY_DB_URL` is
+  read from `/etc/factory/backup.env` (libpq URL `postgresql://...`, without the
+  SQLAlchemy `+psycopg` suffix) and appears neither in the unit nor in the logs (the
+  script masks the password);
+- `deploy/factory-backup.timer`: every day at 03:17 UTC, with
+  `Persistent=true` (catch-up after shutdown) and a random delay;
+- `deploy/README.md`: installation, verification and retention reminder.
 
-Installation : copier les deux unites dans `/etc/systemd/system/`, creer le
-compte systeme `factory` (ou ajuster `User=` dans le service), creer le
-repertoire de destination en 0700 pour ce compte, creer
-`/etc/factory/backup.env` en mode 0600 contenant `FACTORY_DB_URL`, puis :
+Installation: copy the two units into `/etc/systemd/system/`, create the
+`factory` system account (or adjust `User=` in the service), create the
+destination directory in 0700 for this account, create
+`/etc/factory/backup.env` in mode 0600 containing `FACTORY_DB_URL`, then:
 
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now factory-backup.timer
 ```
 
-Verification : `systemctl list-timers factory-backup.timer`, puis
-`sudo systemctl start factory-backup.service` et
+Verification: `systemctl list-timers factory-backup.timer`, then
+`sudo systemctl start factory-backup.service` and
 `journalctl -u factory-backup.service`.
 
-Equivalent cron (l'environnement est source avec `set -a` pour exporter les
-variables vers le script, jamais recopie dans la crontab) :
+Cron equivalent (the environment is sourced with `set -a` to export the
+variables to the script, never copied into the crontab):
 
 ```cron
 17 3 * * * set -a; . /etc/translation-factory/env; set +a; cd /opt/translation-factory && bash scripts/backup_db.sh --dest /srv/backups/factory >>/var/log/factory-backup.log 2>&1
 ```
 
-Retention : garder par exemple 14 sauvegardes quotidiennes et 6 a 12
-mensuelles, avec une copie hors site. Les dumps contiennent toute la base (dont
-les cles LLM chiffrees) : permissions 0600, repertoire non servi et jamais
-commite (`artifacts/` et `*.dump` sont deja ignores). Purge type :
+Retention: keep for example 14 daily and 6 to 12
+monthly backups, with an off-site copy. The dumps contain the whole database (including
+the encrypted LLM keys): permissions 0600, unserved directory and never
+committed (`artifacts/` and `*.dump` are already ignored). Typical purge:
 
 ```bash
 find /srv/backups/factory -maxdepth 1 -name 'factory-*.dump' -mtime +30 -delete
 ```
 
-La retention et l'integrite se verifient par un exercice de restauration, pas
-seulement par la presence des fichiers.
+Retention and integrity are verified by a restore drill, not
+only by the presence of the files.
 
-### Restauration et exercice de reprise
+### Restore and recovery drill
 
 ```bash
 bash scripts/restore_db.sh /srv/backups/factory/factory-20261201T031700Z.dump \
   --target-url "$DRILL_DB_URL"
 ```
 
-La cible est obligatoire et doit deja exister. Le script refuse de restaurer
-dans une base dont les tables coeur (`works`, `arcs`, `chapters`, `segments`,
-`entities`) sont non vides ou dont le schema coeur est incomplet, sauf avec
-`--force` (qui ajoute `--clean --if-exists`). L'archive est validee avant tout
-acces en ecriture ; la restauration est atomique (`--single-transaction`) et
-ignore proprietaires et privileges du dump.
+The target is mandatory and must already exist. The script refuses to restore
+into a database whose core tables (`works`, `arcs`, `chapters`, `segments`,
+`entities`) are non-empty or whose core schema is incomplete, except with
+`--force` (which adds `--clean --if-exists`). The archive is validated before any
+write access; the restore is atomic (`--single-transaction`) and
+ignores the dump's owners and privileges.
 
-Exercice de reprise sur une base jetable :
+Recovery drill on a disposable database:
 
-Verification du 02/12/2026 : l'exercice a ete execute sur une instance PostgreSQL 16 jetable
-(image `postgres:16-alpine`, supprimee ensuite). L'hote doit fournir `postgresql-client`
-(`pg_dump`/`pg_restore`/`psql`) ou, a defaut, les scripts s'executent via une enveloppe
-`docker exec` dans un conteneur PostgreSQL (memes binaires) -- c'est ce shim qui a servi sur
-l'hote `ai`, qui n'a pas de client PostgreSQL systeme.
+Verification of 02/12/2026: the drill was executed on a disposable PostgreSQL 16 instance
+(`postgres:16-alpine` image, deleted afterward). The host must provide `postgresql-client`
+(`pg_dump`/`pg_restore`/`psql`) or, failing that, the scripts run via a `docker exec`
+wrapper in a PostgreSQL container (same binaries) -- this shim is what was used on
+the `ai` host, which has no system PostgreSQL client.
 
-1. Creer une base dediee sur une instance de test, jamais sur la production :
+1. Create a dedicated database on a test instance, never on production:
    `createdb --maintenance-db="$ADMIN_URL" factory_drill`.
-2. Restaurer le dump le plus recent :
+2. Restore the most recent dump:
    `bash scripts/restore_db.sh <dump> --target-url "$DRILL_DB_URL"`.
-3. Valider les volumes et les migrations :
-   `psql "$DRILL_DB_URL" -c "SELECT count(*) FROM works;"` puis
+3. Validate the volumes and migrations:
+   `psql "$DRILL_DB_URL" -c "SELECT count(*) FROM works;"` then
    `psql "$DRILL_DB_URL" -c "SELECT version_num FROM alembic_version;"`.
-4. Optionnellement, demarrer une instance applicative pointee sur cette base
-   pour un controle de sante, puis supprimer la base jetable
+4. Optionally, start an application instance pointed at this database
+   for a health check, then delete the disposable database
    (`dropdb --dbname="$DRILL_DB_URL"`).
-5. Consigner la date, le dump teste et le resultat ; refaire l'exercice a
-   intervalle regulier et apres tout changement de version de PostgreSQL.
+5. Record the date, the tested dump and the result; redo the drill at
+   a regular interval and after any PostgreSQL version change.
 
-Checklist operateur pour chaque exercice :
+Operator checklist for each drill:
 
-- [ ] dump recent present, lisible et non vide ;
-- [ ] base jetable creee sur une instance de test, URL cible distincte de la
-      production ;
-- [ ] restauration terminee sans erreur avec `--target-url` explicite ;
-- [ ] comptages `works`, `chapters`, `segments` coherents avec la production ;
-- [ ] `alembic_version` conforme a la version attendue ;
-- [ ] base jetable supprimee ;
-- [ ] date, dump teste et resultat consignes.
+- [ ] recent dump present, readable and non-empty;
+- [ ] disposable database created on a test instance, target URL distinct from
+      production;
+- [ ] restore completed without error with explicit `--target-url`;
+- [ ] `works`, `chapters`, `segments` counts consistent with production;
+- [ ] `alembic_version` matches the expected version;
+- [ ] disposable database deleted;
+- [ ] date, tested dump and result recorded.
 
-Secrets : `FACTORY_DB_URL` et les URL cible restent dans un fichier
-d'environnement 0600 ou un coffre de secrets, jamais dans la crontab, un ticket
-ou un log. Les scripts masquent systematiquement le mot de passe (`***`) avant
-d'afficher une URL ; les dumps eux-memes restent sensibles.
+Secrets: `FACTORY_DB_URL` and the target URLs stay in an environment
+file 0600 or a secrets vault, never in the crontab, a ticket
+or a log. The scripts systematically mask the password (`***`) before
+displaying a URL; the dumps themselves remain sensitive.
 
-## Santé des services (D-W5)
+## Service health (D-W5)
 
-`GET /api/system/health` (écran **Système**) répond avec trois services et un
-statut global `degraded` dès qu'un service n'est pas `ok` :
+`GET /api/system/health` (**System** screen) responds with three services and a
+global `degraded` status as soon as a service is not `ok`:
 
-- **DB** : `SELECT 1` réel ; l'échec est rapporté avec un message court et sans
-  secret.
-- **Temporal** : RPC de santé du `WorkflowService`, client éphémère et timeout
-  court (`TEMPORAL_PROBE_TIMEOUT_S`, 3 s). `factory web` construit **toujours** le
-  pont Temporal réel, donc un serveur absent affiche `down`, jamais un faux `ok`.
-- **LLM** : **une sonde HTTP par backend configuré**, pas par modèle, en
-  parallèle et sans envoyer de secret. Toute réponse HTTP, y compris 401/403/404,
-  prouve que l'API est joignable ; seuls DNS/TCP/TLS/timeout/transport valent
-  `down`. Aucun backend configuré vaut `not_configured`, distinct de `down`. L'UI
-  affiche le détail par backend (statut HTTP, latence, message court).
+- **DB**: real `SELECT 1`; failure is reported with a short message and without
+  a secret.
+- **Temporal**: health RPC of the `WorkflowService`, ephemeral client and short
+  timeout (`TEMPORAL_PROBE_TIMEOUT_S`, 3 s). `factory web` **always** builds the
+  real Temporal bridge, so an absent server shows `down`, never a false `ok`.
+- **LLM**: **one HTTP probe per configured backend**, not per model, in
+  parallel and without sending a secret. Any HTTP response, including 401/403/404,
+  proves the API is reachable; only DNS/TCP/TLS/timeout/transport count as
+  `down`. No configured backend counts as `not_configured`, distinct from `down`. The UI
+  shows the detail per backend (HTTP status, latency, short message).
 
-L'endpoint est **borné** et ne sonde pas en arrière-plan : il effectue ses sondes
-à la demande, sans polling ni état persistant. Le **mode durable** exige
-Temporal, un worker et une base partagée (voir `docker-compose.yml`) ; un
-déploiement mono-conteneur sans Temporal reste utilisable en local, mais la santé
-affiche honnêtement Temporal `down` (ce n'est pas une panne de la base ni du LLM).
+The endpoint is **bounded** and does not probe in the background: it performs its probes
+on demand, without polling or persistent state. **Durable mode** requires
+Temporal, a worker and a shared database (see `docker-compose.yml`); a
+single-container deployment without Temporal remains usable locally, but the health
+page honestly shows Temporal `down` (it is not a database or LLM failure).
 
-## Points de vigilance
+## Points of attention
 
-- **LLM distant** : aucun composant LLM n'est opéré par ce projet ; la connexion aux
-  API de modèles se configure **uniquement** dans la webui (écran « Modèles » :
-  backends avec clés chiffrées en base, D-M29 — aucun fichier de configuration de
-  modèles). La webui (**Audit → Configuration LLM**) affiche la conf résolue (clé
-  masquée) et permet de **tester** chaque rôle par un appel minimal tracé ; la
-  modification est un changement de configuration en base (journalisé, versionné).
-- **SSE** (`/api/works/{id}/events`) : désactiver le buffering proxy (`proxy_buffering off`
-  nginx ; Caddy le gère nativement) et ne pas poser de timeouts courts sur `/api/`.
-- **Cookies** : `FACTORY_WEB_COOKIE_SECURE` est vrai par défaut — HTTPS obligatoire
-  côté proxy ; en dev local (`translate-factory web` sur 127.0.0.1), les navigateurs
-  acceptent `Secure` sur `localhost`.
-- **Première connexion** : changer immédiatement `admin`/`admin`, puis désactiver ou
-  supprimer tout compte de seed inutile (`/api/users` ou `web-user`).
-- **Base** : en production, `translate-factory migrate` (équivalent `alembic upgrade head`,
-  URL de `FACTORY_DB_URL`) avant le démarrage des services ; `web` et `worker` appliquent
-  aussi les migrations à leur démarrage (idempotent, verrou advisory PostgreSQL) — une
-  base en retard sur le code est mise à niveau, jamais source de 500. `ensure_schema`
-  (create_all) n'est prévu que pour le dev SQLite ; après une mise à jour du code,
-  redémarrer les services (`docker compose up -d --build`) suffit.
-- **Variables `FACTORY_*`** : la configuration applicative (budget, timeouts,
-  concurrence, passes du juge, logs...) vit dans `app_settings`, édités par la
-  webui (écran « Modèles → Réglages », D-M23). Une variable d'environnement
-  éventuelle ne vaut que comme **défaut de base** tant qu'aucun réglage n'est
-  renseigné : `docker-compose.yml` propage encore explicitement des variables
-  héritées (`FACTORY_LLM_BASE_URL` / `_API_KEY` / `_TIMEOUT`,
+- **Remote LLM**: no LLM component is operated by this project; the connection to the
+  model APIs is configured **only** in the web UI ("Models" screen:
+  backends with keys encrypted in the database, D-M29 - no model configuration file).
+  The web UI (**Audit -> LLM configuration**) shows the resolved config (masked key)
+  and allows **testing** each role by a minimal traced call; the
+  modification is a database configuration change (logged, versioned).
+- **SSE** (`/api/works/{id}/events`): disable proxy buffering (`proxy_buffering off`
+  nginx; Caddy handles it natively) and do not set short timeouts on `/api/`.
+- **Cookies**: `FACTORY_WEB_COOKIE_SECURE` is true by default - HTTPS mandatory
+  on the proxy side; in local dev (`translate-factory web` on 127.0.0.1), browsers
+  accept `Secure` on `localhost`.
+- **First login**: immediately change `admin`/`admin`, then disable or
+  delete any unnecessary seed account (`/api/users` or `web-user`).
+- **Database**: in production, `translate-factory migrate` (equivalent to `alembic upgrade head`,
+  URL from `FACTORY_DB_URL`) before starting the services; `web` and `worker` also apply
+  migrations at startup (idempotent, PostgreSQL advisory lock) - a
+  database behind the code is upgraded, never a source of 500s. `ensure_schema`
+  (create_all) is intended only for SQLite dev; after a code update,
+  restarting the services (`docker compose up -d --build`) is enough.
+- **`FACTORY_*` variables**: the application configuration (budget, timeouts,
+  concurrency, judge passes, logs...) lives in `app_settings`, edited by the
+  web UI ("Models -> Settings" screen, D-M23). A possible environment variable
+  only counts as a **database default** as long as no setting is
+  filled in: `docker-compose.yml` still explicitly propagates inherited
+  variables (`FACTORY_LLM_BASE_URL` / `_API_KEY` / `_TIMEOUT`,
   `FACTORY_BUDGET_USD`, `FACTORY_LLM_MAX_CONCURRENCY`, `FACTORY_ARC_CONCURRENCY`,
-  `FACTORY_LOG_LEVEL`...), mais la base prime toujours. En particulier, la
-  connexion LLM ne se configure plus par ces variables : backends, modèles et
-  rôles se règlent dans la webui (écran « Modèles », D-M29) ; les variables de
-  connexion résiduelles ne servent que d'appel par défaut sans backend rattaché.
-  Le fichier `.env` de l'hôte n'est **pas** injecté tel quel : toute nouvelle
-  variable destinée à servir de défaut de base doit être ajoutée au bloc
-  `environment` des services.
-- **Logs** : `web`, `worker` et `migrate` branchent la racine `logging` sur la
-  console standard (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`, `INFO` par
-  défaut) et uvicorn tourne sans configuration propre (`log_config=None`) — avec
-  `PYTHONUNBUFFERED=1`, `docker compose logs -f web worker` (ou
-  `scripts/deploy.sh --logs`) montre les logs applicatifs, Temporal, alembic et
-  l'accès HTTP au fil de l'eau.
+  `FACTORY_LOG_LEVEL`...), but the database always prevails. In particular, the
+  LLM connection is no longer configured by these variables: backends, models and
+  roles are set in the web UI ("Models" screen, D-M29); the residual
+  connection variables only serve as the default call without an attached backend.
+  The host's `.env` file is **not** injected as is: any new
+  variable intended to serve as a database default must be added to the services'
+  `environment` block.
+- **Logs**: `web`, `worker` and `migrate` wire the `logging` root to the
+  standard console (`factory/logging.py`, level `FACTORY_LOG_LEVEL`, `INFO` by
+  default) and uvicorn runs without its own configuration (`log_config=None`) - with
+  `PYTHONUNBUFFERED=1`, `docker compose logs -f web worker` (or
+  `scripts/deploy.sh --logs`) shows the application, Temporal, alembic and
+  HTTP access logs as they happen.
 
-## Identifiants par defaut (developpement uniquement)
+## Default credentials (development only)
 
-Deux couples d'identifiants par defaut existent et sont reserves au
-developpement local ; ils doivent etre changes dans tout deploiement reel :
+Two default credential pairs exist and are reserved for
+local development; they must be changed in any real deployment:
 
-- `admin` / `admin` : compte de seed de la webui. Le changer immediatement a la
-  premiere connexion, puis desactiver ou supprimer tout compte de seed inutile
-  (`/api/users` ou `web-user`).
-- `factory` / `factory` : identifiants par defaut de la base de developpement.
-  En production, utiliser un role et un mot de passe dedies, non triviaux, et
-  restreindre les privileges au strict necessaire.
+- `admin` / `admin`: web UI seed account. Change it immediately at
+  first login, then disable or delete any unnecessary seed account
+  (`/api/users` or `web-user`).
+- `factory` / `factory`: default credentials of the development database.
+  In production, use dedicated, non-trivial role and password, and
+  restrict privileges to the strict minimum.
 
-Ne jamais exposer un deploiement accessible avec ces valeurs par defaut.
+Never expose a deployment reachable with these default values.
