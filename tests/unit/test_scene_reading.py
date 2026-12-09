@@ -59,7 +59,7 @@ def test_speaker_schema_advertises_the_enum_to_the_llm() -> None:
 def test_scene_prompt_declares_the_contract() -> None:
     """`scene.md`: surface of the unattached, enumerated politeness, explicit `intent`."""
     prompt = load_scene_prompt(PROMPTS_DIR, "v5")
-    assert "forme de surface" in prompt, "locuteurs non rattachés → surface (candidats delta)"
+    assert "surface form" in prompt, "locuteurs non rattachés → surface (candidats delta)"
     assert "verbatim" in prompt, "surface = sous-chaîne exacte du texte source"
     assert "Li Yao" in prompt and "李耀" in prompt, "contre-exemple de romanisation"
     for value in ("tu", "vous", "familier", "neutre", "respectueux", "honorifique"):
@@ -73,14 +73,14 @@ def test_constraints_fragment_binds_scene_reading() -> None:
     fragment = load_constraints_fragment(PROMPTS_DIR, "v5")
     for literal in INTENT_LITERALS:
         assert f"`{literal}`" in fragment, f"intention `{literal}` non contraignante"
-    assert "Politesse par locuteur" in fragment
+    assert "Politeness by speaker" in fragment
 
 
 def test_scene_reading_rules_reach_translate_and_repair() -> None:
     """R7/F2: repair reads the same instructions as the translation pass."""
     for loader in (load_translate_prompt, load_repair_prompt):
         prompt = _format_prompt_text(loader(PROMPTS_DIR, "v5"), "zh-s", "fr")
-        assert "Politesse par locuteur" in prompt, loader.__name__
+        assert "Politeness by speaker" in prompt, loader.__name__
         assert "`gloss`" in prompt, loader.__name__
 
 
