@@ -77,8 +77,9 @@ output. Adapt the mentions "provide only the final translation" into
 > After producing a first translation, engage in an in-depth process
 > of self-evaluation and iterative improvement.
 >
-> Examine reformulation possibilities, compare relevant linguistic alternatives,
-> identify possible weaknesses and explore different ways to improve the result.
+> Examine reformulation possibilities, compare relevant linguistic
+> alternatives, identify possible weaknesses and explore different
+> ways to improve the result.
 >
 > **Repeat this process once** (a bounded revision pass - the cost must
 > remain comparable between configs).
