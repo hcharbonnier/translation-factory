@@ -1495,13 +1495,13 @@ def gender_rules_block(target: LanguageProfile) -> str:
     if target.has_grammatical_gender:
         return (
             "# - Respect the provided gender (if present): when an entity carries\n"
-            "#   `genre :` and `pronoms attendus`, agree pronouns, determiners and\n"
+            "#   `gender:` and `expected pronouns:`, agree pronouns, determiners and\n"
             "#   participles accordingly; never impose gender agreement\n"
             "#   where none is provided."
         )
     return (
         "# - Respect the provided pronouns (if present): use the indicated\n"
-        "#   pronouns (`pronoms attendus`); do not introduce a gender distinction\n"
+        "#   pronouns (`expected pronouns:`); do not introduce a gender distinction\n"
         "#   where the target does not carry one."
     )
 
