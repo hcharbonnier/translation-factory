@@ -1,100 +1,101 @@
-# Politique des seuils pre-enregistres
+# Preregistered threshold policy
 
-Ce document fixe la regle de discipline des seuils du pipeline et la procedure
-pour enregistrer un changement. Il complete la doctrine `docs/plan.md` section
-2.1 (pre-enregistrement, calibration dev/test, versionnement) sans la remplacer.
+This document sets the discipline rule for pipeline thresholds and the procedure
+for recording a change. It complements the `docs/plan.md` doctrine, section
+2.1 (preregistration, dev/test calibration, versioning), without replacing it.
 
-## 1. Regle
+## 1. Rule
 
-Un seuil qui decide du routage QA, du score, des controles deterministes, du
-juge, de l'audit ou de l'ingestion ne peut pas changer silencieusement.
+A threshold that decides QA routing, the score, the deterministic checks, the
+judge, the audit or ingestion cannot change silently.
 
-Toute modification d'une constante enregistree exige **deux** elements :
+Any modification of a recorded constant requires **two** elements:
 
-1. une mise a jour du registre versionne `config/thresholds.json` ;
-2. un artefact de pre-enregistrement existant, reference par le registre.
+1. an update of the versioned registry `config/thresholds.json`;
+2. an existing preregistration artifact, referenced by the registry.
 
-Le controle `scripts/check_thresholds.py` est deterministe, sans reseau, et
-n'importe pas le paquet `factory` : il lit les constantes par analyse AST. Il
-echoue si une valeur du code ne correspond plus au registre, si la valeur du
-registre change sans changement enregistre, ou si l'artefact de
-pre-enregistrement est absent.
+The `scripts/check_thresholds.py` check is deterministic, offline, and does not
+import the `factory` package: it reads the constants by AST analysis. It fails
+if a value in the code no longer matches the registry, if the registry value
+changes without a recorded change, or if the preregistration artifact is
+missing.
 
-Le controle ne modifie aucune valeur et ne change aucun comportement de
-production. Il constate et bloque en integration continue.
+The check modifies no value and changes no production behavior. It reports and
+blocks in continuous integration.
 
-## 2. Fichier de registre
+## 2. Registry file
 
-`config/thresholds.json` contient :
+`config/thresholds.json` contains:
 
-- `schema_version` : version du format, actuellement `1` ;
-- `baseline_digest` : empreinte SHA-256 canonique de toutes les
-  `baseline_value`, pour detecter une edition d'une valeur de reference ;
-- `thresholds` : liste des seuils surveilles ;
-- `changes` : liste des changements acceptes.
+- `schema_version`: format version, currently `1`;
+- `baseline_digest`: canonical SHA-256 fingerprint of all the
+  `baseline_value`, to detect an edit of a reference value;
+- `thresholds`: list of the monitored thresholds;
+- `changes`: list of the accepted changes.
 
-Tous les chemins du registre (`source`, `provenance.artifact`,
-`changes[].preregistration`) sont relatifs a la racine du depot. Un chemin
-absolu ou qui sort du depot est refuse par le controle.
+All the paths of the registry (`source`, `provenance.artifact`,
+`changes[].preregistration`) are relative to the repository root. An absolute
+path or one that escapes the repository is refused by the check.
 
-Chaque entree de `thresholds` porte :
+Each `thresholds` entry carries:
 
-| Champ | Role |
+| Field | Role |
 |---|---|
-| `id` | identifiant stable et unique du seuil |
-| `group` | groupe logique ; plusieurs emplacements peuvent partager un groupe (par exemple une constante et le defaut `Settings` correspondant) |
-| `kind` | nature : `blocking`, `warning`, `score`, `routing`, `judge`, `calibration`, `selection`, `structural` |
-| `source` | fichier source, relatif a la racine du depot |
-| `symbol` | nom de la constante ou du champ `Settings` |
-| `value` | valeur courante enregistree |
-| `baseline_value` | valeur de reference pre-enregistree ; **ne jamais la modifier** |
-| `provenance.decision` | identifiant de decision ou de lot (par exemple `B-8`, `G-2`, `D-J10`) |
-| `provenance.artifact` | document qui porte la provenance (par exemple `docs/plan.md`) |
+| `id` | stable and unique identifier of the threshold |
+| `group` | logical group; several locations may share a group (for example a constant and the corresponding `Settings` default) |
+| `kind` | nature: `blocking`, `warning`, `score`, `routing`, `judge`, `calibration`, `selection`, `structural` |
+| `source` | source file, relative to the repository root |
+| `symbol` | name of the constant or of the `Settings` field |
+| `value` | current recorded value |
+| `baseline_value` | preregistered reference value; **never modify it** |
+| `provenance.decision` | decision or batch identifier (for example `B-8`, `G-2`, `D-J10`) |
+| `provenance.artifact` | document that carries the provenance (for example `docs/plan.md`) |
 
-Chaque entree de `changes` porte :
+Each `changes` entry carries:
 
-| Champ | Role |
+| Field | Role |
 |---|---|
-| `group` | groupe logique du seuil modifie |
-| `previous_value` | valeur avant le changement |
-| `value` | nouvelle valeur |
-| `decision` | decision ou lot qui autorise le changement |
-| `preregistration` | chemin de l'artefact de pre-enregistrement, relatif a la racine |
+| `group` | logical group of the modified threshold |
+| `previous_value` | value before the change |
+| `value` | new value |
+| `decision` | decision or batch that authorizes the change |
+| `preregistration` | path of the preregistration artifact, relative to the root |
 
-Les entrees d'un meme groupe doivent avoir la meme `value` et la meme
-`baseline_value`. La suite des changements d'un groupe doit partir de
-`baseline_value`, enchainer chaque `previous_value` sur la `value` precedente, et
-se terminer sur la `value` courante du registre.
+The entries of the same group must have the same `value` and the same
+`baseline_value`. The sequence of changes of a group must start from
+`baseline_value`, chain each `previous_value` on the previous `value`, and end
+on the current `value` of the registry.
 
-## 3. Enregistrer un changement
+## 3. Recording a change
 
-La procedure s'applique avant toute mesure qui justifierait le nouveau seuil.
+The procedure applies before any measurement that would justify the new
+threshold.
 
-1. **Pre-enregistrer le protocole.** Ecrire un document dans `docs/` (par
-   exemple `docs/preregistration-<sujet>.md`) avant tout appel ou toute mesure.
-   Le document fixe l'hypothese, le jeu de developpement, le jeu de test
-   disjoint, la metrique, la regle d'arret et le budget. Il ne doit pas etre
-   choisi apres avoir regarde le jeu de test.
-2. **Modifier la constante** dans le code source, sans changer les autres
-   seuils.
-3. **Mettre a jour le registre** : conserver `baseline_value`, ecrire la nouvelle
-   `value` sur toutes les entrees du groupe, puis ajouter une entree dans
-   `changes` avec `previous_value`, `value`, `decision` et `preregistration`.
-   Ne pas modifier `baseline_digest` pour un seuil existant : cette empreinte
-   couvre les valeurs de reference et ne doit changer que lors de l'ajout d'un
-   nouveau seuil (voir section 5).
-4. **Verifier** :
+1. **Preregister the protocol.** Write a document in `docs/` (for example
+   `docs/preregistration-<sujet>.md`) before any call or any measurement. The
+   document fixes the hypothesis, the development set, the disjoint test set,
+   the metric, the stopping rule and the budget. It must not be chosen after
+   looking at the test set.
+2. **Modify the constant** in the source code, without changing the other
+   thresholds.
+3. **Update the registry**: keep `baseline_value`, write the new `value` on all
+   the entries of the group, then add an entry in `changes` with
+   `previous_value`, `value`, `decision` and `preregistration`. Do not modify
+   `baseline_digest` for an existing threshold: this fingerprint covers the
+   reference values and must change only when a new threshold is added (see
+   section 5).
+4. **Verify**:
 
    ```sh
    python scripts/check_thresholds.py
    ```
 
-   Le controle doit afficher `OK` et sortir avec le code `0`.
+   The check must print `OK` and exit with code `0`.
 
-5. **Executer les tests et controles habituels** sur la machine distante `ai`
-   conformement a `.kilo/rules/remote-build-and-test.md`.
+5. **Run the usual tests and checks** on the remote machine `ai` in accordance
+   with `.kilo/rules/remote-build-and-test.md`.
 
-Exemple de changement pour le groupe `confidence_threshold` :
+Example of a change for the `confidence_threshold` group:
 
 ```json
 {
@@ -106,65 +107,65 @@ Exemple de changement pour le groupe `confidence_threshold` :
 }
 ```
 
-La valeur `baseline_value` reste `0.6` dans les entrees du groupe : elle
-identifie la valeur de depart pre-enregistree, pas la valeur courante.
+The `baseline_value` remains `0.6` in the group entries: it identifies the
+preregistered starting value, not the current value.
 
-## 4. Revenir a une valeur anterieure
+## 4. Returning to an earlier value
 
-Un retour en arriere est un changement comme un autre : il exige un nouvel
-artefact de pre-enregistrement et une nouvelle entree dans `changes` dont
-`previous_value` est la valeur courante et `value` la valeur retablie. Ne jamais
-supprimer un changement anterieur du registre.
+A rollback is a change like any other: it requires a new preregistration
+artifact and a new entry in `changes` whose `previous_value` is the current
+value and `value` the restored value. Never delete a previous change from the
+registry.
 
-## 5. Ajouter un nouveau seuil
+## 5. Adding a new threshold
 
-Un nouveau seuil qui influence une decision de production doit etre ajoute au
-registre avec :
+A new threshold that influences a production decision must be added to the
+registry with:
 
-- son `id` et son `group` ;
-- sa `kind` ;
-- son `source` et son `symbol` ;
-- sa `value` et sa `baseline_value` initiales (identiques) ;
-- sa provenance (decision ou document).
+- its `id` and its `group`;
+- its `kind`;
+- its `source` and its `symbol`;
+- its initial `value` and `baseline_value` (identical);
+- its provenance (decision or document).
 
-Le controle ne devine pas les constantes non enregistrees : l'exhaustivite du
-registre est une responsabilite de revue. Un seuil non enregistre n'est pas
-protege par la presente politique.
+The check does not guess unregistered constants: the exhaustiveness of the
+registry is a review responsibility. An unregistered threshold is not protected
+by this policy.
 
-L'ajout d'un nouveau seuil modifie la liste des identifiants : il faut alors
-recalculer `baseline_digest` avec la formule canonique (objet JSON
-`{id: baseline_value}`, cles triees, SHA-256). En revanche, `baseline_digest` ne
-doit jamais etre recalcule pour un seuil existant dont la `baseline_value` aurait
-ete modifiee : ce serait une tentative de contournement de l'immutabilite.
+Adding a new threshold modifies the list of identifiers: `baseline_digest` must
+then be recomputed with the canonical formula (JSON object
+`{id: baseline_value}`, sorted keys, SHA-256). However, `baseline_digest` must
+never be recomputed for an existing threshold whose `baseline_value` has been
+modified: that would be an attempt to bypass immutability.
 
-## 6. Perimetre et limites
+## 6. Scope and limits
 
-Sont couverts par le registre les seuils du code versionne : constantes de
-`src/factory/` et defauts types de `Settings` dans `src/factory/config.py`.
+The registry covers the thresholds of the versioned code: constants of
+`src/factory/` and typed defaults of `Settings` in `src/factory/config.py`.
 
-Ne sont pas couverts par ce controle :
+Are not covered by this check:
 
-- les valeurs modifiees a l'execution par l'admin de la webui (base de donnees) ;
-- les seuils propres a un prompt ou a un artefact non versionne ;
-- les bornes structurelles qui ne decident pas d'un verdict QA.
+- the values modified at runtime by the webui admin (database);
+- the thresholds specific to a prompt or to a non-versioned artifact;
+- the structural bounds that do not decide a QA verdict.
 
-Une modification de seuil en base reste soumise a la doctrine `docs/plan.md`
-section 2.1 et a la tracabilite `ThresholdSet` ; elle n'est pas visible par ce
-controle de code.
+A threshold modification in the database remains subject to the `docs/plan.md`
+doctrine, section 2.1, and to `ThresholdSet` traceability; it is not visible to
+this code check.
 
-## 7. Integration continue
+## 7. Continuous integration
 
-Le controle est concu pour un lancement deterministe, hors reseau :
+The check is designed for a deterministic run, offline:
 
 ```sh
 python scripts/check_thresholds.py
 ```
 
-Code de sortie :
+Exit code:
 
-- `0` : registre conforme ;
-- `1` : registre absent, invalide, valeur non enregistree, changement sans
-  artefact ou chaine de changements incoherente.
+- `0`: compliant registry;
+- `1`: missing registry, invalid registry, unregistered value, change without
+  artifact or inconsistent chain of changes.
 
-Les tests associes couvrent le registre inchange, le changement non enregistre,
-le changement enregistre avec artefact et l'artefact manquant.
+The associated tests cover the unchanged registry, the unrecorded change, the
+recorded change with artifact and the missing artifact.

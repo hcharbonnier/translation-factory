@@ -1,470 +1,470 @@
-# Plan d'implémentation — Web UI de pilotage et de retouche
+# Implementation plan - Web UI for steering and revision
 
-Document de proposition · 18 octobre 2026 · Statut : **proposé**
-Références : `AGENTS.md` (invariants), `docs/architecture.md`, `docs/implementation-plan.md`, `docs/CHECKLIST.md`.
+Proposal document - 18 October 2026 - Status: **proposed**
+References: `AGENTS.md` (invariants), `docs/architecture.md`, `docs/implementation-plan.md`, `docs/CHECKLIST.md`.
 
-## 0. Demande
+## 0. Request
 
-Une web UI pour interagir avec la traduction **après chaque étape importante** :
-piloter le pipeline (pause / reprise / relance d'une étape déjà faite), **retoucher la bible**
-avec assistance LLM (propositions de synonymes), et gérer l'**authentification avec des
-rôles différenciés** (compte par défaut `admin`/`admin`).
+A web UI to interact with the translation **after each important step**:
+steer the pipeline (pause / resume / rerun of an already done step), **revise the bible**
+with LLM assistance (synonym proposals), and manage the **authentication with
+differentiated roles** (default account `admin`/`admin`).
 
-Contexte de déploiement : le front sera exposé **publiquement sur Internet** derrière un
-reverse proxy qui prend en charge HTTPS, rate limiting et durcissement réseau. L'application
-garde la charge de l'authentification, de l'autorisation, de la validation des entrées et de
-la traçabilité des modifications.
+Deployment context: the front will be exposed **publicly on the Internet** behind a
+reverse proxy that handles HTTPS, rate limiting and network hardening. The application
+keeps responsibility for authentication, authorization, input validation and
+change traceability.
 
-## 1. Analyse de l'existant
+## 1. Analysis of the existing
 
-### 1.1 Points d'appui (déjà en place, à réutiliser tels quels)
+### 1.1 Support points (already in place, to reuse as is)
 
-| Élément | Où | Usage par la UI |
+| Element | Where | Use by the UI |
 |---|---|---|
-| Pipeline par étapes (ingest → prepass → translate → audit → export) | `cli.py`, `ingestion/`, `prepass/`, `translation/`, `audit/`, `export/` | Chaque étape devient une action pilotable |
-| Signaux `pause` / `resume` / `stop` + query `state` | `temporal/book_workflow.py` | Boutons pause/reprise/arrêt sur un run |
-| Idempotence par `context_hash` + clé d'idempotence | `translation/pipeline.py`, `llm/client.py` | Relance sûre d'une étape, reprise sans doublon |
-| Bible append-only (version + `auteur` déjà prévus : `human`) | `db/orm.py` (`term_decisions`, `style_guide`) | Retouche humaine = nouvelle version, jamais d'écrasement |
-| Invalidation par hash (marquage `stale`, file de re-traduction) | `audit/invalidation.py` (`invalidate_stale`) | Déclenchée automatiquement après retouche de bible |
-| Journal `llm_calls` (rôle, modèle, coût, latence, prompt) | `llm/client.py` | Toute suggestion LLM de l'UI passe par la passerelle → tracée |
-| Tables `runs`, `chapters.status` | `db/orm.py` | Socle de l'état de pipeline exposé à l'UI |
-| Passerelle LLM injectable (stub en test) | `tests/helpers.py` | Tests API sans réseau |
+| Staged pipeline (ingest -> prepass -> translate -> audit -> export) | `cli.py`, `ingestion/`, `prepass/`, `translation/`, `audit/`, `export/` | Each step becomes a steerable action |
+| `pause` / `resume` / `stop` signals + `state` query | `temporal/book_workflow.py` | Pause/resume/stop buttons on a run |
+| Idempotency by `context_hash` + idempotency key | `translation/pipeline.py`, `llm/client.py` | Safe rerun of a step, resume without duplication |
+| Append-only bible (version + `auteur` already planned: `human`) | `db/orm.py` (`term_decisions`, `style_guide`) | Human revision = new version, never overwriting |
+| Hash invalidation (`stale` marking, retranslation queue) | `audit/invalidation.py` (`invalidate_stale`) | Triggered automatically after a bible revision |
+| `llm_calls` log (role, model, cost, latency, prompt) | `llm/client.py` | Every LLM suggestion of the UI goes through the gateway -> traced |
+| `runs`, `chapters.status` tables | `db/orm.py` | Foundation of the pipeline state exposed to the UI |
+| Injectable LLM gateway (stub in test) | `tests/helpers.py` | API tests without network |
 
-### 1.2 Ce qui n'existe pas
+### 1.2 What does not exist
 
-- Aucun serveur HTTP, aucune API, aucune UI (la mention « visionneuse en lecture seule, plus tard » d'`AGENTS.md` est remplacée par cette demande).
-- Aucun modèle utilisateur / session / rôle.
-- Aucun modèle d'**exécution d'étape** : aujourd'hui une commande CLI lance une étape et bloque ; il manque une table `jobs` (ou équivalent) pour suivre, pauser et relancer une étape depuis l'extérieur.
-- Aucune édition humaine des traductions ni de la bible (le champ `auteur` existe mais n'est jamais posé à `human`).
-- Le pré-passe n'est pas orchestré par Temporal (exécution directe en CLI) : la pause/reprise doit donc être portée par une couche d'orchestration commune, pas seulement par les signaux Temporal.
+- No HTTP server, no API, no UI (the mention "read-only viewer, later" of `AGENTS.md` is replaced by this request).
+- No user / session / role model.
+- No **step execution** model: today a CLI command launches a step and blocks; a `jobs` table (or equivalent) is missing to track, pause and rerun a step from the outside.
+- No human edition of translations or of the bible (the `auteur` field exists but is never set to `human`).
+- The pre-pass is not orchestrated by Temporal (direct execution in CLI): pause/resume must therefore be carried by a common orchestration layer, not only by Temporal signals.
 
-### 1.3 Contraintes d'invariant applicables (non négociables)
+### 1.3 Applicable invariant constraints (non-negotiable)
 
-1. **Invariant 1** — l'API n'adresse que des IDs ; aucune clé de cache ou de routage calculée sur du texte brut.
-2. **Invariant 2 / 6** — retoucher la bible crée une **nouvelle version** (append-only, `auteur="human"`) et **déclenche l'invalidation** (`invalidate_stale`) des segments dépendants ; la re-traduction est ensuite re-planifiable.
-3. **Invariant 3** — l'assistant synonymes est un appel LLM **tracé** via la passerelle (rôle `analyst`/`council`), jamais un service externe muet.
-4. **Invariant 5** — l'UI n'impose pas d'humain dans la boucle QA : elle **affiche** flags et scores, et permet des corrections volontaires ; le pipeline reste exécutable sans personne.
-5. **Invariant 9** — toute modification humaine est traçable (utilisateur, horodatage, version, raison).
+1. **Invariant 1** - the API addresses only IDs; no cache or routing key computed on raw text.
+2. **Invariant 2 / 6** - revising the bible creates a **new version** (append-only, `auteur="human"`) and **triggers invalidation** (`invalidate_stale`) of the dependent segments; retranslation is then re-plannable.
+3. **Invariant 3** - the synonym assistant is a **traced** LLM call through the gateway (role `analyst`/`council`), never a silent external service.
+4. **Invariant 5** - the UI does not impose a human in the QA loop: it **displays** flags and scores, and allows voluntary corrections; the pipeline remains executable without anyone.
+5. **Invariant 9** - every human modification is traceable (user, timestamp, version, reason).
 
-## 2. Décisions d'architecture
+## 2. Architecture decisions
 
-### D-W1 — Stack : API FastAPI + SPA React/TypeScript
+### D-W1 - Stack: FastAPI API + React/TypeScript SPA
 
-- **Backend** : FastAPI (async, natif avec SQLAlchemy async + pydantic déjà en place, mypy strict, OpenAPI gratuit pour le contrat avec le front).
-- **Frontend** : React + TypeScript + Vite, TanStack Query, composants Tailwind/shadcn. Justification : exposition publique + features avancées à terme (éditeur de bible avec diff de versions, vue bilingue côte à côte, tableaux filtrables, retours temps réel) — un rendu serveur simple plafonnerait vite.
-- **Temps réel** : **SSE** (pas WebSocket) pour la progression des runs et des étapes — un flux serveur→client suffit, plus simple à opérer derrière un reverse proxy.
-- Le front est livré comme assets statiques (build Vite) servis par le reverse proxy ou par FastAPI en dev.
+- **Backend**: FastAPI (async, native with SQLAlchemy async + pydantic already in place, strict mypy, free OpenAPI for the contract with the front).
+- **Frontend**: React + TypeScript + Vite, TanStack Query, Tailwind/shadcn components. Justification: public exposure + advanced features eventually (bible editor with version diff, side-by-side bilingual view, filterable tables, real-time feedback) - a simple server rendering would quickly plateau.
+- **Real time**: **SSE** (not WebSocket) for the progress of runs and steps - a server->client stream is enough, simpler to operate behind a reverse proxy.
+- The front is delivered as static assets (Vite build) served by the reverse proxy or by FastAPI in dev.
 
-### D-W2 — Authentification : sessions serveur en base + cookies httpOnly
+### D-W2 - Authentication: server sessions in the database + httpOnly cookies
 
-- Table `users` + `sessions` (révocables), hash **argon2** (`argon2-cffi`).
-- Cookie de session `HttpOnly`, `SameSite=Lax`, `Secure` (HTTPS délégué au proxy).
-- **CSRF** : jeton double-submit exigé sur toute mutation (header `X-CSRF-Token`).
-- Rôles : `admin` · `éditeur` · `lecteur` (voir §5).
-- Seed au premier démarrage : `admin`/`admin` (exigence explicite) + avertissement de changement de mot de passe ; aucun autre compte par défaut.
-- Ce qui reste délégué au reverse proxy : TLS/HTTPS, rate limiting, IP allow/deny, compression, cache. En revanche : validation stricte des entrées (pydantic), contrôle d'autorisation systématique par endpoint, journalisation des actions de modification, en-têtes de sécurité applicatifs (`X-Content-Type-Options`, `Referrer-Policy`).
+- `users` + `sessions` tables (revocable), **argon2** hash (`argon2-cffi`).
+- Session cookie `HttpOnly`, `SameSite=Lax`, `Secure` (HTTPS delegated to the proxy).
+- **CSRF**: double-submit token required on any mutation (`X-CSRF-Token` header).
+- Roles: `admin`, `editor`, `reader` (see section 5).
+- Seed at first start: `admin`/`admin` (explicit requirement) + password change warning; no other default account.
+- What remains delegated to the reverse proxy: TLS/HTTPS, rate limiting, IP allow/deny, compression, cache. On the other hand: strict input validation (pydantic), systematic authorization control per endpoint, logging of modification actions, application security headers (`X-Content-Type-Options`, `Referrer-Policy`).
 
-### D-W3 — Couche d'orchestration des étapes (`factory/orchestration/`)
+### D-W3 - Step orchestration layer (`factory/orchestration/`)
 
-Modèle `Job` persisté : `id, work_id, stage, status (pending|running|paused|stopping|failed|done|canceled), params JSON, triggered_by, workflow_id, error, started_at, finished_at`.
+Persisted `Job` model: `id, work_id, stage, status (pending|running|paused|stopping|failed|done|canceled), params JSON, triggered_by, workflow_id, error, started_at, finished_at`.
 
-- Deux exécuteurs derrière une même interface :
-  - **Temporal** (traduction) : `start_workflow(BookWorkflow)` + signaux `pause`/`resume`/`stop` + query `state` — réutilise M3 tel quel ;
-  - **exécuteur local asyncio** (ingest, prepass, audit, export) : entre deux unités de travail (chapitre / lot de chapitres), consultation d'un drapeau de pause persisté → pause coopérative, reprise exactement là où on s'est arrêté.
-- La CLI existante continue de fonctionner (elle passe par la même couche, sans UI).
-- États exposés à l'UI : `chapters.status` + `jobs` + `runs` agrégés par étape.
+- Two executors behind the same interface:
+  - **Temporal** (translation): `start_workflow(BookWorkflow)` + `pause`/`resume`/`stop` signals + `state` query - reuses M3 as is;
+  - **local asyncio executor** (ingest, prepass, audit, export): between two work units (chapter / batch of chapters), consultation of a persisted pause flag -> cooperative pause, resume exactly where it stopped.
+- The existing CLI keeps working (it goes through the same layer, without UI).
+- States exposed to the UI: `chapters.status` + `jobs` + `runs` aggregated per step.
 
-### D-W4 — API REST + SSE, contrat OpenAPI
+### D-W4 - REST API + SSE, OpenAPI contract
 
-Voir §6. Toute mutation est journalisée dans une table `audit_log` (utilisateur, action, entité, avant/après succinct).
+See section 6. Any mutation is logged in an `audit_log` table (user, action, entity, succinct before/after).
 
-### D-W5 — Santé des services : sondes réelles, jamais un faux `ok` (05/12/2026)
+### D-W5 - Service health: real probes, never a fake `ok` (05/12/2026)
 
-`GET /api/system/health` répond avec trois services (`db`, `temporal`, `llm`) et un
-statut global `degraded` dès qu'un service n'est pas `ok`.
+`GET /api/system/health` answers with three services (`db`, `temporal`, `llm`) and a
+global status `degraded` as soon as a service is not `ok`.
 
-- **DB** : `SELECT 1` réel, pas un simple état de pool.
-- **Temporal** : RPC de santé du `WorkflowService`, client éphémère et timeout court
-  (`TEMPORAL_PROBE_TIMEOUT_S`, 3 s). `factory web` construit **toujours** le pont réel
-  (`RealTemporalBridge`), donc un serveur absent affiche `down`, jamais un faux `ok`
-  ni un `not_configured` trompeur.
-- **LLM** : une sonde HTTP par **backend configuré** (pas par modèle), en parallèle,
-  sans envoyer de secret. Toute réponse HTTP (y compris 401/403/404/405) prouve la
-  joignabilité ; seuls DNS/TCP/TLS/timeout/transport valent `down`. Aucun backend
-  configuré vaut `not_configured`, distinct de `down`. L'UI affiche le résultat par
-  backend (statut HTTP, latence, détail court sans secret).
-- L'endpoint est **borné** et ne sonde pas en arrière-plan : chaque appel fait ses
-  sondes à la demande, sans polling ni état persistant.
-- Le **mode durable** exige Temporal + worker + base partagée (voir
-  `docker-compose.yml`) ; le mono-conteneur sans Temporal reste utilisable en local,
-  mais la santé affiche honnêtement Temporal `down`.
+- **DB**: real `SELECT 1`, not a simple pool state.
+- **Temporal**: health RPC of the `WorkflowService`, ephemeral client and short timeout
+  (`TEMPORAL_PROBE_TIMEOUT_S`, 3 s). `factory web` **always** builds the real bridge
+  (`RealTemporalBridge`), so an absent server displays `down`, never a fake `ok`
+  nor a misleading `not_configured`.
+- **LLM**: one HTTP probe per **configured backend** (not per model), in parallel,
+  without sending a secret. Any HTTP response (including 401/403/404/405) proves
+  reachability; only DNS/TCP/TLS/timeout/transport count as `down`. No configured
+  backend means `not_configured`, distinct from `down`. The UI displays the result per
+  backend (HTTP status, latency, short detail without secret).
+- The endpoint is **bounded** and does not probe in the background: each call performs its
+  probes on demand, without polling or persistent state.
+- The **durable mode** requires Temporal + worker + shared database (see
+  `docker-compose.yml`); the single-container without Temporal remains usable locally,
+  but the health honestly displays Temporal `down`.
 
-## 3. Modèle de données (migration `0008_webui.py`)
+## 3. Data model (migration `0008_webui.py`)
 
-> Numérotée `0008_webui.py` (et non `0005`) : les révisions `0005`–`0007` existaient déjà.
-> Le modèle ajoute `users.must_change_password` (porteur de l'avertissement du seed
-> `admin`/`admin`, § D-W2) ; les autres tables sont celles décrites ci-dessous.
-> W2 : colonne `jobs.result` ajoutée (migration `0009_jobs_result.py`) — résumé
-> d'exécution d'une étape, conservé au-delà des événements SSE éphémères (invariant 9).
+> Numbered `0008_webui.py` (and not `0005`): the revisions `0005`-`0007` already existed.
+> The model adds `users.must_change_password` (carrying the warning of the `admin`/`admin`
+> seed, section D-W2); the other tables are those described below.
+> W2: `jobs.result` column added (migration `0009_jobs_result.py`) - execution
+> summary of a step, kept beyond the ephemeral SSE events (invariant 9).
 
 ```
-users        id · username UNIQUE · password_hash · role · is_active · created_at · last_login_at
-sessions     id · user_id · token_hash · csrf_hash · expires_at · created_at · ip · user_agent
-jobs         id · work_id · stage · status · params JSON · triggered_by · workflow_id · error · started_at · finished_at
-audit_log    id · user_id · action · entity_type · entity_id · detail JSON · created_at
+users        id | username UNIQUE | password_hash | role | is_active | created_at | last_login_at
+sessions     id | user_id | token_hash | csrf_hash | expires_at | created_at | ip | user_agent
+jobs         id | work_id | stage | status | params JSON | triggered_by | workflow_id | error | started_at | finished_at
+audit_log    id | user_id | action | entity_type | entity_id | detail JSON | created_at
 ```
 
-Adaptations minimales sans casser l'existant :
-- `translations` : usage du champ existant — édition humaine = nouvelle ligne `attempt = max+1`, `model="human"`, `status="accepted"` (provenance intacte, invariant 9) ;
-- `term_decisions` / `style_guide` : édition humaine = nouvelle version, `auteur="human"` (le schéma le prévoit déjà) ;
-- `chapters.status` : valeurs effectives du code (`ingested`, `translated`, `flagged`, `stale` via l'invalidation) ; le pré-passe et l'audit ne posent pas d'état de chapitre distinct.
+Minimal adaptations without breaking the existing:
+- `translations`: use of the existing field - human edition = new row `attempt = max+1`, `model="human"`, `status="accepted"` (provenance intact, invariant 9);
+- `term_decisions` / `style_guide`: human edition = new version, `auteur="human"` (the schema already provides for it);
+- `chapters.status`: effective values of the code (`ingested`, `translated`, `flagged`, `stale` via invalidation); the pre-pass and the audit do not set a distinct chapter state.
 
-> **Note (22/10)** : les maquettes d'écrans de cette section ont été supersédées
-> par la refonte UI/UX livrée — voir `docs/rapport-ui.md` (design system, shell à
-> rail latéral, vue pipeline unifiée). Les jalons W1–W8 restent la référence
-> fonctionnelle.
+> **Note (22/10)**: the screen mockups of this section were superseded
+> by the delivered UI/UX redesign - see `docs/rapport-ui.md` (design system, side-rail
+> shell, unified pipeline view). The W1-W8 milestones remain the functional
+> reference.
 
-## 4. Écrans
+## 4. Screens
 
-0. **Guide & aide** (`/guide`) — aide contextuelle : parcours « premiers pas », explication de
-   chaque étape, glossaire des mots techniques, questions fréquentes. Recherche plein texte et
-   lien profond (`#topic-<id>`) depuis les infobulles (voir §8, W7).
-1. **Connexion** — formulaire login, gestion du changement de mot de passe.
-2. **Tableau de bord** — œuvres, état d'avancement par étape, coût cumulé (`llm_calls`), budget consommé, jobs en cours/pausés/en échec.
-3. **Fiche œuvre / pipeline** — timeline des étapes avec actions : lancer, **mettre en pause**, **reprendre**, arrêter, **relancer une étape déjà faite** (avec avertissement des conséquences d'invalidation). Progression en direct (SSE) par arc/chapitre.
-4. **Éditeur de bible** (cœur de la demande) :
-   - entités : liste filtrable (type, fréquence, 1re apparition), alias, faits personnages, matrice d'appel, guide de style ;
-   - édition de la décision de terminologie : forme cible, stratégie, justification, bornes de validité (chapitres) ;
-   - **assistant synonymes** : bouton « proposer des variantes » → appel LLM tracé (rôle `analyst`, famille ≠ traducteur pour la relecture) → liste de candidats avec justification → sélection → nouvelle version `auteur="human"` ; mode **multi-modèles** (une section par backend/modèle, coût/latence/cache, échec isolé par modèle), « Use » ne fait que préremplir la forme cible ;
-   - **occurrences source** : panneau paginé par entité (chapitre/segment, extrait ancré sur la forme, chip de statut de traduction, états vide/erreur/tronqué) ;
-   - **relecture de décision** : action éditeur « Re-evaluate this term » → aperçu `reviewer`/conseil **consultatif, sans écriture de décision** ;
-   - **filtres** : « Undecided only » et « Undefined gender only », persistés dans l'URL (`?decision=&gender=`) ;
-   - **aperçu d'impact** avant validation : nombre de segments/chapitres qui passeront `stale` ; bouton « valider et invalider » qui crée la version puis appelle `invalidate_stale` ;
-   - historique des versions + diff (v_n → v_n+1).
-   - **onglet « Data quality »** : audit lecture seule groupé par entité (alias inutilisé, occurrence hors plage d'alias, décision après premier usage, script cible étranger au profil, alias imbriqué, forme cible vide), compteurs, échantillons de chapitres bornés, note de troncature, liens vers l'éditeur ; **aucun auto-fix ni action d'écriture**.
-5. **Relecture de traduction** — vue bilingue source/cible par chapitre et par segment, résultats QA déterministes + verdict du juge, édition manuelle d'un segment (nouvelle `attempt`), re-traduction ciblée d'un segment ou d'un chapitre, marquage accepté/flaggué.
-6. **Audit** — signalements (variantes de terme, tu/vous, entités sans décision), actions de correction rapides (saut vers l'éditeur de bible), bouton d'invalidation.
-7. **Export** — déclenchement EPUB + JSONL, téléchargement des artefacts.
-8. **Administration** (admin) — CRUD utilisateurs, rôles, réactivation, révocation de sessions, journal d'audit.
+0. **Guide & help** (`/guide`) - contextual help: "first steps" path, explanation of
+   each step, glossary of technical words, frequently asked questions. Full-text search and
+   deep link (`#topic-<id>`) from the tooltips (see section 8, W7).
+1. **Login** - login form, password change management.
+2. **Dashboard** - works, progress status per step, cumulative cost (`llm_calls`), consumed budget, jobs running/paused/failed.
+3. **Work page / pipeline** - step timeline with actions: launch, **pause**, **resume**, stop, **rerun an already done step** (with warning of the invalidation consequences). Live progress (SSE) per arc/chapter.
+4. **Bible editor** (core of the request):
+   - entities: filterable list (type, frequency, 1st appearance), aliases, character facts, address matrix, style guide;
+   - terminology decision edition: target form, strategy, justification, validity bounds (chapters);
+   - **synonym assistant**: "propose variants" button -> traced LLM call (role `analyst`, family != translator for the review) -> list of candidates with justification -> selection -> new version `auteur="human"`; **multi-model** mode (one section per backend/model, cost/latency/cache, failure isolated per model), "Use" only pre-fills the target form;
+   - **source occurrences**: panel paginated per entity (chapter/segment, excerpt anchored on the form, translation status chip, empty/error/truncated states);
+   - **decision review**: editor action "Re-evaluate this term" -> `reviewer`/council preview **advisory, without decision write**;
+   - **filters**: "Undecided only" and "Undefined gender only", persisted in the URL (`?decision=&gender=`);
+   - **impact preview** before validation: number of segments/chapters that will become `stale`; "validate and invalidate" button that creates the version then calls `invalidate_stale`;
+   - version history + diff (v_n -> v_n+1).
+   - **"Data quality" tab**: read-only audit grouped per entity (unused alias, occurrence outside alias range, decision after first use, target script foreign to the profile, nested alias, empty target form), counters, bounded chapter samples, truncation note, links to the editor; **no auto-fix or write action**.
+5. **Translation review** - bilingual source/target view per chapter and per segment, deterministic QA results + judge verdict, manual edition of a segment (new `attempt`), targeted retranslation of a segment or a chapter, accepted/flagged marking.
+6. **Audit** - findings (term variants, tu/vous, undecided entities), quick correction actions (jump to the bible editor), invalidation button.
+7. **Export** - EPUB + JSONL trigger, artifact download.
+8. **Administration** (admin) - user CRUD, roles, reactivation, session revocation, audit log.
 
-## 5. Rôles et droits
+## 5. Roles and rights
 
-| Action | lecteur | éditeur | admin |
+| Action | reader | editor | admin |
 |---|---|---|---|
-| Consulter dashboards, bible, traductions, QA, exports | ✓ | ✓ | ✓ |
-| Lancer / pause / reprise / relance d'étape | — | ✓ | ✓ |
-| Retoucher bible (versions `human`, assistant synonymes) | — | ✓ | ✓ |
-| Éditer / re-traduire un segment | — | ✓ | ✓ |
-| Déclencher audit / invalidation / export | — | ✓ | ✓ |
-| Gérer utilisateurs, rôles, sessions, journal d'audit | — | — | ✓ |
+| View dashboards, bible, translations, QA, exports | yes | yes | yes |
+| Launch / pause / resume / rerun a step | - | yes | yes |
+| Revise bible (versions `human`, synonym assistant) | - | yes | yes |
+| Edit / retranslate a segment | - | yes | yes |
+| Trigger audit / invalidation / export | - | yes | yes |
+| Manage users, roles, sessions, audit log | - | - | yes |
 
-Séparation familiale de modèles préservée : les suggestions de synonymes utilisent le rôle
-`analyst` (relecture/council), jamais `translator` (invariant 5 sur le juge ; même logique).
+Family separation of models preserved: the synonym suggestions use the role
+`analyst` (review/council), never `translator` (invariant 5 on the judge; same logic).
 
-Les valeurs échangées par l'API sont les slugs ASCII `admin` / `editor` / `reader`
-(les libellés du tableau ci-dessus).
+The values exchanged by the API are the ASCII slugs `admin` / `editor` / `reader`
+(the labels of the table above).
 
-## 6. API (extrait du contrat)
+## 6. API (excerpt from the contract)
 
 ```
-POST /api/auth/login · /logout · GET /api/auth/me · POST /api/auth/password
+POST /api/auth/login | /logout | GET /api/auth/me | POST /api/auth/password
 GET/POST/PATCH /api/users                          [admin]
-GET  /api/auth/sessions · DELETE /api/auth/sessions/{id}   (sessions personnelles)
-GET  /api/works · GET /api/works/{id}              (état agrégé par étape)
-POST /api/works/ingest                             upload multipart (TXT/EPUB) → job `ingest` (202 + progression) [éditeur]
-GET  /api/works/{id}/ingestion-report              rapport d'ingestion reconstruit
-DELETE /api/works/{id}                             archivage (marquage + copie source) [éditeur]
-DELETE /api/works/{id}/purge                       suppression définitive (œuvre archivée, purge complète en base) [éditeur]
-POST /api/works/{id}/jobs                          {stage, params} → lance une étape
+GET  /api/auth/sessions | DELETE /api/auth/sessions/{id}   (personal sessions)
+GET  /api/works | GET /api/works/{id}              (aggregated state per step)
+POST /api/works/ingest                             multipart upload (TXT/EPUB) -> `ingest` job (202 + progress) [editor]
+GET  /api/works/{id}/ingestion-report              rebuilt ingestion report
+DELETE /api/works/{id}                             archiving (marking + source copy) [editor]
+DELETE /api/works/{id}/purge                       permanent deletion (archived work, complete purge in the database) [editor]
+POST /api/works/{id}/jobs                          {stage, params} -> launches a step
 POST /api/jobs/{id}/pause | /resume | /stop | /rerun
-GET  /api/works/{id}/events                        SSE : progression jobs/chapitres
-GET  /api/works/{id}/bible                         (entités, familles, style, versions)
+GET  /api/works/{id}/events                        SSE: jobs/chapters progress
+GET  /api/works/{id}/bible                         (entities, families, style, versions)
 GET  /api/works/{id}/bible/entities/{eid}
-PATCH /api/works/{id}/bible/entities/{eid}         nouvelle version + invalidation optionnelle
-POST /api/works/{id}/bible/entities/{eid}/synonyms {contexte} → candidats LLM tracés
-POST /api/works/{id}/bible/entities/{eid}/synonyms/multi {contexte, model_ids?} → propositions multi-modèles
-GET  /api/works/{id}/bible/entities/{eid}/occurrences  occurrences source paginées (bornées)
-POST /api/works/{id}/bible/entities/{eid}/review       aperçu de relecture (aucune écriture de décision)
-GET  /api/works/{id}/bible/quality                     audit de qualité lecture seule, borné
-POST/PATCH /api/works/{id}/bible/aliases[/{ref}]   famille alias (versionné, human) [éditeur]
-POST/PATCH /api/works/{id}/bible/facts[/{ref}]     famille faits (supersede) [éditeur]
-POST/PATCH /api/works/{id}/bible/address-rules[/{ref}]  matrice d'appel [éditeur]
-POST/PATCH /api/works/{id}/bible/relations[/{ref}] famille relations [éditeur]
-PATCH /api/works/{id}/bible/style                  guide de style (nouvelle version) [éditeur]
-GET  /api/works/{id}/chapters/{n}/segments         (bilingue + QA)
-PATCH /api/segments/{id}                           édition humaine (nouvelle attempt)
-POST /api/segments/{id}/retranslate · /api/chapters/{n}/retranslate
-GET  /api/works/{id}/audit · POST /api/works/{id}/invalidate
-POST /api/works/{id}/export · GET /api/artifacts/{id}
-POST /api/works/{id}/bench · GET /api/works/{id}/bench     banc d'essai (job + résultat)
-POST /api/calibrate                                jeu annoté JSONL → accord + seuil [éditeur]
-GET  /api/llm-calls                                coûts, par étape
-GET  /api/llm-calls/detail                         journal paginé (filtres rôle/run/statut)
-GET  /api/llm-calls/{id}/payload                   brouillon intermédiaire (artefact décodé)
-GET  /api/works/{id}/runs                          manifestes de run (modèles, prompts, commit)
-GET  /api/budget · POST /api/budget/{pause|resume|stop}   plafond/consommé + commandes [éditeur]
-GET  /api/system/health                            DB (SELECT 1) · Temporal (RPC borné) · backends LLM (une sonde HTTP chacun)
+PATCH /api/works/{id}/bible/entities/{eid}         new version + optional invalidation
+POST /api/works/{id}/bible/entities/{eid}/synonyms {context} -> traced LLM candidates
+POST /api/works/{id}/bible/entities/{eid}/synonyms/multi {context, model_ids?} -> multi-model proposals
+GET  /api/works/{id}/bible/entities/{eid}/occurrences  paginated source occurrences (bounded)
+POST /api/works/{id}/bible/entities/{eid}/review       review preview (no decision write)
+GET  /api/works/{id}/bible/quality                     read-only quality audit, bounded
+POST/PATCH /api/works/{id}/bible/aliases[/{ref}]   alias family (versioned, human) [editor]
+POST/PATCH /api/works/{id}/bible/facts[/{ref}]     facts family (supersede) [editor]
+POST/PATCH /api/works/{id}/bible/address-rules[/{ref}]  address matrix [editor]
+POST/PATCH /api/works/{id}/bible/relations[/{ref}] relations family [editor]
+PATCH /api/works/{id}/bible/style                  style guide (new version) [editor]
+GET  /api/works/{id}/chapters/{n}/segments         (bilingual + QA)
+PATCH /api/segments/{id}                           human edition (new attempt)
+POST /api/segments/{id}/retranslate | /api/chapters/{n}/retranslate
+GET  /api/works/{id}/audit | POST /api/works/{id}/invalidate
+POST /api/works/{id}/export | GET /api/artifacts/{id}
+POST /api/works/{id}/bench | GET /api/works/{id}/bench     benchmark (job + result)
+POST /api/calibrate                                annotated JSONL set -> agreement + threshold [editor]
+GET  /api/llm-calls                                costs, per step
+GET  /api/llm-calls/detail                         paginated log (role/run/status filters)
+GET  /api/llm-calls/{id}/payload                   intermediate draft (decoded artifact)
+GET  /api/works/{id}/runs                          run manifests (models, prompts, commit)
+GET  /api/budget | POST /api/budget/{pause|resume|stop}   cap/consumed + commands [editor]
+GET  /api/system/health                            DB (SELECT 1) | Temporal (bounded RPC) | LLM backends (one HTTP probe each)
 ```
 
-Sémantique pause/arrêt/reprise/relance :
-- **Pause** : signaux Temporal (traduction) ou drapeau persisté (autres étapes) consulté entre unités de travail ; aucune unité n'est coupée en plein milieu (l'idempotence couvre le cas d'un crash).
-- **Arrêt** : arrêt **dur** — le travail en cours est interrompu. Exécuteur local : la tâche d'exécution est annulée, donc les requêtes LLM en vol sont abandonnées et aucune nouvelle n'est lancée. Mode durable : le workflow Temporal est annulé, ce qui annule les activités en cours (et leurs requêtes LLM). La tentative interrompue est journalisée (`llm_calls.status="canceled"`, invariant 9) ; l'unité de travail interrompue est reprise au rerun (idempotence). Un job lancé par un autre processus ne peut pas être annulé en dur : le drapeau persisté est alors pris en compte à l'unité suivante (arrêt coopératif).
-- **Reprise** : reprise à l'unité suivante non finalisée — les clés d'idempotence garantissent zéro doublon.
-- **Relance** : `rerun` sur une étape terminée. Conséquences affichées avant confirmation : relancer le pré-passe crée une nouvelle version de bible → invalidation en cascade ; relancer la traduction d'un chapitre ne traite que ce qui est `stale` ou forcé (`force=true` = nouvelles `attempt`).
+Pause/stop/resume/rerun semantics:
+- **Pause**: Temporal signals (translation) or persisted flag (other steps) consulted between work units; no unit is cut in the middle (idempotency covers the case of a crash).
+- **Stop**: **hard** stop - the work in progress is interrupted. Local executor: the execution task is canceled, so the in-flight LLM requests are abandoned and no new ones are launched. Durable mode: the Temporal workflow is canceled, which cancels the in-progress activities (and their LLM requests). The interrupted attempt is logged (`llm_calls.status="canceled"`, invariant 9); the interrupted work unit is resumed at rerun (idempotency). A job launched by another process cannot be hard-canceled: the persisted flag is then taken into account at the next unit (cooperative stop).
+- **Resume**: resume at the next unfinished unit - the idempotency keys guarantee zero duplication.
+- **Rerun**: `rerun` on a finished step. Consequences displayed before confirmation: rerunning the pre-pass creates a new bible version -> cascade invalidation; rerunning the translation of a chapter only processes what is `stale` or forced (`force=true` = new `attempt`).
 
-## 7. Sécurité — répartition application / reverse proxy
+## 7. Security - application / reverse proxy split
 
-| Couche | Application | Reverse proxy |
+| Layer | Application | Reverse proxy |
 |---|---|---|
-| HTTPS / TLS | en-têtes `Secure` sur cookies | ✓ |
-| Rate limiting (login, API) | verrouillage léger de compte (optionnel) | ✓ |
-| Authentification | ✓ (argon2, sessions révocables) | — |
-| Autorisation (rôles) | ✓ (par endpoint, matrice §5) | — |
-| CSRF | ✓ (double-submit) | — |
-| Validation des entrées | ✓ (pydantic, tailles max upload) | — |
-| Traçabilité | ✓ (`audit_log` + `llm_calls`) | logs d'accès |
-| Secrets | `.env` hors dépôt (déjà en place) | — |
+| HTTPS / TLS | `Secure` headers on cookies | yes |
+| Rate limiting (login, API) | light account lockout (optional) | yes |
+| Authentication | yes (argon2, revocable sessions) | - |
+| Authorization (roles) | yes (per endpoint, matrix section 5) | - |
+| CSRF | yes (double-submit) | - |
+| Input validation | yes (pydantic, max upload sizes) | - |
+| Traceability | yes (`audit_log` + `llm_calls`) | access logs |
+| Secrets | `.env` outside the repository (already in place) | - |
 
-## 8. Phasage d'implémentation
+## 8. Implementation phasing
 
-### W1 — Socle API + authentification
-- Migration `0008_webui.py`, modèles `users/sessions/audit_log`, seed `admin`/`admin`.
-- App FastAPI (`src/factory/web/`), middleware session + CSRF + contrôle de rôle.
-- Écran de connexion + shell de l'application (routing, garde de rôle).
-- Tests : matrice de droits par endpoint, login/logout/révocation, CSRF.
+### W1 - API foundation + authentication
+- Migration `0008_webui.py`, `users/sessions/audit_log` models, `admin`/`admin` seed.
+- FastAPI app (`src/factory/web/`), session + CSRF + role control middleware.
+- Login screen + application shell (routing, role guard).
+- Tests: rights matrix per endpoint, login/logout/revocation, CSRF.
 
-### W2 — Pilotage du pipeline (pause / reprise / relance)
-- Modèle `jobs` + couche `factory/orchestration/` (exécuteur local + exécuteur Temporal).
-- Endpoints jobs + SSE de progression ; refonte légère de `cli.py` sur la même couche.
-- Écrans : tableau de bord, fiche œuvre / timeline des étapes.
-- Tests : pause/reprise d'un pré-passe simulé sans perte ni doublon ; relance d'étape ; crash recovery.
+### W2 - Pipeline steering (pause / resume / rerun)
+- `jobs` model + `factory/orchestration/` layer (local executor + Temporal executor).
+- Jobs endpoints + progress SSE; light redesign of `cli.py` on the same layer.
+- Screens: dashboard, work page / step timeline.
+- Tests: pause/resume of a simulated pre-pass without loss or duplication; step rerun; crash recovery.
 
-### W3 — Éditeur de bible + assistant synonymes
-- Endpoints bible (lecture, édition versionnée `human`), `invalidate_stale` branché.
-- Endpoint `/synonyms` : prompt dédié `prompts/v5/synonyms.md` (la version active des
-  prompts est v5, et non v3 comme indiqué initialement), sortie structurée JSON,
-  appel tracé (rôle `analyst`).
-- Écrans : éditeur d'entités, aperçu d'impact, historique/diff de versions.
-- Tests : édition → nouvelle version → marquage `stale` ; suggestions synonymes avec passerelle stub ; jamais d'écrasement d'une version.
+### W3 - Bible editor + synonym assistant
+- Bible endpoints (read, versioned `human` edition), `invalidate_stale` wired.
+- `/synonyms` endpoint: dedicated prompt `prompts/v5/synonyms.md` (the active version of the
+  prompts is v5, and not v3 as initially indicated), structured JSON output,
+  traced call (role `analyst`).
+- Screens: entity editor, impact preview, version history/diff.
+- Tests: edition -> new version -> `stale` marking; synonym suggestions with stub gateway; never overwriting a version.
 
-### W4 — Relecture de traduction, audit, export
-- Écrans : vue bilingue segment/chapitre, panneau QA, édition manuelle (nouvelle `attempt`), re-traduction ciblée, audit + actions, export/téléchargement.
-- Tests : édition humaine = `attempt+1` ; re-traduction ciblée ; export idempotent.
+### W4 - Translation review, audit, export
+- Screens: segment/chapter bilingual view, QA panel, manual edition (new `attempt`), targeted retranslation, audit + actions, export/download.
+- Tests: human edition = `attempt+1`; targeted retranslation; idempotent export.
 
-### W5 — Durcissement et documentation
-- Revue sécurité applicative (en-têtes, tailles, sessions, journal d'audit), seeds et migration de rôles.
-- Mise à jour `AGENTS.md` (ligne UI du tableau de stack), `docs/CHECKLIST.md` (nouveau jalon **M7 — Web UI**), `docker-compose.yml` (service `web`), exemple de config reverse proxy (Caddy/nginx) en annexe.
-- Tests end-to-end légers (parcours login → pause → retouche bible → reprise).
+### W5 - Hardening and documentation
+- Application security review (headers, sizes, sessions, audit log), seeds and role migration.
+- Update `AGENTS.md` (UI row of the stack table), `docs/CHECKLIST.md` (new milestone **M7 - Web UI**), `docker-compose.yml` (`web` service), example reverse proxy config (Caddy/nginx) in appendix.
+- Light end-to-end tests (login -> pause -> bible revision -> resume journey).
 
-### W7 — Ergonomie et aide contextuelle (utilisateur non technique)
+### W7 - Ergonomics and contextual help (non-technical user)
 
-Objectif : rendre la webui utilisable **sans culture technique**, **sans retirer aucune
-fonctionnalité**. L'aide est *additive* : rien n'est masqué, les options avancées et les
-détails techniques restent accessibles en permanence.
+Objective: make the web UI usable **without technical culture**, **without removing any
+functionality**. The help is *additive*: nothing is hidden, the advanced options and the
+technical details remain accessible at all times.
 
-Livrable front (aucun changement de contrat API) :
+Front deliverable (no API contract change):
 
-- **Socle d'aide** (`webui/src/help/`) :
-  - `content.ts` — source unique de vérité : ~90 sujets (langage courant + complément technique
-    + étapes + avertissement + sujets liés) et ~60 libellés d'interface ;
-  - `index.tsx` — composants : `HelpTip` (bouton « ? » au survol/au clic, panneau flottant
-    positionné en `fixed`, navigation clavier, `Échap` pour fermer), `HelpField` (libellé +
-    infobulle + phrase d'explication), `HelpNote` (encadré d'explication), `Term` (mot technique
-    cliquable), `ErrorNote` (erreur + conseil d'action), `useConfirm` / `usePrompt` (dialogues
-    explicatifs qui remplacent `window.confirm` / `window.prompt`) ;
-  - `SimpleModeProvider` + `useT()` — bascule **« Mots simples »** : elle ne change que la
-    formulation des libellés (étapes, états, rôles, colonnes, boutons) et l'affichage des
-    explications de ligne ; les options avancées, les identifiants, les données brutes et les
-    journalisations restent accessibles dans les deux modes. Préférence mémorisée en
-    `localStorage` (aucun effet serveur).
-- **Écran « Guide & aide »** (`/guide`) : démarrage rapide (les six étapes), explication longue
-  de chaque étape et de chaque écran, glossaire, questions fréquentes, recherche plein texte,
-  lien profond depuis chaque infobulle (`/guide#topic-<id>`).
-- **Amorçage** : carte « Bienvenue » (dismissible, `localStorage`) sur le tableau de bord et
-  colonne « Suite » qui indique, pour chaque œuvre, **ce qu'il reste à faire** et pourquoi
+- **Help foundation** (`webui/src/help/`):
+  - `content.ts` - single source of truth: ~90 topics (plain language + technical complement
+    + steps + warning + related topics) and ~60 interface labels;
+  - `index.tsx` - components: `HelpTip` ("?" button on hover/click, floating panel
+    positioned in `fixed`, keyboard navigation, `Escape` to close), `HelpField` (label +
+    tooltip + explanation sentence), `HelpNote` (explanation box), `Term` (clickable
+    technical word), `ErrorNote` (error + action advice), `useConfirm` / `usePrompt`
+    (explanatory dialogs that replace `window.confirm` / `window.prompt`);
+  - `SimpleModeProvider` + `useT()` - **"Simple words"** toggle: it only changes the
+    wording of the labels (steps, states, roles, columns, buttons) and the display of the
+    line explanations; the advanced options, identifiers, raw data and the
+    logs remain accessible in both modes. Preference remembered in
+    `localStorage` (no server effect).
+- **"Guide & help" screen** (`/guide`): quick start (the six steps), long explanation
+  of each step and each screen, glossary, frequently asked questions, full-text search,
+  deep link from each tooltip (`/guide#topic-<id>`).
+- **Onboarding**: "Welcome" card (dismissible, `localStorage`) on the dashboard and
+  "Next" column that indicates, for each work, **what remains to be done** and why
   (`webui/src/pages/nextStep.ts`).
-- **Annotations de tous les écrans** : chaque champ, option, bouton, colonne et message
-  d'erreur porte une explication contextuelle ; les conséquences d'une action risquée
-  (archivage, purge, invalidation, relance d'étape, suppression de compte) sont détaillées
-  *avant* confirmation, avec la liste des effets.
+- **Annotations of all the screens**: each field, option, button, column and error message
+  carries a contextual explanation; the consequences of a risky action
+  (archiving, purge, invalidation, step rerun, account deletion) are detailed
+  *before* confirmation, with the list of effects.
 
-Contraintes tenues : le contenu d'aide est une constante de compilation du front (invariant 1 :
-aucune clé de cache ou de routage calculée sur du texte libre côté serveur) ; aucune action
-existante n'est retirée ni désactivée ; le pipeline reste exécutable sans personne dans la
-boucle (invariant 5).
+Constraints met: the help content is a compile-time constant of the front (invariant 1:
+no cache or routing key computed on free text server-side); no existing action
+is removed or disabled; the pipeline remains executable without anyone in the
+loop (invariant 5).
 
-### W8 — Interface localisable (anglais livré, autres langues générées à la demande)
+### W8 - Localizable interface (English delivered, other languages generated on demand)
 
-Une langue d'interface = **un fichier JSON** (`locales/<code>.json`), traduisible
-par le modèle configuré.
+One interface language = **one JSON file** (`locales/<code>.json`), translatable
+by the configured model.
 
-- **Format du bundle** (`webui/src/i18n/types.ts`, miroir TS de `factory/locales/bundle.py`) :
-  `strings` (chaînes), `labels` (libellés simple/technique), `help` (sujets
-  d'aide contextuelle). **Chaque chaîne porte son contexte d'usage (`context`) et
-  le lien vers son aide contextuelle (`help`)** — c'est ce lien qui permet au
-  modèle de comprendre dans quel cas un libellé est employé (511 chaînes sur 599
-  sont liées à un sujet d'aide ; les autres portent au moins leur contexte).
-- **Sources** : `locales/parts/<partie>.<langue>.json` (une partie par écran,
-  reviewable), fusionnées par `npm run i18n:bundle` (`webui/scripts/merge-locales.mjs`)
-  en `locales/en.json` (langue source, **seul bundle livré**). La fusion contrôle
-  les liens d'aide et les doublons ; les autres langues sont générées à la demande.
-- **Runtime front** (`webui/src/i18n/`) : `useI18n()` expose `t(key, params?)`,
-  `label(key)` (simple/technique), `help(topic)`, `locale`/`setLocale`. Seul le
-  bundle `en` est importé à la compilation (aucun appel réseau au démarrage) ;
-  les traductions générées sont chargées depuis l'API. La langue
-  par défaut est **l'anglais**, la préférence est mémorisée dans le navigateur.
-- **Ajout d'une langue** (écran Système, rôle éditeur+) : `POST /api/locales`
-  traduit le bundle source **par lots** via la passerelle (rôle `translator`,
-  prompt `prompts/v5/ui_locales.md`), journalise chaque appel (`llm_calls` :
-  rôle, modèle, version de prompt, coût, latence — invariant 9) et écrit
-  `locales/<code>.json`. La traduction est asynchrone (plusieurs minutes) :
-  l'avancement suit par `GET /api/locales/{code}/progress` ; une clé
-  d'idempotence calculée sur la source + la cible + le lot fait que relancer
-  reprend les appels déjà payés. `DELETE /api/locales/{code}` (administrateur)
-  retire une langue générée ; la langue source est protégée.
-- **Sécurité** : code de langue validé (pas de traversée de chemin), liste et
-  lecture des bundles publiques (l'écran de connexion choisit sa langue avant
-  toute authentification), écriture réservée aux éditeurs+.
+- **Bundle format** (`webui/src/i18n/types.ts`, TS mirror of `factory/locales/bundle.py`):
+  `strings` (strings), `labels` (simple/technical labels), `help` (contextual help
+  topics). **Each string carries its usage context (`context`) and
+  the link to its contextual help (`help`)** - it is this link that allows the
+  model to understand in which case a label is used (511 strings out of 599
+  are linked to a help topic; the others carry at least their context).
+- **Sources**: `locales/parts/<partie>.<langue>.json` (one part per screen,
+  reviewable), merged by `npm run i18n:bundle` (`webui/scripts/merge-locales.mjs`)
+  into `locales/en.json` (source language, **the only delivered bundle**). The merge controls
+  the help links and the duplicates; the other languages are generated on demand.
+- **Front runtime** (`webui/src/i18n/`): `useI18n()` exposes `t(key, params?)`,
+  `label(key)` (simple/technical), `help(topic)`, `locale`/`setLocale`. Only the
+  `en` bundle is imported at compile time (no network call at startup);
+  the generated translations are loaded from the API. The default language
+  is **English**, the preference is remembered in the browser.
+- **Adding a language** (System screen, editor+ role): `POST /api/locales`
+  translates the source bundle **by batches** through the gateway (role `translator`,
+  prompt `prompts/v5/ui_locales.md`), logs each call (`llm_calls`:
+  role, model, prompt version, cost, latency - invariant 9) and writes
+  `locales/<code>.json`. The translation is asynchronous (several minutes):
+  progress is tracked by `GET /api/locales/{code}/progress`; an idempotency
+  key computed on the source + target + batch makes rerunning
+  resume the already paid calls. `DELETE /api/locales/{code}` (administrator)
+  removes a generated language; the source language is protected.
+- **Security**: validated language code (no path traversal), public list and reading
+  of bundles (the login screen chooses its language before
+  any authentication), write reserved for editors+.
 
-### W10 — Plan de modèles guidé par slots (06/12/2026)
+### W10 - Slot-guided model plan (06/12/2026)
 
-Ajout **additif** à l'espace admin « Modèles » : un onglet **« Plan de modèles »** est le
-chemin normal de configuration des modèles par *slots de capacité* — aucun preset, aucune
-dérivation depuis les rôles courants, un plan neuf est **vide**. L'**éditeur par rôle** n'est
-plus un onglet principal : il s'ouvre depuis l'action **« Advanced settings »** du plan
-(« Open the per-role editor ») comme **vue dédiée**, avec un retour « Back to the model plan »
-vers le plan. Le plan ne remplace pas cet éditeur : il propage le couple backend/modèle et le
-`thinking` tri-état du slot (`Inherit`/`On`/`Off`) aux rôles du slot.
+**Additive** addition to the admin "Models" space: a **"Model plan"** tab is the
+normal path for configuring models per *capability slot* - no preset, no
+derivation from the current roles, a new plan is **empty**. The **per-role editor** is no
+longer a main tab: it opens from the **"Advanced settings"** action of the plan
+("Open the per-role editor") as a **dedicated view**, with a "Back to the model plan"
+return to the plan. The plan does not replace this editor: it propagates the backend/model pair and the
+tri-state `thinking` of the slot (`Inherit`/`On`/`Off`) to the roles of the slot.
 
-| Slot | Rôles servis | Qualités attendues |
+| Slot | Roles served | Expected qualities |
 |---|---|---|
-| `main` | `translator`, `extractor`, `summarizer`, `analyst`, `chapter_rule_generator`, `namer`, `reviewer`, `council` | qualité de traduction en langue cible, sortie structurée fiable, contexte long, coût/volume |
-| `judge` | `judge` | famille différente du modèle principal, raisonnement et sortie structurée, calibrage MQM |
-| `second_chance` (optionnel) | `second_chance_translator` | strictement plus fort que le modèle principal, autre modèle/famille ; repli sur le slot `main` s'il est vide |
+| `main` | `translator`, `extractor`, `summarizer`, `analyst`, `chapter_rule_generator`, `namer`, `reviewer`, `council` | translation quality in the target language, reliable structured output, long context, cost/volume |
+| `judge` | `judge` | family different from the main model, reasoning and structured output, MQM calibration |
+| `second_chance` (optional) | `second_chance_translator` | strictly stronger than the main model, another model/family; fallback to the `main` slot if it is empty |
 
-Compromis assumé du mode équilibré : `main` sert aussi `namer`, `reviewer` et `council` avec
-le **même** modèle, ce qui réduit l'indépendance attendue par D-J35 (nommage vs
-relecture/conseil, anti-auto-préférence). C'est un **choix opérateur explicite**, documenté
-ici **sans avertissement** dans l'UI ; une surcharge de rôle (`Advanced settings`) permet de
-donner à un rôle un modèle distinct.
+Assumed trade-off of the balanced mode: `main` also serves `namer`, `reviewer` and `council` with
+the **same** model, which reduces the independence expected by D-J35 (naming vs
+review/council, anti-self-preference). It is an **explicit operator choice**, documented
+here **without a warning** in the UI; a role override (`Advanced settings`) allows
+giving a role a distinct model.
 
-- **Deux actions distinctes** : *Enregistrer* persiste le plan sans écrire aucun rôle
-  (`PUT /api/llm/model-plan`, inerte, `config_version` inchangé) ; *Appliquer*
-  (`POST /api/llm/model-plan/apply`) écrit les rôles de façon **atomique** après validation de
-  la garde de raisonnement D-J35 et de l'échelle d'effort, ignore les rôles surchargés,
-  conserve les autres paramètres du rôle et confirme le rayon d'invalidation avant écriture.
-- **Thinking tri-état par slot** : chaque sélection porte `thinking` — `Inherit` (**défaut**,
-  champ absent ou `null` : chaque rôle conserve son thinking stocké), `On` (force la pensée)
-  ou `Off` (la coupe). Le tri-état est transporté tel quel dans le corps d'enregistrement
-  (`PUT`) et dans l'**aperçu live** ; un changement de thinking **seul** déclenche l'aperçu.
-  `Off` est une **borne dure** : l'application efface `reasoning_effort` et `reasoning_budget`
-  du rôle dans la même écriture (l'échelle d'effort reste stockée mais **inerte**). Sur un
-  profil `on_off`, `On` est **non borné** (avertissement `reasoning_toggle_unbounded`), tandis
-  que `Off` est une borne dure : l'avertissement on/off est alors **masqué** pour ne pas
-  contredire l'état. Changer de modèle conserve le tri-état explicite du slot. Un slot
-  `second_chance` vide hérite du modèle **et** du `thinking` du slot `main` ; un
-  `Inherit` hérité laisse chaque rôle garder son propre thinking stocké.
-- **Persistance v3** : le plan reste une **seule valeur JSON** `app_settings.model_plan`,
-  désormais en version **3** (structure équilibrée `main`/`judge`/`second_chance`). La
-  lecture reste **tolérante aux anciens plans** : `main` est lu depuis l'ancien slot
-  `translator` s'il est présent, `judge`/`second_chance` gardent leur identifiant, et les
-  anciens slots `naming`/`utility` sont **ignorés** — les rôles concernés conservent leur
-  modèle courant jusqu'à la prochaine application (aucune surcharge silencieuse). Aucune
-  migration ni réécriture avant le prochain *Enregistrer* (qui réécrit en v3).
-- **Aperçu live non persistant** : `POST /api/llm/model-plan/preview` accepte le **même corps**
-  que le PUT (`slots`, `overrides`) et renvoie la **même** vue (slots, rôles projetés,
-  avertissements) **sans écrire** `app_settings`, aucun rôle, ni `config_version` — et sans
-  entrée d'audit. L'UI l'appelle **débouncée** (~400 ms) à chaque sélection/surcharge (y
-  compris un changement de `thinking` seul) et ignore les réponses obsolètes (séquence de
-  requête) : les conflits projetés et l'avertissement `toggle` apparaissent **avant** tout
-  Enregistrer. *Enregistrer* reste inerte, *Appliquer* garde sa sémantique (pré-vol +
-  confirmation) et utilise le **plan persisté** : le bouton est **désactivé tant que le plan
-  local est modifié** (Save requis).
-- **Vocabulaire de borne unique** : `reasoning_compatibility` expose `bound_kind` —
-  `hard` (budget de tokens, borne graduée), `indicative` (effort, borne douce), `on_off`
-  (bascule fiable : pensée ON non plafonnée), `none` (profil inconnu ou raisonnement imposé) —
-  plus `can_disable` et `can_bound_reasoning` (vrai uniquement pour une borne **graduée**
-  `hard`). Badges UI : « hard bound », « indicative bound », « on/off only », « incompatible » ;
-  un modèle `toggle` n'est **jamais** dit « borné ». Le texte du plan devient
-  « on/off only: thinking ON is unbounded; thinking OFF is a hard bound… ».
-- **Règles avancées** : surcharge par rôle (le plan saute le rôle), conservée dans la section
-  « Advanced settings » du plan, et **vue dédiée de l'éditeur par rôle** ouverte depuis cette
-  section ; un bouton de retour ramène au plan. L'éditeur conserve **tous** ses réglages fins
-  (modèle, thinking tri-état, effort, budget, max_token, température, échelle d'effort,
-  output_mode, test, aperçu d'impact). Les sélections devenues indisponibles sont désactivées.
-- **Avertissements** non bloquants (famille juge/`main`, seconde chance identique ou de même
-  famille que `main`, raisonnement `toggle` on/off seulement, et **indépendance réduite** du
-  nommage/relecture/conseil) ; bloquent l'application
-  les erreurs `reasoning_incompatible` et `selection_unavailable`. `reasoning_incompatible`
-  couvre les réglages **projetés** du rôle (profil publié incompatible — ex. `toggle` +
-  `reasoning_effort` — et échelle d'effort refusée), exactement ceux que `role_impact` et
-  `save_role` refusent : la vue, l'aperçu et l'application partagent la même validation. La
-  famille est dérivée du préfixe fournisseur, jamais devinée. L'avertissement
-  `reasoning_toggle_unbounded` est **masqué** quand le slot force `thinking: off` (borne dure).
-- Contrat et tests dans `tests/unit/test_model_plan.py` (tri-état par défaut, projection
-  Inherit/On/Off, borne Off), `tests/web/test_model_plan.py` (aperçu non persistant, conflits
-  projetés, apply Off/On/Inherit, héritage seconde chance, plans v1/v2 tolérés, mapping
-  `translator`→`main`, bump unique), et
-  côté UI `webui/tests/model-plan.test.tsx` (2 slots + seconde chance, tri-état persisté,
-  aperçu live dont thinking seul, badge `on/off only`, debounce/race) et
-  `webui/tests/models-roles-advanced.test.tsx` (onglet « Rôles » retiré, vue dédiée depuis
-  le plan, édition par rôle) ; survol du jalon dans `docs/CHECKLIST.md` §9.
+- **Two distinct actions**: *Save* persists the plan without writing any role
+  (`PUT /api/llm/model-plan`, inert, `config_version` unchanged); *Apply*
+  (`POST /api/llm/model-plan/apply`) writes the roles **atomically** after validation of
+  the D-J35 reasoning guard and of the effort scale, ignores the overridden roles,
+  keeps the other role parameters and confirms the invalidation radius before writing.
+- **Tri-state thinking per slot**: each selection carries `thinking` - `Inherit` (**default**,
+  field absent or `null`: each role keeps its stored thinking), `On` (forces thinking)
+  or `Off` (cuts it). The tri-state is transported as is in the save body (`PUT`)
+  and in the **live preview**; a change of thinking **alone** triggers the preview.
+  `Off` is a **hard bound**: applying erases `reasoning_effort` and `reasoning_budget`
+  from the role in the same write (the effort scale remains stored but **inert**). On an
+  `on_off` profile, `On` is **unbounded** (`reasoning_toggle_unbounded` warning), whereas
+  `Off` is a hard bound: the on/off warning is then **masked** so as not to
+  contradict the state. Changing model keeps the explicit tri-state of the slot. An empty
+  `second_chance` slot inherits the model **and** the `thinking` of the `main` slot; an
+  inherited `Inherit` lets each role keep its own stored thinking.
+- **v3 persistence**: the plan remains a **single JSON value** `app_settings.model_plan`,
+  now in version **3** (balanced structure `main`/`judge`/`second_chance`). Reading
+  remains **tolerant of old plans**: `main` is read from the old `translator` slot
+  if present, `judge`/`second_chance` keep their identifier, and the old `naming`/`utility`
+  slots are **ignored** - the roles concerned keep their current model until the
+  next apply (no silent override). No migration or rewrite before the next *Save* (which
+  rewrites in v3).
+- **Non-persistent live preview**: `POST /api/llm/model-plan/preview` accepts the **same body**
+  as the PUT (`slots`, `overrides`) and returns the **same** view (slots, projected roles,
+  warnings) **without writing** `app_settings`, any role, or `config_version` - and without
+  an audit entry. The UI calls it **debounced** (~400 ms) on each selection/override (including
+  a change of `thinking` alone) and ignores stale responses (request
+  sequence): the projected conflicts and the `toggle` warning appear **before** any
+  Save. *Save* remains inert, *Apply* keeps its semantics (pre-flight +
+  confirmation) and uses the **persisted plan**: the button is **disabled as long as the local
+  plan is modified** (Save required).
+- **Single bound vocabulary**: `reasoning_compatibility` exposes `bound_kind` -
+  `hard` (token budget, graduated bound), `indicative` (effort, soft bound), `on_off`
+  (reliable toggle: thinking ON not capped), `none` (unknown profile or imposed reasoning) -
+  plus `can_disable` and `can_bound_reasoning` (true only for a **graduated**
+  `hard` bound). UI badges: "hard bound", "indicative bound", "on/off only", "incompatible";
+  a `toggle` model is **never** called "bounded". The plan text becomes
+  "on/off only: thinking ON is unbounded; thinking OFF is a hard bound...".
+- **Advanced rules**: per-role override (the plan skips the role), kept in the
+  "Advanced settings" section of the plan, and **dedicated view of the per-role editor**
+  opened from this section; a back button returns to the plan. The editor keeps **all**
+  its fine settings (model, tri-state thinking, effort, budget, max_token, temperature, effort
+  scale, output_mode, test, impact preview). Selections that have become unavailable are disabled.
+- **Warnings** non-blocking (judge/`main` family, second chance identical or of the same
+  family as `main`, `toggle` reasoning on/off only, and **reduced independence** of
+  naming/review/council); block the application the errors `reasoning_incompatible` and
+  `selection_unavailable`. `reasoning_incompatible` covers the **projected** settings of the
+  role (incompatible published profile - e.g. `toggle` + `reasoning_effort` - and refused
+  effort scale), exactly those that `role_impact` and `save_role` refuse: the view, the
+  preview and the application share the same validation. The family is derived from the
+  provider prefix, never guessed. The warning `reasoning_toggle_unbounded` is **masked**
+  when the slot forces `thinking: off` (hard bound).
+- Contract and tests in `tests/unit/test_model_plan.py` (default tri-state, Inherit/On/Off
+  projection, Off bound), `tests/web/test_model_plan.py` (non-persistent preview, projected
+  conflicts, apply Off/On/Inherit, second chance inheritance, v1/v2 plans tolerated,
+  `translator`->`main` mapping, single bump), and
+  on the UI side `webui/tests/model-plan.test.tsx` (2 slots + second chance, persisted
+  tri-state, live preview including thinking alone, `on/off only` badge, debounce/race) and
+  `webui/tests/models-roles-advanced.test.tsx` ("Roles" tab removed, dedicated view from
+  the plan, per-role edition); milestone hover in `docs/CHECKLIST.md` section 9.
 
-### W11 — Bible : occurrences, relecture et qualité des données (06/12/2026)
+### W11 - Bible: occurrences, review and data quality (06/12/2026)
 
-Extension **additive** de l'éditeur de bible (W3), sans modifier les invariants d'écriture
-(append-only, `auteur="human"`, invalidation par hash).
+**Additive** extension of the bible editor (W3), without modifying the write invariants
+(append-only, `auteur="human"`, hash invalidation).
 
-- **Synonymes multi-modèles** : l'assistant appelle
-  `POST .../synonyms/multi` (`{context, model_ids?}`) et rend **une section par
-  backend/modèle** avec candidats, justification, coût, latence, état du cache et erreur
-  isolée par modèle. Par défaut, tous les modèles actifs sur un backend activé sont
-  proposés ; une sélection explicite est validée (404 inconnu, 409 inactif/backend
-  désactivé, 400 sélection vide, doublons dédupliqués). Le résultat est **éphémère** :
-  aucune décision,
-  aucun job ; « Use » ne fait que préremplir la forme cible, le Save existant reste la seule
-  écriture. Un échec partiel renvoie 200 avec les propositions réussies ; 502 seulement si
-  tous les modèles échouent. Chaque appel est journalisé (`analyst`, modèle/backend réels,
-  coût, latence) et audité (`bible.synonyms_multi` avec les `llm_call_ids`).
-- **Occurrences source** : `GET .../occurrences` scanne les segments source (jamais
-  `segment_terms`), préfiltre par forme, confirme via l'index d'alias, applique les bornes
-  de dates d'alias et renvoie une occurrence par segment. Le panneau charge par pages,
-  affiche chapitre/segment, un extrait **ancré** (`match_start`/`match_end`, rendu `<mark>`
-  sans HTML brut), un chip de statut de traduction optionnel, et les états vide/erreur/
-  tronqué. `total` est plafonné et `truncated` signale l'arrêt anticipé.
-- **Relecture de décision** : bouton éditeur « Re-evaluate this term » →
-  `POST .../review`, qui réutilise les internes `reviewer`/conseil (rôle `reviewer`, sinon
-  `judge`), construit la décision depuis la décision courante et les surcharges éventuelles,
-  utilise la table complète des formes cibles pour les collisions et **n'écrit aucune
-  décision**. L'UI affiche accord/désaccord, forme proposée, raison, correction du conseil,
-  un « Use this form » de préremplissage et la mention explicite « advisory, no write » ;
-  erreurs 400/404/409/502 mappées. Aucun appel LLM automatique après un Save.
-- **Filtres et URL** : « Undecided only » et « Undefined gender only », persistés via
-  `useSearchParams` (`?decision=&gender=`, valeurs par défaut supprimées, jamais écrites),
-  avec un état vide propre au filtre et un libellé « Unknown/Undefined » pour le genre. Le
-  compteur de genre inconnu utilise le même prédicat que le filtre.
-- **Qualité des données** : onglet « Data quality » et `GET .../bible/quality` (lecteur),
-  audit **read-only** borné (`QUALITY_SCAN_FORMS=200`, `QUALITY_SEGMENT_SCAN_CAP=20000`,
-  `QUALITY_MAX_ISSUES=100`, 5 chapitres échantillonnés) groupé par entité : alias inutilisé,
-  occurrence hors plage d'alias, décision après premier usage, script cible étranger au
-  profil (`expected_scripts`, inerte si vide), alias imbriqué dans un mot plus long
-  (profils sans frontières : ignoré), forme cible vide. Les formes partagées sont
-  traitées prudemment, une cible `keep`/identité n'est pas signalée comme script
-  étranger ; une troncature supprime les conclusions
-  d'absence et reste visible. Aucun auto-fix, aucune écriture d'alias/décision. Limite
-  assumée : le contrôle vérifie le **script**, pas la langue (une cible latine anglaise
-  dans une œuvre française n'est pas signalée).
+- **Multi-model synonyms**: the assistant calls
+  `POST .../synonyms/multi` (`{context, model_ids?}`) and renders **one section per
+  backend/model** with candidates, justification, cost, latency, cache state and failure
+  isolated per model. By default, all the active models on an enabled backend are
+  proposed; an explicit selection is validated (404 unknown, 409 inactive/backend
+  disabled, 400 empty selection, duplicates deduplicated). The result is **ephemeral**:
+  no decision,
+  no job; "Use" only pre-fills the target form, the existing Save remains the only
+  write. A partial failure returns 200 with the successful proposals; 502 only if
+  all the models fail. Each call is logged (`analyst`, real model/backend,
+  cost, latency) and audited (`bible.synonyms_multi` with the `llm_call_ids`).
+- **Source occurrences**: `GET .../occurrences` scans the source segments (never
+  `segment_terms`), pre-filters by form, confirms via the alias index, applies the alias
+  date bounds and returns one occurrence per segment. The panel loads by pages,
+  displays chapter/segment, an **anchored** excerpt (`match_start`/`match_end`, `<mark>`
+  rendering without raw HTML), an optional translation status chip, and the empty/error/
+  truncated states. `total` is capped and `truncated` signals the early stop.
+- **Decision review**: editor button "Re-evaluate this term" ->
+  `POST .../review`, which reuses the `reviewer`/council internals (role `reviewer`, otherwise
+  `judge`), builds the decision from the current decision and the possible overrides,
+  uses the complete table of target forms for collisions and **writes no
+  decision**. The UI displays agreement/disagreement, proposed form, reason, council correction,
+  a pre-filling "Use this form" and the explicit mention "advisory, no write";
+  400/404/409/502 errors mapped. No automatic LLM call after a Save.
+- **Filters and URL**: "Undecided only" and "Undefined gender only", persisted via
+  `useSearchParams` (`?decision=&gender=`, default values removed, never written),
+  with an empty state specific to the filter and an "Unknown/Undefined" label for the gender. The
+  unknown-gender counter uses the same predicate as the filter.
+- **Data quality**: "Data quality" tab and `GET .../bible/quality` (reader),
+  bounded **read-only** audit (`QUALITY_SCAN_FORMS=200`, `QUALITY_SEGMENT_SCAN_CAP=20000`,
+  `QUALITY_MAX_ISSUES=100`, 5 sampled chapters) grouped per entity: unused alias,
+  occurrence outside alias range, decision after first use, target script foreign to the
+  profile (`expected_scripts`, inert if empty), alias nested in a longer word
+  (profiles without boundaries: ignored), empty target form. The shared forms are
+  handled cautiously, a `keep`/identity target is not reported as a foreign
+  script; a truncation removes the absence
+  conclusions and remains visible. No auto-fix, no alias/decision write. Assumed
+  limit: the check verifies the **script**, not the language (an English Latin target
+  in a French work is not reported).
 
-Preuves : `tests/web/test_bible.py` (multi-modèles, provenance, validation, échecs),
-`tests/unit/test_review.py` (politique `meaningful`, relecture sans écriture, digest de
-collisions), `tests/unit/test_occurrences.py` (bornes, dates, ancres),
+Evidence: `tests/web/test_bible.py` (multi-model, provenance, validation, failures),
+`tests/unit/test_review.py` (`meaningful` policy, review without write, collision
+digest), `tests/unit/test_occurrences.py` (bounds, dates, anchors),
 `tests/unit/test_bible_quality.py`, `tests/web/test_bible_review_occurrences.py`,
-`webui/tests/bible-multi-occurrences-review.test.tsx` et
+`webui/tests/bible-multi-occurrences-review.test.tsx` and
 `webui/tests/bible-detail-filters.test.tsx`.
 
-## 9. Points d'attention
+## 9. Points of attention
 
-- **Concurrence d'édition** sur la bible : verrou optimiste (numéro de version en précondition sur `PATCH`) pour éviter les pertes entre deux éditeurs.
-- **Coût de l'assistant synonymes** : chaque clic est un appel LLM tracé ; debounce + cache court par `(entity_id, version)` pour éviter les appels répétés identiques.
-- **Le pré-passe n'est pas sous Temporal** : la pause/reprise de cette étape passe par l'exécuteur local ; si plus tard le pré-passe migre vers des activités Temporal, l'API ne change pas (invariant de la couche `orchestration`).
-- **Conflit avec la doc actuelle** : `AGENTS.md` (table de stack, ligne UI) et `architecture.md` (« pas d'interface de relecture éditoriale ») sont contredits par cette demande — correction de doc faite en W5, sans toucher aux invariants 1–9 (la webui reste optionnelle : le pipeline s'exécute sans personne dans la boucle).
+- **Edition concurrency** on the bible: optimistic lock (version number as precondition on `PATCH`) to avoid losses between two editors.
+- **Cost of the synonym assistant**: each click is a traced LLM call; debounce + short cache per `(entity_id, version)` to avoid identical repeated calls.
+- **The pre-pass is not under Temporal**: pause/resume of this step goes through the local executor; if the pre-pass later migrates to Temporal activities, the API does not change (`orchestration` layer invariant).
+- **Conflict with the current doc**: `AGENTS.md` (stack table, UI row) and `architecture.md` ("no editorial review interface") are contradicted by this request - doc correction made in W5, without touching invariants 1-9 (the webui remains optional: the pipeline runs without anyone in the loop).

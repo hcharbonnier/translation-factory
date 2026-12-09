@@ -1,38 +1,36 @@
-# Smoke test E2E de la webui (Playwright)
+# Web UI E2E smoke test (Playwright)
 
-Test de fumée navigateur : **import d'un fichier → liste / vue pipeline → export
-et téléchargement de l'artefact**. Il vérifie que l'interface se pilote de bout en
-bout sans backend, sans base de production et sans appel LLM.
+Browser smoke test: **import of a file -> list / pipeline view -> export and
+download of the artifact**. It checks that the interface can be driven end to
+end without a backend, without a production database and without an LLM call.
 
-## Principe
+## Principle
 
-- Le test lance le serveur de développement Vite avec une configuration dédiée
-  (`webui/e2e/vite.config.e2e.ts`) sur `127.0.0.1:4173`. Cette configuration
-  reprend React, Tailwind et l'alias des bundles de langue, mais **n'a aucun
-  proxy `/api`** : un appel API qui échapperait aux mocks ne peut pas atteindre
-  un backend réel.
-- Tous les appels `/api/**` sont interceptés par Playwright (`webui/e2e/apiMock.ts`)
-  et servis avec un jeu de données synthétique déterministe.
-- Le test bloque aussi toute requête HTTP(S) hors `127.0.0.1` / `localhost`.
-- Aucun backend n'est démarré, aucune base n'est ouverte et aucun appel LLM
-  (payant ou non) n'est émis. Un endpoint non prévu est enregistré puis fait
-  échouer le test : il ne peut donc pas contacter un service réel par
-  inadvertance.
-- La fixture source est `webui/e2e/fixtures/smoke-book.txt` : un texte
-  synthétique de deux chapitres, sans contenu d'une œuvre réelle.
+- The test starts the Vite development server with a dedicated configuration
+  (`webui/e2e/vite.config.e2e.ts`) on `127.0.0.1:4173`. This configuration
+  reuses React, Tailwind and the language bundle alias, but **has no `/api`
+  proxy**: an API call that escaped the mocks cannot reach a real backend.
+- All the `/api/**` calls are intercepted by Playwright (`webui/e2e/apiMock.ts`)
+  and served with a deterministic synthetic dataset.
+- The test also blocks any HTTP(S) request outside `127.0.0.1` / `localhost`.
+- No backend is started, no database is opened and no LLM call (paid or not) is
+  emitted. An unexpected endpoint is recorded and then fails the test: it
+  therefore cannot contact a real service by mistake.
+- The source fixture is `webui/e2e/fixtures/smoke-book.txt`: a synthetic text
+  of two chapters, with no content from a real work.
 
-Fichiers :
+Files:
 
-- `webui/playwright.config.ts` — configuration (Chromium, 1 worker, port dédié).
-- `webui/e2e/vite.config.e2e.ts` — configuration Vite de test, sans proxy `/api`.
-- `webui/e2e/webui-smoke.spec.ts` — scénario import → liste/pipeline → export.
-- `webui/e2e/apiMock.ts` — mocks API, données de test et garde-fou d'endpoint.
-- `webui/e2e/fixtures/smoke-book.txt` — fixture TXT synthétique.
+- `webui/playwright.config.ts` - configuration (Chromium, 1 worker, dedicated port).
+- `webui/e2e/vite.config.e2e.ts` - test Vite configuration, without an `/api` proxy.
+- `webui/e2e/webui-smoke.spec.ts` - import -> list/pipeline -> export scenario.
+- `webui/e2e/apiMock.ts` - API mocks, test data and endpoint guard.
+- `webui/e2e/fixtures/smoke-book.txt` - synthetic TXT fixture.
 
-## Prérequis sur `ai`
+## Prerequisites on `ai`
 
-Node.js et npm ne sont pas dans le `PATH` par défaut ; utiliser l'installation
-déjà provisionnée :
+Node.js and npm are not in the default `PATH`; use the already provisioned
+installation:
 
 ```bash
 export PATH="<remote-workspace>/nodejs/bin:$PATH"
@@ -40,21 +38,21 @@ node --version   # >= 20
 npm --version
 ```
 
-Le navigateur Chromium de Playwright doit être installé une fois :
+The Playwright Chromium browser must be installed once:
 
 ```bash
 cd webui
 npm run e2e:install
-# équivalent : npx playwright install chromium
+# equivalent: npx playwright install chromium
 ```
 
-Le téléchargement du navigateur se fait dans `~/.cache/ms-playwright`. Si
-l'installation du navigateur est bloquée (réseau, permissions), le test ne peut
-pas démarrer : rapporter le blocage exact plutôt que de le contourner.
+The browser download happens in `~/.cache/ms-playwright`. If the browser
+installation is blocked (network, permissions), the test cannot start: report
+the exact blockage rather than working around it.
 
-## Commandes exactes
+## Exact commands
 
-Depuis `webui/` sur `ai` :
+From `webui/` on `ai`:
 
 ```bash
 export PATH="<remote-workspace>/nodejs/bin:$PATH"
@@ -64,14 +62,13 @@ npx playwright install chromium
 npm run e2e
 ```
 
-Exécution ciblée du seul smoke test :
+Targeted run of the smoke test alone:
 
 ```bash
 npm run e2e -- e2e/webui-smoke.spec.ts
 ```
 
-Exécution locale (poste de développement, mêmes commandes sans le `PATH` de
-`ai`) :
+Local run (development machine, same commands without the `ai` `PATH`):
 
 ```bash
 cd webui
@@ -80,32 +77,32 @@ npm run e2e:install
 npm run e2e
 ```
 
-## Ce que le test vérifie
+## What the test checks
 
-1. Import : dépôt de `smoke-book.txt`, clic sur le bouton primaire d'import, et
-   vérification que le corps multipart contient bien la partie fichier avec le
-   nom `smoke-book.txt`. Le rapport d'import doit exposer le lien structurel vers
-   l'œuvre.
-2. Liste et pipeline : le mock renvoie une liste `/works` vide avant l'import,
-   puis l'œuvre apparaît sur le tableau de bord ; la vue pipeline s'ouvre avec
-   son titre et son onglet pipeline.
-3. Export : aucun lien d'artefact avant le déclenchement ; après le clic sur le
-   bouton primaire d'export, le lien de téléchargement apparaît et le fichier
-   téléchargé est vérifié (`smoke-work.epub`).
+1. Import: dropping `smoke-book.txt`, clicking the primary import button, and
+   checking that the multipart body does contain the file part with the name
+   `smoke-book.txt`. The import report must expose the structural link to the
+   work.
+2. List and pipeline: the mock returns an empty `/works` list before the import,
+   then the work appears on the dashboard; the pipeline view opens with its
+   title and its pipeline tab.
+3. Export: no artifact link before triggering; after clicking the primary
+   export button, the download link appears and the downloaded file is checked
+   (`smoke-work.epub`).
 
-Les sélecteurs sont structurels (`main h1`, `main a[href=...]`, bouton primaire
-`bg-accent`, entrée de fichier) et ne dépendent ni du mode simple/technique ni
-des libellés traduits.
+The selectors are structural (`main h1`, `main a[href=...]`, primary button
+`bg-accent`, file entry) and depend neither on simple/technical mode nor on the
+translated labels.
 
-## Dépannage
+## Troubleshooting
 
-- **Port 4173 occupé** : le test échoue volontairement (`reuseExistingServer:
-  false`). Libérer le port ; ne pas réutiliser un serveur existant.
-- **Proxy `/api`** : ne pas lancer le test avec `npm run dev` seul ; Playwright
-  utilise obligatoirement `e2e/vite.config.e2e.ts`, qui ne proxifie rien.
-- **Chromium ne démarre pas (bibliothèques système manquantes)** : exécuter
-  `npx playwright install --with-deps chromium` si `sudo` est autorisé. Sur `ai`,
-  `sudo` n'est pas accordé au compte `<ai-user>` : dans ce cas, rapporter le
-  blocage et les bibliothèques manquantes.
-- **Trace d'échec** : conservée dans `webui/e2e/test-results/` (ignoré par Git).
-  La relancer avec `npx playwright show-trace <fichier>.zip`.
+- **Port 4173 busy**: the test fails intentionally (`reuseExistingServer:
+  false`). Free the port; do not reuse an existing server.
+- **`/api` proxy**: do not run the test with `npm run dev` alone; Playwright
+  necessarily uses `e2e/vite.config.e2e.ts`, which proxies nothing.
+- **Chromium does not start (missing system libraries)**: run
+  `npx playwright install --with-deps chromium` if `sudo` is allowed. On `ai`,
+  `sudo` is not granted to the `<ai-user>` account: in that case, report the
+  blockage and the missing libraries.
+- **Failure trace**: kept in `webui/e2e/test-results/` (ignored by Git).
+  Replay it with `npx playwright show-trace <fichier>.zip`.

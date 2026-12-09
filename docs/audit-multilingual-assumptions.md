@@ -1,718 +1,719 @@
-# Audit des hypotheses multilingues (zh/fr/CJK)
+# Audit of multilingual assumptions (zh/fr/CJK)
 
-Statut : audit documentaire, aucun changement de code.
-Date : 2026-12-05.
-Perimetre : ingestion, extraction/nommage, contexte/prompts, QA, export, UI.
-Note : document ASCII (accents retires) pour respecter la contrainte de
-verification `0 caractere non-ASCII` sur les lignes ajoutees. Les identifiants
-de code et les courts extraits sont conserves ; aucun texte de recit n'est
-reproduit.
+Status: documentary audit, no code change.
+Date: 2026-12-05.
+Scope: ingestion, extraction/naming, context/prompts, QA, export, UI.
+Note: ASCII document (accents removed) to respect the verification constraint
+`0 non-ASCII character` on the added lines. The code
+identifiers and the short excerpts are kept; no narrative text is
+reproduced.
 
-## 1. Objet
+## 1. Purpose
 
-Le pipeline est presente comme "toute langue source vers toute langue cible",
-avec la paire chinois -> francais comme cas de reference. Cet audit recherche
-les hypotheses codees en dur qui empechent ou degradent les autres paires :
-scripts (han, kana, hangul, cyrillique, arabe, hebreu, grec, devanagari,
-thai), codes de langue, romanisations (pinyin, Hepburn), typographie, ratios
-de longueur, tokenisation, detection de chapitres et encodages de repli.
+The pipeline is presented as "any source language to any target language",
+with the Chinese -> French pair as the reference case. This audit looks for
+the hard-coded assumptions that prevent or degrade the other pairs:
+scripts (han, kana, hangul, Cyrillic, Arabic, Hebrew, Greek, Devanagari,
+Thai), language codes, romanizations (pinyin, Hepburn), typography, length
+ratios, tokenization, chapter detection and fallback encodings.
 
-Chaque constat porte une reference `fichier:ligne`, l'hypothese, les langues
-impactees, une severite et une direction de correction.
+Each finding carries a `file:line` reference, the assumption, the affected
+languages, a severity and a correction direction.
 
-## 2. Methode et definitions
+## 2. Method and definitions
 
-Lecture du code de `src/factory/` (ingestion, prepass, contexte, traduction,
-QA, audit, export), des prompts `prompts/v5/`, de la webui `webui/src/`, et
-des documents `docs/plan.md`, `docs/plan-ingestion-txt.md`,
-`docs/architecture.md`, `AGENTS.md`. Les references ont ete verifiees
-contre le code au commit de cet audit.
+Reading of the code of `src/factory/` (ingestion, prepass, context, translation,
+QA, audit, export), of the prompts `prompts/v5/`, of the webui `webui/src/`, and
+of the documents `docs/plan.md`, `docs/plan-ingestion-txt.md`,
+`docs/architecture.md`, `AGENTS.md`. The references were verified
+against the code at the commit of this audit.
 
-Severites :
+Severities:
 
-- `blocking` : la paire ne peut pas etre traitee correctement par le chemin
-  normal (detection automatique, UI, EPUB), ou une verification bloquante
-  produit des faux positifs structurels. Un contournement explicite (code de
-  langue force, API/CLI) peut exister, mais il n'est pas le chemin par defaut.
-- `degraded` : la paire fonctionne, mais avec une qualite, une couverture ou
-  une precision reduites (faux positifs/negatifs, reparations inutiles,
-  metadonnees approximatives).
-- `cosmetic` : libelles, docstrings, noms affiches, rendu ; pas d'effet
-  structurel sur la traduction.
+- `blocking`: the pair cannot be processed correctly by the normal path
+  (automatic detection, UI, EPUB), or a blocking check
+  produces structural false positives. An explicit workaround (forced
+  language code, API/CLI) may exist, but it is not the default path.
+- `degraded`: the pair works, but with reduced quality, coverage or
+  accuracy (false positives/negatives, unnecessary repairs,
+  approximate metadata).
+- `cosmetic`: labels, docstrings, displayed names, rendering; no structural
+  effect on the translation.
 
-## 3. Acquis generiques (a ne pas casser)
+## 3. Generic assets (not to break)
 
-- Registre `LanguageProfile` pour `zh-s`, `zh-t`, `ja`, `fr`, `en`, `de`,
+- `LanguageProfile` registry for `zh-s`, `zh-t`, `ja`, `fr`, `en`, `de`,
   `es`, `it`, `pt`, `ru`, `ko`, plus `other`
-  (`src/factory/languages.py:1050-1427`). Le repli `other` est visible via
+  (`src/factory/languages.py:1050-1427`). The `other` fallback is visible via
   `fallback_language_codes` (`src/factory/languages.py:1502-1522`).
-- Prompts avec placeholders `__SOURCE_LANGUAGE__` / `__TARGET_LANGUAGE__`
-  resolus depuis le profil (`src/factory/translation/pipeline.py:182-194`).
-- Typographie cible declarative pour 10 langues (`fr`, `en`, `es`, `de`,
+- Prompts with placeholders `__SOURCE_LANGUAGE__` / `__TARGET_LANGUAGE__`
+  resolved from the profile (`src/factory/translation/pipeline.py:182-194`).
+- Declarative target typography for 10 languages (`fr`, `en`, `es`, `de`,
   `it`, `ru`, `pt`, `ja`, `zh`, `ko`, plus `none`)
-  (`src/factory/languages.py:729-836`), appliquee de facon deterministe
+  (`src/factory/languages.py:729-836`), applied deterministically
   (`src/factory/export/typography.py:387-398`).
-- Detection d'entites par Aho-Corasick avec frontieres de mots pilotees par
-  le profil source ou par le script de la forme
+- Entity detection by Aho-Corasick with word boundaries driven by the
+  source profile or by the script of the form
   (`src/factory/context/alias_index.py:51-65`).
-- Langue de l'EPUB posee depuis la langue cible reelle
+- EPUB language set from the real target language
   (`src/factory/export/epub.py:331`, `src/factory/export/epub.py:389`).
-- Familles de scripts QA deja declarees pour hebreu, grec, devanagari, thai
-  et coreen (`src/factory/qa/generic.py:140-151`), meme si les profils
-  correspondants manquent encore.
-- UI i18n avec source anglaise et un bundle JSON par langue
+- QA script families already declared for Hebrew, Greek, Devanagari, Thai
+  and Korean (`src/factory/qa/generic.py:140-151`), even if the corresponding
+  profiles are still missing.
+- UI i18n with English source and one JSON bundle per language
   (`src/factory/locales/bundle.py:25`, `webui/src/i18n/index.tsx:1-6`).
 
-## 4. Constats par zone
+## 4. Findings by area
 
 ### 4.1 Ingest
 
-**I1 - La langue EPUB declaree est ignoree hors `zh`/`ja`/`en`/`fr`**
+**I1 - The declared EPUB language is ignored outside `zh`/`ja`/`en`/`fr`**
 (`blocking`).
-Ref : `src/factory/ingestion/parser.py:484-492`.
-Hypothese : `_epub_language` n'accepte la declaration que pour `zh`, `ja`,
-`en`, `fr` ; tout autre code retombe sur `detect_source_language`.
-Impact : un EPUB declare `de`, `es`, `it`, `pt`, `ru` ou `ko` est classe
-`other`, ou `en`/`fr` si du latin est present ; mauvais profil, mauvais
-chapitrage, typographie identite.
-Correctif : si le code normalise appartient au registre, le retenir ;
-n'utiliser la detection que si le code est absent ou contredit massivement
-par le script. Tester chaque profil declare.
+Ref: `src/factory/ingestion/parser.py:484-492`.
+Assumption: `_epub_language` accepts the declaration only for `zh`, `ja`,
+`en`, `fr`; any other code falls back to `detect_source_language`.
+Impact: an EPUB declaring `de`, `es`, `it`, `pt`, `ru` or `ko` is classified
+`other`, or `en`/`fr` if Latin is present; wrong profile, wrong
+chaptering, identity typography.
+Fix: if the normalized code belongs to the registry, keep it;
+use detection only if the code is absent or massively contradicted
+by the script. Test each declared profile.
 
-**I2 - La detection automatique ne couvre que cinq scripts** (`blocking`).
-Ref : `src/factory/languages.py:1616-1664`.
-Hypothese : `script_counts` ne compte que latin, cjk, kana, cyrillique et
-arabe ; `detect_source_language` ne choisit ensuite qu'entre ces scripts, et
-tout latin non francais devient `en`.
-Impact : scripts non latins (`ru`, `ko`, `ar`, `hi`, `th`, `he`, `el`) :
-classe `other` ou `en` si du latin apparait (blocking). Latin (`de`, `es`,
-`it`, `pt`, `nl`, `pl`, `tr`, `vi`) : classe `en` ou `fr`, profil voisin
-mais incorrect (degraded).
-Correctif : ajouter hangul, hebreu, grec, devanagari et thai a
-`script_counts` ; utiliser `lingua` (optionnel) ou un detecteur de mots
-fonctionnels pour le latin ; ne jamais reduire le latin a `fr`/`en`.
+**I2 - Automatic detection covers only five scripts** (`blocking`).
+Ref: `src/factory/languages.py:1616-1664`.
+Assumption: `script_counts` counts only Latin, cjk, kana, Cyrillic and
+Arabic; `detect_source_language` then chooses only among these scripts, and
+any non-French Latin becomes `en`.
+Impact: non-Latin scripts (`ru`, `ko`, `ar`, `hi`, `th`, `he`, `el`):
+class `other` or `en` if Latin appears (blocking). Latin (`de`, `es`,
+`it`, `pt`, `nl`, `pl`, `tr`, `vi`): class `en` or `fr`, neighboring
+but incorrect profile (degraded).
+Fix: add hangul, Hebrew, Greek, Devanagari and Thai to
+`script_counts`; use `lingua` (optional) or a function-word detector
+for Latin; never reduce Latin to `fr`/`en`.
 
-**I3 - Les marqueurs francais classent a tort d'autres langues latines**
+**I3 - French markers wrongly classify other Latin languages**
 (`degraded`).
-Ref : `src/factory/languages.py:1613`, `src/factory/languages.py:1663`.
-Hypothese : les marqueurs incluent `le`, `la`, `des`, `une`, `est`, `et` ;
-le test est binaire francais/anglais.
-Impact : un texte allemand contenant `des`, ou espagnol/italien contenant
-`la`/`le`, est classe `fr` ; le profil source, le nettoyage et les regles de
-chapitres sont ceux du francais.
-Correctif : retirer les mots ambigus, exiger plusieurs marqueurs ou des
-diacritiques discriminants, et preferer un detecteur statistique.
+Ref: `src/factory/languages.py:1613`, `src/factory/languages.py:1663`.
+Assumption: the markers include `le`, `la`, `des`, `une`, `est`, `et`;
+the test is binary French/English.
+Impact: a German text containing `des`, or Spanish/Italian containing
+`la`/`le`, is classified `fr`; the source profile, the cleaning and the chapter
+rules are those of French.
+Fix: remove the ambiguous words, require several markers or discriminating
+diacritics, and prefer a statistical detector.
 
-**I4 - Les codecs grec, hebreu, turc et baltique manquent au repli**
+**I4 - Greek, Hebrew, Turkish and Baltic codecs are missing from the fallback**
 (`degraded`).
-Ref : `src/factory/ingestion/encoding.py:64-65`,
+Ref: `src/factory/ingestion/encoding.py:64-65`,
 `src/factory/ingestion/encoding.py:71-79`,
 `src/factory/ingestion/encoding.py:96-119`.
-Hypothese : les echelles de repli ne contiennent pas `cp1253`, `cp1255`,
-`cp1254` ni `cp1257` ; la liste blanche couvre `cp1257` et `iso8859-9` mais
-pas `cp1253`/`cp1255`/`cp1254`.
-Impact : un TXT cp1253 (grec), cp1255 (hebreu), cp1254 (turc) ou cp1257
-(baltique) peut echouer ou produire du mojibake ; les candidats de
-`charset-normalizer` sont filtres par `_ALLOWED_CODECS`.
-Correctif : ajouter `cp1253`, `cp1255`, `cp1254`, `cp1257`, `cp1258`,
-`iso8859-7/8` a la liste blanche et aux echelles, avec bonus de famille.
+Assumption: the fallback ladders do not contain `cp1253`, `cp1255`,
+`cp1254` or `cp1257`; the whitelist covers `cp1257` and `iso8859-9` but
+not `cp1253`/`cp1255`/`cp1254`.
+Impact: a cp1253 (Greek), cp1255 (Hebrew), cp1254 (Turkish) or cp1257
+(Baltic) TXT may fail or produce mojibake; the `charset-normalizer` candidates
+are filtered by `_ALLOWED_CODECS`.
+Fix: add `cp1253`, `cp1255`, `cp1254`, `cp1257`, `cp1258`,
+`iso8859-7/8` to the whitelist and to the ladders, with a family bonus.
 
-**I5 - La gate de plausibilite est calibree latin/CJK** (`degraded`).
-Ref : `src/factory/ingestion/encoding.py:130-135`,
+**I5 - The plausibility gate is calibrated Latin/CJK** (`degraded`).
+Ref: `src/factory/ingestion/encoding.py:130-135`,
 `src/factory/ingestion/encoding.py:306-341`.
-Hypothese : `_ALLOWED_PUNCT` et `_script_mix_ok` ne couvrent pas la
-ponctuation ni les scripts arabe, hebreu, devanagari ou thai ; ces scripts
-sont traites comme "exotiques".
-Impact : arabe, hebreu, devanagari, thai ; la ponctuation peut faire echouer
-la gate de plausibilite, et un mauvais decodage n'est pas detecte par
+Assumption: `_ALLOWED_PUNCT` and `_script_mix_ok` do not cover the
+punctuation nor the Arabic, Hebrew, Devanagari or Thai scripts; these scripts
+are treated as "exotic".
+Impact: Arabic, Hebrew, Devanagari, Thai; the punctuation may make the
+plausibility gate fail, and a wrong decoding is not detected by
 `_script_mix_ok`.
-Correctif : utiliser les categories Unicode de ponctuation (`P*`) plutot
-qu'une liste blanche, et etendre `_script_mix_ok` aux scripts ajoutes.
+Fix: use the Unicode punctuation categories (`P*`) rather than
+a whitelist, and extend `_script_mix_ok` to the added scripts.
 
-**I6 - Les chiffres natifs ne sont pas reconnus dans les titres**
+**I6 - Native digits are not recognized in titles**
 (`degraded`).
-Ref : `src/factory/ingestion/chapter_rules.py:99`,
+Ref: `src/factory/ingestion/chapter_rules.py:99`,
 `src/factory/languages.py:358-410`, `src/factory/languages.py:463-471`.
-Hypothese : `_HEADING_NUM_RE` ne connait que les chiffres arabes, pleine
-largeur, arabes orientaux et romains ; `parse_chapter_number` ne convertit
-que latin/chinois.
-Impact : les titres numerotes en chiffres natifs (hindi, thai, bengali,
-tamoul, etc.) ne sont pas reconnus ; repli sur chapitre unique ou
-renumerotation heuristique.
-Correctif : accepter la categorie Unicode `Nd` et ajouter une conversion
-generique par script, ou au moins un parseur de chiffres par profil.
+Assumption: `_HEADING_NUM_RE` only knows Arabic, full-width,
+Eastern Arabic and Roman digits; `parse_chapter_number` only converts
+Latin/Chinese.
+Impact: titles numbered in native digits (Hindi, Thai, Bengali,
+Tamil, etc.) are not recognized; fallback to a single chapter or
+heuristic renumbering.
+Fix: accept the Unicode category `Nd` and add a generic
+per-script conversion, or at least a per-profile digit parser.
 
-**I7 - Les mots-cles de chapitre et de front matter sont limites**
+**I7 - Chapter and front matter keywords are limited**
 (`degraded`).
-Ref : `src/factory/languages.py:227-243`, `src/factory/languages.py:247-256`.
-Hypothese : les mots-cles latins de chapitre et de volume sont limites a
-quelques langues ; les regles de front matter sont `fr`, `en`, `de`, `es`,
+Ref: `src/factory/languages.py:227-243`, `src/factory/languages.py:247-256`.
+Assumption: the Latin chapter and volume keywords are limited to
+a few languages; the front matter rules are `fr`, `en`, `de`, `es`,
 `it`, `pt`, `ru`, `ko`.
-Impact : pour `nl`, `pl`, `tr`, `vi`, `id`, etc., le chapitrage depend de
-l'heuristique numerique ; les prologues/epilogues non numerotes et les
-volumes ne sont pas reconnus.
-Correctif : etendre les jeux de mots-cles par profil, ou generaliser un
-detecteur de titre numerote et de front matter avec liste par langue.
+Impact: for `nl`, `pl`, `tr`, `vi`, `id`, etc., chaptering depends on
+the numeric heuristic; unnumbered prologues/epilogues and
+volumes are not recognized.
+Fix: extend the keyword sets per profile, or generalize a
+numbered-title and front-matter detector with a per-language list.
 
-**I8 - La normalisation CJK est appliquee au japonais** (`degraded`).
-Ref : `src/factory/ingestion/normalizer.py:43-47`,
+**I8 - CJK normalization is applied to Japanese** (`degraded`).
+Ref: `src/factory/ingestion/normalizer.py:43-47`,
 `src/factory/languages.py:29-53`, `src/factory/languages.py:1059`.
-Hypothese : `normalize` applique la conversion pleine largeur et la
-ponctuation CJK a tout profil `is_cjk`, donc aussi au japonais ; les
-guillemets japonais sont transformes avant la segmentation. `ja` n'a pas de
+Assumption: `normalize` applies the full-width conversion and the
+CJK punctuation to any `is_cjk` profile, hence also to Japanese; the
+Japanese quotation marks are transformed before segmentation. `ja` has no
 `segment_rules`.
-Impact : japonais (source) ; les formes de citation sont perdues tot ; le
-typage systeme/poeme est absent. Le dialogue reste detecte par `"`, mais les
-metriques et la QA de ponctuation sont appauvries.
-Correctif : porter des drapeaux de normalisation par profil (pleine largeur,
-ponctuation, conversion des citations) et ajouter des `segment_rules`
+Impact: Japanese (source); the quotation forms are lost early; the
+system/poem typing is absent. Dialogue is still detected by `"`, but the
+metrics and the punctuation QA are impoverished.
+Fix: carry per-profile normalization flags (full-width,
+punctuation, quotation conversion) and add `segment_rules`
 `ja`/`ko`.
 
-**I9 - Les guillemets source ne correspondent pas a la typographie**
+**I9 - The source quotation marks do not match the typography**
 (`degraded`).
-Ref : `src/factory/languages.py:866`,
+Ref: `src/factory/languages.py:866`,
 `src/factory/ingestion/segmenter.py:54-61`.
-Hypothese : `LanguageProfile.dialog_quotes` vaut `('"',)` par defaut ; seul
-`ja` le surcharge ; `zh` utilise le defaut, mais ses guillemets sont
-convertis en `"` par la normalisation.
-Impact : un dialogue source en guillemets francais (fr), guillemets
-allemands (de), tiret cadratin (es/ru) ou guillemets coreens (ko) n'est pas
-type `dialogue` ; les controles de ponctuation, la matrice T-V et les
-metriques de style sont moins pertinents.
-Correctif : deriver `dialog_quotes` du profil de typographie (qui contient
-deja ces conventions) ou le declarer par profil.
+Assumption: `LanguageProfile.dialog_quotes` is `('"',)` by default; only
+`ja` overrides it; `zh` uses the default, but its quotation marks are
+converted to `"` by normalization.
+Impact: a source dialogue in French quotation marks (fr), German
+quotation marks (de), em dash (es/ru) or Korean quotation marks (ko) is not
+typed `dialogue`; the punctuation checks, the T/V matrix and the style
+metrics are less relevant.
+Fix: derive `dialog_quotes` from the typography profile (which already contains
+these conventions) or declare it per profile.
 
-**I10 - Les defauts de langue restent `zh-s` -> `fr`** (`cosmetic`).
-Ref : `src/factory/models/ir.py:87-88`, `src/factory/db/orm.py:47-48`,
+**I10 - The language defaults remain `zh-s` -> `fr`** (`cosmetic`).
+Ref: `src/factory/models/ir.py:87-88`, `src/factory/db/orm.py:47-48`,
 `src/factory/config.py:220`, `src/factory/ingestion/pipeline.py:56`.
-Hypothese : les valeurs par defaut restent `source_language="zh-s"` et
-`target_language="fr"` ; la fiche provisoire d'upload utilise aussi `zh-s`
+Assumption: the default values remain `source_language="zh-s"` and
+`target_language="fr"`; the provisional upload record also uses `zh-s`
 (`src/factory/web/routers/ingest.py:220`).
-Impact : toutes les paires, si la langue est omise : zh -> fr silencieux.
-Correctif : rendre la cible obligatoire a l'API/UI, garder les defauts
-uniquement pour compatibilite, et marquer explicitement le repli.
+Impact: all pairs, if the language is omitted: silent zh -> fr.
+Fix: make the target mandatory in the API/UI, keep the defaults
+only for compatibility, and explicitly mark the fallback.
 
-**I11 - La documentation presente encore le pipeline comme zh -> fr**
+**I11 - The documentation still presents the pipeline as zh -> fr**
 (`cosmetic`).
-Ref : `src/factory/__init__.py:1`, `src/factory/export/__init__.py:1`,
+Ref: `src/factory/__init__.py:1`, `src/factory/export/__init__.py:1`,
 `docs/architecture.md:1`.
-Hypothese : les docstrings et l'introduction d'architecture parlent de
-"chinois vers francais".
-Impact : toutes les paires (documentation) ; lecture trompeuse pour les
-contributeurs, sans effet runtime.
-Correctif : mettre a jour les docstrings et l'introduction vers "toute
-langue vers toute langue".
+Assumption: the docstrings and the architecture introduction speak of
+"Chinese to French".
+Impact: all pairs (documentation); misleading reading for the
+contributors, with no runtime effect.
+Fix: update the docstrings and the introduction toward "any
+language to any language".
 
-### 4.2 Extraction et nommage
+### 4.2 Extraction and naming
 
-**N1 - Les generiques de nommage sont chinois -> francais** (`degraded`).
-Ref : `src/factory/prepass/nomenclature.py:32-84`,
+**N1 - The naming generics are Chinese -> French** (`degraded`).
+Ref: `src/factory/prepass/nomenclature.py:32-84`,
 `src/factory/prepass/nomenclature.py:203-279`,
 `src/factory/prepass/nomenclature.py:313-356`.
-Hypothese : `PLACE_GENERIC`, `FACTION_SUFFIX`, `TECHNIQUE_SUFFIX` et
-`TITLE_SEMANTIC` traduisent le chinois vers le francais ; `decide` et
-`mechanical_candidates` ne recoivent pas la langue cible.
-Impact : pour `zh -> en`, les candidats mecaniques produisent des formes
-francaises (`Secte`, `ville`, `Technique`) ; pour `zh -> ja` ou `zh -> ko`,
-le pinyin est propose alors que la cible n'est pas latine.
-Correctif : passer le profil cible ; deplacer les generiques par langue
-cible ; pour une cible non latine, ne pas proposer pinyin/Hepburn comme
-candidat par defaut.
+Assumption: `PLACE_GENERIC`, `FACTION_SUFFIX`, `TECHNIQUE_SUFFIX` and
+`TITLE_SEMANTIC` translate Chinese into French; `decide` and
+`mechanical_candidates` do not receive the target language.
+Impact: for `zh -> en`, the mechanical candidates produce French forms
+(`Secte`, `ville`, `Technique`); for `zh -> ja` or `zh -> ko`,
+pinyin is proposed although the target is not Latin.
+Fix: pass the target profile; move the generics per target
+language; for a non-Latin target, do not propose pinyin/Hepburn as a
+default candidate.
 
-**N2 - La romanisation depend de la source, jamais de la cible**
+**N2 - Romanization depends on the source, never on the target**
 (`degraded`).
-Ref : `src/factory/languages.py:1008-1048`,
+Ref: `src/factory/languages.py:1008-1048`,
 `src/factory/languages.py:1050-1077`,
 `src/factory/prepass/nomenclature.py:240-249`.
-Hypothese : le schema de romanisation est `pinyin` pour `zh` et `hepburn`
-pour `ja`, sans consideration de la cible.
-Impact : `zh -> ja` propose du pinyin, `ja -> zh` propose du Hepburn ; le
-namer peut corriger, mais les candidats sont trompeurs et le cout de
-decision augmente.
-Correctif : choisir la strategie de candidat selon la source et la cible
-(script cible, politique de noms), avec repli `keep`/`translate`.
+Assumption: the romanization scheme is `pinyin` for `zh` and `hepburn`
+for `ja`, without consideration of the target.
+Impact: `zh -> ja` proposes pinyin, `ja -> zh` proposes Hepburn; the
+namer can correct, but the candidates are misleading and the decision
+cost increases.
+Fix: choose the candidate strategy according to the source and the target
+(target script, name policy), with `keep`/`translate` fallback.
 
-**N3 - Le seuil de variante est le meme pour tous les scripts**
+**N3 - The variant threshold is the same for all scripts**
 (`degraded`).
-Ref : `src/factory/languages.py:682`, `src/factory/prepass/reduce.py:271-306`.
-Hypothese : `variant_min_len` vaut 2 par defaut et pour tous les profils
-existants ; le commentaire indique pourtant que deux lettres latines sont du
-bruit.
-Impact : cibles latines ; des variantes courtes (`Ma`, `Li`) deviennent des
-candidats de fusion ; le LLM filtre, mais le bruit augmente et le risque de
-fausse fusion aussi.
-Correctif : seuil dependant du script : 2 pour han/kana, 3 ou 4 pour latin ;
-tester les noms courts reels.
+Ref: `src/factory/languages.py:682`, `src/factory/prepass/reduce.py:271-306`.
+Assumption: `variant_min_len` is 2 by default and for all the existing
+profiles; the comment nevertheless indicates that two Latin letters are
+noise.
+Impact: Latin targets; short variants (`Ma`, `Li`) become
+merge candidates; the LLM filters, but the noise increases and so does the risk of
+false merge.
+Fix: script-dependent threshold: 2 for han/kana, 3 or 4 for Latin;
+test real short names.
 
-**N4 - La taxonomie de registre est orientee web-novel chinois**
+**N4 - The register taxonomy is oriented toward Chinese web-novel**
 (`degraded`).
-Ref : `src/factory/models/prepass.py:18`, `prompts/v5/extract.md:50`.
-Hypothese : `RegisterKind` est une liste fermee : `formal`, `familiar`,
+Ref: `src/factory/models/prepass.py:18`, `prompts/v5/extract.md:50`.
+Assumption: `RegisterKind` is a closed list: `formal`, `familiar`,
 `martial`, `supernatural`, `humorous`, `mixed`.
-Impact : toutes les paires hors genre web-novel ; un roman d'amour,
-juridique, historique ou contemporain n'a pas de valeur adaptee ; le modele
-force une categorie approximative.
-Correctif : ajouter un registre libre ou une taxonomie generique
-(soutenu/neutre/familier + domaine), avec mapping vers les valeurs
-historiques.
+Impact: all pairs outside the web-novel genre; a romance,
+legal, historical or contemporary novel has no suitable value; the model
+forces an approximate category.
+Fix: add a free register or a generic taxonomy
+(formal/neutral/familiar + domain), with a mapping to the historical
+values.
 
-**N5 - L'adresse est compressee dans un axe europeen tu/vous**
+**N5 - Address is compressed into a European T/V axis**
 (`degraded`).
-Ref : `src/factory/models/prepass.py:78-96`.
-Hypothese : les formes d'adresse sont `Literal["tu", "vous"]`, avec des
-niveaux `familier`, `neutre`, `respectueux`, `honorifique`.
-Impact : les systemes a plus de deux niveaux (japonais keigo, coreen, thai,
-javanais) sont compresses ; la matrice T-V perd de l'information.
-Correctif : garder `tu`/`vous` comme etiquette canonique pour la matrice,
-mais ajouter une echelle generique et des formes par profil cible.
+Ref: `src/factory/models/prepass.py:78-96`.
+Assumption: the address forms are `Literal["tu", "vous"]`, with
+levels `familier`, `neutre`, `respectueux`, `honorifique`.
+Impact: systems with more than two levels (Japanese keigo, Korean, Thai,
+Javanese) are compressed; the T/V matrix loses information.
+Fix: keep `tu`/`vous` as the canonical label for the matrix,
+but add a generic scale and per-target profile forms.
 
-### 4.3 Contexte et prompts
+### 4.3 Context and prompts
 
-**C1 - Les prompts et libelles sont en francais quelle que soit la paire**
+**C1 - The prompts and labels are in French whatever the pair**
 (`degraded`).
-Ref : `src/factory/context/assembler.py:625-636`,
+Ref: `src/factory/context/assembler.py:625-636`,
 `src/factory/context/assembler.py:662`,
 `src/factory/translation/repair.py:473-513`,
 `src/factory/qa/judge.py:326-338`, `prompts/v5/namer.md:1`,
 `src/factory/prepass/review.py:101-139`.
-Hypothese : les libelles de blocs et la plupart des prompts sont en
-francais ; seule la langue de sortie est passee par placeholder.
-Impact : pour une paire `en -> ja` ou `ar -> de`, le modele recoit un cadre
-francais ; les modeles multilingues le supportent, mais les modeles faibles
-ou non francophones peuvent deriver, et la localisation est bloquee.
-Correctif : localiser le squelette par langue d'interface/meta, ou
-standardiser un meta-langage anglais avec sortie cible explicite.
+Assumption: the block labels and most of the prompts are in
+French; only the output language is passed by placeholder.
+Impact: for an `en -> ja` or `ar -> de` pair, the model receives a
+French frame; the multilingual models support it, but the weak
+or non-French-speaking models may drift, and the localization is blocked.
+Fix: localize the skeleton by interface/meta language, or
+standardize an English meta-language with explicit target output.
 
-**C2 - L'audit de style est zh-centre et rend ses observations en francais**
+**C2 - The style audit is zh-centered and returns its observations in French**
 (`degraded`).
-Ref : `prompts/v5/style_audit.md:15`, `prompts/v5/style_audit.md:32`,
+Ref: `prompts/v5/style_audit.md:15`, `prompts/v5/style_audit.md:32`,
 `src/factory/audit/style.py:252-260`.
-Hypothese : le prompt cite les `chengyu` et demande des observations "en
-francais".
-Impact : l'audit de derive est zh-centre et rend ses observations en
-francais meme pour une cible allemande ou japonaise.
-Correctif : retirer `chengyu` du prompt generique et demander les
-observations dans la langue cible (ou dans la langue d'interface).
+Assumption: the prompt cites the `chengyu` and asks for observations "in
+French".
+Impact: the drift audit is zh-centered and returns its observations in
+French even for a German or Japanese target.
+Fix: remove `chengyu` from the generic prompt and ask for the
+observations in the target language (or in the interface language).
 
-**C3 - La traduction de l'UI impose le vouvoiement** (`degraded`).
-Ref : `prompts/v5/ui_locales.md:30`.
-Hypothese : le prompt impose le vouvoiement et des phrases courtes sans
-point final.
-Impact : regle francaise appliquee a toutes les langues d'interface ;
-politesse inadaptee en japonais/coreen/chinois/arabe, et ponctuation parfois
-fausse.
-Correctif : porter la consigne de politesse dans le profil de la langue
-d'interface ; conserver une consigne neutre par defaut.
+**C3 - The UI translation imposes formal address (vouvoiement)** (`degraded`).
+Ref: `prompts/v5/ui_locales.md:30`.
+Assumption: the prompt imposes formal address and short sentences without a final
+period.
+Impact: French rule applied to all interface languages;
+unsuitable politeness in Japanese/Korean/Chinese/Arabic, and sometimes wrong
+punctuation.
+Fix: carry the politeness instruction in the interface language
+profile; keep a neutral instruction by default.
 
-**C4 - L'estimation de tokens est aveugle au script** (`degraded`).
-Ref : `src/factory/translation/translator.py:60`,
+**C4 - Token estimation is blind to the script** (`degraded`).
+Ref: `src/factory/translation/translator.py:60`,
 `src/factory/translation/translator.py:215-221`,
 `src/factory/llm/tokens.py:12-20`, `src/factory/qa/judge.py:676-682`.
-Hypothese : l'estimation de sortie suppose un facteur `1.5` (han -> latin)
-et `2` octets UTF-8 par token.
-Impact : pour le latin -> latin, le facteur surestime ; pour
-l'arabe/hebreu/thai, le ratio octets/token est faux ; les fenetres et lots
-du juge sont mal dimensionnes (sur-decoupage ou troncature).
-Correctif : estimation par famille de script ou tokenizer du modele ;
-calibrer sur des echantillons par script.
+Assumption: the output estimation assumes a factor `1.5` (han -> Latin)
+and `2` UTF-8 bytes per token.
+Impact: for Latin -> Latin, the factor overestimates; for
+Arabic/Hebrew/Thai, the byte/token ratio is wrong; the judge windows and batches
+are badly dimensioned (over-splitting or truncation).
+Fix: estimation per script family or model tokenizer;
+calibrate on samples per script.
 
 ### 4.4 QA
 
-**Q1 - Les nombres en mots ne sont lus que pour `fr`/`en`** (`degraded`).
-Ref : `src/factory/qa/deterministic.py:457-501`,
+**Q1 - Numbers in words are read only for `fr`/`en`** (`degraded`).
+Ref: `src/factory/qa/deterministic.py:457-501`,
 `src/factory/languages.py:887`, `src/factory/languages.py:1101`,
 `src/factory/languages.py:1146`.
-Hypothese : `number_words` n'est renseigne que pour `fr` et `en` ; les
-numeraux chinois sont lus pour les sources han/japanese et les cibles CJK.
-Impact : une cible `de`, `es`, `it`, `pt`, `ru` ou `ko` qui ecrit les
-nombres en mots est signalee "nombre manquant" ; le controle est bloquant et
-declenche des reparations inutiles. Le coreen en hangul n'est pas couvert
-par `_chinese_ints`.
-Correctif : ajouter les tables de nombres par profil cible, ou passer le
-controle en `warning` tant qu'une paire n'est pas calibree ; ajouter les
-numeraux hangul.
+Assumption: `number_words` is only filled for `fr` and `en`; the
+Chinese numerals are read for han/Japanese sources and CJK targets.
+Impact: a `de`, `es`, `it`, `pt`, `ru` or `ko` target that writes the
+numbers in words is flagged "missing number"; the check is blocking and
+triggers unnecessary repairs. Korean in hangul is not covered
+by `_chinese_ints`.
+Fix: add the number tables per target profile, or switch the
+check to `warning` as long as a pair is not calibrated; add the
+hangul numerals.
 
-**Q2 - Le ratio de longueur n'est calibre que pour zh -> fr**
+**Q2 - The length ratio is calibrated only for zh -> fr**
 (`degraded`).
-Ref : `src/factory/qa/deterministic.py:59-70`.
-Hypothese : `RATIO_BOUNDS` ne contient que `zh-s -> fr` et `zh-t -> fr` ;
-les autres paires utilisent les bornes de famille.
-Impact : les paires non calibrees ont un controle de ratio grossier (faux
-positifs/negatifs), mais restent en `warning` et ne bloquent pas.
-Correctif : calibrer par paire avec `probes.propose_ratio_bounds` ;
-conserver les bornes de famille comme repli visible.
+Ref: `src/factory/qa/deterministic.py:59-70`.
+Assumption: `RATIO_BOUNDS` contains only `zh-s -> fr` and `zh-t -> fr`;
+the other pairs use the family bounds.
+Impact: the uncalibrated pairs have a coarse ratio check (false
+positives/negatives), but remain in `warning` and do not block.
+Fix: calibrate per pair with `probes.propose_ratio_bounds`;
+keep the family bounds as a visible fallback.
 
-**Q3 - Le plancher alphabetique -> CJK ignore le coreen** (`degraded`).
-Ref : `src/factory/qa/deterministic.py:269-273`.
-Hypothese : le plancher de ratio ne considere que `han` et `japanese`.
-Impact : `en -> ko` n'est pas reconnu comme cible "compacte" ; les bornes de
-ratio restent trop hautes et signalent de fausses omissions.
-Correctif : inclure `korean` (ou toute cible non `space_aware`) dans le
-calcul du plancher.
+**Q3 - The alphabetic -> CJK floor ignores Korean** (`degraded`).
+Ref: `src/factory/qa/deterministic.py:269-273`.
+Assumption: the ratio floor considers only `han` and `japanese`.
+Impact: `en -> ko` is not recognized as a "compact" target; the ratio
+bounds remain too high and report false omissions.
+Fix: include `korean` (or any non-`space_aware` target) in the
+floor computation.
 
-**Q4 - Une sortie chinoise passe le controle de script japonais**
+**Q4 - A Chinese output passes the Japanese script check**
 (`degraded`).
-Ref : `src/factory/qa/generic.py:140-151`,
+Ref: `src/factory/qa/generic.py:140-151`,
 `src/factory/qa/generic.py:293-310`, `src/factory/config.py:191`.
-Hypothese : `SCRIPT_FAMILIES["japanese"]` accepte `han` ou `kana` ;
-`target_language_id` (via `generic_lingua_enabled`) est desactive par defaut.
-Impact : une sortie chinoise (han uniquement) passe `target_script` pour une
-cible japonaise ; sans `lingua`, aucun second filet.
-Correctif : exiger une part minimale de kana pour `ja`, ou activer
-`target_language_id` sur les paires a risque.
+Assumption: `SCRIPT_FAMILIES["japanese"]` accepts `han` or `kana`;
+`target_language_id` (via `generic_lingua_enabled`) is disabled by default.
+Impact: a Chinese output (han only) passes `target_script` for a
+Japanese target; without `lingua`, no second net.
+Fix: require a minimum share of kana for `ja`, or enable
+`target_language_id` on the risky pairs.
 
-**Q5 - Le meta-texte parasite n'est detecte qu'en anglais/francais**
+**Q5 - Parasitic meta-text is detected only in English/French**
 (`degraded`).
-Ref : `src/factory/qa/generic.py:72-80`.
-Hypothese : `META_TEXT_RE` ne connait que des mots anglais/francais
+Ref: `src/factory/qa/generic.py:72-80`.
+Assumption: `META_TEXT_RE` only knows English/French words
 (`translator`, `traducteur`, `editor`, `editeur`, etc.).
-Impact : le paratexte parasite en allemand, espagnol, italien, russe,
-coreen, japonais ou chinois n'est pas detecte.
-Correctif : ajouter des mots-cles par profil ou des motifs generiques
-(`note`, `translation`, prefixe de role) multilingues.
+Impact: the parasitic paratext in German, Spanish, Italian, Russian,
+Korean, Japanese or Chinese is not detected.
+Fix: add keywords per profile or multilingual generic patterns
+(`note`, `translation`, role prefix).
 
-**Q6 - Les paires de guillemets sont incompletes** (`degraded`).
-Ref : `src/factory/qa/generic.py:98-111`.
-Hypothese : les paires couvrent les formes francaises, anglaises et CJK,
-plus le guillemet droit ; pas les formes allemandes, arabes ou hebraiques.
-Impact : les delimiteurs non equilibres ne sont pas detectes pour
-l'allemand, l'arabe ou l'hebreu.
-Correctif : completer `QUOTE_PAIRS` ou le deriver des profils de
-typographie.
+**Q6 - The quotation pairs are incomplete** (`degraded`).
+Ref: `src/factory/qa/generic.py:98-111`.
+Assumption: the pairs cover the French, English and CJK forms,
+plus the straight quote; not the German, Arabic or Hebrew forms.
+Impact: the unbalanced delimiters are not detected for
+German, Arabic or Hebrew.
+Fix: complete `QUOTE_PAIRS` or derive it from the typography
+profiles.
 
-**Q7 - Le repli des diacritiques deforme les scripts non latins**
+**Q7 - Diacritic folding distorts non-Latin scripts**
 (`degraded`).
-Ref : `src/factory/qa/term_check.py:90-96`.
-Hypothese : `fold` supprime toutes les marques combinantes NFD.
-Impact : en devanagari, les signes de voyelle sont des marques combinantes :
-le repli deforme les termes. En arabe/hebreu, les harakat/niqqud sont
-supprimes ; le matching `preferred` devient faux.
-Correctif : limiter le repli des diacritiques aux scripts latins ;
-normaliser par script (pas de NFD global).
+Ref: `src/factory/qa/term_check.py:90-96`.
+Assumption: `fold` removes all the NFD combining marks.
+Impact: in Devanagari, the vowel signs are combining marks:
+folding distorts the terms. In Arabic/Hebrew, the harakat/niqqud are
+removed; the `preferred` matching becomes wrong.
+Fix: limit the diacritic folding to the Latin scripts;
+normalize per script (no global NFD).
 
-**Q8 - Le seuil d'omission est un nombre absolu de caracteres**
+**Q8 - The omission threshold is an absolute number of characters**
 (`degraded`).
-Ref : `src/factory/qa/omission.py:35-38`, `src/factory/qa/omission.py:114`.
-Hypothese : `MIN_SHORTFALL_CHARS` vaut 15 pour toutes les cibles.
-Impact : pour une cible CJK, 15 caracteres representent beaucoup plus de
-contenu que pour une cible latine ; des omissions reelles passent sous le
-seuil.
-Correctif : rendre le seuil dependant du script cible ou de l'estimation de
-tokens.
+Ref: `src/factory/qa/omission.py:35-38`, `src/factory/qa/omission.py:114`.
+Assumption: `MIN_SHORTFALL_CHARS` is 15 for all the targets.
+Impact: for a CJK target, 15 characters represent much more
+content than for a Latin target; real omissions fall below the
+threshold.
+Fix: make the threshold depend on the target script or on the token
+estimation.
 
-**Q9 - Consequence QA de I9 : le controle de dialogue est inerte**
+**Q9 - QA consequence of I9: the dialogue check is inert**
 (`degraded`).
-Ref : `src/factory/qa/deterministic.py:614-650`.
-Hypothese : la ponctuation de dialogue traite `zh` a part, puis utilise
-`dialog_quotes` du profil source ; les cibles sans typographie enregistree
-rendent le controle inerte.
-Impact : les dialogues source `es`/`ru` en tiret et `fr` en guillemets
-francais ne sont pas reconnus (lien I9) ; le controle ne signale rien.
-Correctif : utiliser la source de verite `dialog_quotes`/`dialogue_style`
-du profil source, alignee sur la typographie.
+Ref: `src/factory/qa/deterministic.py:614-650`.
+Assumption: the dialogue punctuation handles `zh` separately, then uses
+`dialog_quotes` of the source profile; the targets without recorded typography
+make the check inert.
+Impact: the source dialogues `es`/`ru` in em dash and `fr` in French
+quotation marks are not recognized (I9 link); the check reports nothing.
+Fix: use the `dialog_quotes`/`dialogue_style` source of truth
+of the source profile, aligned with the typography.
 
-**Q10 - Les metriques de style supposent latin/CJK ou des espaces**
+**Q10 - The style metrics assume Latin/CJK or spaces**
 (`degraded`).
-Ref : `src/factory/audit/style.py:72-94`.
-Hypothese : la ponctuation, le decoupage de phrases et la tokenisation
-supposent latin/CJK ou des espaces.
-Impact : le thai (sans espaces entre mots) est tokenise comme une seule
-unite ; la ponctuation arabe/hebraique/devanagari n'est pas comptee ; les
-metriques de derive sont bruitees.
-Correctif : ponctuation et decoupage par profil ; tokenizer adapte (ou
-segmentation externe) pour les scripts sans espaces.
+Ref: `src/factory/audit/style.py:72-94`.
+Assumption: the punctuation, the sentence splitting and the tokenization
+assume Latin/CJK or spaces.
+Impact: Thai (no spaces between words) is tokenized as a single
+unit; the Arabic/Hebrew/Devanagari punctuation is not counted; the
+drift metrics are noisy.
+Fix: punctuation and splitting per profile; adapted tokenizer (or
+external segmentation) for the scripts without spaces.
 
-**Q11 - La detection de mojibake cible surtout le francais**
+**Q11 - Mojibake detection targets mostly French**
 (`degraded`).
-Ref : `src/factory/qa/generic.py:82-90`.
-Hypothese : `MOJIBAKE_RE` cible surtout le UTF-8 lu en latin-1 (cas
-francais).
-Impact : le mojibake cyrillique, grec, hebreu, thai ou devanagari n'est pas
-detecte.
-Correctif : ajouter des signatures par famille d'encodage ou s'appuyer sur
-`charset-normalizer`/`ftfy` en verification.
+Ref: `src/factory/qa/generic.py:82-90`.
+Assumption: `MOJIBAKE_RE` targets mostly UTF-8 read as latin-1 (French
+case).
+Impact: the Cyrillic, Greek, Hebrew, Thai or Devanagari mojibake is not
+detected.
+Fix: add signatures per encoding family or rely on
+`charset-normalizer`/`ftfy` for verification.
 
-**Q12 - Les annotations d'evaluation sont en francais** (`cosmetic`).
-Ref : `src/factory/evaluation/proxy_annotation.py:69-70`,
+**Q12 - The evaluation annotations are in French** (`cosmetic`).
+Ref: `src/factory/evaluation/proxy_annotation.py:69-70`,
 `src/factory/evaluation/translator_ab.py:325`,
 `src/factory/evaluation/repair_eval.py:8`.
-Hypothese : les prompts demandent des sorties en francais.
-Impact : les artefacts d'evaluation sont francais pour toutes les paires ;
-comparaison et relecture moins lisibles pour les operateurs non
-francophones.
-Correctif : parametrer la langue des annotations par la langue cible ou la
-langue d'interface.
+Assumption: the prompts ask for French outputs.
+Impact: the evaluation artifacts are French for all the pairs;
+comparison and review less readable for the non-French-speaking
+operators.
+Fix: parameterize the annotation language by the target language or the
+interface language.
 
 ### 4.5 Export
 
-**E1 - La classe de lettres typographique est limitee au Latin-1**
+**E1 - The typographic letter class is limited to Latin-1**
 (`degraded`).
-Ref : `src/factory/export/typography.py:57`,
+Ref: `src/factory/export/typography.py:57`,
 `src/factory/export/typography.py:387-398`.
-Hypothese : `_LETTER` ne couvre que `A-Za-z` et Latin-1 ; les regex
-d'apostrophe et de tiret s'appuient dessus.
-Impact : pour le polonais, le turc ou le vietnamien, les lettres hors
-Latin-1 ne declenchent pas l'espacement typographique ; le rendu est
-incomplet.
-Correctif : utiliser une classe Unicode de lettres (`[^\W\d_]`) plutot
-qu'une plage Latin-1.
+Assumption: `_LETTER` only covers `A-Za-z` and Latin-1; the apostrophe
+and dash regexes rely on it.
+Impact: for Polish, Turkish or Vietnamese, the letters outside
+Latin-1 do not trigger the typographic spacing; the rendering is
+incomplete.
+Fix: use a Unicode letter class (`[^\W\d_]`) rather
+than a Latin-1 range.
 
-**E2 - Les libelles d'annexes retombent sur le francais** (`degraded`).
-Ref : `src/factory/export/epub.py:83-96`, `src/factory/export/epub.py:239`,
+**E2 - The appendix labels fall back to French** (`degraded`).
+Ref: `src/factory/export/epub.py:83-96`, `src/factory/export/epub.py:239`,
 `src/factory/export/epub.py:257`, `src/factory/export/epub.py:291`,
 `src/factory/languages.py:903`.
-Hypothese : les libelles d'annexes, les causes de notes et la description
-par defaut retombent sur le francais ; `_NOTES_CAUSE_LABELS` n'a que
+Assumption: the appendix labels, the note causes and the default
+description fall back to French; `_NOTES_CAUSE_LABELS` only has
 `fr`/`en`.
-Impact : pour une cible `de`, `es`, `it`, `pt`, `ru`, `ko` ou `other`, le
-glossaire, les notes ou les metadonnees EPUB peuvent afficher du francais.
-Correctif : fournir des libelles par profil ou des replis neutres
-(anglais), et etendre `_NOTES_CAUSE_LABELS`.
+Impact: for a `de`, `es`, `it`, `pt`, `ru`, `ko` or `other` target, the
+glossary, the notes or the EPUB metadata may display French.
+Fix: provide labels per profile or neutral (English) fallbacks,
+and extend `_NOTES_CAUSE_LABELS`.
 
-**E3 - La CSS EPUB n'a pas de repli de police par script** (`cosmetic`).
-Ref : `src/factory/export/epub.py:64-70`.
-Hypothese : la CSS impose `Georgia, serif` sans pile de repli par script.
-Impact : rendu potentiellement pauvre pour le CJK, l'arabe, l'hebreu ou le
-devanagari selon le lecteur.
-Correctif : ajouter une pile `font-family` avec replis par script.
+**E3 - The EPUB CSS has no per-script font fallback** (`cosmetic`).
+Ref: `src/factory/export/epub.py:64-70`.
+Assumption: the CSS imposes `Georgia, serif` without a per-script fallback
+stack.
+Impact: potentially poor rendering for CJK, Arabic, Hebrew or
+Devanagari depending on the reader.
+Fix: add a `font-family` stack with per-script fallbacks.
 
-**E4 - Une nouvelle langue sans typographie casse l'export**
+**E4 - A new language without typography breaks the export**
 (`degraded`).
-Ref : `src/factory/export/typography.py:387-398`.
-Hypothese : un profil de langue sans `TypographyProfile` enregistre leve
-`KeyError` (erreur de configuration assumee).
-Impact : toute nouvelle cible sans typographie casse l'export ; ce n'est pas
-silencieux, mais c'est un pre-requis operateur.
-Correctif : valider le registre au demarrage ; documenter le profil
-`identity` pour les nouvelles cibles.
+Ref: `src/factory/export/typography.py:387-398`.
+Assumption: a language profile without a registered `TypographyProfile`
+raises `KeyError` (assumed configuration error).
+Impact: any new target without typography breaks the export; it is not
+silent, but it is an operator prerequisite.
+Fix: validate the registry at startup; document the `identity`
+profile for the new targets.
 
-**E5 - Les ordinaux et separateurs ne suivent pas la cible**
+**E5 - Ordinals and separators do not follow the target**
 (`degraded`).
-Ref : `src/factory/export/typography.py:257-272`.
-Hypothese : `format_numbers` et `format_ordinals` ne sont actifs que pour
+Ref: `src/factory/export/typography.py:257-272`.
+Assumption: `format_numbers` and `format_ordinals` are only active for
 `fr`.
-Impact : les ordinaux anglais residuels (`1st`) restent tels quels dans une
-cible `de`, `es` ou `it` ; les separateurs de milliers ne suivent pas la
-cible.
-Correctif : ajouter les regles d'ordinaux/separateurs par profil, ou
-laisser le modele les produire et les controler en QA.
+Impact: the residual English ordinals (`1st`) remain as is in a
+`de`, `es` or `it` target; the thousands separators do not follow the
+target.
+Fix: add the ordinal/separator rules per profile, or
+let the model produce them and check them in QA.
 
-**E6 - La casse de titre est francaise** (`cosmetic`).
-Ref : `src/factory/export/typography.py:75-80`,
+**E6 - Title case is French** (`cosmetic`).
+Ref: `src/factory/export/typography.py:75-80`,
 `src/factory/export/typography.py:275-339`.
-Hypothese : la casse de titre et les mots-outils sont francais ; seuls `fr`
-et `en` declarent `title_case`.
-Impact : une cible qui voudrait une casse de titre propre n'a pas de regle ;
-aujourd'hui le risque est limite car les autres profils sont en `sentence`.
-Correctif : ajouter `title_case` par profil avec mots-outils locaux.
+Assumption: the title case and the function words are French; only `fr`
+and `en` declare `title_case`.
+Impact: a target that would want a proper title case has no rule;
+today the risk is limited because the other profiles are in `sentence`.
+Fix: add `title_case` per profile with local function words.
 
 ### 4.6 UI
 
-**U1 - L'UI ne propose que sept langues** (`blocking`).
-Ref : `webui/src/pages/ImportPage.tsx:33-41`,
+**U1 - The UI offers only seven languages** (`blocking`).
+Ref: `webui/src/pages/ImportPage.tsx:33-41`,
 `webui/src/pages/ImportPage.tsx:144`,
 `webui/src/pages/ImportPage.tsx:287-321`.
-Hypothese : la liste `LANGS` ne propose que `auto`, `zh-s`, `zh-t`, `ja`,
-`ko`, `en`, `fr` ; la cible par defaut est `fr`.
-Impact : les profils `de`, `es`, `it`, `pt`, `ru` existent cote backend
-mais ne sont pas selectionnables ; l'UI ne permet pas les paires "toute
-langue" qu'elle pretend couvrir.
-Correctif : exposer le registre de langues via une route API et peupler les
-deux selects ; ne pas maintenir une liste en dur.
+Assumption: the `LANGS` list only offers `auto`, `zh-s`, `zh-t`, `ja`,
+`ko`, `en`, `fr`; the default target is `fr`.
+Impact: the `de`, `es`, `it`, `pt`, `ru` profiles exist on the backend
+but are not selectable; the UI does not allow the "any
+language" pairs that it claims to cover.
+Fix: expose the language registry via an API route and populate the
+two selects; do not maintain a hard-coded list.
 
-**U2 - L'UI affiche les codes bruts** (`cosmetic`).
-Ref : `webui/src/components/WorkLayout.tsx:79`,
+**U2 - The UI displays the raw codes** (`cosmetic`).
+Ref: `webui/src/components/WorkLayout.tsx:79`,
 `webui/src/pages/DashboardPage.tsx:202`.
-Hypothese : l'UI affiche `zh-s -> fr`.
-Impact : toutes les paires ; lecture peu claire pour les operateurs non
-techniques ; les libelles localises existent deja dans les profils.
-Correctif : afficher le nom du profil et le code, avec traduction dans la
-langue d'interface.
+Assumption: the UI displays `zh-s -> fr`.
+Impact: all pairs; unclear reading for the non-technical
+operators; the localized labels already exist in the profiles.
+Fix: display the profile name and the code, with translation in the
+interface language.
 
-**U3 - Trois defauts de cible coexistent** (`cosmetic`).
-Ref : `webui/src/pages/ImportPage.tsx:144`,
+**U3 - Three target defaults coexist** (`cosmetic`).
+Ref: `webui/src/pages/ImportPage.tsx:144`,
 `src/factory/ingestion/pipeline.py:56`, `src/factory/config.py:220`.
-Hypothese : `fr` en UI, `DEFAULT_TARGET_LANG = "fr"` et
-`default_target_language = "fr"` sont trois sources distinctes.
-Impact : toutes les paires ; une evolution de la cible par defaut peut
-diverger entre UI, CLI et job ; le comportement n'est pas pilote par une
-seule source.
-Correctif : exposer le defaut backend a l'UI et supprimer la constante UI.
+Assumption: `fr` in UI, `DEFAULT_TARGET_LANG = "fr"` and
+`default_target_language = "fr"` are three distinct sources.
+Impact: all pairs; an evolution of the default target may
+diverge between UI, CLI and job; the behavior is not driven by a
+single source.
+Fix: expose the backend default to the UI and remove the UI constant.
 
-## 5. Feuille de route priorisee
+## 5. Prioritized roadmap
 
-Priorites : `P0` = a traiter avant d'annoncer une nouvelle paire ; `P1` =
-degradation forte mais contournable ; `P2` = finition/dette. La mention
-"Sans input operateur" indique si l'item peut etre implemente sans decision
-de produit ou validation linguistique prealable. Les dependances sont
-explicites. Aucun item ne change le caractere consultatif du juge : les
-verdicts restent consultatifs (advisory-only).
+Priorities: `P0` = to be processed before announcing a new pair; `P1` =
+strong degradation but workaroundable; `P2` = finishing/debt. The mention
+"No operator input" indicates whether the item can be implemented without a
+product decision or prior linguistic validation. The dependencies are
+explicit. No item changes the advisory nature of the judge: the
+verdicts remain advisory-only.
 
 ### 5.1 Ingest
 
-- P0 - I1 : respecter la langue EPUB declaree si elle est au registre.
-  Sans input operateur : oui (test unitaire par profil).
-  Depend de : registre de langues (existant).
-- P0 - I2 : etendre `script_counts` et la detection.
-  Sans input operateur : partiel (compteurs oui ; ajout de `lingua` =
-  decision de dependance).
-  Depend de : I4/I5 pour la coherence des scripts et codecs.
-- P0 - I9 : `dialog_quotes` derives de la typographie.
-  Sans input operateur : oui.
-  Depend de : aucun ; debloque Q9.
-- P1 - I3 : retirer les marqueurs francais ambigus.
-  Sans input operateur : oui.
-  Depend de : I2 pour le detecteur latin.
-- P1 - I4/I5 : codecs grec/hebreu/turc/baltique + ponctuation Unicode.
-  Sans input operateur : oui.
-  Depend de : I2 pour la detection des scripts.
-- P1 - I6 : chiffres natifs dans les titres.
-  Sans input operateur : oui (categorie `Nd`) ; conversion par script =
-  partiel.
-  Depend de : aucun.
-- P1 - I7 : etendre les mots-cles de chapitre/front matter.
-  Sans input operateur : oui (donnees factuelles).
-  Depend de : aucun.
-- P1 - I8 : normalisation et `segment_rules` par profil.
-  Sans input operateur : partiel (ja/ko demandent validation sur corpus).
-  Depend de : I9 pour le typage des dialogues.
-- P2 - I10/I11 : defauts et docstrings.
-  Sans input operateur : non pour les defauts (decision produit) ; oui pour
-  les docstrings.
-  Depend de : U3 pour la source unique du defaut.
+- P0 - I1: respect the declared EPUB language if it is in the registry.
+  No operator input: yes (unit test per profile).
+  Depends on: language registry (existing).
+- P0 - I2: extend `script_counts` and the detection.
+  No operator input: partial (counters yes; adding `lingua` =
+  dependency decision).
+  Depends on: I4/I5 for the consistency of scripts and codecs.
+- P0 - I9: `dialog_quotes` derived from typography.
+  No operator input: yes.
+  Depends on: none; unblocks Q9.
+- P1 - I3: remove the ambiguous French markers.
+  No operator input: yes.
+  Depends on: I2 for the Latin detector.
+- P1 - I4/I5: Greek/Hebrew/Turkish/Baltic codecs + Unicode punctuation.
+  No operator input: yes.
+  Depends on: I2 for the script detection.
+- P1 - I6: native digits in titles.
+  No operator input: yes (`Nd` category); conversion per script =
+  partial.
+  Depends on: none.
+- P1 - I7: extend the chapter/front matter keywords.
+  No operator input: yes (factual data).
+  Depends on: none.
+- P1 - I8: normalization and `segment_rules` per profile.
+  No operator input: partial (ja/ko require validation on corpus).
+  Depends on: I9 for the typing of dialogues.
+- P2 - I10/I11: defaults and docstrings.
+  No operator input: no for the defaults (product decision); yes for
+  the docstrings.
+  Depends on: U3 for the single source of the default.
 
-### 5.2 Extraction et nommage
+### 5.2 Extraction and naming
 
-- P0 - N1 : langue cible dans `decide`/`mechanical_candidates`.
-  Sans input operateur : partiel (plomberie oui ; tables par cible =
-  validation linguistique).
-  Depend de : N2 pour la strategie de candidat.
-- P1 - N2 : strategie de candidat selon source et cible.
-  Sans input operateur : oui.
-  Depend de : aucun.
-- P1 - N3 : seuil de variante par script.
-  Sans input operateur : oui.
-  Depend de : aucun.
-- P2 - N4/N5 : taxonomie de registre et d'adresse.
-  Sans input operateur : non (decision linguistique).
-  Depend de : validation operateur.
+- P0 - N1: target language in `decide`/`mechanical_candidates`.
+  No operator input: partial (plumbing yes; tables per target =
+  linguistic validation).
+  Depends on: N2 for the candidate strategy.
+- P1 - N2: candidate strategy according to source and target.
+  No operator input: yes.
+  Depends on: none.
+- P1 - N3: variant threshold per script.
+  No operator input: yes.
+  Depends on: none.
+- P2 - N4/N5: register and address taxonomy.
+  No operator input: no (linguistic decision).
+  Depends on: operator validation.
 
-### 5.3 Contexte et prompts
+### 5.3 Context and prompts
 
-- P1 - C2 : retirer `chengyu`, observations dans la langue cible.
-  Sans input operateur : oui.
-  Depend de : aucun.
-- P1 - C3 : politesse de l'UI par profil.
-  Sans input operateur : oui (consigne neutre par defaut).
-  Depend de : profils de politesse existants.
-- P2 - C1 : squelette de prompt localise (inclut les prompts de nommage).
-  Sans input operateur : partiel (choix de meta-langue = decision produit).
-  Depend de : C2/C3 pour les premiers blocs.
-- P2 - C4 : estimation tokens par script.
-  Sans input operateur : partiel (heuristique oui ; calibration = donnees).
-  Depend de : mesures par script.
+- P1 - C2: remove `chengyu`, observations in the target language.
+  No operator input: yes.
+  Depends on: none.
+- P1 - C3: UI politeness per profile.
+  No operator input: yes (neutral instruction by default).
+  Depends on: existing politeness profiles.
+- P2 - C1: localized prompt skeleton (includes the naming prompts).
+  No operator input: partial (choice of meta-language = product decision).
+  Depends on: C2/C3 for the first blocks.
+- P2 - C4: token estimation per script.
+  No operator input: partial (heuristic yes; calibration = data).
+  Depends on: measurements per script.
 
 ### 5.4 QA
 
-- P0 - Q1 : nombres en mots par cible ou controle non bloquant.
-  Sans input operateur : partiel (tables = validation).
-  Depend de : profils cibles et tables de nombres.
-- P0 - Q9 : source `dialog_quotes`/tiret.
-  Sans input operateur : oui (avec I9).
-  Depend de : I9.
-- P1 - Q4 : exiger kana pour `ja`.
-  Sans input operateur : oui.
-  Depend de : aucun.
-- P1 - Q5/Q6 : meta-texte et guillemets multilingues.
-  Sans input operateur : oui.
-  Depend de : aucun.
-- P1 - Q7 : repli des diacritiques limite au latin.
-  Sans input operateur : oui.
-  Depend de : aucun.
-- P1 - Q10 : metriques de style par profil.
-  Sans input operateur : partiel (tokenizer thai = choix technique).
-  Depend de : I2 pour les scripts.
-- P1 - Q11 : mojibake multi-scripts.
-  Sans input operateur : oui.
-  Depend de : I4/I5.
-- P1 - Q3 : inclure `korean` dans le plancher de ratio.
-  Sans input operateur : oui.
-  Depend de : aucun.
-- P2 - Q2/Q8 : calibration ratios et omissions.
-  Sans input operateur : non (calibration operateur).
-  Depend de : corpus par paire.
-- P2 - Q12 : langue des annotations d'evaluation.
-  Sans input operateur : oui.
-  Depend de : aucun.
+- P0 - Q1: numbers in words per target or non-blocking check.
+  No operator input: partial (tables = validation).
+  Depends on: target profiles and number tables.
+- P0 - Q9: `dialog_quotes`/dash source.
+  No operator input: yes (with I9).
+  Depends on: I9.
+- P1 - Q4: require kana for `ja`.
+  No operator input: yes.
+  Depends on: none.
+- P1 - Q5/Q6: multilingual meta-text and quotation marks.
+  No operator input: yes.
+  Depends on: none.
+- P1 - Q7: diacritic folding limited to Latin.
+  No operator input: yes.
+  Depends on: none.
+- P1 - Q10: style metrics per profile.
+  No operator input: partial (Thai tokenizer = technical choice).
+  Depends on: I2 for the scripts.
+- P1 - Q11: multi-script mojibake.
+  No operator input: yes.
+  Depends on: I4/I5.
+- P1 - Q3: include `korean` in the ratio floor.
+  No operator input: yes.
+  Depends on: none.
+- P2 - Q2/Q8: ratio and omission calibration.
+  No operator input: no (operator calibration).
+  Depends on: corpus per pair.
+- P2 - Q12: language of the evaluation annotations.
+  No operator input: yes.
+  Depends on: none.
 
 ### 5.5 Export
 
-- P1 - E1 : classe de lettres Unicode.
-  Sans input operateur : oui.
-  Depend de : aucun.
-- P1 - E2 : libelles/metadonnees non francais.
-  Sans input operateur : oui (repli neutre).
-  Depend de : profils cibles.
-- P1 - E4 : validation du registre de typographie.
-  Sans input operateur : oui.
-  Depend de : aucun.
-- P2 - E5/E6 : ordinaux et casse de titre par profil.
-  Sans input operateur : partiel (regles linguistiques).
-  Depend de : validation operateur.
-- P2 - E3 : pile de polices par script.
-  Sans input operateur : oui.
-  Depend de : aucun.
+- P1 - E1: Unicode letter class.
+  No operator input: yes.
+  Depends on: none.
+- P1 - E2: non-French labels/metadata.
+  No operator input: yes (neutral fallback).
+  Depends on: target profiles.
+- P1 - E4: typography registry validation.
+  No operator input: yes.
+  Depends on: none.
+- P2 - E5/E6: ordinals and title case per profile.
+  No operator input: partial (linguistic rules).
+  Depends on: operator validation.
+- P2 - E3: per-script font stack.
+  No operator input: yes.
+  Depends on: none.
 
 ### 5.6 UI
 
-- P0 - U1 : selects alimentes par le registre backend.
-  Sans input operateur : oui.
-  Depend de : route API du registre ; I2 pour l'affichage des profils.
-- P1 - U3 : source unique du defaut de cible.
-  Sans input operateur : oui.
-  Depend de : U1.
-- P2 - U2 : noms de langues localises.
-  Sans input operateur : oui.
-  Depend de : U1.
+- P0 - U1: selects fed by the backend registry.
+  No operator input: yes.
+  Depends on: registry API route; I2 for the display of profiles.
+- P1 - U3: single source of the target default.
+  No operator input: yes.
+  Depends on: U1.
+- P2 - U2: localized language names.
+  No operator input: yes.
+  Depends on: U1.
 
-### 5.7 Synthese P0
+### 5.7 P0 summary
 
-Avant d'annoncer une paire nouvelle, traiter :
+Before announcing a new pair, process:
 
-1. I1 et I2 : la langue declaree et la detection automatique doivent couvrir
-   tous les profils du registre, sinon la paire est silencieusement
-   mauvaise.
-2. U1 : l'UI doit proposer tous les profils, sinon la paire n'est pas
-   accessible au chemin normal.
-3. N1 : les candidats de nommage ne doivent pas injecter du francais dans
-   une cible non francaise.
-4. Q1 : les nombres en mots ne doivent pas declencher des reparations
-   bloquantes sur les cibles non `fr`/`en`.
-5. I9/Q9 : les dialogues source non ASCII (guillemets francais, allemands,
-   tiret cadratin, guillemets coreens) doivent etre types et verifies, sinon
-   la QA de dialogue est inerte sur une partie des paires.
+1. I1 and I2: the declared language and the automatic detection must cover
+   all the profiles of the registry, otherwise the pair is silently
+   wrong.
+2. U1: the UI must offer all the profiles, otherwise the pair is not
+   accessible on the normal path.
+3. N1: the naming candidates must not inject French into
+   a non-French target.
+4. Q1: numbers in words must not trigger blocking repairs
+   on the non-`fr`/`en` targets.
+5. I9/Q9: the non-ASCII source dialogues (French, German quotation marks,
+   em dash, Korean quotation marks) must be typed and checked, otherwise
+   the dialogue QA is inert on part of the pairs.
 
-## 6. Decisions operateur requises
+## 6. Required operator decisions
 
-- Ajouter des profils complets pour `ar`, `hi`, `th`, `he`, `el`, `vi`,
-  `tr`, `nl`, `pl`, etc. (chapitrage, typographie, politesse, nombres,
+- Add complete profiles for `ar`, `hi`, `th`, `he`, `el`, `vi`,
+  `tr`, `nl`, `pl`, etc. (chaptering, typography, politeness, numbers,
   ratio).
-- Calibrer `RATIO_BOUNDS` et les seuils d'omission par paire (donnees de
-  traduction publiees, jamais une valeur inventee).
-- Valider les tables de nombres en mots, les ordinaux et les regles de casse
-  par langue cible.
-- Choisir la taxonomie de registre et l'echelle d'adresse (N4/N5).
-- Choisir la meta-langue des prompts (francais historique ou anglais).
-- Decider du support officiel de `lingua` (dependance optionnelle) pour la
-  detection et `target_language_id`.
-- Traduire les bundles d'interface supplementaires et valider la politesse
-  de l'UI par langue.
+- Calibrate `RATIO_BOUNDS` and the omission thresholds per pair (published
+  translation data, never an invented value).
+- Validate the number-in-words tables, the ordinals and the case rules
+  per target language.
+- Choose the register taxonomy and the address scale (N4/N5).
+- Choose the meta-language of the prompts (historical French or English).
+- Decide on the official support of `lingua` (optional dependency) for the
+  detection and `target_language_id`.
+- Translate the additional interface bundles and validate the UI politeness
+  per language.
 
 ## 7. Verification
 
-- `git diff --check` : a executer apres ecriture.
-- Scan ASCII des lignes ajoutees : attendu `0` caractere non-ASCII.
-- Largeur des lignes : maximum 80 colonnes.
-- Controle de perimetre : seul `docs/audit-multilingual-assumptions.md` est
-  modifie ; aucun autre fichier.
-- Aucun code, test ou appel LLM n'est modifie par cet audit.
+- `git diff --check`: to run after writing.
+- ASCII scan of the added lines: expected `0` non-ASCII character.
+- Line width: maximum 80 columns.
+- Scope check: only `docs/audit-multilingual-assumptions.md` is
+  modified; no other file.
+- No code, test or LLM call is modified by this audit.
