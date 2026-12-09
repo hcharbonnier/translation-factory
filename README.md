@@ -71,7 +71,8 @@ multi-stage build that bundles the built React web UI with the Python CLI, and i
 `uv run`.
 
 The recommended path is `docker compose up` from the repository root. The bundled
-`docker-compose.yml` starts `postgres`, `temporal`, `worker`, `cli` and `web`. A host `.env` next
+`docker-compose.yml` starts `postgres`, `temporal` (with a `temporal-ui`), `worker`, `cli` and
+`web`. A host `.env` next
 to the compose file must supply at least `FACTORY_SECRET_KEY` (the master key used to encrypt API
 keys). LLM backends, models and roles are not configured through environment variables: they live
 in the database and are edited in the web UI ("Models" screen).
