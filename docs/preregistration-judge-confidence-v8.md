@@ -1,170 +1,170 @@
-# Pre-enregistrement - juge v8 : refonte de la confiance, severite v7 conservee
+# Preregistration - judge v8: confidence redesign, v7 severity preserved
 
-- Unite : `judge-preregister-v8`
-- Branche : `docs/judge-preregister-v8`
-- Date de gel : 2026-12-04, avant le premier appel LLM de l'experience v8.
-  L'heure exacte de gel est celle du commit de pre-enregistrement ; ce commit
-  est enregistre dans le manifeste d'execution avant tout appel.
-- Statut : protocole experimental seulement. Aucun changement de production,
-  aucun modele enregistre, aucun appel LLM dans cette unite. Le juge de
-  production reste `deepseek/deepseek-v4.1-flash-1017`, en avis consultatif
-  seulement (D-J27, D-J30). J9/R1 restent ouverts.
+- Unit: `judge-preregister-v8`
+- Branch: `docs/judge-preregister-v8`
+- Freeze date: 2026-12-04, before the first LLM call of the v8 experiment.
+  The exact freeze time is that of the preregistration commit; this commit
+  is recorded in the execution manifest before any call.
+- Status: experimental protocol only. No production change,
+  no registered model, no LLM call in this unit. The production judge
+  remains `deepseek/deepseek-v4.1-flash-1017`, advisory only
+  (D-J27, D-J30). J9/R1 remain open.
 
-## 0. Portee et regle de lecture
+## 0. Scope and reading rule
 
-Ce document fige le protocole de la prochaine experience du juge avant tout
-appel LLM. Il combine les trois voies retenues par l'operateur :
+This document freezes the protocol of the next judge experiment before any
+LLM call. It combines the three paths retained by the operator:
 
-- (a) refondre la **sortie de confiance** (pas un map post-hoc) ;
-- (b) conserver les **regles de severite v7** telles quelles ;
-- (c) utiliser un **jeu enrichi en positifs** et un signal d'ensemble entre
+- (a) redesign the **confidence output** (not a post-hoc map);
+- (b) keep the **v7 severity rules** as they are;
+- (c) use a **dataset enriched with positives** and an ensemble signal across
   passes.
 
-L'experience v8 n'est pas un re-run de D-J28 (rubrique v7), ni de D-J29
-(calibration post-hoc), ni de l'ablation 1/3/10 passes, ni de l'alignement de
-prompt, ni du panel de modeles. Les resultats de ces experiences sont des
-entrees figees, pas des hypotheses a rejouer. Ce qui est repris de v7 est un
-composant fixe : le texte des regles de severite et de localisation, et la
-section "Confiance" v7 conservee a l'identique pour la comparaison P5
-(section 2.2). Le champ d'acceptation par segment est nouveau.
+The v8 experiment is not a re-run of D-J28 (v7 rubric), nor of D-J29
+(post-hoc calibration), nor of the 1/3/10-pass ablation, nor of the prompt
+alignment, nor of the model panel. The results of these experiments are frozen
+inputs, not hypotheses to replay. What is taken from v7 is a fixed
+component: the text of the severity and localization rules, and the
+"Confidence" v7 section kept identically for the P5 comparison
+(section 2.2). The per-segment acceptance field is new.
 
-Le protocole est ecrit apres la lecture des resultats v7 et de la calibration
-v2, et avant tout appel v8. Il ne choisit aucun reglage sur les cas de test ou
-de challenge : le design decoule du mecanisme d'echec documente (evenement
-mesure different de l'evenement demande, confiance globale par lot, pas de
-resolution par segment), pas d'une inspection des cas.
+The protocol is written after reading the v7 results and the v2
+calibration, and before any v8 call. It chooses no setting on the test or
+challenge cases: the design follows from the documented failure mechanism
+(measured event different from the requested event, global confidence per batch, no
+per-segment resolution), not from an inspection of the cases.
 
-## 1. Question et hypothese
+## 1. Question and hypothesis
 
 ### 1.1 Question
 
-La confiance v7 est un scalaire auto-declare, global au lot, defini comme
-P(verdict correct). L'ECE est mesuree contre un autre evenement :
-P(Opus accepte le segment). La calibration post-hoc de ce scalaire a echoue
-(D-J29 : ECE test 0,2565 / challenge 0,2546 ; AUC 0,604 / 0,619 pour le bras
-v7-1 ; bins peuples tous surestimes). La question v8 est :
+The v7 confidence is a self-declared scalar, global to the batch, defined as
+P(correct verdict). The ECE is measured against another event:
+P(Opus accepts the segment). The post-hoc calibration of this scalar failed
+(D-J29: ECE test 0,2565 / challenge 0,2546; AUC 0,604 / 0,619 for the
+v7-1 arm; populated bins all overestimated). The v8 question is:
 
-> Une refonte de **l'elicitation** de la confiance - probabilite d'acceptation
-> par segment, alignee sur l'evenement mesure, ancree et agregee sur trois
-> passes - atteint-elle la garde de capacite sur le test et le challenge, sans
-> map post-hoc et sans changer les verdicts de severite v7 ?
+> Does a redesign of the **elicitation** of confidence - per-segment acceptance
+> probability, aligned with the measured event, anchored and aggregated over three
+> passes - reach the capability guard on the test and the challenge, without a
+> post-hoc map and without changing the v7 severity verdicts?
 
-### 1.2 Hypothese
+### 1.2 Hypothesis
 
-L'echec ECE v7 vient de quatre mecanismes, tous corriges par v8 :
+The v7 ECE failure comes from four mechanisms, all corrected by v8:
 
-- **H1 - mauvais evenement.** v7 demande P(verdict correct) ; la metrique
-  demande P(segment accepte). Un juge peut etre sur de son verdict et mal
-  estimer l'acceptation. v8 demande directement P(accepte).
-- **H2 - pas de resolution.** v7 produit une confiance par lot, diffusee a
-  tous les segments du lot. Deux segments de qualite differente recoivent la
-  meme probabilite. v8 demande une probabilite par segment.
-- **H3 - ancrage trop grossier.** L'echelle de confiance v7 a quatre tranches
-  (>= 0,9 ; 0,7-0,9 ; 0,5-0,7 ; < 0,5) sans exemples d'acceptation. Pour le
-  nouveau champ d'acceptation, v8 utilise une echelle a 11 points, ancree sur
-  l'acceptation, avec des exemples figes.
-- **H4 - bruit d'une passe.** Une passe unique est bruitee ; la mediane de
-  trois passes reduit la variance, et l'ecart inter-passes identifie les
-  segments ou la probabilite est peu fiable.
+- **H1 - wrong event.** v7 asks P(correct verdict); the metric
+  asks P(segment accepted). A judge can be sure of its verdict and badly
+  estimate acceptance. v8 asks directly P(accepted).
+- **H2 - no resolution.** v7 produces a confidence per batch, broadcast to
+  all segments of the batch. Two segments of different quality receive the
+  same probability. v8 asks for a probability per segment.
+- **H3 - anchoring too coarse.** The v7 confidence scale has four bands
+  (>= 0,9; 0,7-0,9; 0,5-0,7; < 0,5) without acceptance examples. For the
+  new acceptance field, v8 uses an 11-point scale, anchored on
+  acceptance, with frozen examples.
+- **H4 - single-pass noise.** A single pass is noisy; the median of
+  three passes reduces the variance, and the inter-pass spread identifies the
+  segments where the probability is unreliable.
 
-La prediction evaluee est la conjonction H1+H2+H3+H4, jugee par la regle de
-decision descriptive de la section 5.2 (pas par un test d'hypothese). Les
-diagnostics de mecanisme (section 5.3) disent quelle composante porte le
-resultat.
+The prediction evaluated is the conjunction H1+H2+H3+H4, judged by the descriptive
+decision rule of section 5.2 (not by a hypothesis test). The mechanism
+diagnostics (section 5.3) say which component carries the
+result.
 
-### 1.3 Predictions falsifiables
+### 1.3 Falsifiable predictions
 
-Les predictions P1 a P6 sont fixees avant l'appel. La garde de capacite est
-formee par la jambe kappa (P1, seuil `kappa >= 0,30`), P2 (ECE) et la partie
-BSS de P3. Le reste de P3 (AUC) et P4 a P6 sont des predictions de mecanisme :
-elles affaiblissent la revendication causale si elles echouent, sans changer
-seules la garde.
+Predictions P1 to P6 are fixed before the call. The capability guard is
+formed by the kappa leg (P1, threshold `kappa >= 0,30`), P2 (ECE) and the
+BSS part of P3. The rest of P3 (AUC) and P4 to P6 are mechanism predictions:
+they weaken the causal claim if they fail, without changing
+the guard on their own.
 
-- **P1 - replication de la severite.** Les regles v7 etant inchangees et v8
-  agregeant trois passes, le comparateur de replication est le bras v7-3
-  (trois passes) : kappa majeur test 0,570 et challenge 0,452. La jambe kappa
-  de la garde est `kappa >= 0,30` sur les deux ensembles. L'ecart a v7-3
-  (+/-0,10) est un diagnostic de replication, pas une condition de la garde :
-  un kappa v8 a 0,31 passe la garde mais signale une derive de detection. Un
-  kappa < 0,30 est un echec de replication. Le kappa v7-1 (0,570 test / 0,619
-  challenge) est rapporte comme reference du meilleur bras, sans servir de
-  cible de replication.
-- **P2 - calibration.** ECE acceptance <= 0,10 sur le test **et** sur le
+- **P1 - severity replication.** The v7 rules being unchanged and v8
+  aggregating three passes, the replication comparator is the v7-3 arm
+  (three passes): major kappa test 0,570 and challenge 0,452. The kappa
+  leg of the guard is `kappa >= 0,30` on both sets. The gap to v7-3
+  (+/-0,10) is a replication diagnostic, not a condition of the guard:
+  a v8 kappa at 0,31 passes the guard but signals a detection drift. A
+  kappa < 0,30 is a replication failure. The v7-1 kappa (0,570 test / 0,619
+  challenge) is reported as a reference of the best arm, without serving as a
+  replication target.
+- **P2 - calibration.** ECE acceptance <= 0,10 on the test **and** on the
   challenge.
-- **P3 - signal.** BSS > 0 sur les deux ensembles, avec la regle d'intervalle
-  de la section 5.2 pour le test ; AUC de `p_med` pour l'acceptation > AUC v7
-  + 0,05 sur les deux (v7 : 0,604 test / 0,619 challenge, bras v7-1). Le
-  seuil d'AUC est une **attente directionnelle**, pas un test statistique :
-  avec n = 61 et n = 32, l'experience n'a pas la puissance de trancher un
-  ecart de 0,05 ; l'AUC est rapportee avec son IC, sans decision.
-- **P4 - resolution.** Au moins 80 % des lots de taille >= 2 ont un ecart-type
-  intra-lot de `p_med` strictement positif. Un lot d'un seul segment est exclu
-  du calcul et compte separement.
-- **P5 - alignement d'evenement.** Sur les deux ensembles, l'ECE de
-  `p_med` par segment est inferieure a l'ECE de `confidence` (le scalaire v7
-  conserve, diffuse par lot) mesuree contre le meme evenement d'acceptation.
-- **P6 - coherence.** Au plus 20 % des segments portant une issue
-  `critical`/`major` ont `p_med` > 0,5, et au plus 20 % des segments portant
-  une issue `minor` ont `p_med` > 0,8.
+- **P3 - signal.** BSS > 0 on both sets, with the interval
+  rule of section 5.2 for the test; AUC of `p_med` for acceptance > v7 AUC
+  + 0,05 on both (v7: 0,604 test / 0,619 challenge, v7-1 arm). The
+  AUC threshold is a **directional expectation**, not a statistical test:
+  with n = 61 and n = 32, the experiment does not have the power to settle a
+  gap of 0,05; the AUC is reported with its CI, without a decision.
+- **P4 - resolution.** At least 80% of batches of size >= 2 have a strictly
+  positive intra-batch standard deviation of `p_med`. A batch of a single
+  segment is excluded from the computation and counted separately.
+- **P5 - event alignment.** On both sets, the ECE of per-segment
+  `p_med` is lower than the ECE of `confidence` (the kept v7
+  scalar, broadcast per batch) measured against the same acceptance event.
+- **P6 - consistency.** At most 20% of the segments carrying a
+  `critical`/`major` issue have `p_med` > 0,5, and at most 20% of the segments carrying
+  a `minor` issue have `p_med` > 0,8.
 
-### 1.4 Ce qui refute l'hypothese
+### 1.4 What refutes the hypothesis
 
-- ECE > 0,10 sur le test ou le challenge : la garde primaire echoue. Si le
-  resultat reste dans la zone d'inconclusion (section 2.6), `v8-B` tranche ;
-  si `v8-B` echoue ou si l'ECE depasse 0,20 sur un ensemble, la refonte
-  d'elicitation ne suffit pas, aucun map post-hoc n'est applique, et la voie
-  (e) (avis consultatif durable) est recommandee a l'operateur, sans fermer
+- ECE > 0,10 on the test or the challenge: the primary guard fails. If the
+  result remains in the inconclusion zone (section 2.6), `v8-B` settles it;
+  if `v8-B` fails or if the ECE exceeds 0,20 on a set, the elicitation
+  redesign is not enough, no post-hoc map is applied, and path
+  (e) (durable advisory) is recommended to the operator, without closing
   J9/R1.
-- BSS <= 0, ou borne inferieure de l'IC 95 % du BSS <= 0 sur le test : la
-  probabilite n'a pas de signal au-dela du taux de base ; la garde echoue meme
-  si l'ECE passait numeriquement. C'est le garde-fou anti-plancher requis par
-  le handover 4.1 (le map constant 0,0798 / 0,0998 ne doit pas etre le seul
-  "pass"), et rendu operationnel ici par le BSS.
-- Kappa < 0,30 sur le test ou le challenge : les regles de severite n'ont pas
-  ete repliquees ; resultat negatif, pas de variante secondaire.
-- P4, P5 ou P6 en echec : le resultat de calibration est rapporte, mais la
-  revendication de mecanisme (resolution, alignement, coherence) est retiree.
-  Un echec de la partie AUC de P3 retire la revendication de signal fort, sans
-  changer la garde.
+- BSS <= 0, or lower bound of the 95% CI of the BSS <= 0 on the test: the
+  probability has no signal beyond the base rate; the guard fails even
+  if the ECE passed numerically. This is the anti-floor safeguard required by
+  handover 4.1 (the constant map 0,0798 / 0,0998 must not be the only
+  "pass"), and made operational here by the BSS.
+- Kappa < 0,30 on the test or the challenge: the severity rules were not
+  replicated; negative result, no secondary variant.
+- P4, P5 or P6 failing: the calibration result is reported, but the
+  mechanism claim (resolution, alignment, consistency) is withdrawn.
+  A failure of the AUC part of P3 withdraws the strong-signal claim, without
+  changing the guard.
 
-## 2. Design du juge v8
+## 2. Design of judge v8
 
-### 2.1 Ce qui ne change pas
+### 2.1 What does not change
 
-Le texte des sections suivantes du prompt v7 est repris **a l'identique** :
+The text of the following sections of the v7 prompt is taken **identically**:
 
-- les six axes MQM (`accuracy`, `terminology`, `fluency`, `style`,
-  `locale_convention`, `audience`) ;
-- les tests de severite mutuellement exclusifs (critical = Test C, major =
-  Test M, minor = Test m, cosmetic jamais seul) et les regles de
-  non-gonflement ;
-- l'arbre de decision de categorie et la priorite en cas d'egalite ;
-- une seule issue par segment ;
-- la localisation obligatoire (`segment_id` exact, `quote` exacte, pas de
-  defaut invente) ;
-- la regle de typographie avant/apres post-traitement ;
-- le NOYAU DE LA BIBLE et les entites presentes ;
-- la liste "ne pas signaler".
+- the six MQM axes (`accuracy`, `terminology`, `fluency`, `style`,
+  `locale_convention`, `audience`);
+- the mutually exclusive severity tests (critical = Test C, major =
+  Test M, minor = Test m, cosmetic never alone) and the non-inflation
+  rules;
+- the category decision tree and the priority in case of a tie;
+- a single issue per segment;
+- mandatory localization (exact `segment_id`, exact `quote`, no
+  invented defect);
+- the typography rule before/after post-processing;
+- the BIBLE CORE and the entities present;
+- the "do not flag" list.
 
-Aucun axe, aucune categorie, aucune severite, aucune regle de localisation
-n'est modifie. Le kappa majeur est donc une replication, pas une nouvelle
-mesure de la grille.
+No axis, no category, no severity, no localization rule
+is modified. The major kappa is therefore a replication, not a new
+measurement of the grid.
 
-### 2.2 Ce qui change : la sortie de confiance
+### 2.2 What changes: the confidence output
 
-Le prompt v8 **conserve** la section "Confiance" de v7 mot pour mot : le champ
-`confidence` garde exactement la definition v7, P(verdict global correct), et
-la meme echelle ancree v7 (>= 0.9 ; 0.7-0.9 ; 0.5-0.7 ; < 0.5 ; separateur
-decimal au point, comme dans le prompt v7 ; la prose de ce document utilise la
-virgule francaise par convention, sans changer les valeurs). C'est ce champ
-inchange qui sert de comparateur a P5 ; il n'entre pas dans la garde.
+The v8 prompt **keeps** the v7 "Confidence" section word for word: the field
+`confidence` keeps exactly the v7 definition, P(global correct verdict), and
+the same v7 anchored scale (>= 0.9; 0.7-0.9; 0.5-0.7; < 0.5; decimal
+separator at the point, as in the v7 prompt; the prose of this document uses the
+French comma by convention, without changing the values). It is this unchanged field
+that serves as the comparator for P5; it does not enter the guard.
 
-Le prompt v8 **ajoute** une section "Acceptation par segment" et un champ de
-sortie obligatoire par segment. La sortie experimentale est :
+The v8 prompt **adds** a "Per-segment acceptance" section and a mandatory
+output field per segment. The experimental output is:
 
 ```
 {
-  "issues": [ ... identique a v7 ... ],
+  "issues": [ ... identical to v7 ... ],
   "confidence": 0.0,
   "segment_acceptance": [
     {"segment_id": "S0001", "accept_probability": 0.0}
@@ -173,666 +173,665 @@ sortie obligatoire par segment. La sortie experimentale est :
 }
 ```
 
-- `confidence` est le champ v7 inchange (definition et echelle v7). Il n'entre
-  pas dans la garde et ne sert qu'a la comparaison P5.
-- `segment_acceptance` est le champ ajoute, avec **exactement une entree par
-  segment de la fenetre**, sans doublon, sans ID inconnu, sans omission. Une
-  entree manquante dans une passe n'est jamais imputee : elle reduit la
-  couverture de ce segment (section 2.5). Un segment sans aucune entree sur
-  les trois passes est exclu de l'ECE et compte dans le taux d'exclusion.
-- `accept_probability` est dans [0, 1] et represente l'evenement de la section
+- `confidence` is the unchanged v7 field (v7 definition and scale). It does not
+  enter the guard and serves only for the P5 comparison.
+- `segment_acceptance` is the added field, with **exactly one entry per
+  segment of the window**, without duplicate, without unknown ID, without omission. A
+  missing entry in a pass is never imputed: it reduces the
+  coverage of that segment (section 2.5). A segment with no entry at all over
+  the three passes is excluded from the ECE and counted in the exclusion rate.
+- `accept_probability` is in [0, 1] and represents the event of section
   2.3.
 
-Le schema experimental vit dans le harnais d'audit (repertoire d'artefacts
-ignore par git). Le schema de production `JudgeResult` n'est pas modifie et
-`prompts/` n'est pas touche.
+The experimental schema lives in the audit harness (artifact
+directory ignored by git). The production schema `JudgeResult` is not modified and
+`prompts/` is not touched.
 
-### 2.3 Definition de l'evenement cible (identique au label, par construction)
+### 2.3 Definition of the target event (identical to the label, by construction)
 
-`accept_probability` est la probabilite que le segment soit **accepte au sens
-du label**, c'est-a-dire que sa classe Opus soit `accepted` (`opus_class ==
-"accepted"`, aucun `repair`). Le critere n'est pas "un relecteur expert
-accepterait en general" : c'est operationnellement "un relecteur expert ne
-jugerait pas le segment assez defectueux pour le **reparer**". Un segment
-`flagged` (defaut signale sans reparation) n'est donc **pas** accepte pour cet
-evenement, exactement comme dans le label.
+`accept_probability` is the probability that the segment is **accepted in the sense
+of the label**, that is, that its Opus class is `accepted` (`opus_class ==
+"accepted"`, no `repair`). The criterion is not "an expert reviewer
+would accept in general": it is operationally "an expert reviewer would not
+judge the segment defective enough to **repair** it". A `flagged`
+segment (defect flagged without repair) is therefore **not** accepted for this
+event, exactly as in the label.
 
-Le prompt v8 enonce ce critere dans sa section "Acceptation par segment", en
-termes operationnels, et non en termes vagues :
+The v8 prompt states this criterion in its "Per-segment acceptance" section, in
+operational terms, not in vague terms:
 
-- la question posee est : "si ce segment etait soumis a un relecteur expert
-  independant (la meme reference que le label Opus), le segment serait-il
-  `accepted` plutot que `flagged` ou `repair` ?" ;
-- `accepted` = le relecteur n'aurait rien a reparer ; une simple observation
-  non bloquante ne suffit pas a faire un `repair`, mais un defaut signale
-  (`flagged`) n'est pas `accepted` ;
-- la reponse est une probabilite que la classe du relecteur soit `accepted`.
+- the question asked is: "if this segment were submitted to an independent expert
+  reviewer (the same reference as the Opus label), would the segment be
+  `accepted` rather than `flagged` or `repair`?";
+- `accepted` = the reviewer would have nothing to repair; a simple non-blocking
+  observation is not enough to make a `repair`, but a flagged defect
+  (`flagged`) is not `accepted`;
+- the answer is a probability that the reviewer's class is `accepted`.
 
-L'evenement mesure et l'evenement demande sont donc **le meme par
-construction**, pas par esperance : le prompt nomme la classe `accepted` du
-relecteur de reference, et la metrique calcule `y = 1` sur
-`opus_class == "accepted"`. Le texte conserve la mention que le relecteur est
-un **second avis** (Opus n'est pas un or humain), sans changer le critere : le
-critere est celui du label, la limite porte sur l'autorite du label, pas sur sa
+The measured event and the requested event are therefore **the same by
+construction**, not by expectation: the prompt names the `accepted` class of the
+reference reviewer, and the metric computes `y = 1` on
+`opus_class == "accepted"`. The text keeps the mention that the reviewer is
+a **second opinion** (Opus is not a human gold), without changing the criterion: the
+criterion is that of the label, the limitation bears on the authority of the label, not on its
 definition.
 
-Le prompt dit explicitement que :
+The prompt states explicitly that:
 
-- un segment avec une issue `critical` ou `major` doit avoir une probabilite
-  basse (typiquement <= 0,2) ;
-- un segment avec une issue `minor` doit avoir une probabilite intermediaire
-  (typiquement <= 0,6) ;
-- un segment sans issue doit avoir une probabilite haute (typiquement
-  >= 0,6), sans etre force a 1,0 ;
-- la probabilite n'est pas la confiance dans la severite : c'est la
-  probabilite d'acceptation au sens du label.
+- a segment with a `critical` or `major` issue must have a low probability
+  (typically <= 0,2);
+- a segment with a `minor` issue must have an intermediate probability
+  (typically <= 0,6);
+- a segment without an issue must have a high probability (typically
+  >= 0,6), without being forced to 1,0;
+- the probability is not the confidence in the severity: it is the
+  acceptance probability in the sense of the label.
 
-Ces fourchettes sont des indications de coherence, pas des contraintes dures :
-la coherence est mesuree (P6), pas imposee par le harnais.
+These ranges are consistency indications, not hard constraints:
+consistency is measured (P6), not imposed by the harness.
 
-### 2.4 Echelle ancree
+### 2.4 Anchored scale
 
-L'echelle est a 11 points : 0,0 ; 0,1 ; ... ; 1,0. Sept ancrages textuels
-fixes sont donnes dans le prompt ; les points intermediaires sont estimes par
-le modele a partir de ces ancrages, sans definition propre :
+The scale is 11-point: 0,0; 0,1; ...; 1,0. Seven fixed textual anchors
+are given in the prompt; the intermediate points are estimated by
+the model from these anchors, without their own definition:
 
-- 1,0 : segment fidele, fluide, sans defaut localisable ; aucun doute.
-- 0,9 : sens et forme corrects ; au plus une variation stylistique
-  equivalente, non signalable.
-- 0,7 : sens correct ; maladresse ou choix de registre local, sans perte de
-  sens.
-- 0,5 : incertitude reelle ; un relecteur pourrait signaler un defaut mineur
-  ou l'accepter.
-- 0,3 : defaut probable qui change le sens de facon locale, ou omission
-  partielle.
-- 0,1 : defaut majeur/critique probable ; le segment ne serait
-  vraisemblablement pas accepte.
-- 0,0 : contresens ou information inventee evidente.
+- 1,0: faithful, fluent segment, without localizable defect; no doubt.
+- 0,9: correct meaning and form; at most one equivalent stylistic
+  variation, not flaggable.
+- 0,7: correct meaning; awkwardness or local register choice, without loss of
+  meaning.
+- 0,5: real uncertainty; a reviewer could flag a minor defect
+  or accept it.
+- 0,3: probable defect that changes the meaning locally, or partial
+  omission.
+- 0,1: probable major/critical defect; the segment would
+  presumably not be accepted.
+- 0,0: obvious mistranslation or invented information.
 
-Les ancrages sont generiques (pas de cas du test, pas de texte d'histoire) et
-sont figes dans le prompt avant l'appel.
+The anchors are generic (no test case, no story text) and
+are frozen in the prompt before the call.
 
-Convention de bin, fixee avant l'appel et identique a la section 5.1 : 10 bins
-de largeur 0,1 sur [0, 1], intervalle **ferme a gauche, ouvert a droite**
-(`[0.0,0.1)`, `[0.1,0.2)`, ..., `[0.8,0.9)`), sauf le dernier bin qui est
-**ferme a droite** (`[0.9,1.0]`). Donc 0.0 va dans le bin 1, 0.1 dans le bin
-2, 0.9 dans le bin 10 et 1.0 dans le bin 10. Un predicteur exactement sur une
-borne va toujours dans le bin superieur, jamais dans les deux ; aucun segment
-n'est compte deux fois.
+Bin convention, fixed before the call and identical to section 5.1: 10 bins
+of width 0,1 over [0, 1], interval **closed on the left, open on the right**
+(`[0.0,0.1)`, `[0.1,0.2)`, ..., `[0.8,0.9)`), except the last bin which is
+**closed on the right** (`[0.9,1.0]`). So 0.0 goes into bin 1, 0.1 into bin
+2, 0.9 into bin 10 and 1.0 into bin 10. A predictor exactly on a
+boundary always goes into the upper bin, never into both; no segment
+is counted twice.
 
-### 2.5 Agregation multi-passes et analyse primaire 3/3
+### 2.5 Multi-pass aggregation and 3/3 primary analysis
 
-Chaque segment est juge trois fois (trois passes independantes, amorces
-distinctes comme en production). Pour chaque segment :
+Each segment is judged three times (three independent passes, distinct
+seeds as in production). For each segment:
 
-- `p_med` = mediane des trois `accept_probability` ; c'est le predicteur
-  primaire, **defini sur les trois passes** ;
-- `p_min`, `p_max`, `p_range = p_max - p_min` : calcules **uniquement** quand
-  les trois passes sont presentes ; pour un segment a k < 3, ils sont marques
-  `not computed` (jamais imputes, jamais calcules sur un sous-ensemble) ;
-- `p_mean` (diagnostic, sur les passes disponibles).
+- `p_med` = median of the three `accept_probability`; it is the primary
+  predictor, **defined on the three passes**;
+- `p_min`, `p_max`, `p_range = p_max - p_min`: computed **only** when
+  the three passes are present; for a segment with k < 3, they are marked
+  `not computed` (never imputed, never computed on a subset);
+- `p_mean` (diagnostic, over the available passes).
 
-Le predicteur primaire est `p_med` a **couverture 3/3**, sans transformation,
-sans map, sans seuil. Le desaccord `p_range` n'entre pas dans le predicteur
-primaire ; il sert au diagnostic M4 et a la variante secondaire (qui utilise
-l'unanimite des trois passes au seuil 0,5, pas `p_range`).
+The primary predictor is `p_med` at **3/3 coverage**, without transformation,
+without map, without threshold. The `p_range` disagreement does not enter the
+primary predictor; it serves the M4 diagnostic and the secondary variant (which uses
+the unanimity of the three passes at threshold 0,5, not `p_range`).
 
-#### 2.5.1 Population d'analyse primaire et sensibilite
+#### 2.5.1 Primary analysis population and sensitivity
 
-La population de l'analyse **primaire** est l'ensemble des segments dont les
-**trois passes** ont abouti (couverture 3/3). Toutes les metriques de la garde
-(kappa, ECE, BSS et leurs IC) sont calculees sur cette population 3/3, pour le
-test et le challenge separement. Ce choix evite de melanger des predicteurs de
-variance inegale (medianes a k = 1, 2, 3) et evite qu'une perte de passe
-correlee a la difficulte biaise silencieusement l'ECE, le BSS ou le kappa.
+The population of the **primary** analysis is the set of segments whose
+**three passes** completed (3/3 coverage). All the guard metrics
+(kappa, ECE, BSS and their CIs) are computed on this 3/3 population, for the
+test and the challenge separately. This choice avoids mixing predictors of unequal
+variance (medians at k = 1, 2, 3) and avoids a pass loss correlated with
+difficulty silently biasing the ECE, the BSS or the kappa.
 
-Regle de couverture, fixee avant l'appel :
+Coverage rule, fixed before the call:
 
-- si la couverture 3/3 est **>= 0,95** sur le test **et** sur le challenge, le
-  primaire est evalue sur la population 3/3 ;
-- si la couverture 3/3 est **< 0,95** sur le test **ou** sur le challenge, le
-  resultat primaire est declare **inconclusif** (section 2.6) : le run ne
-  bascule pas silencieusement sur une autre population. Le resultat de
-  sensibilite (>= 1 passe) est rapporte separement, et l'operateur decide ;
-- le seuil de 0,95 porte sur la fraction de segments a 3/3, pas sur le nombre
-  d'appels ; il est rapporte avec le denominateur exact.
+- if the 3/3 coverage is **>= 0,95** on the test **and** on the challenge, the
+  primary is evaluated on the 3/3 population;
+- if the 3/3 coverage is **< 0,95** on the test **or** on the challenge, the
+  primary result is declared **inconclusive** (section 2.6): the run does not
+  silently switch to another population. The sensitivity result (>= 1
+  pass) is reported separately, and the operator decides;
+- the 0,95 threshold bears on the fraction of segments at 3/3, not on the number
+  of calls; it is reported with the exact denominator.
 
-Le taux d'exclusion totale (segments a 0/3) est rapporte ; au dela de 5 % sur
-un ensemble d'evaluation, le run est invalide (regle d'arret, section 6).
+The total exclusion rate (segments at 0/3) is reported; beyond 5% on
+an evaluation set, the run is invalid (stopping rule, section 6).
 
-#### 2.5.2 Analyse de sensibilite (>= 1 passe, non primaire)
+#### 2.5.2 Sensitivity analysis (>= 1 pass, not primary)
 
-Une analyse de sensibilite est **toujours** rapportee, separement et
-etiquetee comme telle : `p_med` sur les passes disponibles des qu'il en reste
-au moins une (couverture 1/3 ou 2/3 incluse), sur tous les segments couverts.
-Elle sert a mesurer l'effet de la perte de passe, pas a decider la garde. Elle
-ne peut ni sauver un primaire inconclusif ni le remplacer : si le primaire est
-inconclusif pour couverture insuffisante, l'analyse de sensibilite est
-rapportee mais le verdict reste inconclusif.
+A sensitivity analysis is **always** reported, separately and
+labeled as such: `p_med` over the available passes as soon as at least
+one remains (1/3 or 2/3 coverage included), over all the covered segments.
+It serves to measure the effect of pass loss, not to decide the guard. It
+can neither save an inconclusive primary nor replace it: if the primary is
+inconclusive for insufficient coverage, the sensitivity analysis is
+reported but the verdict remains inconclusive.
 
-Ce choix est explicite : la passe unique est le bras v7 le plus solide
-(D-J28), donc la sensibilite a une passe reste informative ; mais exclure
-mecaniquement un segment des qu'une passe manque transformerait une panne de
-transport connue (deux passes perdues sur une fenetre v7) en invalidation
-automatique du run. La tolerance de transport est donc une **regle de
-sensibilite**, pas la regle primaire : le primaire exige 3/3, et la
-sensibilite documente ce que la perte de passe changerait.
+This choice is explicit: the single pass is the most solid v7 arm
+(D-J28), so the sensitivity to one pass remains informative; but mechanically
+excluding a segment as soon as a pass is missing would turn a known transport
+failure (two passes lost on a v7 window) into automatic invalidation of the run.
+Transport tolerance is therefore a **sensitivity rule**, not the primary rule:
+the primary requires 3/3, and the sensitivity documents what pass loss would
+change.
 
-### 2.6 Variante secondaire et classement du resultat
+### 2.6 Secondary variant and classification of the result
 
-Une seule variante secondaire est autorisee, `v8-B`. La regle de classement du
-resultat primaire est fixee avant tout appel. Un prealable de couverture
-s'applique d'abord :
+A single secondary variant is allowed, `v8-B`. The classification rule of the
+primary result is fixed before any call. A coverage precondition applies first:
 
-- **Prealable de couverture** : si la couverture 3/3 est < 0,95 sur le test ou
-  sur le challenge (section 2.5.1), le resultat est **inconclusif de
-  couverture**. Aucune variante n'est executee (`v8-B` ne restaure pas des
-  passes perdues) ; l'analyse de sensibilite et la couverture exacte sont
-  rapportees, et l'operateur decide.
+- **Coverage precondition**: if the 3/3 coverage is < 0,95 on the test or
+  on the challenge (section 2.5.1), the result is **inconclusive of
+  coverage**. No variant is executed (`v8-B` does not restore lost
+  passes); the sensitivity analysis and the exact coverage are
+  reported, and the operator decides.
 
-Si le prealable de couverture est satisfait, le resultat primaire tombe dans
-exactement un des trois cas suivants, qui partitionnent l'espace des
-resultats :
+If the coverage precondition is satisfied, the primary result falls into
+exactly one of the following three cases, which partition the space of
+results:
 
-- **Succes** : la garde de la section 5.2 passe (trois conditions sur le test
-  et le challenge, avec sa regle d'intervalle). Aucune variante n'est
-  executee ; le resultat peut etre promu apres approbation de l'operateur
+- **Success**: the guard of section 5.2 passes (three conditions on the test
+  and the challenge, with its interval rule). No variant is
+  executed; the result can be promoted after operator approval
   (section 6).
-- **Inconclusif de calibration** : la jambe kappa (>= 0,30 sur les deux) et la
-  jambe BSS (BSS > 0 sur les deux, avec la regle d'intervalle de la section
-  5.2) sont acquises, mais l'ECE est > 0,10 sur au moins un ensemble et
-  <= 0,20 sur les deux. `v8-B` est execute une seule fois.
-- **Negatif clair** : tout le reste. En particulier kappa < 0,30 sur un
-  ensemble ; BSS <= 0, ou borne inferieure de l'IC du BSS <= 0 sur le test ;
-  ECE > 0,20 sur un ensemble. Aucune variante n'est executee.
+- **Inconclusive of calibration**: the kappa leg (>= 0,30 on both) and the
+  BSS leg (BSS > 0 on both, with the interval rule of section
+  5.2) are secured, but the ECE is > 0,10 on at least one set and
+  <= 0,20 on both. `v8-B` is executed once.
+- **Clear negative**: everything else. In particular kappa < 0,30 on a
+  set; BSS <= 0, or lower bound of the CI of the BSS <= 0 on the test;
+  ECE > 0,20 on a set. No variant is executed.
 
-Un `v8-B` execute et reussi ne transforme pas un primaire inconclusif en
-succes automatique : il produit un resultat secondaire qui est rapporte et
-soumis a l'operateur, avec sa couverture. Un `v8-B` execute et echoue est un
-negatif final.
+An executed and successful `v8-B` does not turn an inconclusive primary into an automatic
+success: it produces a secondary result that is reported and
+submitted to the operator, with its coverage. An executed and failed `v8-B` is a
+final negative.
 
-`v8-B` est une calibration selective, pas un map de probabilite :
+`v8-B` is a selective calibration, not a probability map:
 
-- pour chaque segment, chaque passe est convertie en classe binaire
-  d'acceptation avec le seuil fixe 0,5 (`p >= 0,5` = accepte, sinon non) ;
-- on retient les segments ou les trois passes sont **unanimes** sur cette
-  classe ;
-- on calcule l'ECE, le BSS et le kappa sur l'ensemble retenu, avec les memes
-  definitions et les memes bins que la garde primaire ;
-- `v8-B` n'est eligible que si la couverture (retenus / population d'analyse
-  3/3) est >= 0,70 sur le test et le challenge, si le kappa sur l'ensemble
-  retenu reste >= 0,30, si l'ECE sur l'ensemble retenu est <= 0,10 sur les
-  deux ensembles, et si le BSS sur l'ensemble retenu est > 0 sur les deux ;
-  sinon la couverture insuffisante ou l'echec est rapporte et le resultat
-  secondaire vaut negatif.
+- for each segment, each pass is converted into a binary acceptance class
+  with the fixed threshold 0,5 (`p >= 0,5` = accepted, otherwise not);
+- the segments where the three passes are **unanimous** on this
+  class are retained;
+- the ECE, the BSS and the kappa are computed on the retained set, with the same
+  definitions and the same bins as the primary guard;
+- `v8-B` is eligible only if the coverage (retained / 3/3 analysis
+  population) is >= 0,70 on the test and the challenge, if the kappa on the retained
+  set remains >= 0,30, if the ECE on the retained set is <= 0,10 on both
+  sets, and if the BSS on the retained set is > 0 on both;
+  otherwise the insufficient coverage or the failure is reported and the result
+  secondary is negative.
 
-`v8-B` teste si le desaccord inter-passes identifie les cas mal calibres. Il
-ne transforme aucune probabilite et ne peut pas fabriquer un signal absent :
-il n'est execute que si le primaire a deja montre un BSS positif et une ECE
-au plus a 0,20. `v8-B` est calcule sur la meme population d'analyse 3/3 que le
-primaire (section 2.5.1), en ne retenant que les segments ou les trois passes
-sont unanimes au seuil 0,5 ; la couverture de `v8-B` (retenus / population
-3/3) est mesuree et doit rester >= 0,70 comme indique ci-dessus.
+`v8-B` tests whether the inter-pass disagreement identifies the badly calibrated
+cases. It transforms no probability and cannot fabricate an absent signal:
+it is executed only if the primary has already shown a positive BSS and an ECE
+at most at 0,20. `v8-B` is computed on the same 3/3 analysis population as the
+primary (section 2.5.1), retaining only the segments where the three passes
+are unanimous at threshold 0,5; the coverage of `v8-B` (retained / 3/3
+population) is measured and must remain >= 0,70 as indicated above.
 
-## 3. Prompt, modele et parametres d'appel
+## 3. Prompt, model and call parameters
 
-- Modele : `deepseek/deepseek-v4.1-flash-1017`, fournisseur `openrouter`,
-  meme backend que le juge de production. Aucun changement de modele, aucune
-  inscription en base de production.
-- Prompt : `v8-experimental`, derive de `prompt_v7.md` (sha256
-  `90196345c1fc5b2f75446985a65ab878590a0b845cfdb42e516ddaec18520999`), qui
-  conserve la section "Confiance" v7 a l'identique et ajoute la section
-  "Acceptation par segment" et le champ `segment_acceptance` (section 2.2). Le
-  fichier vit dans le repertoire d'artefacts ignore par git ; `prompts/` n'est
-  pas modifie.
-- Le hash du prompt v8 et le hash des payloads sont figes dans le manifeste
-  d'execution avant le premier appel. Le hash du prompt entre dans la cle
-  d'idempotence de chaque appel, comme en production.
-- Parametres : `temperature=0.0`, `max_tokens=65536` (identique a v7 et a
-  l'enrichissement v2, pour ne pas introduire un confond de troncature),
-  `output:json_schema` strict, 3 passes, concurrence <= 5, timeout 1800 s,
-  graine d'audit 20261203 journalisee mais non transmise au fournisseur (meme
-  convention que v7). Au plus 2 tentatives par appel sur erreur de
-  transport/5xx ou sortie invalide ; aucun changement de prompt entre les
-  tentatives.
-- Troncature ou schema invalide : le lot est divise par deux et rejoue, comme
-  en production ; un lot reduit a un segment qui echoue encore leve une
-  erreur reelle, jamais masquee. Une passe perdue pour un segment est traitee
-  en section 2.5.1 (population primaire 3/3, seuil de couverture 0,95) et en
-  section 2.5.2 (sensibilite) ; le taux d'exclusion (0/3) est rapporte par
-  ensemble.
-- Lots : reconstruits avec la meme regle deterministe que v7 (panel : 40 lots ;
-  challenge : 16 lots de 1 a 4 cas ; enrichi : 107 lots). La composition
-  exacte est figee dans le manifeste avant l'appel.
+- Model: `deepseek/deepseek-v4.1-flash-1017`, provider `openrouter`,
+  same backend as the production judge. No model change, no
+  registration in the production database.
+- Prompt: `v8-experimental`, derived from `prompt_v7.md` (sha256
+  `90196345c1fc5b2f75446985a65ab878590a0b845cfdb42e516ddaec18520999`), which
+  keeps the v7 "Confidence" section identically and adds the section
+  "Per-segment acceptance" and the `segment_acceptance` field (section 2.2). The
+  file lives in the artifact directory ignored by git; `prompts/` is not
+  modified.
+- The hash of the v8 prompt and the hash of the payloads are frozen in the execution
+  manifest before the first call. The prompt hash enters the key
+  of idempotency of each call, as in production.
+- Parameters: `temperature=0.0`, `max_tokens=65536` (identical to v7 and to
+  the v2 enrichment, to avoid introducing a truncation confound),
+  `output:json_schema` strict, 3 passes, concurrency <= 5, timeout 1800 s,
+  audit seed 20261203 logged but not transmitted to the provider (same
+  convention as v7). At most 2 attempts per call on transport
+  error/5xx or invalid output; no prompt change between the
+  attempts.
+- Truncation or invalid schema: the batch is divided by two and replayed, as
+  in production; a batch reduced to one segment that still fails raises a
+  real error, never hidden. A pass lost for a segment is handled
+  in section 2.5.1 (primary 3/3 population, 0,95 coverage threshold) and in
+  section 2.5.2 (sensitivity); the exclusion rate (0/3) is reported per
+  set.
+- Batches: rebuilt with the same deterministic rule as v7 (panel: 40 batches;
+  challenge: 16 batches of 1 to 4 cases; enriched: 107 batches). The exact
+  composition is frozen in the manifest before the call.
 
-## 4. Jeux de donnees
+## 4. Datasets
 
-Tous les cas sont re-scorees avec le prompt v8. Les labels Opus 5.5 existants
-sont reutilises tels quels ; aucun nouveau label n'est necessaire pour la
-garde. Aucun texte brut d'histoire n'est commite : les payloads qui en
-contiennent restent dans le repertoire d'artefacts ignore par git.
+All cases are re-scored with the v8 prompt. The existing Opus 5.5 labels
+are reused as they are; no new label is necessary for the
+guard. No raw story text is committed: the payloads that
+contain it remain in the artifact directory ignored by git.
 
-### 4.1 Dev de diagnostic (union, pas un ensemble disjoint)
+### 4.1 Diagnostic dev (union, not a disjoint set)
 
-- Le jeu de dev diagnostique est l'**union** de deux ensembles disjoints :
-  39 cas du panel dev (v7) et 587 cas enrichis de `positive-enrichment-v2`,
-  soit **626 cas**. Ce n'est pas un cinquieme ensemble : c'est l'union de
-  `panel_dev` et `enriched`.
-- Repartition des labels Opus : 422 acceptes / 204 non acceptes (67,4 %
-  acceptes) ; 20 repairs (2 panel dev + 18 enrichis).
-- Strates enrichies : 369 `extend_control`, 115 `enrich_flagged`, 98
+- The diagnostic dev set is the **union** of two disjoint sets:
+  39 cases of the dev panel (v7) and 587 enriched cases of `positive-enrichment-v2`,
+  i.e. **626 cases**. It is not a fifth set: it is the union of
+  `panel_dev` and `enriched`.
+- Opus label distribution: 422 accepted / 204 not accepted (67,4%
+  accepted); 20 repairs (2 dev panel + 18 enriched).
+- Enriched strata: 369 `extend_control`, 115 `enrich_flagged`, 98
   `primary_random`, 5 `enrich_positive`.
-- Usage : verification du prompt et du harnais, tables de fiabilite
-  descriptives, verification de la coherence P6, et calcul du taux de base de
-  developpement pour les diagnostics. **Aucun reglage, aucun seuil, aucun map
-  et aucune selection de variante ne sont faits sur ce jeu.**
+- Usage: verification of the prompt and the harness, descriptive reliability
+  tables, verification of the P6 consistency, and computation of the development
+  base rate for the diagnostics. **No setting, no threshold, no map
+  and no variant selection are made on this set.**
 
-### 4.2 Test (evaluation principale)
+### 4.2 Test (main evaluation)
 
-- 61 cas du panel test (v7), 26 acceptes / 35 non acceptes ; 3 repairs Opus.
-- Source : les 100 cas du panel v7 (39 dev / 61 test ; 60 cas geles + 40 cas
-  held-out du panel 2026-12-03), reconstruits avec le meme constructeur de
-  payload que v7 (memes batches, meme NOYAU) ; le test est le pli test de ce
+- 61 cases of the test panel (v7), 26 accepted / 35 not accepted; 3
+  Opus repairs.
+- Source: the 100 cases of the v7 panel (39 dev / 61 test; 60 frozen cases
+  + 40 held-out cases of the 2026-12-03 panel), rebuilt with the same payload
+  builder as v7 (same batches, same CORE); the test is the test fold of this
   panel.
-- C'est l'evaluation principale de la garde. Aucun reglage sur ce jeu.
+- This is the main evaluation of the guard. No setting on this set.
 
-### 4.3 Challenge (diagnostic cas-temoin)
+### 4.3 Challenge (case-control diagnostic)
 
-- 32 cas de production en cas-temoin : 16 controles, 9 mineurs, 7 severes.
-  Le label Opus donne 13 acceptes, 13 `flagged`, 6 `repair`. Les 16 controles
-  ne sont donc **pas** tous acceptes par Opus : le controle est "juge
-  accepte", pas "Opus accepte", et Opus a rejete ou signale une partie des
-  controles.
-- Source : paquet aveugle D-J26 et cle de reponse figee.
-- Ce n'est pas un echantillon de prevalence ; il n'est jamais mis en commun
-  avec le panel. Sa composition est **case-control par construction** (16
-  controles + 16 positifs juge, dont 9 mineurs et 7 severes), donc ni
-  naturelle ni prevalence-representative : les positifs sont sur-representes.
-  La garde s'y applique quand meme (kappa et ECE), et le BSS y est rapporte
-  avec son IC sans exiger que la borne inferieure exclue 0 (n = 32,
-  cas-temoin).
+- 32 production case-control cases: 16 controls, 9 minor, 7 severe.
+  The Opus label gives 13 accepted, 13 `flagged`, 6 `repair`. The 16 controls
+  are therefore **not** all accepted by Opus: the control is "judge
+  accepted", not "Opus accepted", and Opus rejected or flagged part of the
+  controls.
+- Source: D-J26 blind packet and frozen answer key.
+- It is not a prevalence sample; it is never pooled
+  with the panel. Its composition is **case-control by construction** (16
+  controls + 16 judge positives, of which 9 minor and 7 severe), hence neither
+  natural nor prevalence-representative: the positives are over-represented.
+  The guard applies there nonetheless (kappa and ECE), and the BSS is reported there
+  with its CI without requiring the lower bound to exclude 0 (n = 32,
+  case-control).
 
-### 4.4 Enrichissement et equilibrage
+### 4.4 Enrichment and balancing
 
-Le jeu enrichi est celui de `eval-judge-positive-enrichment-v2` : 607 cas
-cles, 587 scores, 20 manquants (une tentative par lot, sans retry). Il apporte
-18 repairs Opus, contre 3 dans le test et 6 dans le challenge. Il est utilise
-comme :
+The enriched set is that of `eval-judge-positive-enrichment-v2`: 607 keyed
+cases, 587 scored, 20 missing (one attempt per batch, without retry). It brings
+18 Opus repairs, against 3 in the test and 6 in the challenge. It is used
+as:
 
-- ensemble de developpement pour les diagnostics et la coherence (avec
-  `panel_dev`, il forme le jeu de dev diagnostique de la section 4.1) ;
-- ensemble de controle large pour la calibration sur les positifs (section
-  5.3), avec l'avertissement cas-temoin ;
-- source du second annotateur optionnel (section 4.6).
+- development set for the diagnostics and consistency (with
+  `panel_dev`, it forms the diagnostic dev set of section 4.1);
+- large control set for the calibration on positives (section
+  5.3), with the case-control warning;
+- source of the optional second annotator (section 4.6).
 
-Il n'entre pas dans la garde primaire. Aucun cas du test ou du challenge n'est
-ajoute au jeu enrichi, et inversement.
+It does not enter the primary guard. No test or challenge case is
+added to the enriched set, and conversely.
 
-### 4.5 Etancheite et hashes
+### 4.5 Tightness and hashes
 
-Les quatre ensembles de base sont `panel_dev` (39), `test` (61), `challenge`
-(32) et `enriched` (587). L'intersection est verifiee avant tout appel : ces
-quatre ensembles sont disjoints deux a deux, chaque ensemble a des
-`segment_id` uniques, et le jeu de dev diagnostique (section 4.1) est l'union
-`panel_dev` + `enriched`, pas un ensemble supplementaire. Les hashes des
-entrees figees sont ceux de la calibration v2 :
+The four base sets are `panel_dev` (39), `test` (61), `challenge`
+(32) and `enriched` (587). The intersection is checked before any call: these
+four sets are pairwise disjoint, each set has unique
+`segment_id`s, and the diagnostic dev set (section 4.1) is the union
+`panel_dev` + `enriched`, not an additional set. The hashes of the frozen
+inputs are those of the v2 calibration:
 
-- `cases_panel_scored.csv` :
+- `cases_panel_scored.csv`:
   `fb489ddf940424f5dcf97043f97bab30731f04505d5a22107c021244eed44270`
-- `cases_challenge_scored.csv` :
+- `cases_challenge_scored.csv`:
   `9eba2b1cded6b50cefe6f1f3316ce19262ef30f39755aebe1d1a404d11c1b9ba`
-- `metrics.json` (v7) :
+- `metrics.json` (v7):
   `68611c20531c8e4a46a7bfbc808fbbaf802966ffa349db72279d58f132a0556c`
-- `labels.jsonl` (enrichi) :
+- `labels.jsonl` (enriched):
   `773392a977508fc5371a3b43c121e5d9dfcb50835f148deba62195fcef43c064`
-- `judge_raw.jsonl` (enrichi, v5) :
+- `judge_raw.jsonl` (enriched, v5):
   `087c2a68d0fb212685f7dcd4ab3e049bfd00e12d1384241069013c197b28c1a9`
-- `manifest.json` (enrichi) :
+- `manifest.json` (enriched):
   `4db524594907b9cfdefde58f0de297447f14dff3346c0ee93ca2889b8173136e`
 
-Le test et le challenge sont des ensembles **reutilises** (D-J28, D-J29). Ce
-n'est pas un holdout frais : le design v8 est fixe sur le mecanisme d'echec,
-pas sur les cas, mais la reutilisation est une limite explicite. Les deux
-ensembles sont petits (61 et 32 cas, 3 et 6 repairs Opus) et Opus n'est pas un
-or humain : les IC seront larges et le resultat est descriptif, pas un test
-d'hypothese. Le passage de la garde est necessaire mais non suffisant
-(section 5.2), et la promotion reste une decision explicite de l'operateur.
-Aucun nouveau label humain n'est produit pour la garde ; un or
-humain reste hors perimetre et hors budget. Aucun equilibrage de classes n'est
-applique au test ni au challenge : chacun garde sa composition figee. Le test
-suit la prevalence du panel (26 acceptes / 61) ; le challenge reste
-case-control (16 controles / 16 positifs) et n'est jamais une estimation de
-prevalence.
+The test and the challenge are **reused** sets (D-J28, D-J29). It
+is not a fresh holdout: the v8 design is fixed on the failure
+mechanism, not on the cases, but the reuse is an explicit limitation. The two
+sets are small (61 and 32 cases, 3 and 6 Opus repairs) and Opus is not a
+human gold: the CIs will be wide and the result is descriptive, not a hypothesis
+test. Passing the guard is necessary but not sufficient
+(section 5.2), and promotion remains an explicit decision of the operator.
+No new human label is produced for the guard; a human
+gold remains out of scope and out of budget. No class balancing is
+applied to the test nor to the challenge: each keeps its frozen composition. The test
+follows the panel prevalence (26 accepted / 61); the challenge remains
+case-control (16 controls / 16 positives) and is never a prevalence
+estimate.
 
-### 4.6 Annotation optionnelle (second annotateur)
+### 4.6 Optional annotation (second annotator)
 
-Un second annotateur n'est execute que si le resultat primaire est proche de
-la garde : ECE a moins de 0,02 du seuil sur un ensemble, ou borne inferieure
-de l'IC du BSS a moins de 0,02 de 0. Sinon, il est explicitement omis.
+A second annotator is executed only if the primary result is close to
+the guard: ECE within 0,02 of the threshold on a set, or lower bound
+of the BSS CI within 0,02 of 0. Otherwise, it is explicitly omitted.
 
-- 60 cas : 20 acceptes, 20 `flagged`, 20 `repair`, tires de maniere
-  deterministe dans `challenge` + `enriched` (jamais dans `test` ni dans
-  `panel_dev`), graine 20261203. Comme `enriched` fait partie du dev
-  diagnostique, ces 60 cas sont par construction dans le dev ; ils ne servent
-  qu'a mesurer le bruit de label, jamais a ajuster le prompt, un seuil ou une
-  variante.
-- Modele d'une autre famille que le juge et qu'Opus (modele fixe avant
-  l'appel, non enregistre en production), paquet aveugle identique a Opus,
-  sans verdict ni issue du juge.
-- Sortie : classe accepte / `flagged` / `repair` ; kappa de Cohen a trois
-  classes et kappa binaire `repair` contre Opus.
-- Budget separe plafonne a 5 USD. Le resultat est un diagnostic de bruit de
-  label, jamais une condition de la garde.
+- 60 cases: 20 accepted, 20 `flagged`, 20 `repair`, drawn
+  deterministically from `challenge` + `enriched` (never from `test` nor from
+  `panel_dev`), seed 20261203. Since `enriched` is part of the diagnostic
+  dev, these 60 cases are by construction in the dev; they serve only
+  to measure label noise, never to adjust the prompt, a threshold or a
+  variant.
+- Model from a different family than the judge and than Opus (model fixed before
+  the call, not registered in production), blind packet identical to Opus,
+  without verdict or judge issue.
+- Output: class accepted / `flagged` / `repair`; Cohen's kappa with three
+  classes and binary kappa `repair` against Opus.
+- Separate budget capped at 5 USD. The result is a label-noise diagnostic,
+  never a condition of the guard.
 
-## 5. Metriques et garde de capacite
+## 5. Metrics and capability guard
 
-### 5.1 Metriques primaires
+### 5.1 Primary metrics
 
-Toutes les metriques primaires sont calculees sur la **population d'analyse
-3/3** de la section 2.5.1, separement pour le test et pour le challenge.
+All primary metrics are computed on the **3/3 analysis
+population** of section 2.5.1, separately for the test and for the challenge.
 
-- **kappa majeur** : Cohen, positif = Opus `repair`, negatif = Opus
-  `accepted` ou `flagged` ; positif machine = au moins une issue retenue
-  `critical`/`major`. Meme definition que v7.
-- **ECE acceptance** : 10 bins de largeur 0,1 sur [0, 1], intervalle ferme a
-  gauche et ouvert a droite sauf le dernier bin ferme a droite (section 2.4) ;
-  `y = 1` si Opus `accepted`, sinon 0 ; predicteur = `p_med` ; ECE = somme
-  ponderee des ecarts |moyenne(p) - moyenne(y)|. Le critere `y = 1` est
-  **identique par construction** a l'evenement demande au prompt (section
-  2.3) : les deux designent `opus_class == "accepted"` (aucun `repair`).
-- **BSS** : `1 - BS_modele / BS_ref`, avec `BS = moyenne((p - y)^2)` et
-  `p_ref` = taux d'acceptation de la **population d'analyse effectivement
-  utilisee pour la metrique** (population 3/3 du test, ou population 3/3 du
-  challenge), calcule sur les labels de cette population. `p_ref` est donc
-  recalcule pour chaque population rapportee, y compris la population de
-  sensibilite et l'enrichi ; il n'est jamais emprunte a un ensemble plus
-  large. Un predicteur constant a ce taux a `BSS = 0` exactement ; son ECE
-  peut rester non nulle (residu de binning) mais il ne porte aucun signal.
-  C'est le plancher de prevalence que la garde v8 exclut.
+- **major kappa**: Cohen, positive = Opus `repair`, negative = Opus
+  `accepted` or `flagged`; machine positive = at least one retained
+  `critical`/`major` issue. Same definition as v7.
+- **ECE acceptance**: 10 bins of width 0,1 over [0, 1], interval closed on
+  the left and open on the right except the last bin closed on the right (section 2.4);
+  `y = 1` if Opus `accepted`, otherwise 0; predictor = `p_med`; ECE = weighted
+  sum of the gaps |mean(p) - mean(y)|. The `y = 1` criterion is
+  **identical by construction** to the event requested in the prompt (section
+  2.3): both designate `opus_class == "accepted"` (no `repair`).
+- **BSS**: `1 - BS_model / BS_ref`, with `BS = mean((p - y)^2)` and
+  `p_ref` = acceptance rate of the **analysis population actually
+  used for the metric** (3/3 population of the test, or 3/3 population of the
+  challenge), computed on the labels of that population. `p_ref` is therefore
+  recomputed for each reported population, including the sensitivity population and the
+  enriched; it is never borrowed from a larger set. A predictor constant at
+  this rate has `BSS = 0` exactly; its ECE can remain non-zero (binning
+  residue) but it carries no signal. This is the prevalence floor that the v8 guard excludes.
 
-### 5.2 Garde v8 (regle de decision descriptive)
+### 5.2 v8 guard (descriptive decision rule)
 
-La garde est evaluee separement sur la **population d'analyse 3/3** du test et
-celle du challenge. Les trois conditions sont :
+The guard is evaluated separately on the **3/3 analysis population** of the test and
+that of the challenge. The three conditions are:
 
 ```
-kappa majeur >= 0,30
-ET ECE acceptance <= 0,10
-ET BSS > 0
+major kappa >= 0,30
+AND ECE acceptance <= 0,10
+AND BSS > 0
 ```
 
-La regle d'intervalle de reference du BSS est definie ici ; les sections 1.4
-et 6 y renvoient sans la modifier :
-sur le test, la borne inferieure de l'IC 95 % du BSS doit aussi etre > 0 ; sur
-le challenge (n = 32, cas-temoin), le BSS doit etre > 0 et son IC est rapporte,
-sans exiger que la borne inferieure exclue 0. L'IC du BSS est calcule par le
-bootstrap **test-only** (ou challenge-only) de la section 5.4 ; aucun
-reechantillonnage stratifie dev/test n'entre dans le chemin de la garde.
+The reference interval rule of the BSS is defined here; sections 1.4
+and 6 refer to it without modifying it:
+on the test, the lower bound of the 95% CI of the BSS must also be > 0; on
+the challenge (n = 32, case-control), the BSS must be > 0 and its CI is reported,
+without requiring the lower bound to exclude 0. The BSS CI is computed by the
+**test-only** (or challenge-only) bootstrap of section 5.4; no
+stratified dev/test resampling enters the path of the guard.
 
-La garde passe seulement si les trois conditions sont vraies sur **les deux**
-ensembles, avec la regle d'intervalle ci-dessus pour le BSS. La garde
-kappa/ECE historique est conservee ; le BSS est un garde-fou anti-plancher
-ajoute avant l'appel, aligne sur l'exigence du handover 4.1 (le map constant
-0,0798 / 0,0998 ne doit pas etre le seul "pass").
+The guard passes only if the three conditions are true on **both**
+sets, with the interval rule above for the BSS. The historical
+kappa/ECE guard is kept; the BSS is an anti-floor safeguard
+added before the call, aligned with the requirement of handover 4.1 (the constant map
+0,0798 / 0,0998 must not be the only "pass").
 
-**Nature de la garde (a lire avant tout resultat).** La garde est une **regle
-de decision descriptive pre-enregistree**, pas un test d'hypothese et pas une
-inference sur une population. Elle est calculee sur au plus n = 61 (test) et
-au plus n = 32 (challenge), apres restriction a la couverture 3/3, avec 3 et 6
-repairs Opus : les IC sont larges et l'experience n'a pas la puissance de
-trancher un effet fin. Un passage de la garde est
-**necessaire mais non suffisant** pour une promotion : il ne prouve pas que le
-juge est calibre en population, il montre seulement que sur ces deux
-ensembles figes les trois criteres sont satisfaits. La promotion exige en plus
-une **decision explicite de l'operateur** (section 6), qui doit peser la
-petitesse des ensembles, la nature cas-temoin du challenge, le statut d'Opus
-comme second avis et non or humain, et les diagnostics de mecanisme. Aucune
-partie de ce document ne revendique un statut de test d'hypothese.
+**Nature of the guard (to read before any result).** The guard is a **preregistered
+descriptive decision rule**, not a hypothesis test and not an
+inference on a population. It is computed on at most n = 61 (test) and
+at most n = 32 (challenge), after restriction to 3/3 coverage, with 3 and 6
+Opus repairs: the CIs are wide and the experiment does not have the power to
+settle a fine effect. Passing the guard is
+**necessary but not sufficient** for a promotion: it does not prove that the
+judge is calibrated in population, it only shows that on these two frozen
+sets the three criteria are satisfied. Promotion additionally requires an
+**explicit decision of the operator** (section 6), who must weigh the
+smallness of the sets, the case-control nature of the challenge, the status of Opus
+as a second opinion and not a human gold, and the mechanism diagnostics. No
+part of this document claims the status of a hypothesis test.
 
-### 5.3 Metriques secondaires et diagnostics
+### 5.3 Secondary metrics and diagnostics
 
-- AUC de `p_med` pour `y = 1` (accepte), comparee a l'AUC de la confiance v7
-  pour le meme evenement (0,604 test / 0,619 challenge, bras v7-1).
-- Brier score avant/apres (le "avant" est `confidence`, le scalaire v7) ; log
+- AUC of `p_med` for `y = 1` (accepted), compared to the AUC of the v7 confidence
+  for the same event (0,604 test / 0,619 challenge, v7-1 arm).
+- Brier score before/after (the "before" is `confidence`, the v7 scalar); log
   loss.
-- Table de fiabilite par bin : n, moyenne(p), taux observe, ecart.
-- Confusion, sensibilite, specificite, PPV, NPV, prevalence.
-- kappa a trois classes (`accepted`/`flagged`/`repair`) ; accord exact et QWK
-  de severite ; localisation exacte et floue (P/R/F1) : replication de v7.
-- Diagnostics de mecanisme :
-  - M1 : ecart-type intra-lot de `p_med` ; fraction des lots de taille >= 2
-    avec ecart-type > 0 (prediction P4).
-  - M2 : ECE de `p_med` contre ECE de `confidence` (le scalaire v7 conserve,
-    diffuse par lot) contre le meme evenement d'acceptation (prediction P5).
-  - M3 : coherence issue/probabilite (prediction P6).
-  - M4 : calibration par strate de `p_range` (<= 0,1 ; 0,1-0,3 ; > 0,3),
+- Reliability table per bin: n, mean(p), observed rate, gap.
+- Confusion, sensitivity, specificity, PPV, NPV, prevalence.
+- kappa with three classes (`accepted`/`flagged`/`repair`); exact agreement and severity QWK;
+  exact and fuzzy localization (P/R/F1): replication of v7.
+- Mechanism diagnostics:
+  - M1: intra-batch standard deviation of `p_med`; fraction of batches of size >= 2
+    with standard deviation > 0 (prediction P4).
+  - M2: ECE of `p_med` versus ECE of `confidence` (the kept v7 scalar,
+    broadcast per batch) against the same acceptance event (prediction P5).
+  - M3: issue/probability consistency (prediction P6).
+  - M4: calibration per `p_range` stratum (<= 0,1; 0,1-0,3; > 0,3),
     descriptive.
-- Calibration sur le jeu enrichi (587 cas, cas-temoin) : ECE, BSS, AUC,
-  table de fiabilite, avec l'avertissement de prevalence. Le predicteur
-  "avant" sur l'enrichi est la confiance v5, faute de confiance v7 sur ces
-  segments (approximation divulguee, D-J29). **L'enrichi est purement
-  diagnostique et ne gate rien** : il n'existe ni veto, ni seuil, ni condition
-  de promotion sur ce jeu. La raison est explicite : sa composition est
-  cas-temoin (taux de base non representatif) et son predicteur "avant" est
-  v5, donc un echec de calibration y est ininterpretable comme une
-  invalidation. Il est rapporte pour situer le comportement sur un grand jeu,
-  jamais pour decider.
+- Calibration on the enriched set (587 cases, case-control): ECE, BSS, AUC,
+  reliability table, with the prevalence warning. The "before" predictor
+  on the enriched is the v5 confidence, for lack of v7 confidence on these
+  segments (disclosed approximation, D-J29). **The enriched is purely
+  diagnostic and gates nothing**: there is neither veto, nor threshold, nor promotion
+  condition on this set. The reason is explicit: its composition is
+  case-control (non-representative base rate) and its "before" predictor is
+  v5, so a calibration failure there is uninterpretable as an
+  invalidation. It is reported to situate the behavior on a large set,
+  never to decide.
 
-### 5.4 Intervalles de confiance et tables de fiabilite
+### 5.4 Confidence intervals and reliability tables
 
-- Bootstrap 95 % par percentiles, 1000 reechantillonnages, graine de base
-  20261203, offsets deterministes par bras et par ensemble.
-- **Test** : bootstrap **test-only**. On reechantillonne avec remise les
-  segments de la population d'analyse 3/3 du test (au plus n = 61), 1000 fois,
-  graine 20261203 ; l'IC du BSS, de l'ECE et du kappa est l'intervalle des
-  percentiles 2,5 et 97,5 de la statistique recalculee a chaque reechantillon.
-  Aucun segment de dev n'entre dans ce reechantillonnage : le chemin de la
-  garde est test-only.
-- **Challenge** : bootstrap **challenge-only**, meme procedure, meme nombre de
-  reechantillons, meme graine de base avec un offset deterministe distinct ;
-  population 3/3 du challenge (au plus n = 32).
-- **Dev et enrichi** : bootstrap descriptif separe, jamais melange au test ni
-  au challenge, et jamais utilise dans la garde.
-- Pour le BSS, le taux de base de reference `p_ref` est recalcule dans chaque
-  reechantillon a partir des labels de la population reechantillonnee (le BSS
-  reste une skill score propre).
-- Les tables de fiabilite sont produites pour la population 3/3 du test, celle
-  du challenge et l'enrichi, avant et apres. La version "avant" est
-  `confidence` (le scalaire v7) sur le panel et le challenge ; sur l'enrichi,
-  ou aucune confiance v7 n'existe, c'est la confiance v5 (approximation
-  divulguee, D-J29).
+- 95% bootstrap by percentiles, 1000 resamples, base seed
+  20261203, deterministic offsets per arm and per set.
+- **Test**: **test-only** bootstrap. The
+  segments of the 3/3 analysis population of the test (at most n = 61) are resampled with replacement, 1000 times,
+  seed 20261203; the CI of the BSS, the ECE and the kappa is the interval of the
+  2,5 and 97,5 percentiles of the statistic recomputed at each resample.
+  No dev segment enters this resampling: the path of the
+  guard is test-only.
+- **Challenge**: **challenge-only** bootstrap, same procedure, same number of
+  resamples, same base seed with a distinct deterministic offset;
+  3/3 population of the challenge (at most n = 32).
+- **Dev and enriched**: separate descriptive bootstrap, never mixed with the test nor
+  the challenge, and never used in the guard.
+- For the BSS, the reference base rate `p_ref` is recomputed in each
+  resample from the labels of the resampled population (the BSS
+  remains a proper skill score).
+- The reliability tables are produced for the 3/3 population of the test, that
+  of the challenge and the enriched, before and after. The "before" version is
+  `confidence` (the v7 scalar) on the panel and the challenge; on the enriched,
+  where no v7 confidence exists, it is the v5 confidence (disclosed
+  approximation, D-J29).
 
-### 5.5 Plancher de prevalence
+### 5.5 Prevalence floor
 
-Deux planchers sont rapportes :
+Two floors are reported:
 
-- constante au taux de base de la population d'analyse (3/3) : BSS = 0 ;
-- constante au taux de base de l'ajustement v2 (0,5061), pour la continuite
-  avec D-J29 : ECE test 0,0798 / challenge 0,0998, BSS negatif attendu.
+- constant at the base rate of the analysis population (3/3): BSS = 0;
+- constant at the base rate of the v2 adjustment (0,5061), for continuity
+  with D-J29: ECE test 0,0798 / challenge 0,0998, negative BSS expected.
 
-Aucun des deux n'est eligible. Le premier est exclu par BSS > 0 ; le second
-par BSS < 0. Un resultat qui ne passe que par un de ces planchers est un
-echec. Les deux planchers sont calcules sur la population d'analyse 3/3 du
-test et du challenge, pas sur le jeu enrichi (dont le taux de base n'est pas
-une prevalence).
+Neither is eligible. The first is excluded by BSS > 0; the second
+by BSS < 0. A result that passes only through one of these floors is a
+failure. Both floors are computed on the 3/3 analysis population of the
+test and of the challenge, not on the enriched set (whose base rate is not
+a prevalence).
 
-## 6. Garde-fous et regles d'arret
+## 6. Safeguards and stopping rules
 
-- Le prompt, le modele, les passes (3), la temperature, `max_tokens`, le
-  schema, les lots, les ensembles, les bins, la graine et la garde sont figes
-  apres le premier appel. Toute modification ulterieure est une nouvelle
-  experience, avec un nouveau document et un nouveau commit.
-- Aucun reglage sur le test ou le challenge : pas de choix de bin, de seuil,
-  de prompt, de passe ou de variante apres avoir vu les resultats.
-- Le dev ne sert qu'aux diagnostics et a la verification du harnais. Aucun
-  map n'est ajuste ; le design primaire est a zero ajustement.
-- `production_eligible = true` seulement si les trois conditions de la garde
-  passent sur les deux ensembles (test et challenge), **et** apres une
-  **decision explicite de l'operateur**. Le passage de la garde est
-  **necessaire mais non suffisant** (section 5.2) : l'operateur pese la
-  petitesse des ensembles, le statut cas-temoin du challenge et le statut
-  d'Opus comme second avis. Aucune promotion n'est faite par cette unite ni par
-  l'unite d'execution.
-- Arrets :
-  - si 10 appels consecutifs rendent un schema invalide ou une troncature
-    systemique, arret et rapport FAILED (probleme de harnais, pas resultat
-    scientifique) ;
-  - si le cout cumule atteint 80 % du plafond de la phase avant la fin, arret
-    et rapport BLOCKED avec le cout et les appels restants ; le plafond absolu
-    n'est jamais depasse, l'arret a 80 % est un point de controle budgetaire ;
-  - si la couverture 3/3 est < 0,95 sur le test ou le challenge, resultat
-    inconclusif de couverture (section 2.5.1), pas de variante, sensibilite
-    rapportee ; l'operateur decide ;
-  - si le taux d'exclusion (segments a 0/3) depasse 5 % sur un ensemble
-    d'evaluation, run invalide ;
-  - si kappa < 0,30 sur le test ou le challenge, negatif clair, pas de
-    variante secondaire ;
-  - si BSS <= 0, ou borne inferieure de l'IC du BSS <= 0 sur le test, negatif
-    clair, pas de variante secondaire ; recommandation (e), sans fermer
-    J9/R1 ;
-  - si ECE > 0,20 sur un ensemble, negatif clair, pas de variante secondaire ;
-    recommandation (e), sans fermer J9/R1 ;
-  - si le primaire est inconclusif de calibration (section 2.6), executer
-    `v8-B` une seule fois ; si `v8-B` echoue, negatif final. Un inconclusif de
-    couverture n'execute pas `v8-B` ;
-- Un seul `v8-B` est autorise par experience. Un resultat primaire inconclusif
-  suivi d'un echec de `v8-B` est un negatif final et declenche la
-  recommandation (e) a l'operateur. La decision finale reste a l'operateur.
+- The prompt, the model, the passes (3), the temperature, `max_tokens`, the
+  schema, the batches, the sets, the bins, the seed and the guard are frozen
+  after the first call. Any later modification is a new
+  experiment, with a new document and a new commit.
+- No setting on the test or the challenge: no choice of bin, threshold,
+  prompt, pass or variant after seeing the results.
+- The dev serves only for diagnostics and harness verification. No
+  map is adjusted; the primary design is at zero adjustment.
+- `production_eligible = true` only if the three conditions of the guard
+  pass on both sets (test and challenge), **and** after an
+  **explicit decision of the operator**. Passing the guard is
+  **necessary but not sufficient** (section 5.2): the operator weighs the
+  smallness of the sets, the case-control status of the challenge and the status
+  of Opus as a second opinion. No promotion is made by this unit nor by
+  the execution unit.
+- Stops:
+  - if 10 consecutive calls return an invalid schema or a systemic truncation,
+    stop and report FAILED (harness problem, not scientific
+    result);
+  - if the cumulative cost reaches 80% of the phase cap before the end, stop
+    and report BLOCKED with the cost and the remaining calls; the absolute cap
+    is never exceeded, the stop at 80% is a budget checkpoint;
+  - if the 3/3 coverage is < 0,95 on the test or the challenge, inconclusive
+    of coverage result (section 2.5.1), no variant, sensitivity
+    reported; the operator decides;
+  - if the exclusion rate (segments at 0/3) exceeds 5% on an evaluation
+    set, invalid run;
+  - if kappa < 0,30 on the test or the challenge, clear negative, no
+    secondary variant;
+  - if BSS <= 0, or lower bound of the BSS CI <= 0 on the test, clear
+    negative, no secondary variant; recommendation (e), without closing
+    J9/R1;
+  - if ECE > 0,20 on a set, clear negative, no secondary variant;
+    recommendation (e), without closing J9/R1;
+  - if the primary is inconclusive of calibration (section 2.6), execute
+    `v8-B` once; if `v8-B` fails, final negative. An inconclusive of
+    coverage does not execute `v8-B`;
+- A single `v8-B` is allowed per experiment. An inconclusive primary result
+  followed by a failure of `v8-B` is a final negative and triggers the
+  recommendation (e) to the operator. The final decision remains with the operator.
 
 ## 7. Budget
 
-Tarifs utilises : 0,05 USD/M tokens d'entree, 0,90 USD/M tokens de sortie
-(carte du modele). Le cout est derive des campagnes comparables, pas d'une
-regle inventee : D-J28 (rubrique v7) a coute 0,91677705 USD pour 224 appels
-(panel 100 cas + challenge 32 cas, bras 1 et 3 passes, meme modele et meme
-prompt de base) et l'enrichissement v2 a coute 0,7918389 USD pour 107 appels
-juge a 1 passe sur 587 cas. Les appels v8 sont sur les memes lots et le meme
-modele, avec un prompt plus long (le champ `segment_acceptance` ajoute) ;
-l'estimation majore le cout observe par appel.
+Prices used: 0,05 USD/M input tokens, 0,90 USD/M output tokens
+(model map). The cost is derived from comparable campaigns, not from an invented
+rule: D-J28 (v7 rubric) cost 0,91677705 USD for 224 calls
+(panel 100 cases + challenge 32 cases, 1 and 3 passes arms, same model and same
+base prompt) and the v2 enrichment cost 0,7918389 USD for 107 judge calls
+at 1 pass on 587 cases. The v8 calls are on the same batches and the same
+model, with a longer prompt (the added `segment_acceptance` field);
+the estimate raises the observed cost per call.
 
-| Phase | Cas | Lots | Passes | Appels | Cout observe comparable | USD estime |
+| Phase | Cases | Batches | Passes | Calls | Comparable observed cost | Estimated USD |
 |---|---:|---:|---:|---:|---|---:|
-| Dev + test (panel) | 100 | 40 | 3 | 120 | v7-3 : 0,519437 | 0,55 |
-| Challenge | 32 | 16 | 3 | 48 | v7c-3 : 0,186839 | 0,20 |
-| Enrichi | 587 | 107 | 3 | 321 | v2 1 passe : 0,791839 | 2,40 |
-| Total juge | 719 | 163 | 3 | 489 | | 3,15 |
-| Enveloppe x2,5 | | | | | | 7,88 |
-| Second annotateur (optionnel) | 60 | 15 | 1 | 15 | non mesure | <= 5,00 |
-| Plafond dur total | | | | | | 30,00 |
+| Dev + test (panel) | 100 | 40 | 3 | 120 | v7-3: 0,519437 | 0,55 |
+| Challenge | 32 | 16 | 3 | 48 | v7c-3: 0,186839 | 0,20 |
+| Enriched | 587 | 107 | 3 | 321 | v2 1 pass: 0,791839 | 2,40 |
+| Judge total | 719 | 163 | 3 | 489 | | 3,15 |
+| Envelope x2,5 | | | | | | 7,88 |
+| Second annotator (optional) | 60 | 15 | 1 | 15 | not measured | <= 5,00 |
+| Total hard cap | | | | | | 30,00 |
 
-Verification arithmetique, phase par phase :
+Arithmetic verification, phase by phase:
 
-- panel : 40 lots x 3 passes = 120 appels ; cout observe v7-3 0,519437, majore
-  a 0,55 pour le prompt v8 plus long (moyenne 0,00458 par appel) ;
-- challenge : 16 lots x 3 passes = 48 appels ; cout observe v7c-3 0,186839,
-  majore a 0,20 (moyenne 0,00417 par appel) ;
-- enrichi : 107 lots x 3 passes = 321 appels ; cout observe 107 appels a 1
-  passe 0,791839, triple a 2,375517 puis majore a 2,40 (moyenne 0,00748 par
-  appel, plus elevee car les lots d'enrichissement sont plus gros) ;
-- total : 120 + 48 + 321 = 489 appels, 40 + 16 + 107 = 163 lots, et
-  0,55 + 0,20 + 2,40 = 3,15 USD (moyenne 0,00644 par appel) ;
-- les 719 cas sont 100 (panel) + 32 (challenge) + 587 (enrichi), sans double
-  comptage, puisque dev et test sont les deux plis des memes 100 cas du panel.
+- panel: 40 batches x 3 passes = 120 calls; observed cost v7-3 0,519437, raised
+  to 0,55 for the longer v8 prompt (mean 0,00458 per call);
+- challenge: 16 batches x 3 passes = 48 calls; observed cost v7c-3 0,186839,
+  raised to 0,20 (mean 0,00417 per call);
+- enriched: 107 batches x 3 passes = 321 calls; observed cost 107 calls at 1
+  pass 0,791839, tripled to 2,375517 then raised to 2,40 (mean 0,00748 per
+  call, higher because the enrichment batches are bigger);
+- total: 120 + 48 + 321 = 489 calls, 40 + 16 + 107 = 163 batches, and
+  0,55 + 0,20 + 2,40 = 3,15 USD (mean 0,00644 per call);
+- the 719 cases are 100 (panel) + 32 (challenge) + 587 (enriched), without double
+  counting, since dev and test are the two folds of the same 100 panel cases.
 
-Le dev et le test partagent les 40 lots du panel : un lot peut contenir des cas
-des deux plis. Le budget est donc exprime par groupe de lots, pas par pli ; il
-n'y a pas de sous-total d'appels propre au dev ou au test. Les lots du challenge
-et de l'enrichi sont separes et ne partagent aucun cas avec le panel.
+The dev and the test share the 40 panel batches: a batch can contain cases
+from both folds. The budget is therefore expressed per group of batches, not per fold; there
+is no call subtotal specific to dev or test. The challenge
+and enriched batches are separate and share no case with the panel.
 
-- Plafond de la phase juge : **25 USD**. Plafond du second annotateur :
-  **5 USD**. Plafond dur total : **30 USD**.
-- Pire cas borne par `max_tokens=65536` : 489 x 65 536 = 32,05 M tokens de
-  sortie x 0,90/M = 28,84 USD, plus l'entree. Ce pire cas theorique depasse le
-  plafond juge de 25 USD ; le garde-fou est donc le compteur de cout reel, pas
-  la borne theorique : le runner s'arrete avant tout appel dont le cout
-  projete depasserait 25 USD et rapporte BLOCKED. Le cout observe de reference
-  (0,91677705 USD pour 224 appels v7 a `max_tokens=65536`) montre que la borne
-  theorique est tres au-dessus du cout reel ; elle n'est pas une prevision.
-- Le runner verifie le cout apres chaque appel et s'arrete avant un appel dont
-  le cout projete depasserait le plafond de la phase ; il ne depasse jamais
-  silencieusement. En cas d'arret, rapport BLOCKED avec le cout et les appels
-  restants ; aucun resultat partiel n'est revendique.
+- Judge phase cap: **25 USD**. Second annotator cap:
+  **5 USD**. Total hard cap: **30 USD**.
+- Worst case bounded by `max_tokens=65536`: 489 x 65 536 = 32,05 M output
+  tokens x 0,90/M = 28,84 USD, plus the input. This theoretical worst case exceeds the
+  25 USD judge cap; the safeguard is therefore the real cost counter, not
+  the theoretical bound: the runner stops before any call whose projected
+  cost would exceed 25 USD and reports BLOCKED. The reference observed cost
+  (0,91677705 USD for 224 v7 calls at `max_tokens=65536`) shows that the theoretical
+  bound is far above the real cost; it is not a forecast.
+- The runner checks the cost after each call and stops before a call whose
+  projected cost would exceed the phase cap; it never exceeds it
+  silently. In case of a stop, report BLOCKED with the cost and the remaining
+  calls; no partial result is claimed.
 
-## 8. Plan d'execution
+## 8. Execution plan
 
-Cette unite est **docs-only** : elle ne cree ni script ni test, ne fait aucun
-appel et ne touche pas `src/`, `prompts/`, `webui/`, les migrations, la
-configuration de production, `.env`, les modeles, les seuils ou le routage.
+This unit is **docs-only**: it creates neither script nor test, makes no
+call and touches neither `src/`, `prompts/`, `webui/`, the migrations, the
+production configuration, `.env`, the models, the thresholds nor the routing.
 
-L'unite d'execution, apres approbation de l'operateur, suivra ce plan :
+The execution unit, after operator approval, will follow this plan:
 
-1. Construire le harnais `scripts/audit/judge_v8.py` (schema experimental,
-   constructeur de payloads v8, runner, scorer) et ses tests, sur la branche
-   dediee ; le prompt v8 et les payloads restent dans un repertoire
-   d'artefacts ignore par git.
-2. Ecrire le manifeste de gel : hash du prompt, hash des payloads, hashes des
-   entrees, commit de ce document, composition des lots, modele, parametres.
-3. Synchroniser sur `ai` avec `.kilo/scripts/ai-sync.sh` ; ecrire un script
-   local en LF (`set -euo pipefail`), le copier par `scp`, l'executer en une
-   seule commande SSH simple.
-4. Executer dans le conteneur `tf-web`, avec une copie jetable de la base en
-   lecture seule (`mode=ro`, `PRAGMA query_only=ON`), cle dechiffree dans un
-   fichier temporaire mode 0600, supprimee a la fin.
-5. Ecrire les artefacts dans `artifacts/audit/2026-12-04-judge-v8/` (ignore
-   par git) : prompt, payloads, bruts, verdicts, metriques, tables, manifeste,
+1. Build the harness `scripts/audit/judge_v8.py` (experimental schema,
+   v8 payload builder, runner, scorer) and its tests, on the dedicated
+   branch; the v8 prompt and the payloads remain in an artifact
+   directory ignored by git.
+2. Write the freeze manifest: prompt hash, payload hash, input hashes,
+   commit of this document, batch composition, model, parameters.
+3. Synchronize on `ai` with `.kilo/scripts/ai-sync.sh`; write a local script
+   in LF (`set -euo pipefail`), copy it with `scp`, execute it in a
+   single simple SSH command.
+4. Execute in the `tf-web` container, with a disposable copy of the database in
+   read-only mode (`mode=ro`, `PRAGMA query_only=ON`), key decrypted into a
+   temporary file with mode 0600, deleted at the end.
+5. Write the artifacts into `artifacts/audit/2026-12-04-judge-v8/` (ignored
+   by git): prompt, payloads, raw, verdicts, metrics, tables, manifest,
    verification.
-6. Ne jamais ecrire dans `llm_calls`, `qa_results`, `translations`, `works`,
-   `jobs`, `runs`, `settings` ni dans une table juge de production ; ne jamais
-   enregistrer de modele.
-7. Ne committer aucun secret, aucune cle, aucun `Bearer`, aucun texte brut
-   d'histoire. Les artefacts qui contiennent du texte restent ignores.
-8. Rapport final avec IC, tables de fiabilite, plancher de prevalence, verdict
-   explicite sur les trois conditions de la garde et sur les deux ensembles.
+6. Never write into `llm_calls`, `qa_results`, `translations`, `works`,
+   `jobs`, `runs`, `settings` nor into a production judge table; never
+   register a model.
+7. Commit no secret, no key, no `Bearer`, no raw story
+   text. The artifacts that contain text remain ignored.
+8. Final report with CIs, reliability tables, prevalence floor, explicit
+   verdict on the three conditions of the guard and on both sets.
 
-## 9. Integrite du pre-enregistrement
+## 9. Integrity of the preregistration
 
-- Ce document est commite **avant** le premier appel LLM de l'experience v8.
-  Le hash du commit est inscrit dans le manifeste d'execution.
-- Sont figes apres le premier appel et ne peuvent plus changer : le texte et
-  le hash du prompt v8 ; le modele, le fournisseur et le backend ; la
-  temperature, `max_tokens`, le schema, les passes (3) et la concurrence ; la
-  regle de lots ; les ensembles `panel_dev`, `test`, `challenge`, `enriched`
-  et leurs hashes, ainsi que la regle d'union du dev diagnostique ; la
-  definition de kappa, ECE, BSS et des bins (y compris la convention de borne
-  de la section 2.4) ; la definition de l'evenement d'acceptation (identique au
-  label `accepted`, section 2.3) et de `p_med` ; la population d'analyse
-  primaire 3/3 et son seuil de couverture 0,95, avec la regle de repli
-  inconclusif ; la regle de couverture et d'exclusion ; le bootstrap test-only
-  et challenge-only (1000 reechantillons, graine 20261203, percentiles) ; la
-  regle `p_ref` par population d'analyse ; la garde et sa regle d'intervalle ;
-  la regle d'inconclusion et `v8-B` ; les regles d'arret ; les plafonds de
-  budget.
-- Toute modification apres le premier appel est une **nouvelle experience**,
-  avec un nouveau document, un nouveau commit et un nouveau manifeste. Le
-  premier run est rapporte tel quel, sans correction post-hoc.
-- Aucune donnee du test ou du challenge n'est utilisee pour choisir une
-  methode, un bin, un seuil, un prompt ou une variante. Le design est fixe par
-  le mecanisme d'echec documente en section 1.2.
+- This document is committed **before** the first LLM call of the v8 experiment.
+  The commit hash is written into the execution manifest.
+- Are frozen after the first call and can no longer change: the text and
+  the hash of the v8 prompt; the model, the provider and the backend; the
+  temperature, `max_tokens`, the schema, the passes (3) and the concurrency; the
+  batch rule; the sets `panel_dev`, `test`, `challenge`, `enriched`
+  and their hashes, as well as the union rule of the diagnostic dev; the
+  definition of kappa, ECE, BSS and of the bins (including the boundary
+  convention of section 2.4); the definition of the acceptance event (identical to the
+  `accepted` label, section 2.3) and of `p_med`; the primary 3/3 analysis
+  population and its 0,95 coverage threshold, with the inconclusive fallback
+  rule; the coverage and exclusion rule; the test-only
+  and challenge-only bootstrap (1000 resamples, seed 20261203, percentiles); the
+  `p_ref` rule per analysis population; the guard and its interval rule;
+  the inconclusion rule and `v8-B`; the stopping rules; the budget
+  caps.
+- Any modification after the first call is a **new experiment**,
+  with a new document, a new commit and a new manifest. The
+  first run is reported as is, without post-hoc correction.
+- No test or challenge data is used to choose a
+  method, a bin, a threshold, a prompt or a variant. The design is fixed by
+  the failure mechanism documented in section 1.2.
 
-## 10. Hors perimetre et non-actions
+## 10. Out of scope and non-actions
 
-- Pas de re-run de D-J19 a D-J30, du panel, de l'ablation 1/3/10, de
-  l'alignement de prompt, de la calibration v1/v2, de la rubrique v7.
-- Pas de changement de modele, de passe, de seuil, de prompt de production, de
-  routage, d'UI, de migration ou de configuration.
-- Pas d'inscription de modele en base de production.
-- Pas de fermeture de J9/R1 ; pas de promotion ; pas de merge ; pas de
-  deploiement.
-- Pas de nouveau label humain pour la garde ; le second annotateur est
-  optionnel, diagnostique, et plafonne.
+- No re-run of D-J19 to D-J30, of the panel, of the 1/3/10 ablation, of the
+  prompt alignment, of the v1/v2 calibration, of the v7 rubric.
+- No change of model, pass, threshold, production prompt,
+  routing, UI, migration or configuration.
+- No model registration in the production database.
+- No closing of J9/R1; no promotion; no merge; no
+  deployment.
+- No new human label for the guard; the second annotator is
+  optional, diagnostic, and capped.
 
-## 11. Approbation operateur requise avant execution
+## 11. Operator approval required before execution
 
-L'operateur doit approuver :
+The operator must approve:
 
-1. ce protocole et le budget (25 USD juge + 5 USD second annotateur, plafond
-   total 30 USD) ;
-2. l'usage de 489 appels juge supplementaires sur `ai` ;
-3. le cas echeant, l'usage d'un modele d'annotation non enregistre pour le
-   second annotateur, sans inscription en base de production ;
-4. la decision de promouvoir un resultat passant les trois conditions de la
-   garde sur les deux ensembles, ou de conserver l'avis consultatif comme etat
-   durable si le resultat est negatif.
+1. this protocol and the budget (25 USD judge + 5 USD second annotator, total
+   cap 30 USD);
+2. the use of 489 additional judge calls on `ai`;
+3. where applicable, the use of an unregistered annotation model for the
+   second annotator, without registration in the production database;
+4. the decision to promote a result passing the three conditions of the
+   guard on both sets, or to keep the advisory as a durable state if
+   the result is negative.
 
-Sans cette approbation, aucun appel n'est lance et l'experience reste
-pre-enregistree mais non executee.
+Without this approval, no call is launched and the experiment remains
+preregistered but not executed.
