@@ -2405,7 +2405,7 @@ ne portent plus de travail ouvert (les restes figurent ici et dans la CHECKLIST)
 | Document | Périmètre |
 |---|---|
 | `docs/architecture.md` | architecture et décisions D1–D14 (§8.2/8.3 actualisés le 27/10 : score MQM, verdict par segment, confirmation, génériques) |
-| `docs/implementation-plan.md` | structure du dépôt (partiellement périmé : `models.yaml`, passerelle `httpx`) |
+| `docs/implementation-plan.md` | structure du dépôt (mise à jour le 09/12/2026 ; configuration LLM en base) |
 | `docs/plan-migration-litellm.md` | couche LLM : décisions D-M1…D-M30, annexe 2 (cartes-guides) — **fait foi** pour la couche LLM |
 | `docs/plan-ingestion-txt.md` | ingestion TXT multilingue |
 | `docs/plan-webui.md`, `docs/rapport-ui.md` | web UI de pilotage ; `rapport-ui` fait foi pour la structure des écrans |

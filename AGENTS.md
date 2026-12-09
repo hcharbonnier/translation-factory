@@ -1,141 +1,141 @@
-# AGENTS.md — translation-factory
+# AGENTS.md - translation-factory
 
-## Vue d'ensemble
+## Overview
 
-Pipeline de traduction automatique de web-novels, de toute langue source vers toute langue cible, piloté par un orchestrateur durable. La paire chinoise (simplifié/traditionnel) → française est le cas de référence ; les profils de langue (`factory/languages.py`) généralisent les règles d'ingestion, de QA et d'export à toute autre paire. Objectif : produire une traduction de qualité éditoriale, reproductible et comparable à une traduction humaine (provenance complète, ablations possibles).
+Automatic translation pipeline for web-novels, from any source language to any target language, driven by a durable orchestrator. The Chinese pair (simplified/traditional) -> French is the reference case; the language profiles (`factory/languages.py`) generalize the ingestion, QA and export rules to any other pair. Goal: produce an editorial-quality translation, reproducible and comparable to a human translation (full provenance, possible ablations).
 
 ```
 CLI / API
     │
     ▼
-Orchestrateur durable (Temporal)  ◄──►  Passerelle LLM (API OpenAI-compatible)
-    │                                      rôles : extracteur · traducteur · juge
-    ├─ 1. Ingestion → représentation intermédiaire segmentée (IDs stables)
-    ├─ 2. Pré-passe corpus → Bible v0 + guide de style
-    ├─ 3. Traduction par fenêtre (contexte assemblé automatiquement)
-    ├─ 4. QA déterministe + juge → réparation ciblée ou flag
-    ├─ 5. Audit de cohérence par arc → invalidation / re-traduction
-    └─ 6. Export EPUB + typographie déterministe par langue cible
+Durable orchestrator (Temporal)   ◄──►  LLM gateway (OpenAI-compatible API)
+    │                                      roles: extractor · translator · judge
+    ├─ 1. Ingestion → segmented intermediate representation (stable IDs)
+    ├─ 2. Corpus pre-pass → Bible v0 + style guide
+    ├─ 3. Translation per window (context assembled automatically)
+    ├─ 4. Deterministic QA + judge → targeted repair or flag
+    ├─ 5. Consistency audit per arc → invalidation / re-translation
+    └─ 6. EPUB export + deterministic typography per target language
     │
     ▼
-PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, logs LLM
+PostgreSQL 16 = source of truth (pgvector optional, not enabled by default)  ·   object storage: artifacts, LLM logs
 ```
 
 ## Documents
 
-- `docs/architecture.md` — architecture complète (décisions D1–D14, modèle de données, phases, risques, jalons).
-- `docs/implementation-plan.md` — plan d'implémentation SOTA (structure du dépôt, stack versionnée, workflows, détail par phase, tests).
-- `docs/plan.md` — **plan unique en vigueur** pour tout le travail restant (qualité du pipeline, nommage, validation des hypothèses, évaluation) : doctrines transverses (seuils, graduation des contrôles, versions de rendu), registre des constats, décisions acquises, feuille de route par jalons J1–J9, protocole d'évaluation. Remplace `plan-qualite-pipeline.md`, `plan-validation-hypotheses.md` et `plan-nommage-entites.md` (supprimés le 27/10).
-- `docs/CHECKLIST.md` — checklist d'avancement **unique** (état, à mettre à jour à chaque étape ; suit `docs/plan.md`).
-- `docs/rapport.md` — **rapport consolidé** : état technique, décisions acquises, contradictions tranchées (fusion des anciens rapports d'analyse, supprimés).
-- `docs/plan-webui.md` — web UI de pilotage et de retouche (décisions D-W1–D-W5, écrans, jalons W1–W5).
-- `docs/rapport-ui.md` — refonte UI/UX de la webui (design system, vue pipeline unifiée,
-  parité 100 %) : fait foi pour la structure des écrans, devant la §4 de `plan-webui.md`.
-- `docs/plan-ingestion-txt.md` — ingestion TXT multilingue (encodage déterministe, replis « jamais 0 chapitre », assistant de règle de chapitres).
-- `docs/plan-migration-litellm.md` — migration de la configuration LLM vers l'écosystème LiteLLM SDK (base de vérité, admin webui, suppressions assumées) : **terminée**, fait foi pour la couche LLM ; son suivi est fondu dans `docs/CHECKLIST.md` §9.
-- `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
-- `docs/handover-judge.md` : handover de l'investigation du juge (état au 04/12/2026, décisions D-J19 à D-J30, hypothèses ouvertes, artefacts et pièges) ; point d'entrée pour reprendre sans refaire les expériences closes.
-- `docs/preregistration-judge-confidence-v8.md` : protocole pré-enregistré de l'expérience v8 (refonte de la confiance par segment, sévérité v7 conservée, jeu enrichi), gelé avant tout appel ; non exécuté sans approbation opérateur.
-- `docs/preregistration-judge-v8.1-payload-repair.md` : protocole pré-enregistré de la réparation de payload v8.1 (17 lignes source candidate-only sur 11 lots, 33 payloads repares, 456 identiques), gelé avant tout appel.
+- `docs/architecture.md` - complete architecture (decisions D1-D14, data model, phases, risks, milestones).
+- `docs/implementation-plan.md` - SOTA implementation plan (repository structure, versioned stack, workflows, per-phase detail, tests).
+- `docs/plan.md` - **single plan in force** for all remaining work (pipeline quality, naming, hypothesis validation, evaluation): cross-cutting doctrines (thresholds, graduated controls, rendering versions), findings register, settled decisions, roadmap by milestones J1-J9, evaluation protocol. Replaces `plan-qualite-pipeline.md`, `plan-validation-hypotheses.md` and `plan-nommage-entites.md` (deleted on 27/10).
+- `docs/CHECKLIST.md` - **single** progress checklist (state, to be updated at each step; follows `docs/plan.md`).
+- `docs/rapport.md` - **consolidated report**: technical state, settled decisions, arbitrated contradictions (merge of the former analysis reports, deleted).
+- `docs/plan-webui.md` - control and editing web UI (decisions D-W1-D-W5, screens, milestones W1-W5).
+- `docs/rapport-ui.md` - UI/UX overhaul of the web UI (design system, unified pipeline view,
+  100% parity): authoritative for the screen structure, ahead of section 4 of `plan-webui.md`.
+- `docs/plan-ingestion-txt.md` - multilingual TXT ingestion (deterministic encoding, "never 0 chapters" fallbacks, chapter rule assistant).
+- `docs/plan-migration-litellm.md` - migration of the LLM configuration to the LiteLLM SDK ecosystem (source of truth, web UI admin, assumed deletions): **completed**, authoritative for the LLM layer; its tracking is merged into `docs/CHECKLIST.md` section 9.
+- `docs/deployment.md` - deployment (reverse proxy, hardening, `web` service).
+- `docs/handover-judge.md`: judge investigation handover (state as of 04/12/2026, decisions D-J19 to D-J30, open hypotheses, artifacts and pitfalls); entry point to resume without redoing the closed experiments.
+- `docs/preregistration-judge-confidence-v8.md`: preregistered protocol for the v8 experiment (per-segment confidence redesign, v7 severity preserved, enriched dataset), frozen before any call; not executed without operator approval.
+- `docs/preregistration-judge-v8.1-payload-repair.md`: preregistered protocol for the v8.1 payload repair (17 candidate-only source lines over 11 batches, 33 repaired payloads, 456 identical), frozen before any call.
 
-## Invariants de conception (ne jamais violer)
+## Design Invariants (never violate)
 
-1. **IDs stables, jamais de texte brut.** Tout segment, entité et terme est adressé par un ID stable généré à l'ingestion. Aucune requête, prompt ni clé de cache ne s'appuie sur du texte brut.
-2. **La bible décide avant la traduction.** Les traductions des termes clés sont fixées par le pré-passe corpus (map-reduce sur toute l'œuvre, par ordre de fréquence), pas par le chapitre 1. La bible est versionnée, enrichie en continu (nouveaux termes, évolution des personnages/relations) avec un journal de décisions. **Une décision n'existe que si elle a été tranchée** : le repli « identité » n'est jamais persisté comme décision (une entité sans règle déterministe reste explicitement non décidée), la translittération mécanique (pinyin/Hepburn) n'est qu'un **candidat** borné (forme indicative et variantes, jamais une décision), le `namer` tranche **toutes** les entités encore non décidées (une translittération doit réutiliser un candidat), et la politique de noms par œuvre est **contraignante** (`keep` forcé, `translate` routé au conseil). Le seul repli mécanique persisté est la dégradation visible quand le prompt du namer est absent. La conservation d'une forme source (`keep`) est un **choix tracé** — stratégie, justification, confiance, auteur — pas un défaut silencieux. Dans une **série littéraire** (`work_relations` : `sequel` / `same_universe` / `prequel`), la bible d'un tome est pré-amorcée par **copie** depuis la bible de l'œuvre de référence (`auteur="inherited"`, provenance `origin_work_id`/`origin_ref_id`) — les décisions héritées ne sont jamais re-tranchées, une divergence locale est assumée et jamais écrasée ; les résumés sont **lus à travers** (jamais copiés) et le résumé de l'œuvre précédente entre dans le `context_hash`.
-3. **Contexte déterministe, pas de RAG magique.**
-   - Détection des termes/personnages par matching exact sur la table d'alias (Aho-Corasick) — plus fiable que le vectoriel pour les noms propres.
-   - Fiches personnages **à date** : on ne divulgue au traducteur que ce qui est déjà révélé dans le récit.
-   - Résumés hiérarchiques (chapitre → arc → œuvre) + derniers paragraphes traduits en verbatim.
-   - **Préfixe stable** (guide de style + noyau de bible) en tête de prompt pour profiter du prompt caching automatique — critique au vu des volumes.
-4. **Traduction directe source→cible, sans pivot intermédiaire.** Étape d'analyse de scène en amont (qui parle à qui, registre, implicites, références culturelles), puis traduction avec raisonnement activé, sortie structurée en JSON schema, alignement par segment. Passe de traduction forte + révisions ciblées sur les segments signalés — **pas** de réécriture « styliste » systématique (lissage, dérive, coût).
-5. **QA en deux étages.**
-    - Déterministe : alignement des paragraphes, nombres, noms vs bible, résiduel du script source, ratio de longueur (par paire de langues), répétitions/boucles, omissions, ponctuation des dialogues.
-   - Juge LLM avec grille MQM (exactitude, terminologie, fluidite, style), **d'une autre famille de modeles que le traducteur** (biais d'auto-preference). **Depuis la migration LiteLLM (D-M9), ce garde-fou n'est plus detecte ni bloque par le code** : il est porte par l'admin, rappele par la carte-guide du role `judge` - la responsabilite est assumee et tracee.
-   - Juge **consultatif** (D-J30, dans la ligne de D-J27) : ses verdicts ne font que **signaler et scorer** (`flagged`) ; ils ne declenchent **jamais** de reparation automatique. Seuls les **controles deterministes bloquants** autorisent une reparation ciblee ; un echec deterministe `warning` signale sans reparer. Le flag n'implique aucun humain : c'est une donnee de comparaison.
-6. **Invalidation comme dans un build.** Chaque traduction est clé sur `hash(source, version de bible, version du prompt, modèle)` — la « version du prompt » est le nom de version **et** l'empreinte de **contenu** du prompt effectif (`prompt_fingerprint`) : toute édition en place d'un fichier de `prompts/{version}/` re-joue exactement l'étape concernée, jamais servie depuis le cache. Si une décision de bible change, les segments dépendants sont invalidés et re-traduits. Reprise, idempotence, reproductibilité.
-7. **Export typographique déterministe.** Reconstruction de l'EPUB depuis la représentation intermédiaire. Typographie pilotée par le profil de langue cible : le profil `fr` (espaces insécables, guillemets `« »`, conversion des citations chinoises `“ ”` / `「 」`) est le profil de référence ; les autres profils sont identité au départ. Le déterminisme et l'idempotence (hors LLM) s'appliquent à tous les profils.
-8. **Parallélisme hybride.** Bible v0 gelée après le pré-passe → traduction des arcs en parallèle (chacun partant de ses résumés issus du pré-passe, **pas** des traductions précédentes) → audit global → re-traduction ciblée des écarts. La boucle est fermée depuis G-1 (06/11) : l'audit rouvre les segments `blocking` localisés (invalidation ciblée, jamais le chapitre), les re-traduit et re-audite, borné par `audit_max_rounds` (2) et arrêté dès que les écarts ne baissent plus ; chaque ronde est persistée dans `audit_findings`. L'audit de dérive stylistique est livré (G-2, 06/11) : métriques stylométriques déterministes par arc (z-score borné) et verdict LLM échantillonné aux frontières d'arcs, tous deux `warning` — une dérive s'instruit, elle ne se re-traduit pas automatiquement. Le tu/vous et les noms sont audités **à date** et **par segment** (G-3, 06/11 : matrice d'appel datée, `segment_id` sur les écarts T-V, décisions `valid_from/to` respectées). G-4 (06/11) centralise la gravité : seuls les `blocking` localisés rouvrent, les `warning` sont rapportés, un type d'audit inconnu reste `warning`. J8 est terminé.
-9. **Provenance complète.** Versions de modèle, de prompts et de bible, brouillons intermédiaires conservés. Permet les ablations (que vaut chaque étape ?).
+1. **Stable IDs, never raw text.** Every segment, entity and term is addressed by a stable ID generated at ingestion. No query, prompt or cache key relies on raw text.
+2. **The translation bible decides before translation.** The translations of key terms are fixed by the corpus pre-pass (map-reduce over the whole work, in order of frequency), not by chapter 1. The translation bible is versioned, continuously enriched (new terms, evolution of characters/relations) with a decision log. **A decision exists only if it has been made**: the "identity" fallback is never persisted as a decision (an entity without a deterministic rule remains explicitly undecided), mechanical transliteration (pinyin/Hepburn) is only a bounded **candidate** (indicative form and variants, never a decision), the `namer` decides **all** entities still undecided (a transliteration must reuse a candidate), and the per-work naming policy is **binding** (`keep` forced, `translate` routed to the council). The only persisted mechanical fallback is the visible degradation when the namer prompt is absent. Keeping a source form (`keep`) is a **traced choice** - strategy, justification, confidence, author - not a silent default. In a **literary series** (`work_relations`: `sequel` / `same_universe` / `prequel`), a volume's bible is seeded by **copy** from the reference work's bible (`auteur="inherited"`, provenance `origin_work_id`/`origin_ref_id`) - inherited decisions are never re-decided, a local divergence is assumed and never overwritten; summaries are **read through** (never copied) and the previous work's summary enters the `context_hash`.
+3. **Deterministic context, no magic RAG.**
+   - Term/character detection by exact matching on the alias table (Aho-Corasick) - more reliable than vector search for proper names.
+   - Character sheets **as of a date**: only what has already been revealed in the narrative is disclosed to the translator.
+   - Hierarchical summaries (chapter -> arc -> work) + last translated paragraphs in verbatim.
+   - **Stable prefix** (style guide + bible core) at the head of the prompt to benefit from automatic prompt caching - critical given the volumes.
+4. **Direct source-to-target translation, without an intermediate pivot.** Upstream scene analysis stage (who speaks to whom, register, implicits, cultural references), then translation with reasoning enabled, structured output in JSON schema, per-segment alignment. Strong translation pass + targeted revisions on flagged segments - **no** systematic "stylist" rewriting (smoothing, drift, cost).
+5. **Two-tier QA.**
+    - Deterministic: paragraph alignment, numbers, names vs bible, residual source script, length ratio (per language pair), repetitions/loops, omissions, dialogue punctuation.
+   - LLM judge with MQM grid (accuracy, terminology, fluency, style), **from a different model family than the translator** (self-preference bias). **Since the LiteLLM migration (D-M9), this safeguard is no longer detected or enforced by the code**: it is carried by the admin, recalled by the guide card of the `judge` role - the responsibility is assumed and traced.
+   - **Advisory** judge (D-J30, in line with D-J27): its verdicts only **flag and score** (`flagged`); they **never** trigger automatic repair. Only **blocking deterministic checks** authorize a targeted repair; a deterministic `warning` failure flags without repairing. The flag implies no human: it is a comparison datum.
+6. **Invalidation as in a build.** Each translation is keyed on `hash(source, bible version, prompt version, model)` - the "prompt version" is the version name **and** the **content** fingerprint of the effective prompt (`prompt_fingerprint`): any in-place edit of a file in `prompts/{version}/` replays exactly the affected stage, never served from cache. If a bible decision changes, dependent segments are invalidated and re-translated. Resume, idempotency, reproducibility.
+7. **Deterministic typographic export.** Reconstruction of the EPUB from the intermediate representation. Typography driven by the target language profile: the `fr` profile (non-breaking spaces, quotation marks `« »`, conversion of Chinese quotes `“ ”` / `「 」`) is the reference profile; the other profiles are identity at first. Determinism and idempotency (excluding LLM) apply to all profiles.
+8. **Hybrid parallelism.** Bible v0 frozen after the pre-pass -> translation of arcs in parallel (each starting from its summaries from the pre-pass, **not** from previous translations) -> global audit -> targeted re-translation of discrepancies. The loop has been closed since G-1 (06/11): the audit reopens the localized `blocking` segments (targeted invalidation, never the chapter), re-translates and re-audits them, bounded by `audit_max_rounds` (2) and stopped as soon as the discrepancies no longer decrease; each round is persisted in `audit_findings`. The stylistic drift audit is delivered (G-2, 06/11): deterministic stylometric metrics per arc (bounded z-score) and an LLM verdict sampled at arc boundaries, both `warning` - a drift is investigated, it is not automatically re-translated. The T/V distinction and names are audited **as of a date** and **per segment** (G-3, 06/11: dated call matrix, `segment_id` on T-V discrepancies, `valid_from/to` decisions respected). G-4 (06/11) centralizes severity: only localized `blocking` findings reopen, `warning` findings are reported, an unknown audit type remains `warning`. J8 is complete.
+9. **Full provenance.** Model, prompt and bible versions, intermediate drafts preserved. Enables ablations (what is each stage worth?).
 
 ## Stack
 
-| Besoin | Choix | Remarque |
+| Need | Choice | Note |
 |---|---|---|
-| Workflow durable | Temporal | Retries, quotas, budget cap, reprise après crash |
-| Passerelle LLM | **SDK LiteLLM (`litellm==1.106.3`, épinglé)** — enveloppe `factory/llm/client.py` | `acompletion` / `responses` ; retries, timeouts, mapping d'erreurs, usage et coût natifs ; multi-providers ; **aucun hébergement LLM dans ce projet**. La configuration (backends, modèles, rôles) vit **en base**, éditée par la webui (D-M1) ; `.env` se réduit à `FACTORY_DB_URL` + `FACTORY_SECRET_KEY` |
-| Mémoire | PostgreSQL + pgvector | Neo4j et Qdrant seulement si les requêtes de graphe deviennent réellement nécessaires |
-| Observabilité | Langfuse ou OpenTelemetry | Coût, latence et prompts par étape ; log de chaque appel |
-| Coût | Carte du SDK (`model_cost`) | Hors carte / local = 0 $ assumé ; pas de tarif maison |
-| UI | Web UI de pilotage et de retouche (FastAPI + React/TS/Vite, `webui/`) | Pas d'Open WebUI ; vue bilingue de relecture intégrée (W4) ; interface multilingue (W8) : un bundle JSON par langue (`locales/`), **anglais par défaut et langue source**, traduit par le modèle configuré depuis l'écran Système |
+| Durable workflow | Temporal | Retries, quotas, budget cap, resume after crash |
+| LLM gateway | **LiteLLM SDK (`litellm==1.106.3`, pinned)** - wrapper `factory/llm/client.py` | `acompletion` / `responses`; retries, timeouts, error mapping, native usage and cost; multi-providers; **no LLM hosting in this project**. The configuration (backends, models, roles) lives **in the database**, edited by the web UI (D-M1); `.env` reduces to `FACTORY_DB_URL` + `FACTORY_SECRET_KEY` |
+| Memory | PostgreSQL 16 (pgvector optional, not provisioned in the default image) | Neo4j and Qdrant only if graph queries become truly necessary |
+| Observability | Langfuse or OpenTelemetry | Cost, latency and prompts per stage; log of each call |
+| Cost | SDK map (`model_cost`) | Off-map / local = 0 $ assumed; no home-made tariff |
+| UI | Control and editing web UI (FastAPI + React/TS/Vite, `webui/`) | No Open WebUI; built-in bilingual review view (W4); multilingual interface (W8): one JSON bundle per language (`locales/`), **English by default and source language**, translated by the configured model from the System screen |
 
-## Accès LLM (développement et test)
+## LLM Access (development and test)
 
-La configuration LLM vit **en base** (migration LiteLLM, D-M1) : backends (adresse
-+ clé chiffrée), modèles et rôles s'éditent **uniquement** dans la partie admin de
-la webui (écran « Modèles ») — il n'existe aucun fichier de configuration de
-modèles (`models.yaml` supprimé avec son repli et son import, D-M29). Pour le
-dev/test, le fichier `.env` (hors dépôt, au format de `.env.example`) porte
-`FACTORY_DB_URL` et `FACTORY_SECRET_KEY` ; les anciennes variables de connexion
-(`FACTORY_LLM_BASE_URL` / `FACTORY_LLM_API_KEY`, ou `OPENAI_URL` /
-`OPENAI_APIKEY`) ne sont plus un chemin de configuration : elles ne restent lues
-que comme connexion par défaut des appels sans backend rattaché (affichage,
-tests). Ce fichier reste fonctionnel pour tout test nécessitant un accès réel au
-LLM (fumée de bout en bout, calibration du juge). Ne pas le committer, ne pas
-logguer son contenu.
+The LLM configuration lives **in the database** (LiteLLM migration, D-M1): backends (address
++ encrypted key), models and roles are edited **only** in the admin part of
+the web UI ("Models" screen) - there is no model configuration file
+(`models.yaml` deleted with its fallback and its import, D-M29). For
+dev/test, the `.env` file (outside the repository, in the format of `.env.example`) carries
+`FACTORY_DB_URL` and `FACTORY_SECRET_KEY`; the former connection variables
+(`FACTORY_LLM_BASE_URL` / `FACTORY_LLM_API_KEY`, or `OPENAI_URL` /
+`OPENAI_APIKEY`) are no longer a configuration path: they are only still read
+as the default connection for calls without an attached backend (display,
+tests). This file remains functional for any test requiring real access to the
+LLM (end-to-end smoke test, judge calibration). Do not commit it, do not
+log its content.
 
-Débit LLM : `llm_rate_limit_per_second` (réglage admin, défaut 1 appel/s, 0 =
-illimité) impose un intervalle minimal **strict** entre deux émissions réelles,
-par backend, avec surcharge nullable `llm_backends.rate_limit_per_second`. Le
-registre est **processus-local** : partagé par toutes les passerelles d'un
-processus (worker Temporal, gestionnaire de jobs), jamais distribué (pas de
-Redis/DB). Les retries sont **applicatifs** (D-M25 revise) : le SDK est emis
-avec `num_retries=0` et chaque tentative, retries et replis compris, franchit
-cette porte. Ce n'est pas la borne de concurrence (`llm_max_concurrency`).
-`llm_phase_concurrency` (défaut 4, 0 = illimité) lance les unités indépendantes
-d'une phase ; la borne réelle reste `llm_max_concurrency` et la porte de débit.
+LLM rate: `llm_rate_limit_per_second` (admin setting, default 1 call/s, 0 =
+unlimited) imposes a **strict** minimum interval between two real emissions,
+per backend, with nullable override `llm_backends.rate_limit_per_second`. The
+registry is **process-local**: shared by all gateways of a
+process (Temporal worker, job manager), never distributed (no
+Redis/DB). Retries are **application-level** (D-M25 revised): the SDK is emitted
+with `num_retries=0` and each attempt, retries and fallbacks included, passes through
+this gate. This is not the concurrency bound (`llm_max_concurrency`).
+`llm_phase_concurrency` (default 4, 0 = unlimited) launches the independent units
+of a phase; the real bound remains `llm_max_concurrency` and the rate gate.
 
-## Rôles LLM (config en base, carte-guide par rôle — annexe 2 du plan LiteLLM)
+## LLM Roles (database config, per-role guide card - appendix 2 of the LiteLLM plan)
 
-| Rôle | Tâche | Remarque |
+| Role | Task | Note |
 |---|---|---|
-| `extractor` | extraction structurée par chapitre (map) | rôle le plus appelé ; sortie structurée fiable avant tout |
-| `analyst` | analyse de corpus (alias, types, regroupements) | repli du `namer` |
-| `namer` | décisions de nommage éditoriales (niveaux 2 et 3 de l'invariant 2) | **optionnel** (D-N9), repli `analyst` ; autre famille que `reviewer` et `council` |
-| `summarizer` | résumés chapitre → arc → œuvre | fenêtre utile vérifiée, pas seulement annoncée |
-| `translator` | traduction des fenêtres | rôle pivot : changer son modèle invalide tout le corpus traduit |
-| `second_chance_translator` | re-traduction des fenêtres flaggées | optionnel (gate `second_chance_enabled`), strictement plus fort que `translator` |
-| `judge` | notation MQM multi-passes + confirmation des défauts conservés hors majorité | autre famille que `translator` (D-M9 : porté par l'admin, pas par le code) |
-| `reviewer` | relecture des décisions de bible | autre famille que le `namer` |
-| `council` | arbitrage des points à trancher (conseil) | saisi seulement par routage par risque |
-| `chapter_rule_generator` | assistant de règle de chapitres | appel ponctuel par œuvre |
+| `extractor` | structured extraction per chapter (map) | most-called role; reliable structured output above all |
+| `analyst` | corpus analysis (aliases, types, groupings) | fallback of the `namer` |
+| `namer` | editorial naming decisions (levels 2 and 3 of invariant 2) | **optional** (D-N9), `analyst` fallback; different family from `reviewer` and `council` |
+| `summarizer` | summaries chapter -> arc -> work | useful window verified, not merely announced |
+| `translator` | translation of windows | pivot role: changing its model invalidates the whole translated corpus |
+| `second_chance_translator` | re-translation of flagged windows | optional (gate `second_chance_enabled`), strictly stronger than `translator` |
+| `judge` | multi-pass MQM scoring + confirmation of defects kept outside majority | different family from `translator` (D-M9: carried by the admin, not by the code) |
+| `reviewer` | review of bible decisions | different family from the `namer` |
+| `council` | arbitration of points to settle (council) | invoked only by risk-based routing |
+| `chapter_rule_generator` | chapter rule assistant | one-off call per work |
 
-## Protocole d'évaluation (conçu dès maintenant)
+## Evaluation Protocol (designed now)
 
-- Échantillonnage stratifié (dialogues, action, poésie, lore dense).
-- Relecture en aveugle, grille MQM identique pour humain et machine.
-- **Piège de contamination** : les web-novels célèbres sont probablement dans les données d'entraînement du modèle, parfois avec leurs traductions de fans. Choisir au moins une œuvre peu diffusée comme témoin, sinon on mesure de la mémorisation plutôt que de la traduction.
+- Stratified sampling (dialogue, action, poetry, dense lore).
+- Blind review, identical MQM grid for human and machine.
+- **Contamination trap**: famous web-novels are probably in the model's training data, sometimes with their fan translations. Choose at least one little-distributed work as a control, otherwise one measures memorization rather than translation.
 
-## Risques à traiter tôt
+## Risks to Address Early
 
-- **Coût** : pilote de 20 chapitres pour extrapoler au tarif réel, avant toute mise à l'échelle.
-- **Dérive stylistique** sur le long cours : mesurer par échantillons relus à intervalles réguliers.
-- **Qualité de la pré-passe** : une mauvaise décision de terme se propage partout — cette étape mérite le plus gros investissement de QA.
-- **Biais du juge LLM** : calibrer sur un petit jeu annoté humainement.
+- **Cost**: pilot of 20 chapters to extrapolate to the real rate, before any scaling.
+- **Stylistic drift** over the long run: measure via samples reviewed at regular intervals.
+- **Pre-pass quality**: a bad term decision propagates everywhere - this stage deserves the largest QA investment.
+- **LLM judge bias**: calibrate on a small human-annotated dataset.
 
-## Feuille de route
+## Roadmap
 
-1. Ingestion et schéma de base de données.
-2. Pré-passe et bible sur 20 chapitres.
-3. Traduction, QA et métriques sur ces 20 chapitres, avec pilote de coût.
-4. Orchestration durable et parallélisme par arc.
-5. Audit de cohérence et invalidation.
-6. Export et protocole de comparaison humaine.
+1. Ingestion and database schema.
+2. Pre-pass and bible on 20 chapters.
+3. Translation, QA and metrics on these 20 chapters, with a cost pilot.
+4. Durable orchestration and per-arc parallelism.
+5. Consistency audit and invalidation.
+6. Export and human comparison protocol.
 
-## Conventions de travail
+## Working Conventions
 
-- Le code doit respecter les invariants ci-dessus ; en cas de conflit entre une idée d'implémentation et un invariant, l'invariant l'emporte — signaler le conflit plutôt que de le contourner.
-- Tout appel LLM doit être journalisé (rôle, modèle, version de prompt, version de bible, coût, latence) via la couche observabilité.
-- Les clés de cache et d'idempotence sont toujours calculées sur les IDs et versions, jamais sur du texte brut.
-- Les tests couvrent en priorité : la déterminisme du contexte assemblé, l'invalidation par hash, la typographie de l'export (par profil de langue cible), et les checks QA déterministes.
-- Pas de dépendance vectorielle pour la détection d'entités (Aho-Corasick sur la table d'alias) ; pgvector reste disponible pour les requêtes de similarité secondaires.
-- Tous les tests et controles couteux se lancent sur la machine distante `ai` (voir `.kilo/rules/remote-build-and-test.md`).
+- The code must respect the invariants above; in case of conflict between an implementation idea and an invariant, the invariant wins - report the conflict rather than working around it.
+- Every LLM call must be logged (role, model, prompt version, bible version, cost, latency) via the observability layer.
+- Cache and idempotency keys are always computed on IDs and versions, never on raw text.
+- Tests cover in priority: determinism of the assembled context, invalidation by hash, export typography (per target language profile), and deterministic QA checks.
+- No vector dependency for entity detection (Aho-Corasick on the alias table); pgvector remains an optional capability (not provisioned in the default image) for secondary similarity queries.
+- All expensive tests and checks are launched on the remote machine `ai` (see `.kilo/rules/remote-build-and-test.md`).

@@ -192,7 +192,7 @@ guided mode, language - identical behavior, unified presentation.
 
 ## 8. Functional parity
 
-No feature deleted. Exhaustive inventory (14 pages, ~250 interaction
+No feature deleted. Exhaustive inventory (interface pages, ~250 interaction
 points) verified file by file. Only **moves** and a few
 **accepted fixes**:
 
@@ -256,6 +256,6 @@ points) verified file by file. Only **moves** and a few
   `webui/src/components/WorkLayout.tsx`, `webui/src/components/BudgetBadge.tsx`,
   `webui/src/events.ts`, `locales/parts/70-redesign.en.json`.
 - Rewritten: `components/AppShell.tsx`, `components/{Theme,SimpleMode}Toggle.tsx`,
-  `help/index.tsx` (dressing), `pages/*` (14 files), `App.tsx` (light).
+  `help/index.tsx` (dressing), `pages/*` (page components), `App.tsx` (light).
 - Unchanged: `api.ts`, `auth.tsx`, `theme.ts`, `i18n/*`, `help/content.ts`,
   the whole backend.
