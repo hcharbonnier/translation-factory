@@ -226,18 +226,18 @@ no need for `--rule major` for this campaign.
 
 ```powershell
 uv sync
-uv run ruff check src/factory tests scripts; uv run mypy src/factory   # 153 fichiers
-uv run pytest tests -q                                                  # 1403 attendus (1 skip)
+uv run ruff check src/factory tests scripts; uv run mypy src/factory   # 153 files
+uv run pytest tests -q                                                  # 1403 expected (1 skip)
 $env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"; $env:PYTHONIOENCODING="utf-8"
 
-# Exemple d'invocation par config (après ajout de --prompt/--thinking/--label) :
+# Example invocation per config (after adding --prompt/--thinking/--label):
 uv run translate-factory translator-ab wwitness xiaomi/mimo-v2.6-pro `
   artifacts/annotations/zh-fr.dev.jsonl artifacts/annotations/zh-fr.test.jsonl `
   --chapters 1 --prompt prompts/lab/variant-a.md --thinking --label A-on
 
-# Étiquetage/comparaison : le rapport écrit artifacts/eval/translator-ab-wwitness.json
-# (copier/renommer par label pour ne pas l'écraser entre configs).
-# Coût par config : SELECT role, COUNT(*), SUM(input_tokens), SUM(output_tokens),
+# Labeling/comparison: the report writes artifacts/eval/translator-ab-wwitness.json
+# (copy/rename per label so as not to overwrite it between configs).
+# Cost per config: SELECT role, COUNT(*), SUM(input_tokens), SUM(output_tokens),
 #   SUM(reasoning_tokens), ROUND(SUM(cost_usd), 6) FROM llm_calls
 #   WHERE run_id = 'ab-A-on' GROUP BY role;
 ```

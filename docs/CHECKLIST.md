@@ -65,7 +65,7 @@ PostgreSQL path (`FACTORY_TEST_PG_URL` on PostgreSQL 16): **1815 tests green, 0 
 ## 1. Pipeline foundation - finished (M0-M5, 15-16/10)
 
 - [x] **M0 Ingestion / IR**: TXT+EPUB parser, normalizer, cleaner, segmenter (stable IDs
-      `w{œuvre}.c{chap}.p{i}`), arcs, anomaly report ; multilingual (deterministic encoding,
+      `w{work}.c{chapter}.p{index}`), arcs, anomaly report ; multilingual (deterministic encoding,
       "never 0 chapter" fallbacks, `--chapter-regex`, volumes, LLM chapter-rule assistant) - 15-21/10
 - [x] **M1 Pre-pass / translation bible**: map-reduce, reduction + LLM validations, nomenclature, style
       guide, arc/work summaries, `reviewer` review + batched council, versioned `runs` freeze - 15/10,
